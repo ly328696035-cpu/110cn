@@ -144,6 +144,7 @@ public static partial class Client110LegionPreBakalModule
 
         var (info2290, gauge2291) = BuildPreBakalNotices(state, runtime);
         uint preBakalId = runtime.Catalog.PreBakal.DungeonId;
+        var returningRun = senderContext.Session.Snapshot.Get<LocalDungeonState>()?.RunId ?? Guid.Empty;
 
         foreach (var member in scope.OnlineMembers)
         {
@@ -158,13 +159,15 @@ public static partial class Client110LegionPreBakalModule
                 && dgnId == preBakalId;
 
             LocalCharacter? returnedChar = null;
+            if (!isSender && inPreBakalRun && (returningRun == Guid.Empty || memberRun!.RunId != returningRun))
+                continue;
             if (inPreBakalRun)
             {
                 try
                 {
                     if (memberRun!.Phase == LocalDungeonPhase.Loading)
-                        await memberSession.SubmitAsync(new LocalDungeonLoadedCommand(), token);
-                    var returnEffect = await memberSession.SubmitAsync(new LocalDungeonReturnCommand(), token);
+                        await memberSession.SubmitAsync(new LocalDungeonLoadedCommand { ExpectedPartyRunId = returningRun }, token);
+                    var returnEffect = await memberSession.SubmitAsync(new LocalDungeonReturnCommand { ExpectedPartyRunId = returningRun }, token);
                     if (returnEffect.Outcome is LocalRevivalOutcome { Result: LocalRevivalStatus.Returned, Account.Selected: { } ch })
                         returnedChar = ch;
                 }

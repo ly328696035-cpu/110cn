@@ -23,7 +23,8 @@ public static partial class Client110LegionPreBakalModule
         {
             int channelBefore = ResolveActiveChannelType(context);
             bool inManagedBefore = IsInManagedDungeon(context, runtime.Catalog, out uint dungeonBefore);
-            bool clearedBefore = context.Session.Snapshot.Get<LocalDungeonState>()?.DungeonCleared == true;
+            var initialRun = context.Session.Snapshot.Get<LocalDungeonState>();
+            bool clearedBefore = initialRun?.DungeonCleared == true;
 
             // 快速判定是否与频道 81/84/83/91 或对应副本相关；完全无关时 100% 透传零介入！
             uint? requestedDungeon = TryPeekRequestedDungeon(packet);
@@ -1174,6 +1175,7 @@ public static partial class Client110LegionPreBakalModule
                         scope,
                         context,
                         dungeonBefore,
+                        initialRun?.RunId ?? Guid.Empty,
                         channelAfter,
                         runtime,
                         token,

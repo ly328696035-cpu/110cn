@@ -72,6 +72,8 @@ public static partial class Client110LegionPreBakalTests
         yield return ("110CN B548 Legion room move advances current teammate", () => LegionMoveIdentity(false));
         yield return ("110CN B549 Legion death is not mirrored to another challenge", () => LegionMonsterIdentity(true));
         yield return ("110CN B549 Legion death clears same run for teammate", () => LegionMonsterIdentity(false));
+        yield return ("110CN B550 Legion retreat cannot return another challenge", () => LegionRetreatIdentity(true));
+        yield return ("110CN B550 Legion retreat brings same run back to camp", () => LegionRetreatIdentity(false));
         yield return ("110CN Pre-Bakal named board cells select their native maps and dynamic actors keep later room identities stable",
             PreBakalNamedMapsAndDynamicActorRanges);
         yield return ("110CN Pre-Bakal two sessions countdown entry first combat room leader and follower kills open the next door",

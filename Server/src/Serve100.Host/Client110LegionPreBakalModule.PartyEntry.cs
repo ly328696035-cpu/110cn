@@ -279,7 +279,7 @@ public static partial class Client110LegionPreBakalModule
             {
                 if (run.Phase == LocalDungeonPhase.Loading)
                 {
-                    await context.Session.SubmitAsync(new LocalDungeonLoadedCommand(), CancellationToken.None);
+                    await context.Session.SubmitAsync(new LocalDungeonLoadedCommand { ExpectedPartyRunId = entered.Run.RunId }, CancellationToken.None);
                     run = context.Session.Snapshot.Get<LocalDungeonState>();
                     if (run?.RunId != entered.Run.RunId || run.Phase != LocalDungeonPhase.Ready)
                         return;
@@ -291,7 +291,8 @@ public static partial class Client110LegionPreBakalModule
             }
 
             var effect = await context.Session.SubmitAsync(
-                entry.Entered is null ? new LocalDungeonSelectionReturnCommand() : new LocalDungeonReturnCommand(),
+                entry.Entered is null ? new LocalDungeonSelectionReturnCommand()
+                    : new LocalDungeonReturnCommand { ExpectedPartyRunId = entry.Entered.Run.RunId },
                 CancellationToken.None);
             if (effect.Outcome is not LocalRevivalOutcome { Result: LocalRevivalStatus.Returned, Account.Selected: { } returned })
             {

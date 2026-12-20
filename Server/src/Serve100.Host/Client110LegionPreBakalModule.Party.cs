@@ -472,6 +472,7 @@ public static partial class Client110LegionPreBakalModule
         LegionPartyScope scope,
         RouteContext leaderContext,
         uint exitedDungeonId,
+        Guid exitedRunId,
         int channelType,
         RuntimeState runtime,
         CancellationToken token,
@@ -489,14 +490,14 @@ public static partial class Client110LegionPreBakalModule
                 continue;
             var peerRun = peer.Session.Snapshot.Get<LocalDungeonState>();
             if (peerRun is not { Phase: LocalDungeonPhase.Loading or LocalDungeonPhase.Ready, Definition.Id: var peerDungeonId }
-                || peerDungeonId != exitedDungeonId)
+                || peerDungeonId != exitedDungeonId || exitedRunId == Guid.Empty || peerRun.RunId != exitedRunId)
                 continue;
 
             try
             {
                 if (peerRun.Phase == LocalDungeonPhase.Loading)
-                    await peer.Session.SubmitAsync(new LocalDungeonLoadedCommand(), token);
-                var returnEffect = await peer.Session.SubmitAsync(new LocalDungeonReturnCommand(), token);
+                    await peer.Session.SubmitAsync(new LocalDungeonLoadedCommand { ExpectedPartyRunId = exitedRunId }, token);
+                var returnEffect = await peer.Session.SubmitAsync(new LocalDungeonReturnCommand { ExpectedPartyRunId = exitedRunId }, token);
                 if (returnEffect.Outcome is not LocalRevivalOutcome { Result: LocalRevivalStatus.Returned, Account.Selected: { } returnedChar })
                     continue;
 
@@ -542,7 +543,8 @@ public static partial class Client110LegionPreBakalModule
                     frames.Add(EncodeNoticeFrame(Client110LegionPreBakalPackets.PreBakalLocalGaugeNoticeOpcode, 0, gauge2291));
                 }
 
-                peer.TrySendBatchChunked(frames, () => peer.Session.Snapshot.Active);
+                peer.TrySendBatchChunked(frames, () => scope.CanDeliver(member)
+                    && peer.Session.Snapshot.Get<LocalDungeonState>() is null or { Phase: LocalDungeonPhase.Idle });
             }
             catch (NotSupportedException) { }
             catch (InvalidDataException) { }

@@ -23,6 +23,7 @@ public sealed record LocalPhaseRevivalCommand(ushort Target) : SessionCommand
 }
 public sealed record LocalDungeonReturnCommand(bool Expired=false) : SessionCommand
 {
+    [System.Text.Json.Serialization.JsonIgnore] public Guid? ExpectedPartyRunId { get; init; }
     public bool Client110Native {get;init;}
 }
 public sealed record LocalDungeonSelectionReturnCommand : SessionCommand;
@@ -133,6 +134,9 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
         var assets=context.Snapshot.Get<LocalAssetsSnapshot>();
         if(assets?.BelongsTo(account)!=true)assets=null;
         CommandEffect Result(LocalRevivalStatus status,string? reason=null)=>new("LocalRevival",new LocalRevivalOutcome(status,account,assets,run,Reason:reason));
+        if (command is LocalDungeonReturnCommand { ExpectedPartyRunId: { } returningRun }
+            && (returningRun == Guid.Empty || returningRun != run.RunId))
+            return Result(LocalRevivalStatus.Rejected, "Party dungeon changed before return");
         if(command is (LocalDungeonReturnCommand or LocalDungeonSelectionReturnCommand) && LocalEntryRules.Owns(account,context.SessionId)
             && run.Phase==LocalDungeonPhase.Idle && context.Snapshot.Get<LocalTownRecovery>() is {} pendingReturn && pendingReturn.Current(account))
         {

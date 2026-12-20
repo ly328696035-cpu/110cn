@@ -81,4 +81,17 @@ public static partial class Client110LegionPreBakalTests
         Check.Equal(!changed, f.Sessions[1].Snapshot.Get<LocalDungeonState>()!.DeadActors.Contains(actor));
         Check.Equal(!changed, f.Sent[1].Any(p => p.Opcode == 2260));
     }
+
+    private static async Task LegionRetreatIdentity(bool changed)
+    {
+        await using var f = await CreateRaidFlowCloisterPartyAsync();
+        await EnterAndSplitParty(f, changed);
+        await f.SendAsync(0, 37, new byte[8], 31);
+        await f.SendAsync(1, 37, new byte[8], 32);
+        f.ClearAll();
+        await f.SendAsync(0, 72, [1, 2, 0], 33);
+        Check.Equal(LocalDungeonPhase.Idle, f.Sessions[0].Snapshot.Get<LocalDungeonState>()!.Phase);
+        Check.Equal(changed ? LocalDungeonPhase.Ready : LocalDungeonPhase.Idle, f.Sessions[1].Snapshot.Get<LocalDungeonState>()!.Phase);
+        Check.Equal(!changed, f.Sent[1].Any(p => p.Opcode == 23));
+    }
 }
