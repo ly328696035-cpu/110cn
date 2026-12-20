@@ -52,6 +52,8 @@ public static class LocalMedalGemRules
         LocalChannelTownScene? townScene=null)
     {
         LocalAssetsRules.Validate(before,account);
+        if(!LocalChannelTownScene.ReadyTown(account,townScene)||townScene is {IsClient110Scene:false})
+            throw new InvalidDataException("Medal gem equip needs a ready town or a matching 110CN lobby");
         if(command.SocketIndex>=SocketCount)throw new InvalidDataException("Guardian gem socket index is out of range");
         if(command.GemSlot is <LocalMedalInventory.FirstGemSlot or >LocalMedalInventory.LastGemSlot)
             throw new InvalidDataException("Guardian gem slot is outside medal inventory gem page");

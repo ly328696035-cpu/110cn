@@ -18,6 +18,8 @@ internal static class EquipmentAssetsTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN B675 medal gem planning rejects an unfinished town transition",()=>MedalScene(true));
+        yield return ("110CN B675 medal gem planning and revalidation accept a ready town",()=>MedalScene(false));
         yield return ("110CN B674 an unknown saved medal socket cannot be overwritten",()=>StoredGem(true));
         yield return ("110CN B674 a known guardian gem of another type can be replaced",()=>StoredGem(false));
         yield return ("110CN B673 a guardian gem with independent details cannot be consumed",()=>GemPayload(true));
@@ -721,6 +723,13 @@ internal static class EquipmentAssetsTests
     {
         if(unknown)Check.Throws<InvalidDataException>(()=>SetGem(ushort.MaxValue));
         else SetGem(2);
+        return Task.CompletedTask;
+    }
+
+    private static Task MedalScene(bool loading)
+    {
+        if(loading)Check.Throws<InvalidDataException>(()=>SetGem(phase:LocalEntryPhase.TownLoading));
+        else SetGem();
         return Task.CompletedTask;
     }
 }
