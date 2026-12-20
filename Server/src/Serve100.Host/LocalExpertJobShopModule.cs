@@ -201,12 +201,10 @@ public sealed partial class LocalExpertJobShopModule(ILocalSocialTransferStore s
     {
         byte[] body=shop.Job==3?LocalExpertJobShopPackets.EnteredDisassembly(expert.MachineLevel,checked((int)shop.Fee),expert.Durability)
             :LocalExpertJobShopPackets.EnteredEnchant(shop.Character,expert.Durability);
-        var guarded=context;
-        if(context.TrySendProjection is {} enqueue)
-            guarded=context with {TrySendProjection=(frames,current,sent)=>enqueue(frames,()=>current()
-                &&peer.Session.Snapshot.Get<LocalExpertJobShopState>() is {} latest&&latest.ShopId==shop.ShopId
-                &&Live(peer,latest)&&SamePlace(context,peer),sent)};
-        await LocalSocialDelivery.SendFramesAsync(guarded,[Opened(peer,shop,packet.Sequence,expert),Frame(591,body,packet.Sequence,1)],token);
+        await LocalSocialDelivery.SendFramesAsync(context,[Opened(peer,shop,packet.Sequence,expert),Frame(591,body,packet.Sequence,1)],token,
+            TimeSpan.FromSeconds(5),_=>peer.Session.Snapshot.Get<LocalExpertJobShopState>() is {} latest
+                &&latest.ShopId==shop.ShopId&&Live(peer,latest)&&SamePlace(context,peer)
+                &&LocalExpertJobRules.Same(expert,peer.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected?.Gameplay.ExpertJob));
     }
     private async ValueTask<RouteResult> CloseAsync(WirePacket packet,RouteContext context,CancellationToken token)
     {

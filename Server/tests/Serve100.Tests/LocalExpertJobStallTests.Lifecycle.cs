@@ -267,4 +267,13 @@ internal static partial class LocalExpertJobStallTests
         if(stale)await f.Open();
         Check.Equal(!stale,wait.Current);
     }
+
+    private static async Task ConditionQueued(bool stale)
+    {
+        await using var f=await TownStall.Start();
+        var wait=new Pending();
+        Check.Equal("LocalExpertJobShopEntered",(await f.Enter(wait.Queue(f.Buyer))).Outcome);
+        if(stale)await f.Serve();
+        Check.Equal(!stale,wait.Current);
+    }
 }
