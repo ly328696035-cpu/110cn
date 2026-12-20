@@ -9,6 +9,8 @@ internal static class PlayerTradeHostTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN B590 a delayed refusal cannot discard an accepted trade and its offers",()=>LateDecline(true));
+        yield return ("110CN B590 both refusal modes still release a pending invitation",()=>LateDecline(false));
         yield return ("110CN B152 trade entry notices a single received ticket as soon as its deadline arrives", ()=>TradeEntryExpiry(true));
         yield return ("110CN B152 trade entry retains the same ticket just before its deadline", ()=>TradeEntryExpiry(false));
         yield return("110CN B87 trade C19 refuses an unopened item without a peer preview",()=>TradeSourceSlot(153,0,false));
@@ -701,5 +703,21 @@ internal static class PlayerTradeHostTests
             {Gameplay=receiver.Account.Selected!.Gameplay with {PlayerTradeReceipts=receiver.Account.Selected!.Gameplay.PlayerTradeReceipts.Clear()}};
         var noReceipt=receiver.Account with {Selected=stripped,Characters=[stripped]};
         Check.True(ReferenceEquals(before,LocalInventoryExpiryRules.Plan(noReceipt,before,new Policy(),now)));
+    }
+
+    private static async Task LateDecline(bool accepted)
+    {
+        foreach(ushort code in new ushort[]{0x85,0x13})
+        {
+            await using var f=await Fixture.Create(client110:true);
+            if(accepted){await f.Accept();await f.Move(f.Left,0,121,110,3,4,3);}
+            else await f.Invite();
+            foreach(var frames in f.Frames.Values)frames.Clear();
+            await f.Send(f.Right,11,new PacketWriter().U16(1).U8(1).U32(0).U16(code).Bytes());
+            Check.Equal(accepted,f.State(f.Left)!.Active);
+            Check.Equal(accepted,f.State(f.Right)!.Active);
+            Check.Equal(accepted?1:0,f.State(f.Left)!.Offers.Length);
+            Check.Equal(!accepted,f.Frames[f.Left.Session.Id].Any(p=>p.Opcode==16));
+        }
     }
 }

@@ -199,6 +199,7 @@ public sealed partial class LocalPlayerTradeModule(ILocalSocialTransferStore sto
         await using var owners=await ReservePeerAsync(context,peer,token);
         var (trade,opposite)=Pair(owners,context,peer,current.TradeId);
         Require(!trade.Initiator&&request.TargetId==trade.PeerCharacter,"Player trade reply is for another invitation");
+        Require(!trade.Accepted&&!opposite.Accepted,"Player trade invitation has already been accepted");
         if(request.RefusalCode is LocalPlayerTradePackets.ManualRefusalCode or LocalPlayerTradePackets.AutoRefusalCode)
         {
             // ACK11 and N8 mode1 initialize the native trade manager. Both manual
@@ -210,7 +211,6 @@ public sealed partial class LocalPlayerTradeModule(ILocalSocialTransferStore sto
             Publish(owners,(context,Effect("Declined",trade with {Active=false})),(peer,Effect("Declined",opposite with {Active=false})),token);
             await SendBoth(context,ownFrames,peer,peerFrames,token);return new("LocalPlayerTradeDeclined");
         }
-        Require(!trade.Accepted&&!opposite.Accepted,"Player trade invitation has already been accepted");
         var account=Account(owners.Snapshot(context));var other=Account(owners.Snapshot(peer));var responding=await ReadAsync(account,token);await ReadAsync(other,token);
         var self=new[]{Frame(2,Actor(context,peer,other),packet.Sequence),Frame(11,LocalPlayerTradePackets.ResponseAccepted(trade.PeerCharacter),packet.Sequence,1)};
         var remote=new[]{Frame(2,Actor(peer,context,account),packet.Sequence),Frame(8,LocalPlayerTradePackets.ResponseNotice(trade.Character,1,ClampWireGold(responding.Assets!.Gold)),packet.Sequence)};
