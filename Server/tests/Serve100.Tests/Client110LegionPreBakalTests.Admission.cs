@@ -143,4 +143,13 @@ public static partial class Client110LegionPreBakalTests
         Check.Equal(!changed, frames.Any(f => f.Opcode == 2323));
         Check.Equal(!changed, Ack(frames, 2079)[0] == 1);
     }
+
+    private static async Task DuskyLiberationPhase(bool changed)
+    {
+        await using var h = await CreateHarnessAsync(91, 178, Client110LegionBakalCatalog.Default, false);
+        await h.SendAsync(2042, BuildC2042(103), 1);
+        var frames = await h.SendAsync(2142, BuildC2046OrC2079(2, changed ? (short)17 : (short)15), 2);
+        Check.Equal(!changed, Ack(frames, 2142)[0] == 1);
+        Check.Equal(!changed, frames.Any(f => f.Opcode == 2469));
+    }
 }

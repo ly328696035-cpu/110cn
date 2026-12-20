@@ -325,9 +325,10 @@ public static partial class Client110LegionPreBakalModule
                 {
                     short targetTier = ResolveDuskyOperTier(req.OperIndex, state.DuskyOperCards);
                     short wireCardId = ResolveDuskyOperCardId(req.OperIndex, targetTier, state.DuskyOperCards);
-                    if (runtime.StrictGates
-                        && runtime.Catalog.DuskyIsland.TryGetOperationTier(targetTier, out var tier)
-                        && scope.OnlineMembers.Any(m => LocalFarmingDungeonRules.Fame(m.Character) < tier.RequiredFame))
+                    if ((wireCardId is >= 15 and <= 17 && wireCardId != 15 + state.DuskyPhaseIndex)
+                        || (runtime.StrictGates
+                            && runtime.Catalog.DuskyIsland.TryGetOperationTier(targetTier, out var tier)
+                            && scope.OnlineMembers.Any(m => LocalFarmingDungeonRules.Fame(m.Character) < tier.RequiredFame)))
                     {
                         rejected = true;
                         selected = state.DuskySelectedCardId;
