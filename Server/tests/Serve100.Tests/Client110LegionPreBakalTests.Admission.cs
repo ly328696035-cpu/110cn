@@ -163,4 +163,14 @@ public static partial class Client110LegionPreBakalTests
         Check.Equal(!changed, Ack(f.Sent[0], 2079)[0] == 1);
         Check.Equal(!changed, f.Sent[1].Any(p => p.Opcode == 2322));
     }
+
+    private static async Task CardQueryDeadline(bool changed)
+    {
+        var now = DateTimeOffset.FromUnixTimeSeconds(1800000000);
+        await using var h = await CreateHarnessAsync(81, 146, Client110LegionBakalCatalog.Default, false, clock: () => now);
+        await h.SendAsync(2042, BuildC2042(101), 1);
+        now = now.AddSeconds(changed ? 10 : 35);
+        var reply = Ack(await h.SendAsync(2046, BuildC2046OrC2079(1, -1), 2), 2046);
+        Check.Equal(changed ? 1800000030u : 1800000065u, BinaryPrimitives.ReadUInt32LittleEndian(reply.AsSpan(12)));
+    }
 }

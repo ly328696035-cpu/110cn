@@ -111,8 +111,12 @@ public static partial class Client110LegionPreBakalModule
                             state.IspinsState = LegionContentStateWaitOperSelect;
                         selected = -1;
                         isLocked = 0;
-                        uiDeadlineUnix = ComputeOperSelectDeadlineUnix(IspinsSelectLimitSeconds);
-                        state.IspinsOperSelectDeadlineUnix = uiDeadlineUnix;
+                        uiDeadlineUnix = state.IspinsOperSelectDeadlineUnix;
+                        if (uiDeadlineUnix <= runtime.Clock().ToUnixTimeSeconds())
+                        {
+                            uiDeadlineUnix = ComputeOperSelectDeadlineUnix(IspinsSelectLimitSeconds);
+                            state.IspinsOperSelectDeadlineUnix = uiDeadlineUnix;
+                        }
                         broadcastAck = true;
                     }
                 }
@@ -253,8 +257,12 @@ public static partial class Client110LegionPreBakalModule
                             state.CloisterState = LegionContentStateWaitOperSelect;
                         selected = -1;
                         isLocked = 0;
-                        uiDeadlineUnix = ComputeOperSelectDeadlineUnix(CloisterSelectLimitSeconds);
-                        state.CloisterOperSelectDeadlineUnix = uiDeadlineUnix;
+                        uiDeadlineUnix = state.CloisterOperSelectDeadlineUnix;
+                        if (uiDeadlineUnix <= runtime.Clock().ToUnixTimeSeconds())
+                        {
+                            uiDeadlineUnix = ComputeOperSelectDeadlineUnix(CloisterSelectLimitSeconds);
+                            state.CloisterOperSelectDeadlineUnix = uiDeadlineUnix;
+                        }
                         broadcastAck = true;
                     }
                 }
@@ -407,8 +415,12 @@ public static partial class Client110LegionPreBakalModule
                             state.DuskyState = LegionContentStateWaitOperSelect;
                         selected = -1;
                         isLocked = 0;
-                        uiDeadlineUnix = ComputeOperSelectDeadlineUnix(DuskySelectLimitSeconds);
-                        state.DuskyOperSelectDeadlineUnix = uiDeadlineUnix;
+                        uiDeadlineUnix = state.DuskyOperSelectDeadlineUnix;
+                        if (uiDeadlineUnix <= runtime.Clock().ToUnixTimeSeconds())
+                        {
+                            uiDeadlineUnix = ComputeOperSelectDeadlineUnix(DuskySelectLimitSeconds);
+                            state.DuskyOperSelectDeadlineUnix = uiDeadlineUnix;
+                        }
                         broadcastAck = true;
                     }
                 }
