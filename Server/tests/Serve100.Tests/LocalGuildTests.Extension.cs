@@ -28,6 +28,8 @@ internal static partial class LocalGuildTests
         yield return ("110CN B508 guild matching persisted facility identity keeps its upgrade", () => SnapshotFacility(false));
         yield return ("110CN B509 guild null gift history cannot disable all subsequent claims", () => SnapshotRows(true));
         yield return ("110CN B509 guild empty legacy gift history survives opening", () => SnapshotRows(false));
+        yield return ("110CN B510 guild an incomplete trainer purchase array cannot be silently reset", () => SnapshotSlots(true));
+        yield return ("110CN B510 guild absent trainer slots retain legacy defaults", () => SnapshotSlots(false));
     }
 
     private sealed class GuildFiles : IDisposable
@@ -195,6 +197,16 @@ internal static partial class LocalGuildTests
         var bytes = Encoding.UTF8.GetBytes(json);
         if (missing) Check.Throws<InvalidDataException>(() => Client110GuildSnapshotDocument.Read(bytes));
         else Check.Equal(0, Client110GuildSnapshotDocument.Read(bytes).Guilds[7].Hongbaos.Single().Takers.Count);
+        return Task.CompletedTask;
+    }
+
+    private static Task SnapshotSlots(bool shortArray)
+    {
+        string json = """{"Version":1,"Guilds":{"7":{"GuildId":7,"Members":{"2":{"CharacterId":2}}}}}""";
+        if (shortArray) json = json.Replace("2}", "2,\"TrainerBuffStates\":\"Aw==\"}");
+        var bytes = Encoding.UTF8.GetBytes(json);
+        if (shortArray) Check.Throws<InvalidDataException>(() => Client110GuildSnapshotDocument.Read(bytes));
+        else Check.Equal(16, Client110GuildSnapshotDocument.Read(bytes).Guilds[7].Members[2].TrainerBuffStates.Length);
         return Task.CompletedTask;
     }
 }
