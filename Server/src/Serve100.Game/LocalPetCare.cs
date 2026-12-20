@@ -53,6 +53,14 @@ public static class LocalPetCareRules
             LocalPetClockMode.Recovering=>elapsed/(c.RecoverSeconds*1000d),_=>0};
         return Math.Clamp(c.Baseline+delta,0,c.Maximum);
     }
+    private static double ValueUntilExpiry(LocalSpecialAsset row,LocalPetSatietyClock clock,long now)
+    {
+        if(LocalFixedExpirationPolicy.EffectiveExpiry(row) is {} end&&end>=0&&end<=now/1000)
+            now=end*1000;
+        if(LocalFixedExpirationPolicy.EffectiveResourceExpiration(row.Template) is {} limit&&limit>=0&&limit<=now/1000)
+            now=limit*1000;
+        return Value(clock,now);
+    }
     // Called under the existing owner-release transaction; a newer owner is
     // fenced by that transaction. No offline duration is awarded on reconnect.
     public static LocalGameplayProfile Freeze(LocalGameplayProfile profile,Guid owner,long epoch,long now)
@@ -61,7 +69,7 @@ public static class LocalPetCareRules
         return profile with {SpecialAssets=state with {Items=state.Items.Select(row=>
         {
             if(row.Pet is not {SatietyClock:{} c} pet||c.Owner!=owner||c.Epoch!=epoch||c.Mode==LocalPetClockMode.Paused)return row;
-            double value=Value(c,now);
+            double value=ValueUntilExpiry(row,c,now);
             return row with {Pet=pet with {Satiety=(byte)value,SatietyClock=c with {Baseline=value,SinceMilliseconds=now,Mode=LocalPetClockMode.Paused}}};
         }).ToImmutableArray()}};
     }
@@ -108,7 +116,7 @@ public static class LocalPetCareRules
             bool frozen=old is {Mode:LocalPetClockMode.Paused}&&old.ResourceHash==rule.CommonHash
                 &&old.SpendSeconds==rule.SpendSeconds&&old.RecoverSeconds==rule.RecoverSeconds
                 &&old.Maximum==rule.MaximumSatiety&&(byte)old.Baseline==pet.Satiety;
-            double value=owned?Value(old!,now):frozen?old!.Baseline:pet.Satiety;
+            double value=owned?ValueUntilExpiry(row,old!,now):frozen?old!.Baseline:pet.Satiety;
             var target=pause||row.Location!=3||row.Slot!=26||artifacts
                 ||LocalFixedExpirationPolicy.IsExpired(row,now/1000)?LocalPetClockMode.Paused:mode;
             var clock=owned&&old!.Mode==target?old:

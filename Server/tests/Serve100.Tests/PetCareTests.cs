@@ -12,6 +12,25 @@ namespace Serve100.Tests;
 
 internal static class PetCareTests
 {
+    private static Task ClockCutoff(bool edge)
+    {
+        const long start=1800000000000;
+        var (a,_)=AvatarServiceTestSeed.Empty();
+        var row=SpecialAssetsTests.Asset(LocalSpecialItemKind.Pet,id:100330838);
+        var clock=new LocalPetSatietyClock(a.OwnerGuid,a.Epoch,start,80,LocalPetClockMode.Spending,60,360,100,Hash);
+        long end=start/1000+(edge?60:240);
+        row=row with {Location=3,Slot=26,Pet=row.Pet! with {SatietyClock=clock},
+            Attributes=row.Attributes with {ExpiresAt=end},Template=row.Template with {RelativeLifetimeSeconds=240}};
+        var hero=a.Selected! with {Gameplay=a.Selected!.Gameplay with {SpecialAssets=new([row])}};
+        a=a with {Selected=hero,Characters=[hero]};
+        var next=LocalPetCareRules.Advance(a,new Catalog(),start+180000,LocalPetClockMode.Spending,false);
+        var frozen=LocalPetCareRules.Freeze(hero.Gameplay,a.OwnerGuid,a.Epoch,start+180000);
+        byte expected=edge?(byte)79:(byte)77;
+        Check.Equal(expected,next.Gameplay.SpecialAssets.Items.Single().Pet!.Satiety);
+        Check.Equal(expected,frozen.SpecialAssets.Items.Single().Pet!.Satiety);
+        return Task.CompletedTask;
+    }
+
     private static readonly string Hash=new('A',64);
     private const string Source="[name]\n`Feed`\n[grade]\n5\n[attach type]\n`[trade]`\n[rarity]\n1\n[weight]\n0\n[usable job]\n`[all]`\n[/usable job]\n[creature minimum level]\n1\n[stackable type]\n`[feed]` 1\n[cool time]\n10000\n[int data]\n300 -20 30\n[/int data]\n";
     private sealed class Catalog:ILocalPetCareCatalog
@@ -23,6 +42,8 @@ internal static class PetCareTests
     }
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("110CN B567 pet clock stops at its effective expiry before a delayed sync",()=>ClockCutoff(true));
+        yield return("110CN B567 pet clock still advances to current time for a live pet",()=>ClockCutoff(false));
         yield return ("110CN B423 new pet resource never runs the prior spending clock", () => CommonResource(true));
         yield return ("110CN B423 same pet resource still spends a full minute", () => CommonResource(false));
         yield return ("110CN B318 pet reconnect preserves the frozen half point without offline gains", () => FrozenFraction(true));
