@@ -10,6 +10,8 @@ internal static partial class EquipmentAmalgamationTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN B658 fusion refuses a core that would permanently block separation",()=>SeparableTarget(true));
+        yield return ("110CN B658 fusion of an ordinary core can restore the original armor",()=>SeparableTarget(false));
         yield return ("110CN B657 scent separation refuses to erase a third ability",()=>ExtraScentLanes(true));
         yield return ("110CN B657 scent separation clears its two known abilities",()=>ExtraScentLanes(false));
         yield return ("110CN B656 reroll refuses an underlevel or wrong class box user",()=>ScentBoxAccess(true));
@@ -301,6 +303,24 @@ internal static partial class EquipmentAmalgamationTests
         LocalEquipmentCraftPlan Split()=>LocalEquipmentCraftRules.Plan(account,bag,request,new Catalog(),new Catalog(),0);
         if(extra)Check.Throws<InvalidDataException>(()=>Split());
         else Check.True(EquipmentSelectionTests.Item(Split().Assets,EquipmentCraftTests.Weapon).Attributes.Amalgamation is null);
+        return Task.CompletedTask;
+    }
+
+    private static Task SeparableTarget(bool opaque)
+    {
+        var armor=FusionRow(EquipmentCraftTests.Armor,9);
+        if(opaque)armor=armor with {Raw119=armor.Raw119.SetItem(37,42)};
+        var catalog=new Catalog();
+        LocalEquipmentCraftPlan Apply()=>Fuse(armor,FusionRow(Film,10),FusionRow(EquipmentCraftTests.Material,121,20),catalog);
+        if(opaque)Check.Throws<InvalidDataException>(()=>Apply());
+        else
+        {
+            var fused=LocalItemRules.All(Apply().Assets).Single();
+            var (account,bag)=EquipmentCraftTests.CraftBag(fused);
+            var request=new LocalEquipmentCraftCommand(2,LocalEquipmentCraftMethod.AmalgamationSeparate,0,9,armor.Template.TemplateId);
+            var split=LocalEquipmentCraftRules.Plan(account,bag,request,catalog,catalog,0);
+            Check.True(LocalItemRules.Same(armor,EquipmentSelectionTests.Item(split.Assets,armor.Template.TemplateId)));
+        }
         return Task.CompletedTask;
     }
 }

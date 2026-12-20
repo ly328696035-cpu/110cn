@@ -47,6 +47,9 @@ public static partial class LocalEquipmentCraftRules
         }
         var fusionDonor = recipe.Group == 4 ? LocalAmalgamationCore.PrepareOzmaDonor(donor,catalog) : donor;
         var changed=LocalAmalgamationCore.Apply(target,fusionDonor,first,second);
+        // A newly fused target must meet the same core checks as separation.
+        if(!Ordinary(changed))
+            throw new InvalidDataException("The resulting equipment cannot safely release its fusion material");
         var debits=ImmutableArray.CreateBuilder<LocalAssetDebit>();
         debits.Add(new(donor.InstanceId,1,donor));
         foreach(var (id,quantity) in recipe.Materials.OrderBy(pair=>pair.Key))
