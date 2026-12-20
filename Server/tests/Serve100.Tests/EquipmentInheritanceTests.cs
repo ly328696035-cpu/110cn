@@ -31,6 +31,8 @@ internal static partial class EquipmentInheritanceTests
     }
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN B662 portable inheritance rejects a device for a different class",()=>InheritanceJob(true));
+        yield return ("110CN B662 portable inheritance accepts a qualifying level and class",()=>InheritanceJob(false));
         yield return ("Equipment inheritance native1722 has a service route",()=> {
             Check.True(LocalEquipmentCraftModule.Routes().Any(route=>route.Key.Opcode==1722),"Native C1722 inheritance confirmation has no handler");
             return Task.CompletedTask;
@@ -129,5 +131,25 @@ internal static partial class EquipmentInheritanceTests
         Check.Equal(1234u,Item(plan.Assets,Target).Attributes.Enchantment);Check.Equal(target.Attributes.QualitySeed,Item(plan.Assets,Target).Attributes.QualitySeed);
         Check.Equal(before.Gold,plan.Assets.Gold);Check.Equal(18u,Item(plan.Assets,EquipmentCraftTests.Material).Count);
         LocalEquipmentCraftRules.ValidateTransition(f.Account,before,f.Account.Selected!,plan.Assets,c,c);
+    }
+
+    private static LocalEquipmentCraftPlan InheritWith(LocalItemAsset device)
+    {
+        var catalog=new Catalog();
+        var plain=EquipmentCraftTests.CraftRow(catalog.Get(Source)!,9);
+        var donor=LocalEquipmentCraftRules.WithAttributes(plain,plain.Attributes with {Reinforcement=8});
+        var target=EquipmentCraftTests.CraftRow(catalog.Get(Target)!,10);
+        var (account,bag)=EquipmentCraftTests.CraftBag(donor,target,device);
+        return LocalEquipmentCraftRules.Plan(account,bag,Request(bag,(int)Voucher),catalog,
+            new EquipmentCraftTests.OverrideTemplate(catalog,device.Template),0);
+    }
+
+    private static Task InheritanceJob(bool restricted)
+    {
+        var template=new Catalog().Get(Voucher)! with {MinimumLevel=100,UsableJobs=restricted?(ushort)2:(ushort)1};
+        var device=EquipmentCraftTests.CraftRow(template,65,2);
+        if(restricted)Check.Throws<InvalidDataException>(()=>InheritWith(device));
+        else Check.Equal((byte)8,Item(InheritWith(device).Assets,Target).Attributes.Reinforcement);
+        return Task.CompletedTask;
     }
 }

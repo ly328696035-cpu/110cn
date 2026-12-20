@@ -51,7 +51,7 @@ public static partial class LocalEquipmentCraftRules
             if(device.Method!=LocalEquipmentCraftMethod.Inheritance||device.TemplateId!=id||device.ResourceHash!=template.ResourceHash
                 ||device.MinimumTargetLevel<1||device.MaximumTargetLevel>110||device.MinimumTargetLevel>device.MaximumTargetLevel
                 ||new[]{sourceDefinition,targetDefinition}.Any(d=>d.MinimumLevel<device.MinimumTargetLevel||d.MinimumLevel>device.MaximumTargetLevel)
-                ||template.Kind!=LocalItemKind.Stackable||account.Selected!.Level<template.MinimumLevel
+                ||template.Kind!=LocalItemKind.Stackable||!CanUseCraftItem(account.Selected!,template)
                 ||LocalFixedExpirationPolicy.EffectiveResourceExpiration(template) is {} expiry&&expiry<=now)
                 throw new InvalidDataException("Portable inheritance device or target is ineligible");
             var voucher=rows.Where(row=>row.Template.TemplateId==id&&row.Count>0&&row.InstanceId!=Guid.Empty
