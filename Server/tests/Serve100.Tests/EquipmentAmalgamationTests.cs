@@ -10,6 +10,8 @@ internal static partial class EquipmentAmalgamationTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN B654 legacy separation and reroll reject modern fusion groups",()=>ScentFamily(true));
+        yield return ("110CN B654 legacy scent remains separable and rerollable",()=>ScentFamily(false));
         yield return ("110CN B653 separation refuses a mismatched return slot",()=>ReturnedFilm(true));
         yield return ("110CN B653 separation returns the film matching its target slot",()=>ReturnedFilm(false));
         yield return ("110CN B652 fusion preserves a donor with independent detail by refusing consumption",()=>FilmDetail(true));
@@ -224,6 +226,40 @@ internal static partial class EquipmentAmalgamationTests
             new EquipmentCraftTests.OverrideTemplate(catalog,template),0,1);
         if(wrongPart)Check.Throws<InvalidDataException>(()=>SeparateFilm());
         else Check.Equal(film.Template,EquipmentSelectionTests.Item(SeparateFilm().Assets,Film).Template);
+        return Task.CompletedTask;
+    }
+
+    private static LocalItemAsset ScentWeapon()
+        =>LocalAmalgamationCore.Apply(FusionRow(EquipmentCraftTests.Weapon,9),FusionRow(LocalAmalgamationCore.ScentTemplateId,121),1,7);
+
+    private static LocalEquipmentCraftPlan ChangeScent(LocalItemAsset weapon,LocalItemAsset box)
+    {
+        var (account,bag)=EquipmentCraftTests.CraftBag(weapon,box);
+        var command=new LocalEquipmentCraftCommand(1,LocalEquipmentCraftMethod.AmalgamationReroll,0,weapon.Slot,0,
+            MaterialSlot:(short)box.Slot,Mode:1);
+        return LocalEquipmentCraftRules.Plan(account,bag,command,new Catalog(),
+            new EquipmentCraftTests.OverrideTemplate(new Catalog(),box.Template),1,1);
+    }
+
+    private static Task ScentFamily(bool modern)
+    {
+        var weapon=ScentWeapon();
+        var state=weapon.Attributes.Amalgamation! with {Group=modern?(byte)7:(byte)0};
+        weapon=weapon with {Attributes=weapon.Attributes with {Amalgamation=state}};
+        var (account,bag)=EquipmentCraftTests.CraftBag(weapon);
+        var request=new LocalEquipmentCraftCommand(2,LocalEquipmentCraftMethod.AmalgamationSeparate,0,weapon.Slot,weapon.Template.TemplateId);
+        LocalEquipmentCraftPlan Split()=>LocalEquipmentCraftRules.Plan(account,bag,request,new Catalog(),new Catalog(),0);
+        LocalEquipmentCraftPlan Roll()=>ChangeScent(weapon,FusionRow(Box,65));
+        if(modern)
+        {
+            Check.Throws<InvalidDataException>(()=>Split());
+            Check.Throws<InvalidDataException>(()=>Roll());
+        }
+        else
+        {
+            Check.Equal(1u,EquipmentSelectionTests.Item(Split().Assets,LocalAmalgamationCore.ScentTemplateId).Count);
+            Check.Equal((byte)3,LocalItemRules.All(Roll().Assets).Single().Raw119[114]);
+        }
         return Task.CompletedTask;
     }
 }

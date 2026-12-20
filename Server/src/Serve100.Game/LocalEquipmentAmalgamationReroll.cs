@@ -11,7 +11,7 @@ public static partial class LocalEquipmentCraftRules
         var target=LocalItemRules.All(before).SingleOrDefault(row=>row.Location==0&&row.Slot==command.Slot);
         if(command.List!=0||command.Mode>1||command.MaterialSlot<0||command.MaterialSlot==command.Slot
             ||target is null||!LocalItemQuickSlots.OpenInventory(target,before)||target.Template.Kind!=LocalItemKind.Weapon
-            ||target.Attributes.Amalgamation?.SourceTemplateId!=LocalAmalgamationCore.ScentTemplateId
+            ||target.Attributes.Amalgamation is not {Group:0,SourceTemplateId:LocalAmalgamationCore.ScentTemplateId}
             ||target.Attributes.Locked||target.Attributes.ExpiresAt is not null||target.Attributes.Binding!=0
             ||target.Template.RentalWeapon||catalog.FindEquipment(target.Template.TemplateId)?.ResourceHash!=target.Template.ResourceHash)
             throw new InvalidDataException("Attribute change requires an unlocked scent-fused weapon in the ordinary bag");

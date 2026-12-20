@@ -11,7 +11,7 @@ public static partial class LocalEquipmentCraftRules
         var target=LocalItemRules.All(before).SingleOrDefault(row=>row.Location==0&&row.Slot==command.Slot);
         if(command.List!=0||command.Mode!=0||target is null||target.Template.TemplateId!=command.TemplateId
             ||!LocalItemQuickSlots.OpenInventory(target,before)||target.InstanceId==Guid.Empty
-            ||target.Attributes.Amalgamation is not {} fusion||target.Attributes.Locked||target.Attributes.ExpiresAt is not null
+            ||target.Attributes.Amalgamation is not {Group:0} fusion||target.Attributes.Locked||target.Attributes.ExpiresAt is not null
             ||target.Attributes.Binding!=0||target.Template.RentalWeapon||!Ordinary(target)
             ||catalog.FindEquipment(target.Template.TemplateId)?.ResourceHash!=target.Template.ResourceHash)
             throw new InvalidDataException("Separation requires an unlocked fused equipment instance in the ordinary bag");
