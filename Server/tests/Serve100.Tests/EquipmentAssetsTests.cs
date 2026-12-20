@@ -18,6 +18,8 @@ internal static class EquipmentAssetsTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN B672 an expired worn medal cannot consume a guardian gem",()=>MedalDeadline(true));
+        yield return ("110CN B672 a current worn medal can receive a guardian gem",()=>MedalDeadline(false));
         yield return ("110CN B671 an identical gem in the same medal socket cannot consume another copy",()=>RepeatedGem(true));
         yield return ("110CN B671 another grade of the same guardian gem replaces in place",()=>RepeatedGem(false));
         yield return ("110CN B417 medal unequip returns expired gear to its own inventory", () => MedalExpiry(true, true));
@@ -694,6 +696,13 @@ internal static class EquipmentAssetsTests
     {
         if(same)Check.Throws<InvalidDataException>(()=>SetGem(84));
         else SetGem(83);
+        return Task.CompletedTask;
+    }
+
+    private static Task MedalDeadline(bool expired)
+    {
+        if(expired)Check.Throws<InvalidDataException>(()=>SetGem(expired:true));
+        else SetGem();
         return Task.CompletedTask;
     }
 }

@@ -59,7 +59,8 @@ public static class LocalMedalGemRules
             ??throw new InvalidDataException("No guild medal is currently equipped");
         if(!LocalMedalInventory.IsMedal(medal.Template)||medal.Template.TemplateId!=command.MedalTemplateId)
             throw new InvalidDataException("Equipped guild medal does not match request");
-        if(medal.Attributes.Locked)throw new InvalidDataException("Equipped guild medal is locked");
+        if(medal.Attributes.Locked||LocalFixedExpirationPolicy.IsExpired(medal,DateTimeOffset.UtcNow.ToUnixTimeSeconds()))
+            throw new InvalidDataException("Equipped guild medal is locked or expired");
         if(medal.Raw119.Length!=119)throw new InvalidDataException("Equipped guild medal has an invalid 119-byte core");
 
         var gem=before.Items.SingleOrDefault(row=>row.Location==LocalMedalInventory.Location&&row.Slot==command.GemSlot)
