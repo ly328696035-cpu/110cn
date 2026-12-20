@@ -11,6 +11,8 @@ internal static partial class LocalExpertJobStallTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("110CN B688 自查附魔摊时校验原摊位编号",()=>SelfVisit(true));
+        yield return("110CN B688 own enchant shop",()=>SelfVisit(false));
         yield return("110CN B687 旧收摊请求不再关掉等待期间的新店",()=>DelayedClose(true));
         yield return("110CN B687 close original shop",()=>DelayedClose(false));
         yield return("110CN B686 等待开摊期间换角不沿用旧坐标及收费请求",()=>OpenWhileWaiting(true));

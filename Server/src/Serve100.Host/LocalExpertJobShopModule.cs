@@ -167,10 +167,11 @@ public sealed partial class LocalExpertJobShopModule(ILocalSocialTransferStore s
         Require(context.NativeRequestIsNew!=false,"Profession stall entry request was already consumed");
         if(context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected?.Id==id)
         {
+            var viewing=context.Session.Snapshot.Get<LocalExpertJobShopState>()?.ShopId;
             await using var own=await LocalSocialOwners.AcquireAsync([context],token);
             var seller=await ReadAsync(context,own,token);
             var deployed=own.Snapshot(context).Get<LocalExpertJobShopState>();
-            Require(deployed is {Job:1}&&deployed.Character==id&&Live(context,deployed),"Own enchant stall is unavailable");
+            Require(deployed is {Job:1}&&deployed.ShopId==viewing&&deployed.Character==id&&Live(context,deployed),"Own enchant stall is unavailable");
             await own.ReleaseReservationsAsync();
             await SendEnteredAsync(packet,context,context,deployed!,seller.Account.Selected!.Gameplay.ExpertJob!,token);
             return new("LocalExpertJobShopViewed");

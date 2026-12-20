@@ -183,4 +183,12 @@ internal static partial class LocalExpertJobStallTests
             _=>Check.Equal(changed,f.Shop!.Active));
         Check.Equal(changed?0:1,f.Frames.Count(x=>x.Opcode==526));
     }
+
+    private static async Task SelfVisit(bool changed)
+    {
+        await using var f=await TownStall.Start(job:1);
+        await WaitInGate(f.Keeper,()=>f.Enter(f.Keeper),()=>changed?ReplaceShop(f.Keeper):Task.CompletedTask,
+            result=>Check.Equal(changed?"LocalExpertJobShopRejected":"LocalExpertJobShopViewed",result.Outcome));
+        Check.True(f.Keeper.Session.Snapshot.Get<LocalExpertJobShopVisit>() is null);
+    }
 }
