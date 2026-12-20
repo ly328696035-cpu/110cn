@@ -4,5 +4,6 @@ namespace Serve100.Game;
 public sealed record LocalCrossAccountMailReplay(string Request, LocalSocialParticipant Sender,
     long SenderSelection, string RecipientAccount, ushort RecipientCharacter, long MailId, uint Fee) : IModuleState
 {
+    public uint RecipientCreated { get; init; }
     public long? NativePosition { get; init; }
 }

@@ -10,6 +10,8 @@ internal static class CrossAccountMailHostTests
 {
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN B609 a replaced recipient cannot inherit the previous successful mail receipt", () => RecipientAfterSend(true));
+        yield return ("110CN B609 the original recipient may level up between delivery and retry", () => RecipientAfterSend(false));
         yield return ("110CN B608 unrelated sender spending does not enable another postage debit", () => SenderActivity(true));
         yield return ("110CN B608 independent new letter sends after spending", () => SenderActivity(false));
         yield return ("110CN B607 one committed mail position cannot acquire a new attachment", () => ChangedParcel(true));
@@ -871,5 +873,21 @@ internal static class CrossAccountMailHostTests
         Check.Equal(retry ? 99785L : 99580L, f.Sender.Snapshot.Get<LocalAssetsSnapshot>()!.Gold);
         Check.Equal(retry ? 1 : 2, f.RecipientPackets.Count);
         Check.Equal(2, f.SenderPackets.Count(x => x.Class == 1 && x.Body[0] == 1));
+    }
+
+    private static async Task RecipientAfterSend(bool replaced)
+    {
+        await using var f = await Fixture.Create(offline: true);
+        f.SenderContext = f.SenderContext with { Client110Bridge = true };
+        await f.Handle(server: 1);
+        var account = f.Store.Recipient.Account;
+        var actor = account.Characters[0];
+        var current = replaced ? actor with { Created = actor.Created + 1u, Gameplay = actor.Gameplay with
+            { Mailbox = LocalMailboxState.Empty } } : actor with { Level = 6 };
+        f.Store.Recipient = new(account with { Characters = account.Characters.SetItem(0, current) }, null);
+        await f.Handle(server: 1);
+        Check.Equal(1, f.Store.Commits);
+        Check.Equal(!replaced, f.SenderPackets.Last(p => p.Class == 1).Body[0] == 1);
+        Check.Equal(replaced ? 0 : 1, f.Store.Recipient.Account.Characters[0].Gameplay.Mailbox.Mails.Length);
     }
 }

@@ -112,9 +112,11 @@ public sealed class LocalCrossAccountMailModule(ILocalSocialTransferStore store,
                     throw new LocalPlayerMailRejectedException(LocalPlayerMailError.Invalid, "Mail position already committed for a different request");
                 if (replay is not null && replay.Request == requestKey
                     && LocalPlayerMailRules.SameRequestPosition(replay.NativePosition, position) && replay.SenderSelection == selection
-                    && (context.Client110Bridge ? SameSender(sender.Account, replay.Sender.Account) : Same(sender, replay.Sender))
-                    && replay.RecipientAccount == recipient.Account.Account && replay.RecipientCharacter == selectedRecipient.Id)
+                    && (context.Client110Bridge ? SameSender(sender.Account, replay.Sender.Account) : Same(sender, replay.Sender)))
                 {
+                    if (replay.RecipientAccount != recipient.Account.Account || replay.RecipientCharacter != selectedRecipient.Id
+                        || replay.RecipientCreated != selectedRecipient.Created)
+                        throw new LocalPlayerMailRejectedException(LocalPlayerMailError.RecipientMissing, "Original mail recipient was replaced");
                     await owners.ReleaseReservationsAsync(); sendingSuccess = true;
                     await SendSender(sender.Assets!, replayed: send);
                     return new("LocalPlayerMailReplayed");
@@ -130,7 +132,7 @@ public sealed class LocalCrossAccountMailModule(ILocalSocialTransferStore store,
                 {
                     proof.ValidateMaterialized(plan, write);
                     afterSender = write.ProposedSender; afterRecipient = write.ProposedRecipient;
-                    var evidence = new LocalCrossAccountMailReplay(requestKey, afterSender, selection, afterRecipient.Account.Account, mail.Recipient.Id, mail.MailId, mail.Fee) { NativePosition = position };
+                    var evidence = new LocalCrossAccountMailReplay(requestKey, afterSender, selection, afterRecipient.Account.Account, mail.Recipient.Id, mail.MailId, mail.Fee) { NativePosition = position, RecipientCreated = selectedRecipient.Created };
                     var effects = new Dictionary<GameSession, CommandEffect>
                     {
                         [context.Session] = new("LocalPlayerMail", new Publication(afterSender, evidence))
