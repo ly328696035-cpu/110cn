@@ -41,7 +41,7 @@ public static partial class Client110AdvancedAndNoblesseTests
                 frames.Add(PacketCodec.Decode(bytes, TransportKind.Game, PacketDirection.ServerToClient));
                 return ValueTask.CompletedTask;
             }, (_, _) => ValueTask.CompletedTask) { Client110Bridge = true, ChannelId = 80 };
-            var handlers = Client110NoblesseCodeModule.Routes([], () => DateTimeOffset.FromUnixTimeSeconds(1800000000),
+            var handlers = Client110NoblesseCodeModule.Routes([], () => DateTimeOffset.FromUnixTimeSeconds(Now),
                 itemTemplates: Templates, advancedStore: store);
             routes = new Harness(session, ctx, handlers.ToDictionary(p => p.Key, p => p.Value), frames);
         }
@@ -185,6 +185,8 @@ public static partial class Client110AdvancedAndNoblesseTests
             {
                 if (command is LocalSystemMailCommand mail)
                 {
+                    if (b.MainMailboxFull)
+                        return ValueTask.FromResult(new CommandEffect("MailboxFull", new SeedStateOutcome([])));
                     var channel = context.Snapshot.Get<LocalChannelState>()!;
                     if (b.ChangedSelection)
                         channel = channel with { SelectionGeneration = channel.SelectionGeneration + 1 };
@@ -193,6 +195,19 @@ public static partial class Client110AdvancedAndNoblesseTests
                 }
                 return inner.ExecuteAsync(command, context, token);
             }
+        }
+
+        public int Now { get; set; } = 1800000000;
+        public bool MainMailboxFull { get; set; }
+
+        public async Task PartialDistribution()
+        {
+            await Save(Victory());
+            MainMailboxFull = true;
+            await Send(2004, Divide(0, 1), false);
+            MainMailboxFull = false;
+            Check.Equal(1, AltMailCount);
+            Check.True((await Read()).LastRunSucceeded, "Retryable distribution must retain victory");
         }
 
         public ValueTask DisposeAsync() => session.DisposeAsync();
@@ -512,5 +527,18 @@ public static partial class Client110AdvancedAndNoblesseTests
         await b.Send(2004, BoardProbe.Divide(), !stale);
         Check.Equal(stale ? 0 : 1, b.MailKeys.Count);
         Check.Equal(stale, (await b.Read()).LastRunSucceeded);
+    }
+
+    private static async Task NoblesseRetryLater(bool later)
+    {
+        await using var b = await BoardProbe.Open();
+        await b.PartialDistribution();
+        if (later)
+            b.Now += 31;
+        b.Restart();
+        await b.Send(2004, BoardProbe.Divide(0, 1));
+        Check.Equal(1, b.AltMailCount);
+        Check.Equal(1, b.MailKeys.Count);
+        Check.Equal(1, (await b.Read()).RewardDeliverySequence);
     }
 }

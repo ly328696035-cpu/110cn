@@ -1634,7 +1634,7 @@ public static partial class Client110NoblesseCodeModule
 
                     // 铁律：先确认全部收件角色（含同账号副角色）邮件落库成功，再清空 LootItems 并复位状态，彻底杜绝异常丢奖！
                     var (allDelivered, hadItemsToDeliver) = await TryDeliverLootMailByRecipientAsync(
-                        context, packet.Sequence, deliveryScope, now, deliverySeq, clearDiff, usedEnhanced,
+                        context, packet.Sequence, deliveryScope, now, runCounter, deliverySeq, clearDiff, usedEnhanced,
                         chosenLoots, clearMaterials, runtime, token);
                     if (hadItemsToDeliver && !allDelivered)
                     {

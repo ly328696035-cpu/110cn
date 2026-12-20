@@ -361,6 +361,7 @@ public static partial class Client110NoblesseCodeModule
         ushort sequence,
         LocalCommerceOwnerScope deliveryScope,
         int nowUnix,
+        uint runCounter,
         int deliverySeq,
         int difficulty,
         bool usedEnhancedTicket,
@@ -514,9 +515,7 @@ public static partial class Client110NoblesseCodeModule
             {
                 int take = Math.Min(24, allAttachments.Length - offset);
                 var slice = allAttachments.Slice(offset, take);
-                string deliveryKey = batch == 0
-                    ? $"noblesse110:char:{recipientId}:ts:{nowUnix}:seq:{deliverySeq}"
-                    : $"noblesse110:char:{recipientId}:ts:{nowUnix}:seq:{deliverySeq}:b:{batch}";
+                string deliveryKey = $"noblesse110:{currentCharacterId}:run:{runCounter}:seq:{deliverySeq}:to:{recipientId}:batch:{batch}";
                 var draft = new LocalSystemMailDraft(
                     "贵族机要",
                     "贵族机要战利品奖励",
