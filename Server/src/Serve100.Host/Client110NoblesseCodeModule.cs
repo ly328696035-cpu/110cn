@@ -778,6 +778,15 @@ public static partial class Client110NoblesseCodeModule
         await Client110DungeonModule.SendEntryCoreAsync(enterOutcome, ctx110, sequence, acknowledgeEntry: false, token);
     }
 
+    private static bool HasDuplicateCharacters(ImmutableArray<Client110NoblesseMemberKey> members)
+    {
+        var ids = new HashSet<int>();
+        foreach (var member in members)
+            if (member.IsValid && !ids.Add(member.CharacNo))
+                return true;
+        return false;
+    }
+
     private sealed class OwnedHandler(RuntimeState runtime) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)
@@ -803,6 +812,11 @@ public static partial class Client110NoblesseCodeModule
                     {
                         await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110NoblesseCodePackets.AckFailure(4), token);
                         return new("Client110NoblesseRejected", "Invalid team slot");
+                    }
+                    if (HasDuplicateCharacters(req.Members))
+                    {
+                        await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110NoblesseCodePackets.AckFailure(4), token);
+                        return new("Client110NoblesseRejected", "Duplicate team character");
                     }
                     var setTeamAccount = context.Session.Snapshot.Get<LocalAccountSnapshot>();
                     if (setTeamAccount is not null && !setTeamAccount.Characters.IsDefaultOrEmpty)

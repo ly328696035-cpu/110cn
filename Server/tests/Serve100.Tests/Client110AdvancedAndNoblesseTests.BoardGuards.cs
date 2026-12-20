@@ -1,0 +1,81 @@
+using System.Buffers.Binary;
+using Serve100.Game;
+using Serve100.Host;
+using Serve100.Protocol;
+
+namespace Serve100.Tests;
+
+public static partial class Client110AdvancedAndNoblesseTests
+{
+    private sealed class BoardProbe : IAsyncDisposable
+    {
+        private const string Account = "cloud:9626";
+        private readonly GameSession session;
+        private Harness routes = null!;
+        private readonly InMemoryClient110AdvancedDungeonStore store = new();
+
+        private BoardProbe()
+        {
+            session = new GameSession(64, new Audit20261205Executor([]));
+        }
+
+        public static async Task<BoardProbe> Open()
+        {
+            var b = new BoardProbe();
+            var hero = WithFame(MakeTestCharacter(110, 141, 2), 35000);
+            var alt = WithFame(MakeTestCharacter(110, 141, 2, 1002, "Other"), 35000);
+            await b.session.SubmitAsync(new SeedStateCommand(
+                new LocalAccountSnapshot(Account, b.session.Id, 1, LocalEntryPhase.TownReady, [hero, alt], hero),
+                new LocalAssetsSnapshot(b.session.Id, 1, 1001, 1, []),
+                new LocalChannelState(LocalChannelKind.SpecialLobby, Ready: true,
+                    Position: new LocalTownPoint(141, 2, 25, 218, 0)) { SpecialChannelId = 80 }));
+            b.Restart();
+            return b;
+        }
+
+        public void Restart()
+        {
+            var frames = new List<WirePacket>();
+            var ctx = new RouteContext(session, (bytes, _) =>
+            {
+                frames.Add(PacketCodec.Decode(bytes, TransportKind.Game, PacketDirection.ServerToClient));
+                return ValueTask.CompletedTask;
+            }, (_, _) => ValueTask.CompletedTask) { Client110Bridge = true, ChannelId = 80 };
+            var handlers = Client110NoblesseCodeModule.Routes([], () => DateTimeOffset.FromUnixTimeSeconds(1800000000),
+                itemTemplates: new FakeNoblesseItemTemplates(), advancedStore: store);
+            routes = new Harness(session, ctx, handlers.ToDictionary(p => p.Key, p => p.Value), frames);
+        }
+
+        public Task<Client110NoblessePersistedState> Read() => store.ReadNoblesseAsync(Account, default);
+
+        public async Task Send(ushort op, byte[] payload, bool accepted = true)
+        {
+            routes.Outbound.Clear();
+            var result = await routes.SendAsync(op, payload);
+            var reply = routes.Outbound.Single(p => p.Class == 1 && p.Opcode == op);
+            Check.True(reply.Body[0] == (accepted ? 1 : 0),
+                $"C{op} expected accepted={accepted}, got {result.Outcome} ({result.Detail})");
+        }
+
+        public static byte[] Team(ushort op, int second, int index = 0)
+        {
+            var w = new PacketWriter(65).Raw(Garbage13(2));
+            if (op == 1992)
+                w.I32(index);
+            return w.U32(1).U32(10).I32(1001).U32(1).U32(11).I32(second)
+                .U32(0).U32(0).I32(-1).U32(0).U32(0).I32(-1).Bytes();
+        }
+
+        public ValueTask DisposeAsync() => session.DisposeAsync();
+    }
+
+    private static async Task NoblesseTeamPreset(bool duplicate)
+    {
+        await using var b = await BoardProbe.Open();
+        await b.Send(1992, BoardProbe.Team(1992, duplicate ? 1001 : 1002, 3), !duplicate);
+        var saved = await b.Read();
+        Check.Equal(duplicate ? 0 : 3, saved.SelectedTeamIndex);
+        if (!duplicate)
+            Check.Equal(1002, saved.Teams[3].MemberCharacNos[1]);
+    }
+}
