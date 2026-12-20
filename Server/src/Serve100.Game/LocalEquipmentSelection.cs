@@ -229,7 +229,7 @@ public static partial class LocalEquipmentCraftRules
     private static bool SelectionPaymentRow(LocalItemAsset row,LocalAssetsSnapshot assets,ILocalItemTemplates templates)
         =>row.Template.Kind==LocalItemKind.Stackable&&!row.Attributes.Locked
             &&!LocalFixedExpirationPolicy.IsExpired(row,DateTimeOffset.UtcNow.ToUnixTimeSeconds())
-            &&LocalItemQuickSlots.OpenInventory(row,assets)&&LocalItemRules.OrdinaryNew(row)
+            &&LocalItemQuickSlots.OpenInventory(row,assets)&&LocalItemRules.OrdinaryUsable(row)
             &&templates.Get(row.Template.TemplateId) is {} prepared
             &&(LocalFixedExpirationPolicy.EffectiveResourceExpiration(prepared) is not {} preparedEnd||preparedEnd>DateTimeOffset.UtcNow.ToUnixTimeSeconds())
             &&(LocalItemRules.SameBoxSourceTemplate(row.Template,prepared)

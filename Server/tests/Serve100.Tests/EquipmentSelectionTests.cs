@@ -14,6 +14,8 @@ internal static class EquipmentSelectionTests
     internal sealed record State(LocalAccountSnapshot Account,LocalAssetsSnapshot Assets);
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN B666 selection accepts a legitimately traded blessing voucher",()=>CouponTrade(true));
+        yield return ("110CN B666 selection still consumes one unused blessing voucher",()=>CouponTrade(false));
         yield return ("110CN B665 selection replacement rejects a second identifier of the same damage group",()=>ReplacementGroup(true));
         yield return ("110CN B665 selection replacement accepts another damage group at equal grade",()=>ReplacementGroup(false));
         yield return ("110CN B664 selection rejects paid changes between tied maximum abilities",()=>TiedMaximum(true));
@@ -386,6 +388,19 @@ internal static class EquipmentSelectionTests
             {Options=lane.Options.Select(o=>o.AbilityId==65?o with {Group=1}:o).ToImmutableArray()}]};
         if(same)Check.Throws<InvalidDataException>(()=>Plan(before,request,catalog));
         else Check.Equal((byte)65,Item(Plan(before,request,catalog).Assets,Pants).Attributes.Selection!.First);
+        return Task.CompletedTask;
+    }
+
+    private static Task CouponTrade(bool traded)
+    {
+        var before=Change(Active(Fixture(),Pants,11),Coupon,row=>EquipmentCraftTests.TradableSupply(row,traded));
+        var coupon=Item(before.Assets,Coupon);
+        var request=Command(before.Assets,mode:2);
+        var plan=LocalEquipmentCraftRules.Plan(before.Account,before.Assets,request,new Catalog(),
+            new EquipmentCraftTests.OverrideTemplate(Items,coupon.Template),0);
+        Check.Equal((byte)97,Item(plan.Assets,Pants).Attributes.Selection!.First);
+        Check.True(LocalItemRules.All(plan.Assets).All(row=>row.InstanceId!=coupon.InstanceId));
+        Check.Equal(before.Assets.Gold,plan.Assets.Gold);
         return Task.CompletedTask;
     }
 }
