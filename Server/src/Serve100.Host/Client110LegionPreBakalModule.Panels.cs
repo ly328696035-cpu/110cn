@@ -65,7 +65,7 @@ public static partial class Client110LegionPreBakalModule
                 frames.Add(EncodeNoticeFrame(Client110LegionPreBakalPackets.LegionEntryCharacInfoNoticeOpcode, 0, n2262));
                 if (panelNotice is not null)
                     frames.Add(EncodeNoticeFrame(panelOpcode, 0, panelNotice));
-                enqueue(frames, () => member.Context.Session.Snapshot.Active);
+                enqueue(frames, () => scope.CanDeliver(member, onlyInLobby));
             }
         }
     }
@@ -108,7 +108,7 @@ public static partial class Client110LegionPreBakalModule
                 }
                 if (clearRewardN2292 is not null)
                     frames.Add(EncodeNoticeFrame(Client110LegionPreBakalPackets.PreBakalClearRewardNoticeOpcode, 0, clearRewardN2292));
-                enqueue(frames, () => member.Context.Session.Snapshot.Active);
+                enqueue(frames, () => scope.CanDeliver(member));
             }
         }
     }

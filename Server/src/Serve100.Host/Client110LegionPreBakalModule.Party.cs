@@ -31,6 +31,17 @@ public static partial class Client110LegionPreBakalModule
         List<LegionPartyMemberContext> OnlineMembers)
     {
         public bool IsMultiMemberParty => Roster is { Members.Length: > 1 };
+        public LocalPartyWorld? World { get; init; }
+
+        public bool CanDeliver(LegionPartyMemberContext member, bool onlyInLobby = false)
+        {
+            var session = member.Context.Session;
+            var identity = Roster?.Members.FirstOrDefault(slot => slot.Identity.Session == session)?.Identity;
+            return identity is not null && World?.For(identity) is { } current
+                && current.Generation == Roster!.Generation
+                && current.Members.Any(m => m.Slot == member.Slot && m.Identity == identity)
+                && (!onlyInLobby || session.Snapshot.Get<LocalDungeonState>() is null or { Phase: LocalDungeonPhase.Idle });
+        }
     }
 
     private static LegionPartyScope ResolvePartyScope(
@@ -72,7 +83,7 @@ public static partial class Client110LegionPreBakalModule
             if (members.Count == 0)
                 members.Add(new(0, context, account, character, ownState));
 
-            return new LegionPartyScope(roster, leaderSlot, isSenderLeader, authoritativeState, members);
+            return new LegionPartyScope(roster, leaderSlot, isSenderLeader, authoritativeState, members) { World = parties };
         }
 
         lock (ownState.SyncRoot)
@@ -125,7 +136,7 @@ public static partial class Client110LegionPreBakalModule
             if (member.Context.TrySendBatch is { } enqueue)
             {
                 byte[] frame = EncodeAckFrame(opcode, 0, wireBody);
-                enqueue([frame], () => member.Context.Session.Snapshot.Active);
+                enqueue([frame], () => scope.CanDeliver(member, onlyInLobby));
             }
         }
     }
@@ -154,7 +165,7 @@ public static partial class Client110LegionPreBakalModule
                 var frames = new byte[notices.Count][];
                 for (int i = 0; i < notices.Count; i++)
                     frames[i] = EncodeNoticeFrame(notices[i].Opcode, 0, notices[i].Body);
-                enqueue(frames, () => member.Context.Session.Snapshot.Active);
+                enqueue(frames, () => scope.CanDeliver(member));
             }
         }
     }
