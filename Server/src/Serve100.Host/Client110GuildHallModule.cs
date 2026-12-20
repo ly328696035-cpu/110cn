@@ -364,7 +364,8 @@ public static class Client110GuildHallModule
             if (outcome.Notices.Count != 0)
             {
                 var updates = outcome.Notices.Select(row => NoticeFrame(row.Opcode, row.Body, packet.Sequence)).ToArray();
-                await Client110GuildManageModule.SendMemberFramesAsync(context, membership.Id, updates, token, initial);
+                await Client110GuildManageModule.SendMemberFramesAsync(context, membership.Id, updates, token, initial,
+                    outcome.Notices.Any(row => row.Opcode == GuildInfoNoticeOpcode) ? grade : null);
             }
 
             if (outcome.Accepted && outcome.Action is (3 or 4 or 5) &&
@@ -886,7 +887,7 @@ public static class Client110GuildHallModule
         frames.Add(NoticeFrame(Client110GuildHallPackets.NpcBenefitAllNoticeOpcode, payloads.BenefitInfoAll, sequence));
         frames.Add(NoticeFrame(Client110GuildHallPackets.TrainerBuffNoticeOpcode, payloads.TrainerBuff, sequence));
         frames.Add(NoticeFrame(Client110GuildHallPackets.WaitContribNoticeOpcode, payloads.WaitContrib, sequence));
-        return Client110GuildManageModule.SendMemberFramesAsync(context, guildId, frames, token, initial);
+        return Client110GuildManageModule.SendMemberFramesAsync(context, guildId, frames, token, initial, grade);
     }
 
     private static byte[] BuildNpcInfoAll(Client110GuildRecord rec)

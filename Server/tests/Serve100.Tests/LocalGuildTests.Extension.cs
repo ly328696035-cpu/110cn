@@ -56,6 +56,8 @@ internal static partial class LocalGuildTests
         yield return ("110CN B522 guild rostered peers retain common benefits", () => BenefitRoster(false));
         yield return ("110CN B523 guild login and appearance notices skip departed peers", () => ManagementAudience(true));
         yield return ("110CN B523 guild login and appearance notices reach current members", () => ManagementAudience(false));
+        yield return ("110CN B524 guild demotion invalidates queued master information", () => QueuedHallRole(true));
+        yield return ("110CN B524 guild unchanged grade keeps queued hall information", () => QueuedHallRole(false));
     }
 
     private sealed class GuildFiles : IDisposable
@@ -481,5 +483,29 @@ internal static partial class LocalGuildTests
         foreach (ushort opcode in new ushort[] {64, 60, 218})
             Check.Equal(missing ? 0 : 1, peer.Frames.Count(f => f.Opcode == opcode));
         Check.Equal(1, player.Frames.Count(f => f.Opcode == 218));
+    }
+
+    private static Task PublishGrade(GuildClient player, bool changed)
+    {
+        var actor = player.Account.Selected!;
+        var membership = actor.Gameplay.Guild!;
+        var next = changed ? actor with { Gameplay = actor.Gameplay with { Guild = membership with { Grade = 4 } } }
+            : actor with { X = 42 };
+        return player.Select(player.Account with { Selected = next, Characters = [next] });
+    }
+
+    private static async Task QueuedHallRole(bool changed)
+    {
+        await using var player = new GuildClient();
+        await player.Select();
+        var checks = new List<Func<bool>>();
+        player.Context = player.Context with { TrySendProjection = (_, guard, _) => { checks.Add(guard); return true; } };
+        await Client110GuildHallModule.ProjectTownHallAsync(player.Context, player.Guild, player.Store, 1, default, GuildNow);
+        player.Store.Mutate(7, GuildNow, row => row.PublicFunds = 30000);
+        await Hall(player, 3, 3001, GuildNow, player.Guild);
+        Check.Equal(2, checks.Count);
+        Check.True(checks.All(guard => guard()));
+        await PublishGrade(player, changed);
+        Check.True(checks.All(guard => guard() == !changed));
     }
 }
