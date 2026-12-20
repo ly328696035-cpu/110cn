@@ -62,6 +62,7 @@ public static class LocalDuelTrainingSkillRules
     }
     private sealed class TrainingGrants(ILocalSkillCatalog source,byte boundary):ILocalSkillCatalog
     {
+        public byte MaxJob=>source.MaxJob;
         public LocalSkillDefinition? Get(byte job,ushort id)=>source.Get(job,id);
         public ImmutableArray<LocalLearnedSkill> Initial(byte job)=>source.Initial(job);
         public bool SupportsBranch(byte job,byte grow)=>source.SupportsBranch(job,grow);

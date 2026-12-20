@@ -6,9 +6,26 @@ namespace Serve100.Tests;
 
 internal static class DuelTrainingSkillsTests
 {
+    private sealed class TrainingCatalog:ILocalSkillCatalog
+    {
+        public byte MaxJob=>16;
+        public ImmutableArray<LocalLearnedSkill> Initial(byte job)=>[new(71,1,0)];
+        public LocalSkillDefinition? Get(byte job,ushort id)=>new(id,true,1,1,[5],[],[],[],[],[10],[],1,Hash);
+    }
+    private static Task ArcherTraining(bool edge)
+    {
+        var character=Character() with {Job=edge?(byte)16:(byte)15};
+        var reset=LocalDuelTrainingSkillRules.Reset(character,2672,new TrainingCatalog());
+        Check.Equal((ushort)71,reset.Skills.Single().Id);
+        Check.Equal(LocalDuelTrainingSkillRules.Budget,reset.Progression.Sp);
+        return Task.CompletedTask;
+    }
+
     private static readonly string Hash=new('A',64);
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("110CN B553 duel training admits the archer from the source catalog",()=>ArcherTraining(true));
+        yield return("110CN B553 duel training preserves earlier job support",()=>ArcherTraining(false));
         yield return("Duel training skill reset learning and shortcuts preserve ordinary paid ranks and point balances",ProjectionRules);
         yield return("Duel training skill projection binds the owner resource and unique acceptance through stage0 completion",Ownership);
         yield return("Duel training static skill admission stays exclusive while high ranks use the actual character level",CharacterLevelAndStaticGate);
