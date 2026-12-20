@@ -175,6 +175,8 @@ public sealed partial class LocalAuctionModule(ILocalAuctionStore auctions,ILoca
             {
                 case 186:case 187:
                 {
+                    if(context.NativeRequestIsNew==false)
+                        throw new InvalidDataException("Auction cannot replace current quotes from an old search");
                     var wire=context.Client110Bridge?LocalAuctionPackets.ReadSearch110(packet.Opcode,packet.Body):LocalAuctionPackets.ReadSearch(packet.Opcode,packet.Body);subtype=wire.Subtype;
                     bool unsupportedExtra=context.Client110Bridge
                         ?wire.ExtraFlags3.Length>0&&wire.ExtraFlags3[2] is not (0 or 3)

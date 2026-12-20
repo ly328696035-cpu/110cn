@@ -14,6 +14,8 @@ internal static class LocalAuctionHostTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN B583 an older transport search cannot erase a newer live quote",()=>SearchOrder(true));
+        yield return ("110CN B583 a fresh empty search replaces the previous page",()=>SearchOrder(false));
         yield return ("110CN B582 search refreshes the whole page once when a lot expires during storage read",()=>PageDeadline(true));
         yield return ("110CN B582 search keeps the same snapshot one second before expiry",()=>PageDeadline(false));
         yield return ("110CN B581 110CN category price floor prevents a mismatched index row from receiving a quote",()=>SearchPrice(true));
@@ -637,5 +639,21 @@ internal static class LocalAuctionHostTests
         Check.Equal("LocalAuctionRead",await f.Search());
         Check.Equal(expires?2:1,f.Store.SearchPlans.Count);
         Check.Equal(expires?0:1,f.Context.Session.Snapshot.Get<LocalAuctionQuotes>()!.Entries.Count);
+    }
+
+    private static async Task SearchOrder(bool old)
+    {
+        await using var f=new AuctionWindow();
+        await f.BootAsync();
+        f.Store.Page=f.Page;
+        await f.Search(10,f.Context with {NativeRequestPosition=10,NativeRequestIsNew=true});
+        var original=f.Context.Session.Snapshot.Get<LocalAuctionQuotes>()!;
+        f.Store.Page=null;
+        ushort sequence=old?(ushort)9:(ushort)11;
+        var status=await f.Search(sequence,f.Context with {NativeRequestPosition=sequence,NativeRequestIsNew=!old});
+        var page=f.Context.Session.Snapshot.Get<LocalAuctionQuotes>()!;
+        Check.Equal(old?"LocalAuctionRejected":"LocalAuctionRead",status);
+        Check.Equal(old,page.QuoteId==original.QuoteId);
+        Check.Equal(old?1:0,page.Entries.Count);
     }
 }
