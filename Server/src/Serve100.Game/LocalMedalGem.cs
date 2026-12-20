@@ -70,6 +70,8 @@ public static class LocalMedalGemRules
         if(gem.Attributes.Locked)throw new InvalidDataException("Guardian gem is locked");
 
         var sockets=ReadSockets(medal.Raw119);
+        if(sockets[command.SocketIndex]==command.GemTemplateId)
+            throw new InvalidDataException("This guardian gem is already equipped in the selected socket");
         uint gemGroup=command.GemTemplateId/10;
         for(int i=0;i<SocketCount;i++)
         {

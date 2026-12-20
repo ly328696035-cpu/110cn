@@ -18,6 +18,8 @@ internal static class EquipmentAssetsTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN B671 an identical gem in the same medal socket cannot consume another copy",()=>RepeatedGem(true));
+        yield return ("110CN B671 another grade of the same guardian gem replaces in place",()=>RepeatedGem(false));
         yield return ("110CN B417 medal unequip returns expired gear to its own inventory", () => MedalExpiry(true, true));
         yield return ("110CN B417 medal reverse removal keeps expired gear and socket data", () => MedalExpiry(true, true, true));
         yield return ("110CN B417 medal bag still forbids wearing an expired medal", () => MedalExpiry(false, true));
@@ -665,5 +667,33 @@ internal static class EquipmentAssetsTests
         var reloadedAfter=await cold.ReadAssetsAsync(session.Snapshot.Get<LocalAccountSnapshot>()!,token);
         Check.True(LocalMedalGemRules.ReadSockets(reloadedAfter.Items.Single(x=>x.Location==3&&x.Slot==32).Raw119).SequenceEqual(new uint[]{90001,0,0,90083}));
         Check.True(reloadedAfter.Items.All(x=>x.Location!=38||x.Slot!=56));
+    }
+
+    private static LocalMedalGemEquipPlan SetGem(ushort existing=0,bool expired=false,bool opaque=false,
+        LocalEntryPhase phase=LocalEntryPhase.TownReady)
+    {
+        var template=new LocalItemTemplate(90083,LocalItemKind.Stackable,65,120,ushort.MaxValue,1000,0,1,ushort.MaxValue,new string('A',64))
+            {GuardianGem=true};
+        var gem=EquipmentCraftTests.CraftRow(template,56,2) with {Location=LocalMedalInventory.Location,Detail=opaque?[42]:[]};
+        var medal=Item(Template(32,100380058),32,3);
+        var raw=medal.Raw119.ToArray();
+        BinaryPrimitives.WriteUInt16LittleEndian(raw.AsSpan(LocalMedalGemRules.GemsOffset),existing);
+        if(expired)BinaryPrimitives.WriteInt32LittleEndian(raw.AsSpan(56),1);
+        medal=medal with {Raw119=raw.ToImmutableArray(),Attributes=medal.Attributes with {ExpiresAt=expired?1:null}};
+        var (account,assets)=EquipmentCraftTests.CraftBag(medal,gem);
+        account=account with {Phase=phase};
+        var plan=LocalMedalGemRules.Plan(account,assets,new(10,100380058,56,90083,0));
+        LocalMedalGemRules.ValidatePlan(account,assets,plan);
+        EquipmentCraftTests.CheckSupply(gem,plan.Assets);
+        var after=plan.Assets.Items.Single(row=>row.InstanceId==medal.InstanceId);
+        Check.Equal(90083u,LocalMedalGemRules.ReadSockets(after.Raw119)[0]);
+        return plan;
+    }
+
+    private static Task RepeatedGem(bool same)
+    {
+        if(same)Check.Throws<InvalidDataException>(()=>SetGem(84));
+        else SetGem(83);
+        return Task.CompletedTask;
     }
 }
