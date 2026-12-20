@@ -426,6 +426,8 @@ public static partial class Client110LegionPreBakalModule
                     Client110LegionType.DuskyIsland => state.DuskyState == LegionContentStateInProgress && state.DuskySelectedCardId > 0,
                     _ => false
                 };
+                // Relaxed runs allow an explicit new card selection to retry a stage.
+                bool canReplay = !runtime.StrictGates && selected;
                 attempt = !state.LegionStartPending && state.ManagedEntryAttempt == Guid.Empty && (!runtime.StrictGates || selected)
                     ? Guid.NewGuid() : Guid.Empty;
                 if (attempt != Guid.Empty)
@@ -440,18 +442,19 @@ public static partial class Client110LegionPreBakalModule
                                 var pool = IspinsOperationPools[state.IspinsSelectedCardId == 7 ? 1 : 2];
                                 consumableLimit = checked((ushort)pool.Single(card => card.OperIndex == state.IspinsSelectedCardId).OperParam);
                             }
-                            if (phase is < 0 or >= 4) break;
+                            if (phase is < 0 or >= 4 || (!canReplay && state.IspinsDragonStates[phase] >= 2)) break;
                             if (runtime.Catalog.Ispins.TryGetDragonByIndex(phase, out var dragon))
                                 targetDungeon = dragon.DungeonId;
                             break;
                         case Client110LegionType.DimensionCloister:
                             if (phase is < 0 or >= 3) break;
                             short bossIndex = state.CloisterWeeklyBossOrder[phase];
+                            if (!canReplay && state.CloisterBossStates[bossIndex is >= 0 and < 5 ? bossIndex : phase] >= 2) break;
                             if (runtime.Catalog.DimensionCloister.TryGetBossByIndex(bossIndex is >= 0 and < 5 ? bossIndex : (short)phase, out var cloisterBoss))
                                 targetDungeon = cloisterBoss.DungeonId;
                             break;
                         case Client110LegionType.DuskyIsland:
-                            if (phase is < 0 or >= 3) break;
+                            if (phase is < 0 or >= 3 || (!canReplay && state.DuskyBossStates[phase] >= 2)) break;
                             if (runtime.Catalog.DuskyIsland.TryGetBossByIndex(phase, out var duskyBoss))
                                 targetDungeon = duskyBoss.DungeonId;
                             duskyEnteringCard = ResolveEnteringDuskyStageCardLocked(state, phase);
