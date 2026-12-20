@@ -82,6 +82,7 @@ public sealed partial class LocalAuctionModule(ILocalAuctionStore auctions,ILoca
                 }
                 var seller=peer is null?await social.ReadSocialParticipantAsync(destination.Account,token)
                     :await ReadOwnerAsync(peer,owners.Snapshot(peer),token);
+                if(!SameSeller(destination,seller,LocalAuctionRules.SellerCharacter(wire.ListingId)))throw new LocalEntryLeaseException();
                 var listing=seller.Account.Characters.Single(c=>c.Id==destination.Character.Id).Gameplay.Auction.Listings.SingleOrDefault(l=>l.Id==wire.ListingId)
                     ??throw new InvalidDataException("Auction listing is absent");
                 var quotes=owners.Snapshot(context).Get<LocalAuctionQuotes>()??throw new InvalidDataException("Search the auction listing before purchasing");
@@ -256,6 +257,10 @@ public sealed partial class LocalAuctionModule(ILocalAuctionStore auctions,ILoca
             return new("LocalAuctionRejected",reason);
         }
     }
+    private static bool SameSeller(LocalSocialCharacter seller,LocalSocialParticipant current,ushort id)
+        =>seller.Character.Id==id&&seller.Account.Account==current.Account.Account
+            &&seller.Account.OwnerGuid==current.Account.OwnerGuid&&seller.Account.Epoch==current.Account.Epoch
+            &&current.Account.Characters.Any(c=>c.Id==id);
     private RouteContext? OnlineOwner(RouteContext context,LocalAccountSnapshot account)
     {
         if(account.OwnerGuid==Guid.Empty||account.Phase==LocalEntryPhase.Exited)return null;

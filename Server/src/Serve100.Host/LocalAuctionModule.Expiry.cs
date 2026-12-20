@@ -37,6 +37,7 @@ public sealed partial class LocalAuctionModule
                     owners=await LocalSocialOwners.AcquireAsync([online],token);
                     current=await ReadOwnerAsync(online,owners.Snapshot(online),token);
                 }
+                if(!SameSeller(seller,current,candidate.CharacterId))continue;
                 var listing=current.Account.Characters.Single(c=>c.Id==candidate.CharacterId).Gameplay.Auction.Listings.SingleOrDefault(l=>l.Id==candidate.ListingId);
                 if(listing is not {Status:LocalAuctionStatus.Active}||listing.ExpiresAt>Now)continue;
                 LocalSocialParticipant after;byte[][] frames=[];

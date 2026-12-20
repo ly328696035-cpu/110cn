@@ -14,6 +14,8 @@ internal static class LocalAuctionHostTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN B579 seller relogin invalidates the outstanding expiry scan",()=>SellerEpoch(true));
+        yield return ("110CN B579 same seller login keeps the return eligible",()=>SellerEpoch(false));
         yield return ("110CN B578 expiry will not retire a lot whose return mail vanished during preparation",()=>ReturnProjection(true));
         yield return ("110CN B578 expiry verifies the exact returned asset before commit",()=>ReturnProjection(false));
         yield return ("110CN B577 expiry defers a prepared return on clock rewind and retries once",()=>ExpiryRewind(true));
@@ -191,6 +193,7 @@ internal static class LocalAuctionHostTests
         public Func<ushort,Exception?>? LookupError;
         public Action? PrepareExpiry;
         public Func<LocalCharacter,LocalCharacter>? ChangeReturn;
+        public Func<LocalSocialParticipant,LocalSocialParticipant>? AfterLookup;
         public ExpiryStore(long now)
         {
             for(ushort id=1;id<=41;id++)
@@ -222,7 +225,10 @@ internal static class LocalAuctionHostTests
             =>LookupError?.Invoke(id) is {} error?Task.FromException<LocalSocialCharacter?>(error)
                 :Task.FromResult<LocalSocialCharacter?>(new(Owners[id].Account,Owners[id].Account.Characters.Single()));
         public Task<LocalSocialParticipant> ReadSocialParticipantAsync(LocalAccountSnapshot expected,CancellationToken token)
-            =>Task.FromResult(Owners.Values.Single(p=>p.Account.Account==expected.Account));
+        {
+            var owner=Owners.Values.Single(p=>p.Account.Account==expected.Account);
+            return Task.FromResult(AfterLookup?.Invoke(owner)??owner);
+        }
         public ValueTask<IPreparedLocalAuctionExpiryWrite> PrepareAuctionExpiryAsync(LocalSocialParticipant owner,ushort id,long listingId,ILocalAuctionPolicy policy,long now,CancellationToken token)
         {
             if(id<=40)throw new InvalidDataException("Mailbox is full");
@@ -527,5 +533,15 @@ internal static class LocalAuctionHostTests
         var state=store.Owners[41].Account.Characters.Single().Gameplay;
         Check.Equal(lost?LocalAuctionStatus.Active:LocalAuctionStatus.Expired,state.Auction.Listings.Single().Status);
         Check.Equal(lost?0:1,state.Mailbox.Mails.Length);
+    }
+
+    private static async Task SellerEpoch(bool changed)
+    {
+        var clock=new Clock();
+        var store=LastPage(clock);
+        store.AfterLookup=p=>changed?p with {Account=p.Account with {Epoch=p.Account.Epoch+1}}:p;
+        var module=new LocalAuctionModule(store,store,new Catalog(),clock);
+        Check.Equal(changed?0:1,await module.ExpireAsync([],default));
+        Check.Equal(changed?0:1,store.Commits);
     }
 }
