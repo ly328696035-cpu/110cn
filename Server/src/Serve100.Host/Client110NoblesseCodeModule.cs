@@ -830,13 +830,21 @@ public static partial class Client110NoblesseCodeModule
                             }
                         }
                     }
-                    byte[] n2184;
+                    byte[]? n2184 = null;
                     lock (state.SyncRoot)
                     {
-                        for (int i = 0; i < 4; i++)
-                            state.Teams[req.TeamSlotIndex][i] = i < req.Members.Length ? req.Members[i] : Client110NoblesseMemberKey.Empty;
-                        state.SelectedTeamIndex = req.TeamSlotIndex;
-                        n2184 = state.BuildN2184();
+                        if (!state.BoardInitialized && !state.InDungeonCombat && !state.LastRunSucceeded)
+                        {
+                            for (int i = 0; i < 4; i++)
+                                state.Teams[req.TeamSlotIndex][i] = i < req.Members.Length ? req.Members[i] : Client110NoblesseMemberKey.Empty;
+                            state.SelectedTeamIndex = req.TeamSlotIndex;
+                            n2184 = state.BuildN2184();
+                        }
+                    }
+                    if (n2184 is null)
+                    {
+                        await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110NoblesseCodePackets.AckFailure(7), token);
+                        return new("Client110NoblesseRejected", "Cannot replace an active board team");
                     }
                     await PersistNoblesseStateAsync(context, character.Id, state, runtime, token);
                     await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110NoblesseCodePackets.AckEmptySuccess(), token);
@@ -858,7 +866,7 @@ public static partial class Client110NoblesseCodeModule
                     lock (state.SyncRoot)
                     {
                         inCombat = state.InDungeonCombat;
-                        if (!inCombat && state.RoomState == 4)
+                        if (!inCombat && state.RoomState == 4 && !state.LastRunSucceeded)
                         {
                             int slotIdx = state.SelectedTeamIndex is >= 0 and < 10 ? state.SelectedTeamIndex : 0;
                             bool anyValid = false;

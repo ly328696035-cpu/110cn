@@ -89,4 +89,16 @@ public static partial class Client110AdvancedAndNoblesseTests
         if (!duplicate)
             Check.Equal(1002, saved.Members[1].CharacNo);
     }
+
+    private static async Task NoblesseTeamDuringRun(bool running)
+    {
+        await using var b = await BoardProbe.Open();
+        await b.Send(1992, BoardProbe.Team(1992, 1002));
+        if (running)
+            await b.Send(1996, []);
+        await b.Send(1992, BoardProbe.Team(1992, 1002, 7), !running);
+        var saved = await b.Read();
+        Check.Equal(running ? 0 : 7, saved.SelectedTeamIndex);
+        Check.Equal(running, saved.BoardInitialized);
+    }
 }
