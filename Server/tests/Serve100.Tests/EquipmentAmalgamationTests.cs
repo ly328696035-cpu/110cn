@@ -10,6 +10,8 @@ internal static partial class EquipmentAmalgamationTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN B652 fusion preserves a donor with independent detail by refusing consumption",()=>FilmDetail(true));
+        yield return ("110CN B652 fusion consumes a plain matching film",()=>FilmDetail(false));
         yield return ("110CN B651 fusion rejects changed scent and fee metadata under the same hash",()=>FrozenMaterials(true));
         yield return ("110CN B651 fusion settles unchanged material definitions",()=>FrozenMaterials(false));
         foreach(var test in OzmaAcquisitionCases())yield return test;
@@ -194,6 +196,16 @@ internal static partial class EquipmentAmalgamationTests
             if(stale)Check.Throws<InvalidDataException>(()=>Apply());
             else Check.Equal(scent.Template.TemplateId,LocalItemRules.All(Apply().Assets).Single().Attributes.Amalgamation!.SourceTemplateId);
         }
+        return Task.CompletedTask;
+    }
+
+    private static Task FilmDetail(bool opaque)
+    {
+        var armor=FusionRow(EquipmentCraftTests.Armor,9);
+        var film=FusionRow(Film,10) with {Detail=opaque?[1,2,3,4,5]:[]};
+        LocalEquipmentCraftPlan Apply()=>Fuse(armor,film,FusionRow(EquipmentCraftTests.Material,121,20),new Catalog());
+        if(opaque)Check.Throws<InvalidDataException>(()=>Apply());
+        else Check.Equal(Film,LocalItemRules.All(Apply().Assets).Single().Attributes.Amalgamation!.SourceTemplateId);
         return Task.CompletedTask;
     }
 }
