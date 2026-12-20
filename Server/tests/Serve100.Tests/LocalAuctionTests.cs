@@ -8,6 +8,8 @@ internal static class LocalAuctionTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN B586 return plan cannot commit a future dated mail even within the same window",()=>Run(()=>FutureReturnMail(true)));
+        yield return ("110CN B586 both cancellation and expiry mail can commit on the planned second",()=>Run(()=>FutureReturnMail(false)));
         yield return ("110CN B426 auction does not escrow a future listing after a wait",()=>Run(()=>ListingWindow(99)));
         yield return ("110CN B426 auction starts escrow exactly at the quoted listing time",()=>Run(()=>ListingWindow(100)));
         yield return ("110CN B331 auction cancellation and expiry recheck their lower time boundaries",()=>Run(()=>ReturnClock(true)));
@@ -243,6 +245,22 @@ internal static class LocalAuctionTests
                 Check.Equal(request.Subtype==0?1u:2u,plan.Assets.Items.Single().Count);
             }
             Check.Equal(2_000_000L,source.Gold);
+        }
+    }
+
+    private static void FutureReturnMail(bool rewind)
+    {
+        var policy=new Policy();
+        var seller=LocalPlayerTradeTests.Participant(1,"seller",1_000_000);
+        var lot=LocalAuctionRules.List(seller.Account,seller.Assets!,new(1,0,0,2681725,1,50),policy,100);
+        var listed=Listed(seller,lot);
+        foreach(bool expired in new[]{false,true})
+        {
+            long at=200+(expired?LocalAuctionRules.LifetimeSeconds:0);
+            var plan=LocalAuctionRules.Close(listed.Account,listed.Assets!,lot.ListingId,expired,policy,at);
+            void Verify()=>LocalAuctionRules.ValidatePlan(listed.Account,listed.Assets!,plan,policy,rewind?at-1:at);
+            if(rewind)Check.Throws<InvalidDataException>(Verify);
+            else {Verify();Check.Equal(1_000_000u,plan.Character.Gameplay.Mailbox.Mails.Single().Gold);}
         }
     }
 }

@@ -178,7 +178,7 @@ public static partial class LocalAuctionRules
         if(plan.Request is null&&currentTime is {} current)
         {
             var listing=account.Selected!.Gameplay.Auction.Listings.Single(l=>l.Id==plan.ListingId);
-            if(current<listing.CreatedAt||plan.Expired!=(current>=listing.ExpiresAt))
+            if(current<plan.PlannedAt||current<listing.CreatedAt||plan.Expired!=(current>=listing.ExpiresAt))
                 throw new InvalidDataException("Auction close no longer belongs to its cancellation or expiry window");
         }
     }
