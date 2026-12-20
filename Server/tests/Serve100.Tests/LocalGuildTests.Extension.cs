@@ -44,6 +44,8 @@ internal static partial class LocalGuildTests
         yield return ("110CN B516 guild full available experience room is credited and recorded", () => GuildExperience(false));
         yield return ("110CN B517 guild late awards cannot occupy the next contribution week", () => WeeklyCredits(true));
         yield return ("110CN B517 guild same week awards update guild and member totals", () => WeeklyCredits(false));
+        yield return ("110CN B518 guild partial point credit records only available room", () => GuildPointHistory(true));
+        yield return ("110CN B518 guild full point credit matches its history", () => GuildPointHistory(false));
     }
 
     private sealed class GuildFiles : IDisposable
@@ -370,5 +372,20 @@ internal static partial class LocalGuildTests
         Check.Equal(saved.WeeklyContribution, saved.Members[2].WeeklyContribution);
         Check.Equal(5100u, saved.Members[2].TotalContribution);
         Check.Equal(31u, saved.Members[2].GuildCoin);
+    }
+
+    private static async Task GuildPointHistory(bool limited)
+    {
+        await using var player = new GuildClient();
+        await player.Select();
+        uint available = limited ? 2u : 10u;
+        player.Store.Mutate(7, GuildNow, row => row.GuildPoints = uint.MaxValue - available);
+        await Client110GuildHallModule.AwardDungeonClearAsync(player.Context, player.Store, null, 8500, 1, default, GuildNow);
+        var saved = player.Store.Read(7, GuildNow, row => row);
+        Check.Equal(uint.MaxValue, saved.GuildPoints);
+        Check.Equal((int)available, saved.MileageHistory.Single().DeltaPoints);
+        await Manage(player, player.Guild, 739, []);
+        var body = player.Frames.Single(f => f.Opcode == 739).Body;
+        Check.Equal(available, BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(45)));
     }
 }

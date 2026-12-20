@@ -188,7 +188,8 @@ public static class Client110GuildHallModule
                     : 0u;
                 rec.PublicFunds += actualFunds;
 
-                rec.GuildPoints = AddSaturated(rec.GuildPoints, pointsGain);
+                uint actualPoints = Math.Min(pointsGain, uint.MaxValue - rec.GuildPoints);
+                rec.GuildPoints += actualPoints;
 
                 uint actualCoin = member.GuildCoin < coinCap
                     ? Math.Min(rawCoinGain, coinCap - member.GuildCoin)
@@ -200,7 +201,7 @@ public static class Client110GuildHallModule
                     unix,
                     reasonType: 0,
                     actor.Name,
-                    deltaPoints: (int)pointsGain,
+                    deltaPoints: (int)actualPoints,
                     deltaFunds: (int)actualFunds,
                     deltaExperience: actualExperience);
 
