@@ -81,6 +81,10 @@ public static class LocalPlayerMailRules
         if(gold>int.MaxValue || attachments is <0 or >10)throw Reject(LocalPlayerMailError.Invalid,"Mail fee inputs are outside native bounds");
         return checked((uint)(attachments==0?100:1000*attachments)+(uint)Math.Min(10000L,(long)gold*5/100));
     }
+    public static long? CommitDeadline(LocalCharacter recipient,long mailId)
+        =>recipient.Gameplay.Mailbox.Mails.Single(m=>m.MailId==mailId).Attachments
+            .Select(a=>LocalFixedExpirationPolicy.EffectiveDeadline(a.Asset)).Min();
+
     public static int DayId(long now)
     {
         var day=DateTimeOffset.FromUnixTimeSeconds(now).UtcDateTime.AddHours(2);
@@ -396,8 +400,7 @@ public sealed class LocalPlayerMailExecutor(ILocalPlayerMailStore store,ILocalPl
             _goldDay=plan.Request.Gold>0?LocalPlayerMailRules.DayId(plan.PlannedAt):null;
             _write=write;LocalPlayerMailValidation.ValidatePrepared(account,before,plan,write.ProposedAccount,write.ProposedAssets);
             var recipient=write.ProposedAccount.Characters.Single(c=>c.Id==plan.Recipient.Id);
-            _deadline=recipient.Gameplay.Mailbox.Mails.Single(m=>m.MailId==plan.MailId).Attachments
-                .Select(a=>LocalFixedExpirationPolicy.EffectiveDeadline(a.Asset)).Min();
+            _deadline=LocalPlayerMailRules.CommitDeadline(recipient,plan.MailId);
             var result=new LocalPlayerMailOutcome(LocalPlayerMailStatus.Sent,write.ProposedAccount,write.ProposedAssets,recipient,plan.MailId,plan.Fee,Apply:true);
             var replay=new LocalPlayerMailReplay(request,write.ProposedAssets.Revision,recipient.Revision,write.ProposedAssets.AccountRevision,result);
             Success=new("LocalPlayerMail",result with {Replay=replay});

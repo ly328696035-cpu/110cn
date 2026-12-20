@@ -10,6 +10,8 @@ internal static class CrossAccountMailHostTests
 {
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN B602 cross account timed parcel rolls back on its expiry second", () => ParcelDeadline(true));
+        yield return ("110CN B602 cross account parcel can still deliver on its final valid second", () => ParcelDeadline(false));
         yield return ("110CN B601 cross account gold stops at the daily reset after prepare", () => ParcelDay(true));
         yield return ("110CN B601 cross account gold commits one second before reset", () => ParcelDay(false));
         yield return ("110CN B86 mail sender reselection during name lookup cannot charge postage", () => PendingSender(94));
@@ -691,5 +693,27 @@ internal static class CrossAccountMailHostTests
         Check.Equal(reset ? 0 : 1, f.RecipientAccount.Selected!.Gameplay.Mailbox.Mails.Length);
         Check.Equal(reset ? 0 : 1, f.RecipientPackets.Count);
         Check.Equal(!reset, f.SenderPackets.Single(p => p.Class == 1).Body[0] == 1);
+    }
+
+    private static async Task ParcelDeadline(bool expired)
+    {
+        var clock = new ParcelClock(new(2036, 3, 1, 4, 0, 0, TimeSpan.FromHours(8)));
+        int end = checked((int)clock.Now.ToUnixTimeSeconds() + 2);
+        var bytes = new byte[119];
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(56), end);
+        var template = new LocalItemTemplate(110, LocalItemKind.Stackable, 121, 176, ushort.MaxValue, 10, 0, 1,
+            ushort.MaxValue, Hash) { PvfGiftItem = true, RelativeLifetimeSeconds = 3600 };
+        var item = new LocalItemAsset(Guid.NewGuid(), template, 1, 0, 121, new(0, 0, ExpiresAt: end), bytes.ToImmutableArray(), []);
+        await using var f = await Fixture.Create(weiyang: [item], clock: clock);
+        string? rejection = null;
+        f.SenderContext = f.SenderContext with { Client110Bridge = true, RecordResultAsync = (_, detail) =>
+            { rejection = detail; return ValueTask.CompletedTask; } };
+        f.Store.AfterPrepare = () => clock.Now = clock.Now.AddSeconds(expired ? 2 : 1);
+        await f.Handle(server: 1, attachment: true);
+        Check.True(f.Store.Prepares == 1, rejection ?? "Missing prepared parcel");
+        Check.Equal(expired ? 0 : 1, f.Store.Commits);
+        Check.Equal(expired ? 1 : 0, f.Store.Sender.Assets!.Items.Length);
+        Check.Equal(expired ? 0 : 1, f.RecipientAccount.Selected!.Gameplay.Mailbox.Mails.Length);
+        Check.Equal(expired ? 0 : 1, f.RecipientPackets.Count);
     }
 }
