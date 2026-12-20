@@ -11,8 +11,10 @@ internal static partial class LocalExpertJobStallTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
-        yield return("110CN B676 查看附近角色与组队请求保留当前摊位",()=>Interrupt(10,true?(byte[])[31,0,15]:[31,0,1],"LocalPlayerTradeInvited",true));
-        yield return("110CN B676 trade invitation closes stall",()=>Interrupt(10,false?(byte[])[31,0,15]:[31,0,1],"LocalPlayerTradeInvited",false));
+        yield return("110CN B677 交易邀请被拒或交易状态过期时保留摊位",()=>Interrupt(11,[31,0,1,1],true?"LocalPlayerTradeRejected":"LocalPlayerTradeAccepted",true));
+        yield return("110CN B677 accepted trade ends stall",()=>Interrupt(11,[31,0,1,1],false?"LocalPlayerTradeRejected":"LocalPlayerTradeAccepted",false));
+        yield return("110CN B676 查看附近角色与组队请求保留当前摊位",()=>Interrupt(10,[31,0,15],"NearbyMenu",true));
+        yield return("110CN B676 trade invitation closes stall",()=>Interrupt(10,[31,0,1],"LocalPlayerTradeInvited",false));
         yield return("Expert stall placement advances to the declared point and rejects leaving it",()=>Run(Placement));
         yield return("Expert stall disassembly settles customer equipment, shop fee and keeper progression",()=>Run(Disassemble));
         yield return("Expert stall proof rejects stale participants, expired inputs and forged wallet changes",()=>Run(Rejects));
