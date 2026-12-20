@@ -72,6 +72,8 @@ public static class LocalMedalGemRules
             throw new InvalidDataException("Guardian gem is locked or contains independent item data");
 
         var sockets=ReadSockets(medal.Raw119);
+        if(sockets[command.SocketIndex] is >0 and var existing&&!LocalMedalInventory.GuardianGemId(existing))
+            throw new InvalidDataException("Selected medal socket contains an unknown guardian gem");
         if(sockets[command.SocketIndex]==command.GemTemplateId)
             throw new InvalidDataException("This guardian gem is already equipped in the selected socket");
         uint gemGroup=command.GemTemplateId/10;

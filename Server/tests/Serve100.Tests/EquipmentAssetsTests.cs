@@ -18,6 +18,8 @@ internal static class EquipmentAssetsTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN B674 an unknown saved medal socket cannot be overwritten",()=>StoredGem(true));
+        yield return ("110CN B674 a known guardian gem of another type can be replaced",()=>StoredGem(false));
         yield return ("110CN B673 a guardian gem with independent details cannot be consumed",()=>GemPayload(true));
         yield return ("110CN B673 a plain guardian gem leaves the remaining stack untouched",()=>GemPayload(false));
         yield return ("110CN B672 an expired worn medal cannot consume a guardian gem",()=>MedalDeadline(true));
@@ -712,6 +714,13 @@ internal static class EquipmentAssetsTests
     {
         if(opaque)Check.Throws<InvalidDataException>(()=>SetGem(opaque:true));
         else SetGem();
+        return Task.CompletedTask;
+    }
+
+    private static Task StoredGem(bool unknown)
+    {
+        if(unknown)Check.Throws<InvalidDataException>(()=>SetGem(ushort.MaxValue));
+        else SetGem(2);
         return Task.CompletedTask;
     }
 }
