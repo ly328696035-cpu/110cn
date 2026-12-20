@@ -50,6 +50,8 @@ internal static partial class LocalGuildTests
         yield return ("110CN B519 guild same gift fits existing extension guardian capacity", () => CoreGiftCap(false));
         yield return ("110CN B520 guild late issue and claim do not consume next day limits", () => GiftPriorDay(true));
         yield return ("110CN B520 guild current day issue and claim consume one allowance each", () => GiftPriorDay(false));
+        yield return ("110CN B521 guild claim excludes gifts created after the request", () => GiftCreationTime(true));
+        yield return ("110CN B521 guild claim accepts a gift created at the same second", () => GiftCreationTime(false));
     }
 
     private sealed class GuildFiles : IDisposable
@@ -428,5 +430,20 @@ internal static partial class LocalGuildTests
         Check.Equal(late ? 1 : 2, saved.Hongbaos.Count);
         Check.Equal(late ? 0 : 1, saved.Members[2].HongbaoTodayTakenCount);
         Check.Equal(late ? 0 : 1, saved.Members[2].HongbaoTodayGiveCount);
+    }
+
+    private static async Task GiftCreationTime(bool future)
+    {
+        await using var player = new GuildClient();
+        await player.Select();
+        SeedHongbao(player);
+        player.Store.Mutate(7, GuildNow, row =>
+            row.Hongbaos.Single().CreatedAt = GuildNow.ToUnixTimeSeconds() + (future ? 1 : 0));
+        var result = await Client110GuildSocialExtModule.TryTakeLatestHongbaoAsync(player.Context, player.Store, 2, default, GuildNow);
+        Check.Equal(!future, result.Success);
+        Check.Equal(future ? 5 : 4, (int)player.Store.Read(7, GuildNow, row => row.Hongbaos.Single().RemainingShares));
+        await Social(player, 1294, []);
+        var body = player.Frames.Single(f => f.Opcode == 1294).Body;
+        Check.Equal(future ? 0u : 1u, BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(11)));
     }
 }

@@ -583,7 +583,7 @@ public static class Client110GuildSocialExtModule
                     var list = new List<Client110GuildHongbaoRowView>(
                         Math.Min(rec.Hongbaos.Count, Client110GuildSocialExtPackets.MaxHongbaoListEntries));
                     foreach (var hb in rec.Hongbaos
-                        .Where(h => h.ExpiresAt == 0 || h.ExpiresAt > unixNow)
+                        .Where(h => InGiftWindow(h, unixNow))
                         .OrderByDescending(h => h.CreatedAt)
                         .ThenByDescending(h => h.HongbaoId)
                         .Take(Client110GuildSocialExtPackets.MaxHongbaoListEntries))
@@ -1054,9 +1054,11 @@ public static class Client110GuildSocialExtModule
     private static bool CanTake(Client110GuildHongbaoEntry gift, ushort id, long unixNow)
         => Available(gift, unixNow) && !gift.Takers.Any(t => t.CharacterId == id);
 
+    private static bool InGiftWindow(Client110GuildHongbaoEntry gift, long unixNow)
+        => (gift.CreatedAt == 0 || gift.CreatedAt <= unixNow) && (gift.ExpiresAt == 0 || gift.ExpiresAt > unixNow);
+
     private static bool Available(Client110GuildHongbaoEntry gift, long unixNow)
-        => (gift.ExpiresAt == 0 || gift.ExpiresAt > unixNow)
-            && gift.RemainingShares > 0 && GiftPool(gift) >= gift.RemainingShares * 10L;
+        => InGiftWindow(gift, unixNow) && gift.RemainingShares > 0 && GiftPool(gift) >= gift.RemainingShares * 10L;
 
     private static int CountTakableHongbaos(Client110GuildRecord rec, ushort characterId, long unixNow)
     {
