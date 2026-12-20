@@ -243,6 +243,7 @@ public sealed partial class LocalPlayerTradeModule(ILocalSocialTransferStore sto
         if(request.SourceList==0&&request.DestinationList==4&&request.SourceSlot==0)
         {
             Require(request.SourceInstance==0&&request.DestinationSlot==0&&request.Count<=int.MaxValue&&request.Count<=assets.Gold,"Player trade gold quotation is invalid");
+            Require(request.Count!=trade.Gold,"Player trade gold quotation is already installed");
             next=trade with {Gold=request.Count};
             preview=peer.Client110Bridge?LocalPlayerTradePackets.GoldOffer110(request.Count):LocalPlayerTradePackets.GoldOffer(request.Count);
         }

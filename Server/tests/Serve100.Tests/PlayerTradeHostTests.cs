@@ -9,6 +9,8 @@ internal static class PlayerTradeHostTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN B594 repeated gold placement has no second success or duplicate preview",()=>RepeatGold(true));
+        yield return ("110CN B594 a changed gold amount replaces the previous quote",()=>RepeatGold(false));
         yield return ("110CN B593 truncated trade moves stay in the trade handler without cancelling the peer",()=>TruncatedMove(true));
         yield return ("110CN B593 complete item withdrawal still restores its original slot",()=>TruncatedMove(false));
         yield return ("110CN B592 reselecting a trader invalidates both pending and accepted offers",()=>ReenterTrade(true));
@@ -783,5 +785,18 @@ internal static class PlayerTradeHostTests
         Check.True(f.State(f.Left)!.Active&&f.State(f.Right)!.Active);
         Check.Equal(malformed?1:0,f.State(f.Left)!.Offers.Length);
         Check.Equal(0,f.Fallback);
+    }
+
+    private static async Task RepeatGold(bool duplicate)
+    {
+        await using var f=await Fixture.Create(client110:true);
+        await f.Accept();
+        await f.Move(f.Left,0,0,0,500,4,0);
+        foreach(var frames in f.Frames.Values)frames.Clear();
+        await f.Move(f.Left,0,0,0,duplicate?500u:600u,4,0);
+        Check.Equal((byte)(duplicate?0:1),f.Frames[f.Left.Session.Id].Single(p=>p.Opcode==19).Body[0]);
+        Check.Equal(duplicate?0:1,f.Frames[f.Right.Session.Id].Count(p=>p.Opcode==15));
+        Check.Equal(duplicate?500L:600L,f.State(f.Left)!.Gold);
+        Check.Equal(10000L,f.Store.Participants["cloud:1"].Assets!.Gold);
     }
 }
