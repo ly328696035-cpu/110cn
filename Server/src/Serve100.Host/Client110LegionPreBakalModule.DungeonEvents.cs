@@ -50,14 +50,26 @@ public static partial class Client110LegionPreBakalModule
 
                 uint nowUnix = checked((uint)Math.Max(0L, runtime.Clock().ToUnixTimeSeconds()));
                 uint cooldownRemain = 0u;
+                bool entryAllowed;
                 lock (preScope.AuthoritativeState.SyncRoot)
                 {
+                    var status = preScope.AuthoritativeState.PreBakalState;
+                    entryAllowed = status != PreBakalStateStarting
+                        && (!runtime.StrictGates || status == PreBakalStateInProgress);
                     if (runtime.StrictGates
                         && preScope.AuthoritativeState.PreBakalState == PreBakalStateInProgress
                         && preScope.AuthoritativeState.PreBakalReenterCooldownEndUnix > nowUnix)
                     {
                         cooldownRemain = preScope.AuthoritativeState.PreBakalReenterCooldownEndUnix - nowUnix;
                     }
+                }
+                if (!entryAllowed)
+                {
+                    byte[] reject = packet.Opcode == 16
+                        ? Client110DungeonPackets.EnterRejected(4)
+                        : Client110DungeonPackets.SelectRejected(4);
+                    await SendAckFrameAsync(context, packet.Opcode, packet.Sequence, reject, token);
+                    return new("Client110PreBakalEntryNotStarted");
                 }
                 if (cooldownRemain > 0u)
                 {

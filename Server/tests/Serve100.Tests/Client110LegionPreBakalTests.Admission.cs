@@ -68,4 +68,17 @@ public static partial class Client110LegionPreBakalTests
         Check.Equal(changed ? (byte)0 : (byte)1, Ack(frames, 2064)[0]);
         Check.Equal(!changed, frames.Any(f => f.Opcode == 2291));
     }
+
+    private static async Task PreBakalAdmission(bool changed)
+    {
+        bool dispatched = false;
+        await using var h = await CreateHarnessAsync(83, 161, Client110LegionBakalCatalog.Default, changed,
+            innerFallback: (_, _) =>
+            {
+                dispatched = true;
+                return ValueTask.FromResult(new RouteResult("Selected"));
+            });
+        await h.SendAsync(15, new PacketWriter(4).U32(100003219).Bytes(), 1);
+        Check.Equal(!changed, dispatched);
+    }
 }

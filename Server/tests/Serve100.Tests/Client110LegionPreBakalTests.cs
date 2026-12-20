@@ -34,6 +34,8 @@ public static partial class Client110LegionPreBakalTests
         yield return ("110CN B529 Pre-Bakal special channel admits a solo start", () => PreBakalChannel(false));
         yield return ("110CN B530 Pre-Bakal repeated start cannot reset active board", () => PreBakalSecondStart(true));
         yield return ("110CN B530 Pre-Bakal first start publishes board and gauges", () => PreBakalSecondStart(false));
+        yield return ("110CN B531 Pre-Bakal strict selector requires started run", () => PreBakalAdmission(true));
+        yield return ("110CN B531 Pre-Bakal relaxed selector still reaches normal route", () => PreBakalAdmission(false));
         yield return ("110CN Pre-Bakal named board cells select their native maps and dynamic actors keep later room identities stable",
             PreBakalNamedMapsAndDynamicActorRanges);
         yield return ("110CN Pre-Bakal two sessions countdown entry first combat room leader and follower kills open the next door",
