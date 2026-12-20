@@ -11,6 +11,8 @@ public static class Client110HostM2Tests
 {
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN B623 a previous FedEx rejection cannot clear a later selection list", () => FedExAfterAck(true));
+        yield return ("110CN B623 a FedEx rejection clears only its own list", () => FedExAfterAck(false));
         yield return ("110CN B622 mailbox open ACK cannot load the next selection inbox", () => OpenAfterAck(true, 0));
         yield return ("110CN B622 FedEx open ACK cannot clear the next selection list", () => OpenAfterAck(true, 1));
         yield return ("110CN B622 mailbox open ACK refreshes an unchanged inbox", () => OpenAfterAck(false, 0));
@@ -2147,5 +2149,16 @@ public static class Client110HostM2Tests
         Check.Equal((ushort)96, h.Sent.First().Opcode);
         Check.Equal(change ? 0 : 1, h.Sent.Count(p => p.Opcode == (tab == 0 ? 97 : 2345)));
         if (change) Check.True(ReferenceEquals(baseline, h.Session.Snapshot.Get<LocalMailAlarmState>()));
+    }
+
+    private static async Task FedExAfterAck(bool change)
+    {
+        await using var h = new HostHarness();
+        await SeedMailRoute(h);
+        var output = AfterMailAck(h, () => RefreshMailOwner(h, change));
+        await RouteMail(output, 2086, new PacketWriter().U32(1).I64(700).U16(0).Bytes());
+        Check.Bytes(LocalCommercePackets.Rejected(22), h.Sent.Single(p => p.Opcode == 2086).Body);
+        Check.Equal(change ? 0 : 1, h.Sent.Count(p => p.Opcode == 2345));
+        Check.True(!h.Sent.Any(p => p.Opcode == 97));
     }
 }

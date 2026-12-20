@@ -1641,6 +1641,8 @@ public static class Client110AssetsSkillsModule
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)
         {
+            var owner = LocalMailSelection.Capture(context.Session.Snapshot);
+            context = MailReplies(context, owner);
             // Native C2086 (ENUM_CMDPACKET_CHANGE_FEDEX_STATUS, DNF.exe 0x144afdfa0 / ACK2086 0x143f74a20):
             // Same wire layout as C134/ACK134. FedEx mailbox is currently empty; validate wire and return safe error 22.
             try
