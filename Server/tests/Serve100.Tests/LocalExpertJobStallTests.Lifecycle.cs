@@ -208,4 +208,20 @@ internal static partial class LocalExpertJobStallTests
             ?Change(f.Buyer,s=>[s.Get<LocalAssetsSnapshot>()! with {Items=[Item(Armor,9)]}]):Task.CompletedTask,
             result=>Settlement(f,!changed,result));
     }
+
+    private static async Task LostPeer(bool lost,bool paying)
+    {
+        await using var f=await TownStall.Start();
+        if(paying)await f.Enter();
+        await WaitInGate(f.Keeper,()=>paying?f.Serve():f.Enter(),()=>
+        {
+            if(lost)f.Keeper.Session.Cancel();
+            return Task.CompletedTask;
+        },result=>
+        {
+            if(paying)Settlement(f,!lost,result);
+            else Check.Equal(lost?"LocalExpertJobShopRejected":"LocalExpertJobShopEntered",result.Outcome);
+        });
+        Check.True(f.Buyer.Session.Snapshot.Active);
+    }
 }

@@ -179,7 +179,8 @@ public sealed partial class LocalExpertJobShopModule(ILocalSocialTransferStore s
         var applicant=Identify(context.Session.Snapshot);
         var peer=Peer(context,id);
         var requestedShop=peer.Session.Snapshot.Get<LocalExpertJobShopState>()?.ShopId;
-        await using var owners=await LocalSocialOwners.AcquireAsync([context,peer],token);
+        await using var owners=await LocalSocialOwners.TryAcquirePeerAsync(context,peer,token)
+            ??throw new Rejected("Profession keeper disconnected before entry");
         Require(Identify(owners.Snapshot(context))==applicant,"Profession stall visitor changed while waiting");
         await ReadAsync(context,owners,token);var keeper=await ReadAsync(peer,owners,token);
         var shop=owners.Snapshot(peer).Get<LocalExpertJobShopState>();
