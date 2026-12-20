@@ -103,10 +103,12 @@ public sealed class LocalCrossAccountMailModule(ILocalSocialTransferStore store,
                     ?? throw new LocalPlayerMailRejectedException(LocalPlayerMailError.RecipientMissing, "Player mail recipient changed before reservation");
                 string requestKey = JsonSerializer.Serialize(new { packet.Opcode, Request = send with { Recipient = LocalEntryRules.NameKey(send.Recipient) } });
                 long selection = senderSnapshot.Get<LocalChannelState>()?.SelectionGeneration ?? 0;
+                long? position = context.Client110Bridge && context.NativeRequestPosition is { } native
+                    && native >= 0 && unchecked((ushort)native) == packet.Sequence ? native : null;
                 // The request includes the original sequence and attachments. Reading, claiming or
                 // switching characters at the other end must not turn a retransmission into a second send.
                 if (senderSnapshot.Get<LocalCrossAccountMailReplay>() is { } replay && replay.Request == requestKey
-                    && replay.SenderSelection == selection && Same(sender, replay.Sender)
+                    && LocalPlayerMailRules.SameRequestPosition(replay.NativePosition, position) && replay.SenderSelection == selection && Same(sender, replay.Sender)
                     && replay.RecipientAccount == recipient.Account.Account && replay.RecipientCharacter == selectedRecipient.Id)
                 {
                     await owners.ReleaseReservationsAsync(); sendingSuccess = true;
@@ -124,7 +126,7 @@ public sealed class LocalCrossAccountMailModule(ILocalSocialTransferStore store,
                 {
                     proof.ValidateMaterialized(plan, write);
                     afterSender = write.ProposedSender; afterRecipient = write.ProposedRecipient;
-                    var evidence = new LocalCrossAccountMailReplay(requestKey, afterSender, selection, afterRecipient.Account.Account, mail.Recipient.Id, mail.MailId, mail.Fee);
+                    var evidence = new LocalCrossAccountMailReplay(requestKey, afterSender, selection, afterRecipient.Account.Account, mail.Recipient.Id, mail.MailId, mail.Fee) { NativePosition = position };
                     var effects = new Dictionary<GameSession, CommandEffect>
                     {
                         [context.Session] = new("LocalPlayerMail", new Publication(afterSender, evidence))

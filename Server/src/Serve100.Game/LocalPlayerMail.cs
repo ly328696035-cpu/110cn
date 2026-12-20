@@ -81,6 +81,11 @@ public static class LocalPlayerMailRules
         if(gold>int.MaxValue || attachments is <0 or >10)throw Reject(LocalPlayerMailError.Invalid,"Mail fee inputs are outside native bounds");
         return checked((uint)(attachments==0?100:1000*attachments)+(uint)Math.Min(10000L,(long)gold*5/100));
     }
+    // Compare only after the original U16 sequence and the entire request match.
+    // The transport may lose or recover its extended position across a gap.
+    public static bool SameRequestPosition(long? previous,long? current)
+        =>previous is null || current is null || previous==current;
+
     public static long? CommitDeadline(LocalCharacter recipient,long mailId)
         =>recipient.Gameplay.Mailbox.Mails.Single(m=>m.MailId==mailId).Attachments
             .Select(a=>LocalFixedExpirationPolicy.EffectiveDeadline(a.Asset)).Min();

@@ -10,6 +10,12 @@ internal static class CrossAccountMailHostTests
 {
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN B606 cross mail still replays when a skipped position becomes known", () => CrossSequenceWindow(0));
+        yield return ("110CN B606 cross mail still replays when the original position falls outside the window", () => CrossSequenceWindow(40001));
+        yield return ("110CN B606 cross mail at the next real native sequence remains independent", () => CrossSequenceWindow(1));
+        yield return ("110CN B606 cross mail after a full sequence round remains independent", () => CrossSequenceWindow(65536));
+        yield return ("110CN B606 a new native counter round can send the same letter again", () => PositionWrap(true));
+        yield return ("110CN B606 a retry at the original native position only repeats the ACK", () => PositionWrap(false));
         yield return ("110CN B605 new debit invalidates the earlier queued absolute wallet without losing the ACK", () => QueuedDebit(true));
         yield return ("110CN B605 queued wallet survives unrelated mailbox reload", () => QueuedDebit(false));
         yield return ("110CN B604 queued unread alarm belongs to the original recipient incarnation", () => ArrivalIdentity(true));
@@ -786,5 +792,41 @@ internal static class CrossAccountMailHostTests
         Check.Equal(!changed, queue.First(x => x.Opcode == 13).Guard());
         Check.True(queue.Last(x => x.Opcode == 13).Guard());
         Check.Equal(changed ? 2 : 1, f.Store.Commits);
+    }
+
+    private static async Task PositionWrap(bool wrapped)
+    {
+        await using var f = await Fixture.Create();
+        f.SenderContext = f.SenderContext with { Client110Bridge = true, NativeRequestPosition = 40, NativeRequestIsNew = true };
+        await f.Handle(server: 1);
+        f.SenderContext = f.SenderContext with { NativeRequestPosition = wrapped ? 65576 : 40, NativeRequestIsNew = wrapped };
+        await f.Handle(server: 1);
+        Check.Equal(wrapped ? 2 : 1, f.Store.Commits);
+        Check.Equal(wrapped ? 99590L : 99795L, f.Store.Sender.Assets!.Gold);
+        Check.Equal(wrapped ? 2 : 1, f.RecipientAccount.Selected!.Gameplay.Mailbox.Mails.Length);
+        Check.Equal(2, f.SenderPackets.Count(x => x.Class == 1 && x.Body[0] == 1));
+    }
+
+    private static async Task CrossSequenceWindow(int distance)
+    {
+        await using var f = await Fixture.Create();
+        var sequence = new NativeRequestSequence();
+        sequence.Observe(distance == 0 ? (ushort)40 : (ushort)41);
+        async Task Send(ushort counter)
+        {
+            long position = sequence.Observe(counter);
+            f.SenderContext = f.SenderContext with { Client110Bridge = true,
+                NativeRequestPosition = position, NativeRequestIsNew = sequence.IsNew };
+            await f.Handle(server: 1, sequence: counter);
+        }
+        await Send(42);
+        if (distance == 0) sequence.Observe(41); // repair the initially missing position
+        for (int i = 1; i < distance; ++i) sequence.Observe(unchecked((ushort)(42 + i)));
+        bool independent = distance is 1 or 65536;
+        await Send(distance == 1 ? (ushort)43 : (ushort)42);
+        Check.Equal(independent ? 2 : 1, f.Store.Commits);
+        Check.Equal(independent ? 99590L : 99795L, f.Store.Sender.Assets!.Gold);
+        Check.Equal(independent ? 2 : 1, f.RecipientAccount.Selected!.Gameplay.Mailbox.Mails.Length);
+        Check.Equal(2, f.SenderPackets.Count(p => p.Class == 1 && p.Body[0] == 1));
     }
 }
