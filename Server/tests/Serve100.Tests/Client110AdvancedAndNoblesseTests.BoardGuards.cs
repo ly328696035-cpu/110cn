@@ -143,6 +143,15 @@ public static partial class Client110AdvancedAndNoblesseTests
                 => inner.ReadDeliveredMails(account, id);
         }
 
+        public async Task EnterCombat()
+        {
+            await session.SubmitAsync(new SeedStateCommand(new LocalDungeonState(session.Id, 1, 1001,
+                LocalDungeonPhase.Ready, 325, [400001979u])
+            {
+                Definition = new LocalDungeonDefinition(400001979u, 1, 0, 0, 0, new LocalDungeonRoom(0, 0, 1, []))
+            }));
+        }
+
         public ValueTask DisposeAsync() => session.DisposeAsync();
     }
 
@@ -282,5 +291,19 @@ public static partial class Client110AdvancedAndNoblesseTests
         Check.Equal(pending, saved.LastRunSucceeded);
         Check.Equal(pending ? 2 : 0, saved.LootItems.Length);
         Check.True(!saved.BoardInitialized, "No board should be active in the waiting area");
+    }
+
+    private static async Task NoblesseRejoinInDungeon(bool live)
+    {
+        await using var b = await BoardProbe.Open();
+        await b.Send(1996, []);
+        await b.Send(1998, BoardProbe.Args(1));
+        if (live)
+            await b.EnterCombat();
+        b.Restart();
+        await b.Send(1997, [], !live);
+        if (!live)
+            Check.Equal(1, b.NoticeInt(2186));
+        Check.Equal(1u, (await b.Read()).CurrentAreaIndex);
     }
 }

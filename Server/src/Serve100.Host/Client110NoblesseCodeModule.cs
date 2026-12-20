@@ -1120,6 +1120,12 @@ public static partial class Client110NoblesseCodeModule
 
                 case Client110NoblesseCodePackets.RejoinOpcode: // C1997
                 {
+                    if (context.Session.Snapshot.Get<LocalDungeonState>() is { Phase: LocalDungeonPhase.Loading }
+                        or { Phase: LocalDungeonPhase.Ready, DungeonCleared: false })
+                    {
+                        await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110NoblesseCodePackets.AckFailure(7), token);
+                        return new("Client110NoblesseRejected", "Cannot rejoin during a live dungeon");
+                    }
                     byte[]? n2184 = null, n2187 = null, n2186 = null, n2185 = null, n2189 = null;
                     int areaIdx = 0;
                     int roomState = 4;

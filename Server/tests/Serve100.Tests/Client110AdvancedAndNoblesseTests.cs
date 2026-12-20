@@ -46,6 +46,8 @@ public static partial class Client110AdvancedAndNoblesseTests
         yield return ("110CN B632 normal difficulty remains playable after update and restart", () => NoblesseChangedDifficulty(false));
         yield return ("110CN B633 a late give-up cannot erase victory rewards", () => NoblesseAbandonVictory(true));
         yield return ("110CN B633 a player may still abandon an active board", () => NoblesseAbandonVictory(false));
+        yield return ("110CN B634 rejoin keeps the player in an active dungeon", () => NoblesseRejoinInDungeon(true));
+        yield return ("110CN B634 rejoin restores a disconnected board with no live dungeon", () => NoblesseRejoinInDungeon(false));
         yield return ("110CN Meister native vehicle skip closes phase 1 before phase 2 without waiting for a dungeon run", MeisterNativeVehicleSkipSequence);
         yield return ("110CN Noblesse battle admission rejection never acknowledges success and permits retry", NoblesseBoardBattleAdmissionAck);
         yield return ("110CN advanced ordinary-channel party start retreat and restart synchronize both members", AdvancedSemiRaidPartyStartAndRetreat);
