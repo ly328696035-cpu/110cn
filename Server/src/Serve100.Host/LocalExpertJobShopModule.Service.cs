@@ -95,8 +95,13 @@ public sealed partial class LocalExpertJobShopModule
             Require(committed is not null,"Profession service transaction rolled back");
         }
         await owners.ReleaseReservationsAsync();
-        await Task.WhenAll(LocalSocialDelivery.SendFramesAsync(context,buyerFrames,CancellationToken.None).AsTask(),
-            LocalSocialDelivery.SendFramesAsync(peer,sellerFrames,CancellationToken.None).AsTask());
+        static Task SendSettlement(RouteContext target,byte[][] frames,long selection,LocalAccountSnapshot recipient)
+            =>LocalSocialDelivery.SendFramesAsync(target,frames,CancellationToken.None,TimeSpan.FromSeconds(5),
+                current=>current.Get<LocalChannelState>()?.SelectionGeneration==selection
+                    &&current.Get<LocalAccountSnapshot>() is {} active&&active.OwnerGuid==recipient.OwnerGuid
+                    &&active.Epoch==recipient.Epoch&&active.Account==recipient.Account&&active.Selected?.Id==recipient.Selected?.Id).AsTask();
+        await Task.WhenAll(SendSettlement(context,buyerFrames,visit!.SelectionGeneration,buyer.Account),
+            SendSettlement(peer,sellerFrames,shop!.SelectionGeneration,seller.Account));
         if(planned.Result.Tutorial is not null&&Quests is not null&&peer.Client110Bridge)
             await Client110QuestsCommerceModule.ProjectQuestsInternalAsync(peer,0,seller.Account.Selected!,Quests,seller.Assets!,CancellationToken.None);
         await context.RecordResultAsync("LocalExpertJobShopServed",$"opcode={packet.Opcode}; owner={owner}; fee={planned.Fee}; UI=NOT_OBSERVED");

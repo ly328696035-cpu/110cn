@@ -285,4 +285,18 @@ internal static partial class LocalExpertJobStallTests
         if(stale)await Reselect(f.Buyer);
         Check.Equal(!stale,wait.Current);
     }
+
+    private static async Task IncomeQueued(bool stale)
+    {
+        await using var f=await TownStall.Start();
+        await f.Enter();
+        var income=new Pending();var receipt=new Pending();
+        f.Peers=[income.Queue(f.Keeper),f.Buyer];
+        Settlement(f,true,await f.Serve(receipt.Queue(f.Buyer)));
+        if(stale)await Reselect(f.Keeper);
+        Check.Equal(!stale,income.Current);
+        Check.True(receipt.Current);
+        if(stale)await Reselect(f.Buyer);
+        Check.Equal(!stale,receipt.Current);
+    }
 }

@@ -11,6 +11,8 @@ internal static partial class LocalExpertJobStallTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("110CN B699 代工双方结算回包分别跟随原选角身份",()=>IncomeQueued(true));
+        yield return("110CN B699 both still selected",()=>IncomeQueued(false));
         yield return("110CN B698 进摊回包出队前核实顾客报价和本次选择",()=>VisitorQueued(true));
         yield return("110CN B698 visitor still present",()=>VisitorQueued(false));
         yield return("110CN B697 代工改变耐久后不再投递旧进摊面板",()=>ConditionQueued(true));
