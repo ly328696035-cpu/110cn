@@ -1241,14 +1241,22 @@ public static partial class Client110NoblesseCodeModule
                 case Client110NoblesseCodePackets.SearchOpcode: // C1999
                 {
                     int memberIdx = Math.Clamp(Client110NoblesseCodePackets.ReadC1999MemberIndex(packet.Body), 0, 3);
-                    int areaIdx, eventId;
+                    int areaIdx = -1, eventId = 0;
                     lock (state.SyncRoot)
                     {
-                        areaIdx = state.CurrentAreaIndex;
-                        eventId = state.BoardInitialized && state.Areas[areaIdx].NodeType == 4
-                            ? state.Areas[areaIdx].ContentIndex
-                            : 0;
-                        state.ActiveMemberIndex = memberIdx;
+                        if (state.BoardInitialized && state.RoomState == 1 && !state.InDungeonCombat
+                            && state.Members[memberIdx] is { ServerId: not 0, CharacNo: >= 0, IsDeadOrDisabled: 0 })
+                        {
+                            areaIdx = state.CurrentAreaIndex;
+                            if (state.Areas[areaIdx].NodeType == 4)
+                                eventId = state.Areas[areaIdx].ContentIndex;
+                            state.ActiveMemberIndex = memberIdx;
+                        }
+                    }
+                    if (areaIdx < 0)
+                    {
+                        await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110NoblesseCodePackets.AckFailure(7), token);
+                        return new("Client110NoblesseRejected", "No available member or board for search");
                     }
                     // 实证：ACK 1999 成功分支必带 12B {areaIndex, eventId, memberIndex}
                     await SendReplyAsync(context, packet.Opcode, packet.Sequence,

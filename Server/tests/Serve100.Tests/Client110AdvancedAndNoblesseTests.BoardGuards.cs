@@ -306,4 +306,14 @@ public static partial class Client110AdvancedAndNoblesseTests
             Check.Equal(1, b.NoticeInt(2186));
         Check.Equal(1u, (await b.Read()).CurrentAreaIndex);
     }
+
+    private static async Task NoblesseSearchMember(bool empty)
+    {
+        await using var b = await BoardProbe.Open();
+        await b.Send(1992, BoardProbe.Team(1992, 1002));
+        await b.Send(1996, []);
+        await b.Send(1999, BoardProbe.Args(empty ? 2 : 1), !empty);
+        await b.Send(1998, BoardProbe.Args(1));
+        Check.Equal(empty ? 0 : 1, (await b.Read()).ActiveMemberIndex);
+    }
 }

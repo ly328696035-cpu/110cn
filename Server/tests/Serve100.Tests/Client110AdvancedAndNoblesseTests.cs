@@ -48,6 +48,8 @@ public static partial class Client110AdvancedAndNoblesseTests
         yield return ("110CN B633 a player may still abandon an active board", () => NoblesseAbandonVictory(false));
         yield return ("110CN B634 rejoin keeps the player in an active dungeon", () => NoblesseRejoinInDungeon(true));
         yield return ("110CN B634 rejoin restores a disconnected board with no live dungeon", () => NoblesseRejoinInDungeon(false));
+        yield return ("110CN B635 an empty search slot cannot become the active member", () => NoblesseSearchMember(true));
+        yield return ("110CN B635 searching with a live teammate updates the active member", () => NoblesseSearchMember(false));
         yield return ("110CN Meister native vehicle skip closes phase 1 before phase 2 without waiting for a dungeon run", MeisterNativeVehicleSkipSequence);
         yield return ("110CN Noblesse battle admission rejection never acknowledges success and permits retry", NoblesseBoardBattleAdmissionAck);
         yield return ("110CN advanced ordinary-channel party start retreat and restart synchronize both members", AdvancedSemiRaidPartyStartAndRetreat);
