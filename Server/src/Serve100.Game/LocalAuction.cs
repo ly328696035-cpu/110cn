@@ -167,6 +167,12 @@ public static partial class LocalAuctionRules
         return character with {Gameplay=character.Gameplay with {Mailbox=mailbox,Auction=character.Gameplay.Auction with
             {Listings=character.Gameplay.Auction.Listings.Select(l=>l.Id==listingId?closed:l).ToImmutableArray()}}};
     }
+    public static bool CanCommit(LocalAuctionPlan plan,long now)
+    {
+        if(now<plan.PlannedAt)return false;
+        var listing=plan.Character.Gameplay.Auction.Listings.Single(l=>l.Id==plan.ListingId);
+        return now>=listing.CreatedAt&&plan.Expired==(now>=listing.ExpiresAt);
+    }
     public static void ValidatePlan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalAuctionPlan plan,ILocalAuctionPolicy policy,long? currentTime=null)
     {
         var verified=plan.Request is {} request?List(account,before,request,policy,plan.PlannedAt,plan.TownScene)

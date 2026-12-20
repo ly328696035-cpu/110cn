@@ -14,6 +14,10 @@ internal static class LocalAuctionHostTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN B587 prepared listing stops at the deadline",()=>MutationDeadline(false,true));
+        yield return ("110CN B587 prepared listing commits one second before expiry",()=>MutationDeadline(false,false));
+        yield return ("110CN B587 prepared cancellation stops at the deadline",()=>MutationDeadline(true,true));
+        yield return ("110CN B587 prepared cancellation commits one second before expiry",()=>MutationDeadline(true,false));
         yield return ("110CN B585 prepared sale cannot debit CERA on the expiry second",()=>SaleDeadline(60));
         yield return ("110CN B585 prepared sale rejects a clock rewind before the payment plan",()=>SaleDeadline(-1));
         yield return ("110CN B585 prepared sale before expiry transfers exactly the quoted CERA",()=>SaleDeadline(59));
@@ -278,7 +282,20 @@ internal static class LocalAuctionHostTests
             public void Commit(){store.Owners[1]=ProposedSender;store.Owners[2]=ProposedRecipient;store.Commits++;}
             public void Dispose()=>store.Disposed++;
         }
-        public ValueTask<IPreparedLocalAssetsWrite> PrepareAuctionAsync(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalAuctionPlan plan,ILocalAuctionPolicy policy,CancellationToken token)=>throw new NotSupportedException();
+        public ValueTask<IPreparedLocalAssetsWrite> PrepareAuctionAsync(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalAuctionPlan plan,ILocalAuctionPolicy policy,CancellationToken token)
+        {
+            var assets=plan.Assets with {Revision=before.Revision+1};
+            var owner=LocalAssetsRules.ProposedGameplayAccount(account,before,plan.Character,assets);
+            BeforeWrite?.Invoke();
+            return ValueTask.FromResult<IPreparedLocalAssetsWrite>(new OwnerWrite(this,owner,assets));
+        }
+        private sealed class OwnerWrite(ExpiryStore store,LocalAccountSnapshot account,LocalAssetsSnapshot assets) : IPreparedLocalAssetsWrite
+        {
+            public LocalAccountSnapshot ProposedAccount=>account;
+            public LocalAssetsSnapshot ProposedAssets=>assets;
+            public void Commit(){store.Owners[1]=new(account,assets);store.Commits++;}
+            public void Dispose()=>store.Disposed++;
+        }
     }
     private static async Task NativeFlow(bool tcp)
     {
@@ -699,5 +716,21 @@ internal static class LocalAuctionHostTests
         Check.Equal(allow?400L:500L,f.Store.Owners[1].Account.Cera);
         Check.Equal(allow?95L:0L,f.Store.Owners[2].Account.Cera);
         Check.Equal(allow,f.Context.Session.Snapshot.Get<LocalAuctionQuotes>()!.Entries.Values.Single().Consumed);
+    }
+
+    private static async Task MutationDeadline(bool cancel,bool late)
+    {
+        await using var f=new AuctionWindow();
+        await f.BootAsync();
+        long deadline=cancel?60:LocalAuctionRules.LifetimeSeconds;
+        f.Store.BeforeWrite=()=>f.Clock.Current=f.Clock.Current.AddSeconds(late?deadline:deadline-1);
+        string result=cancel?await f.Send(184,new PacketWriter().U8(1).I64((1L<<32)|1).Bytes())
+            :await f.Send(183,Convert.FromHexString("010000007DEB280001000000FFFFFFFF640000000000000018000000"));
+        Check.Equal(late?"LocalAuctionRejected":cancel?"LocalAuctionCancelled":"LocalAuctionListed",result);
+        Check.Equal(late?0:1,f.Store.Commits);
+        Check.Equal(1,f.Store.Disposed);
+        var owner=f.Store.Owners[1];
+        Check.Equal(!cancel&&!late?1_000_000L:2_000_000L,owner.Assets!.Gold);
+        Check.Equal(cancel&&!late?1:0,owner.Account.Selected!.Gameplay.Mailbox.Mails.Length);
     }
 }

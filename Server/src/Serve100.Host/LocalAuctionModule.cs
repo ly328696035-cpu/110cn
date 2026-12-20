@@ -171,7 +171,12 @@ public sealed partial class LocalAuctionModule(ILocalAuctionStore auctions,ILoca
                     after=new(prepared.ProposedAccount,prepared.ProposedAssets);frames=SuccessFrames(context.Client110Bridge,packet,after,subtype,mine:true);
                     var effects=new Dictionary<GameSession,CommandEffect>{{context.Session,new("LocalAuction",new Publication(after,
                         LocalAuctionReplayRules.Record(history,current.Account,action,context.NativeRequestIsNew)))}};
-                    var committed=owners.TryCommit(effects,()=>{commitInvoked=true;try{prepared.Commit();return true;}catch(LocalEntryPersistenceException){return false;}},token);
+                    var committed=owners.TryCommit(effects,()=>
+                    {
+                        if(!LocalAuctionRules.CanCommit(plan,Now))return false;
+                        commitInvoked=true;
+                        try{prepared.Commit();return true;}catch(LocalEntryPersistenceException){return false;}
+                    },token);
                     if(committed is null)return await Reject("Auction listing transaction rolled back");
                 }
                 await owners.ReleaseReservationsAsync();sendingSuccess=true;await Send(context,frames,token);return new(packet.Opcode==183?"LocalAuctionListed":"LocalAuctionCancelled");

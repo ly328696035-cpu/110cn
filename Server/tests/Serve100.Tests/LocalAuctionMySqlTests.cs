@@ -138,6 +138,13 @@ internal static partial class LocalAuctionMySqlTests
         long sellerWalletRevision=seller.Account.AssetRevision;
         long now=clock.Utc.ToUnixTimeSeconds();Guid source=seller.Assets!.Items.Single().InstanceId;
         var list=LocalAuctionRules.List(seller.Account,seller.Assets,new(0,0,121,110,4,101),policy,now);
+        using(var late=await store.PrepareAuctionAsync(seller.Account,seller.Assets,list,policy,token))
+        {
+            clock.Utc=clock.Utc.AddSeconds(LocalAuctionRules.LifetimeSeconds);
+            Check.Throws<LocalEntryPersistenceException>(late.Commit);
+            clock.Utc=clock.Utc.AddSeconds(-LocalAuctionRules.LifetimeSeconds);
+        }
+        Check.True((await store.ReadAuctionListingsAsync(token)).IsEmpty);
         using(var write=await store.PrepareAuctionAsync(seller.Account,seller.Assets,list,policy,token))
         {write.Commit();seller=new(write.ProposedAccount,write.ProposedAssets);}
         var catalog=await store.ReadAuctionListingsAsync(token);Check.Equal(1,catalog.Length);

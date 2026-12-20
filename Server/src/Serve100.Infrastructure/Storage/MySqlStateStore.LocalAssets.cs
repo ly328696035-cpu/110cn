@@ -983,7 +983,12 @@ internal sealed partial class MySqlStateStore : ILocalAssetsStore, ILocalMedalGe
                 }
                 : null;
             return new AssetsWrite(write,proposed,materialized,progressProof,
-                cardUpgrade?.Deadline is long deadline ? () =>
+                auction is not null ? () =>
+                {
+                    if(!LocalAuctionRules.CanCommit(auction,_clock.GetUtcNow().ToUnixTimeSeconds()))
+                        throw new LocalEntryPersistenceException("AuctionWindowClosed",
+                            new InvalidDataException("Auction mutation is outside its transaction window"));
+                } : cardUpgrade?.Deadline is long deadline ? () =>
                 {
                     if (_clock.GetUtcNow().ToUnixTimeSeconds() >= deadline)
                         throw new LocalEntryPersistenceException("CardUpgradeExpired",
