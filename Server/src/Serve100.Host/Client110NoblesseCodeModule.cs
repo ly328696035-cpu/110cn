@@ -1568,7 +1568,7 @@ public static partial class Client110NoblesseCodeModule
                         clearDiff = Math.Clamp(state.Difficulty, 0, 2);
                         usedEnhanced = state.UsedEnhancedTicket;
                         runCounter = state.RunCounter;
-                        hadFinalVictory = state.LastRunSucceeded;
+                        hadFinalVictory = state.HasPendingRewards && !state.InDungeonCombat && state.RoomState is 2 or 3 or 4;
 
                         // 按成员槽位 (int32[4][3]) 严格解析与校验每人可领上限，防止越权与跨槽重复领取
                         var selectedIdx = new HashSet<int>();
@@ -1609,16 +1609,20 @@ public static partial class Client110NoblesseCodeModule
                         deliverySeq = state.RewardDeliverySequence + 1;
                     }
 
+                    if (!hadFinalVictory)
+                    {
+                        await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110NoblesseCodePackets.AckFailure(7), token);
+                        return new("Client110NoblesseRejected", "No victory awaiting distribution");
+                    }
+
                     // 重试使用相同的角色、场次和发放序号，确保分配失败不会重抽。
                     string clearSeed = $"noblesse:clear:{character.Id}:{runCounter}:{deliverySeq}";
                     int step = 0;
-                    ImmutableArray<(uint ItemId, uint Count)> clearMaterials = hadFinalVictory
-                        ? runtime.ClearRewards is { } catalog
-                            ? catalog.Draw(Client110ClearContent.Noblesse, clearDiff, character.Job,
-                                character.Gameplay.Progression.GrowType, n => DeterministicDraw(clearSeed, step++, n))
-                                .Select(i => (i.Id, (uint)i.Count)).ToImmutableArray()
-                            : BuildNoblesseClearMaterials(clearDiff, clearSeed)
-                        : [];
+                    ImmutableArray<(uint ItemId, uint Count)> clearMaterials = runtime.ClearRewards is { } catalog
+                        ? catalog.Draw(Client110ClearContent.Noblesse, clearDiff, character.Job,
+                            character.Gameplay.Progression.GrowType, n => DeterministicDraw(clearSeed, step++, n))
+                            .Select(i => (i.Id, (uint)i.Count)).ToImmutableArray()
+                        : BuildNoblesseClearMaterials(clearDiff, clearSeed);
 
                     // 铁律：先确认全部收件角色（含同账号副角色）邮件落库成功，再清空 LootItems 并复位状态，彻底杜绝异常丢奖！
                     var (allDelivered, hadItemsToDeliver) = await TryDeliverLootMailByRecipientAsync(
@@ -1650,7 +1654,7 @@ public static partial class Client110NoblesseCodeModule
                         n2185 = state.BuildN2185();
                     }
 
-                    if (hadFinalVictory && runtime.AdvancedStore is { } rewardStore && !string.IsNullOrWhiteSpace(accountName))
+                    if (runtime.AdvancedStore is { } rewardStore && !string.IsNullOrWhiteSpace(accountName))
                     {
                         try
                         {

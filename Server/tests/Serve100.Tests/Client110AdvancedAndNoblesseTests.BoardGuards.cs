@@ -16,7 +16,7 @@ public static partial class Client110AdvancedAndNoblesseTests
 
         private BoardProbe()
         {
-            session = new GameSession(64, new Audit20261205Executor([]));
+            session = new GameSession(64, new Audit20261205Executor(MailKeys));
         }
 
         public static async Task<BoardProbe> Open()
@@ -166,6 +166,12 @@ public static partial class Client110AdvancedAndNoblesseTests
             await routes.SendAsync(2005, Args(index, 0, 500000, 700000));
             Check.True(routes.Outbound.Count == 0, "C2005 has no response");
         }
+
+        public static byte[] Divide(int main = 0, int alt = -1)
+            => Args(main, -1, -1, alt, -1, -1, -1, -1, -1, -1, -1, -1);
+
+        public int AltMailCount => store.ReadDeliveredMails(Account, 1002).Count;
+        public List<string> MailKeys { get; } = [];
 
         public ValueTask DisposeAsync() => session.DisposeAsync();
     }
@@ -406,5 +412,19 @@ public static partial class Client110AdvancedAndNoblesseTests
         await b.Send(1997, []);
         Check.Equal(settled ? 4 : 1, b.NoticeInt(2185));
         Check.Equal(settled ? 2 : 0, (await b.Read()).LootItems.Length);
+    }
+
+    private static async Task NoblessePrematureDivision(bool premature)
+    {
+        await using var b = await BoardProbe.Open();
+        var saved = BoardProbe.Victory();
+        if (premature)
+            saved = saved with { BoardInitialized = true, LastRunSucceeded = false, RoomState = 1, RewardSlots = [] };
+        await b.Save(saved);
+        await b.Send(2004, BoardProbe.Divide(), !premature);
+        var next = await b.Read();
+        Check.Equal(premature, next.BoardInitialized);
+        Check.Equal(premature ? 0 : 1, next.RewardDeliverySequence);
+        Check.Equal(premature ? 0 : 1, b.MailKeys.Count);
     }
 }
