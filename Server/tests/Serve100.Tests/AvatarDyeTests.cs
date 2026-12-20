@@ -13,6 +13,23 @@ namespace Serve100.Tests;
 
 internal static class AvatarDyeTests
 {
+    private static Task TradedDye(bool edge)
+    {
+        var c=new Catalog();
+        var dye=c.Dye.Source with {PvfGiftItem=true,AccountAfterFirstTrade=true,TradePolicy=new(1,true,Hash)};
+        c.Dye=c.Dye with {Source=dye};
+        var (a,b)=AvatarServiceTestSeed.Materialized(dye,65);
+        var dose=b.Items.Single();
+        var state=new LocalItemTradeState(edge?1:0,1,true,Hash);
+        b=b with {Items=[dose with {Attributes=dose.Attributes with {TradeState=state}}]};
+        var plan=LocalAvatarDyeRules.Plan(a,b,Request(),c,1800000000);
+        LocalAvatarDyeRules.ValidatePlan(a,b,plan);
+        Check.Equal(2u,plan.Assets.Items.Single().Count);
+        Check.Equal(state,plan.Assets.Items.Single().Attributes.TradeState!);
+        Check.Equal((byte)7,plan.Character.Gameplay.SpecialAssets.Items.Single().Avatar!.Colors[0]);
+        return Task.CompletedTask;
+    }
+
     private static readonly string Hash=new('A',64);
     private const string Source="[name]\n`Dye`\n[grade]\n1\n[rarity]\n1\n[usable job]\n`[all]`\n[/usable job]\n[attach type]\n`[account]`\n[minimum level]\n1\n[stackable type]\n`[dye]` 0\n[stack limit]\n1000\n[dye type]\n1\n[dye info]\n7 1000\n[/dye info]\n";
     private sealed class Catalog:ILocalAvatarDyeCatalog
@@ -24,6 +41,8 @@ internal static class AvatarDyeTests
     }
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("110CN B575 dye after a permitted trade keeps the remaining count and binding",()=>TradedDye(true));
+        yield return("110CN B575 ordinary dye applies one dose",()=>TradedDye(false));
         yield return ("110CN B153 dye cannot charge the same first layer twice", ()=>Redye(7));
         yield return ("110CN B153 dye can replace an existing color", ()=>Redye(4));
         yield return ("110CN B153 color remover can still clear a dyed avatar", ()=>Redye(0));
