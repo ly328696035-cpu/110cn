@@ -9,6 +9,20 @@ using Serve100.Protocol;
 namespace Serve100.Tests;
 internal static class AvatarDrillTests
 {
+    private static Task UnopenedLayout(bool edge)
+    {
+        var c=new Catalog();
+        var (a,b)=AvatarServiceTestSeed.Materialized(c.Source.Source,65);
+        var row=Avatar(a);
+        var changed=row with {Avatar=row.Avatar! with {Sockets=edge?[0,0,0]:[0,0,0,0,0,0]}};
+        var hero=a.Selected! with {Gameplay=a.Selected!.Gameplay with {SpecialAssets=new([changed])}};
+        a=a with {Selected=hero,Characters=[hero]};
+        LocalAvatarDrillPlan Open()=>LocalAvatarDrillRules.Plan(a,b,Request(),c,1800000000);
+        if(edge)Check.Throws<InvalidDataException>(()=>Open());
+        else Check.Equal(30,Open().Character.Gameplay.SpecialAssets.Items.Single().Avatar!.Sockets.Length);
+        return Task.CompletedTask;
+    }
+
     private sealed class Catalog:ILocalAvatarDrillCatalog
     {
         public LocalAvatarDrillDefinition Source=new(new(7421,LocalItemKind.Stackable,65,120,ushort.MaxValue,10,0,1,ushort.MaxValue,new('A',64)),2);
@@ -18,6 +32,8 @@ internal static class AvatarDrillTests
     }
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("110CN B574 drill never overwrites a truncated zero socket record",()=>UnopenedLayout(true));
+        yield return("110CN B574 drill accepts a complete unopened socket layout",()=>UnopenedLayout(false));
         yield return("Avatar drill qualification native vectors no overwrite and complete identity",Rules);
     }
     internal static IEnumerable<(string,Func<Task>)> MySqlCases()

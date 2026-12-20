@@ -46,11 +46,11 @@ public static class LocalAvatarDrillRules
         var rule=catalog.GetTarget(target.Template.TemplateId)??throw new InvalidDataException("Avatar drill qualification is unavailable");
         if(target.Template.Kind!=LocalSpecialItemKind.Avatar||target.Avatar is not {} detail||target.Attributes.Locked
             ||LocalFixedExpirationPolicy.IsExpired(target,now)||request.AvatarTemplate!=target.Template.TemplateId
-            ||rule.Template.ResourceHash!=target.Template.ResourceHash||rule.Template.WornSlot!=target.Template.WornSlot
+            ||rule.Template.TemplateId!=target.Template.TemplateId||rule.Template.ResourceHash!=target.Template.ResourceHash||rule.Template.WornSlot!=target.Template.WornSlot
             ||rule.Grade!=3||target.Template.WornSlot>7
             ||rule.Template.InitialAvatarSocketCount is <1 or >5)
             throw new InvalidDataException("Drill requires a matching unlocked rare avatar and its PVF socket layout");
-        if(!detail.Sockets.IsEmpty&&detail.Sockets.Any(x=>x!=0))
+        if(detail.Sockets.Length%6!=0||detail.Sockets.Any(x=>x!=0))
             throw new InvalidDataException("Avatar already has sockets or emblems");
         var sockets=LocalSpecialAssetsRules.InitialAvatarSockets(rule.Template);
         if(sockets.Length!=30)throw new InvalidDataException("Drill target has no complete native socket layout");
