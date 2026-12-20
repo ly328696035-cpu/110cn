@@ -1713,11 +1713,29 @@ public static class Client110AssetsSkillsModule
         }
     }
 
+    private static RouteContext MailReplies(RouteContext context, LocalMailSelection owner)
+    {
+        bool Current() => owner.Current(context.Session.Snapshot);
+        async ValueTask Send(byte[] frame, CancellationToken token)
+        {
+            if (!Current()) return;
+            if (context.SendCompletedAsync is not { } send)
+            {
+                await context.SendAsync(frame, token);
+                return;
+            }
+            try { await send(frame, Current, token); }
+            catch (LocalPlayerProjectionStaleException) { }
+        }
+        return context with { SendAsync = Send };
+    }
+
     private sealed class RecipientLookupHandler(byte mailServerGroup) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)
         {
             var owner = LocalMailSelection.Capture(context.Session.Snapshot);
+            context = MailReplies(context, owner);
             LocalPlayerMailRecipientCommand command;
             try
             {
