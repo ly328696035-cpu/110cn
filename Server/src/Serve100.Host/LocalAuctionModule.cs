@@ -193,19 +193,26 @@ public sealed partial class LocalAuctionModule(ILocalAuctionStore auctions,ILoca
                             Client110=context.Client110Bridge,MinimumPrice=wire.MinPrice,MaximumPrice=wire.MaxPrice};
                     var plan=LocalAuctionQueryRules.Prepare(query,catalog);long now=Now;
                     var result=await auctions.ReadAuctionPageAsync(plan,now,token);
+                    long issuedAt=Now;
+                    if(result.Listings.Any(v=>v.Listing.ExpiresAt<=issuedAt))
+                    {
+                        now=issuedAt;
+                        result=await auctions.ReadAuctionPageAsync(plan,now,token);
+                        issuedAt=Now;
+                    }
+                    if(result.Listings.Any(v=>v.Listing.CreatedAt>issuedAt||v.Listing.ExpiresAt<=issuedAt))
+                        throw new InvalidDataException("Auction page contains an unavailable listing; search again");
                     if(subtype==0&&result.Listings.Any(v=>v.Listing.UnitPrice<query.MinimumPrice||v.Listing.UnitPrice>query.MaximumPrice))
                         throw new InvalidDataException("Auction page price differs from the search range");
-                    if(result.Listings.Any(v=>v.Listing.CreatedAt>now))
-                        throw new InvalidDataException("Auction page contains a future listing; search again");
                     nextQuotes=LocalAuctionQuoteRules.Issue(current.Account,result.Listings.Select(v=>v.Listing),packet.Sequence,context.NativeRequestPosition,currentTownScene);
                     var priceKeys=result.Listings.Select(v=>LocalAuctionPriceKey.From(v.Listing)).ToHashSet();
                     var averages=result.Sales.Where(s=>priceKeys.Contains(LocalAuctionPriceKey.From(s))).GroupBy(LocalAuctionPriceKey.From)
                         .ToDictionary(g=>g.Key,g=>LocalAuctionMarketRules.RecentAverage(g,now));
                     reply=context.Client110Bridge
                         ?LocalAuctionPackets.SearchReply110(subtype,result.Total,result.Listings.Select(v=>LocalAuctionPackets.SearchRow110(
-                            v.Listing.Id,v.Listing.Price,Hours(v.Listing,now),Item(v.Listing),averages.GetValueOrDefault(LocalAuctionPriceKey.From(v.Listing),-1))).ToArray())
+                            v.Listing.Id,v.Listing.Price,Hours(v.Listing,issuedAt),Item(v.Listing),averages.GetValueOrDefault(LocalAuctionPriceKey.From(v.Listing),-1))).ToArray())
                         :LocalAuctionPackets.SearchReply(subtype,result.Total,result.Listings.Select(v=>LocalAuctionPackets.SearchRow(
-                            v.Listing.Id,v.Listing.Price,Hours(v.Listing,now),Item(v.Listing),averages.GetValueOrDefault(LocalAuctionPriceKey.From(v.Listing),-1))).ToArray());
+                            v.Listing.Id,v.Listing.Price,Hours(v.Listing,issuedAt),Item(v.Listing),averages.GetValueOrDefault(LocalAuctionPriceKey.From(v.Listing),-1))).ToArray());
                     replyOpcode=186;break;
                 }
                 case 188:

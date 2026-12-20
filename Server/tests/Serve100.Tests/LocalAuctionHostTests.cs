@@ -14,6 +14,8 @@ internal static class LocalAuctionHostTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN B582 search refreshes the whole page once when a lot expires during storage read",()=>PageDeadline(true));
+        yield return ("110CN B582 search keeps the same snapshot one second before expiry",()=>PageDeadline(false));
         yield return ("110CN B581 110CN category price floor prevents a mismatched index row from receiving a quote",()=>SearchPrice(true));
         yield return ("110CN B581 110CN equal price bounds compare unit price on a two item lot",()=>SearchPrice(false));
         yield return ("110CN B580 clock rollback hides not yet created listings in search and both owner views",()=>FutureListing(true));
@@ -583,6 +585,9 @@ internal static class LocalAuctionHostTests
             },(_,_)=>ValueTask.CompletedTask);
             _routes=new LocalAuctionModule(Store,Store,new Catalog(),Clock).Routes([]).ToDictionary();
         }
+        public Task<string> Search(ushort sequence=1,RouteContext? context=null)
+            =>Send(186,new PacketWriter().U8(1).I32(0).U8(0).U8(31).U8(1).U16(0).I32(2681725).Bytes(),sequence,context);
+        public LocalAuctionSearchPage Page()=>new(1,[new("cloud:2",2,"seller",Lot)],[]);
         public async Task BootAsync()=>await Context.Session.SubmitAsync(new ObserveFrameCommand("Boot"));
         public async Task<string> Send(ushort op,byte[] body,ushort sequence=1,RouteContext? route=null)
         {
@@ -618,5 +623,19 @@ internal static class LocalAuctionHostTests
         Check.Equal(outside?"LocalAuctionRejected":"LocalAuctionRead",status);
         Check.Equal(!outside,f.Context.Session.Snapshot.Get<LocalAuctionQuotes>()?.Entries.ContainsKey(lot.Id)==true);
         Check.Equal(100,f.Store.SearchPlans.Single().Query.MinimumPrice);
+    }
+
+    private static async Task PageDeadline(bool expires)
+    {
+        await using var f=new AuctionWindow();
+        await f.BootAsync();
+        f.Store.Page=()=>{
+            if(f.Store.SearchPlans.Count>1)return new(0,[],[]);
+            f.Clock.Current=f.Clock.Current.AddSeconds(expires?60:59);
+            return f.Page();
+        };
+        Check.Equal("LocalAuctionRead",await f.Search());
+        Check.Equal(expires?2:1,f.Store.SearchPlans.Count);
+        Check.Equal(expires?0:1,f.Context.Session.Snapshot.Get<LocalAuctionQuotes>()!.Entries.Count);
     }
 }
