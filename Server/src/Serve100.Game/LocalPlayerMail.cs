@@ -387,8 +387,16 @@ public sealed class LocalPlayerMailExecutor(ILocalPlayerMailStore store,ILocalPl
                 && replay.Result.Account.Account==account.Account && replay.Result.Account.Selected?.Created==account.Selected?.Created
                 && replay.Result.Account.OwnerGuid==account.OwnerGuid && replay.Result.Account.Epoch==account.Epoch
                 && replay.Result.Account.Selected?.Id==account.Selected!.Id
-                && durable.Account.Characters.SingleOrDefault(c=>c.Id==replay.Result.Recipient?.Id)?.Revision==replay.RecipientRevision)
-                return new("LocalPlayerMail",replay.Result with {Result=LocalPlayerMailStatus.Replayed,Account=account,Assets=before,Apply=true,Replay=replay});
+                && replay.Result.Recipient is {} original)
+            {
+                var current=durable.Account.Characters.SingleOrDefault(c=>c.Id==original.Id);
+                if(policy.AllowClient110ExtendedMail && (current is null || current.Created!=original.Created
+                    || LocalEntryRules.NameKey(current.Name)!=LocalEntryRules.NameKey(original.Name)))
+                    return Failure(LocalPlayerMailStatus.Rejected,LocalPlayerMailError.RecipientMissing,"Original recipient changed");
+                if(policy.AllowClient110ExtendedMail || current?.Revision==replay.RecipientRevision)
+                    return new("LocalPlayerMail",replay.Result with {Result=LocalPlayerMailStatus.Replayed,Account=account,
+                        Assets=before,Recipient=current,Apply=true,Replay=replay});
+            }
             if(send.NativePosition is {} native && context.Snapshot.Get<LocalCrossAccountMailReplay>()?.NativePosition is {} remote
                 && native<=remote)
                 return Failure(LocalPlayerMailStatus.Rejected,LocalPlayerMailError.Invalid,"Player mail position predates a cross-account send");

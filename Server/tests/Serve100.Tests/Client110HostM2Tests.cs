@@ -11,6 +11,9 @@ public static class Client110HostM2Tests
 {
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN B614 sibling leveling before retry cannot redeliver", () => SiblingActivity(true));
+        yield return ("110CN B614 sibling replacement does not inherit a successful receipt", () => SiblingActivity(true, true));
+        yield return ("110CN B614 sibling activity permits a later independent parcel", () => SiblingActivity(false));
         yield return ("110CN B613 claiming gold between sibling send and retry keeps the debit unique", () => ClaimBetweenSends(true));
         yield return ("110CN B613 claiming gold does not block an independent sibling parcel", () => ClaimBetweenSends(false));
         yield return ("110CN B612 delayed first sibling parcel cannot consume a third stack split", () => EarlierSibling(true));
@@ -1514,6 +1517,9 @@ public static class Client110HostM2Tests
         public LocalAccountSnapshot Account { get; private set; } = null!;
         public int ReadAssetsCalls { get; private set; }
 
+        public void UpdateSibling(LocalCharacter actor)
+            => Account = Account with { Characters = Account.Characters.SetItem(1, actor) };
+
         public void Seed(LocalCharacter character, LocalAssetsSnapshot assets, long accountCargoGold)
         {
             Characters.Add(character);
@@ -1962,6 +1968,21 @@ public static class Client110HostM2Tests
         Check.Equal(retry ? "Client110PlayerMailReplayed" : "Client110PlayerMailSent", result.Outcome);
         Check.Equal(retry ? 1 : 2, h.Store.Account.Characters[1].Gameplay.Mailbox.Mails.Length);
         Check.Equal(retry ? 102950L : 100900L, h.Session.Snapshot.Get<LocalAssetsSnapshot>()!.Gold);
+        Check.Equal(retry ? 8u : 6u, h.Session.Snapshot.Get<LocalAssetsSnapshot>()!.Items.Single().Count);
+    }
+
+    private static async Task SiblingActivity(bool retry, bool replaced = false)
+    {
+        await using var h = new HostHarness();
+        await SeedMailRoute(h);
+        await RouteMail(h.Context, 94, SiblingLetter());
+        var sibling = h.Store.Account.Characters[1];
+        h.Store.UpdateSibling(replaced ? sibling with { Created = sibling.Created + 1u }
+            : sibling with { Revision = sibling.Revision + 1, Level = 86 });
+        await h.SeedStateAsync(h.Store.Account);
+        var result = await RouteMail(h.Context, 94, SiblingLetter(), (ushort)(retry ? 40 : 41));
+        Check.Equal(replaced ? "Client110PlayerMailRejected" : retry ? "Client110PlayerMailReplayed" : "Client110PlayerMailSent", result.Outcome);
+        Check.Equal(retry ? 1 : 2, h.Store.Account.Characters[1].Gameplay.Mailbox.Mails.Length);
         Check.Equal(retry ? 8u : 6u, h.Session.Snapshot.Get<LocalAssetsSnapshot>()!.Items.Single().Count);
     }
 }
