@@ -11,6 +11,8 @@ internal static partial class LocalExpertJobStallTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("110CN B691 代工等待期间同格换装不消耗替换品",()=>SourceWhileWaiting(true));
+        yield return("110CN B691 same equipment instance",()=>SourceWhileWaiting(false));
         yield return("110CN B690 进摊等待期间摊主重开时拒绝替换报价",()=>EnterWhileWaiting(true,false));
         yield return("110CN B690 same deployment",()=>EnterWhileWaiting(false,false));
         yield return("110CN B689 进摊排队期间换角不向新角色授予报价",()=>EnterWhileWaiting(true,true));

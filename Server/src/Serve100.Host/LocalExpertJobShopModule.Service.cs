@@ -9,6 +9,7 @@ public sealed partial class LocalExpertJobShopModule
     private async ValueTask<RouteResult> ServiceAsync(WirePacket packet,RouteContext context,ushort owner,CancellationToken token)
     {
         Require(context.NativeRequestIsNew!=false,"Profession service request has already been received");
+        var original=Assets(context.Session.Snapshot);
         var peer=Peer(context,owner);LocalExpertJobCommand request;
         if(packet.Opcode==235)
         {
@@ -31,6 +32,7 @@ public sealed partial class LocalExpertJobShopModule
             }
         }
         await using var owners=await LocalSocialOwners.AcquireAsync([context,peer],token);
+        Require(LocalItemRules.SameAssets(original,Assets(owners.Snapshot(context))),"Profession inputs changed while waiting");
         var customer=await ReadAsync(context,owners,token);var keeper=await ReadAsync(peer,owners,token);
         var shop=owners.Snapshot(peer).Get<LocalExpertJobShopState>();
         var visit=owners.Snapshot(context).Get<LocalExpertJobShopVisit>();

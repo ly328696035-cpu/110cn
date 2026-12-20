@@ -199,4 +199,13 @@ internal static partial class LocalExpertJobStallTests
             result=>Check.Equal(changed?"LocalExpertJobShopRejected":"LocalExpertJobShopEntered",result.Outcome));
         Check.Equal(!changed,f.Buyer.Session.Snapshot.Get<LocalExpertJobShopVisit>() is not null);
     }
+
+    private static async Task SourceWhileWaiting(bool changed)
+    {
+        await using var f=await TownStall.Start();
+        await f.Enter();
+        await WaitInGate(f.Keeper,()=>f.Serve(),()=>changed
+            ?Change(f.Buyer,s=>[s.Get<LocalAssetsSnapshot>()! with {Items=[Item(Armor,9)]}]):Task.CompletedTask,
+            result=>Settlement(f,!changed,result));
+    }
 }
