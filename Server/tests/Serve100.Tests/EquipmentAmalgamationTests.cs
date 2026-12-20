@@ -10,6 +10,8 @@ internal static partial class EquipmentAmalgamationTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN B656 reroll refuses an underlevel or wrong class box user",()=>ScentBoxAccess(true));
+        yield return ("110CN B656 reroll accepts the intended class at minimum level",()=>ScentBoxAccess(false));
         yield return ("110CN B655 reroll consumes a box that completed its final trade",()=>ScentBoxTrade(true));
         yield return ("110CN B655 reroll preserves an unused trade allowance",()=>ScentBoxTrade(false));
         yield return ("110CN B654 legacy separation and reroll reject modern fusion groups",()=>ScentFamily(true));
@@ -271,6 +273,20 @@ internal static partial class EquipmentAmalgamationTests
         var result=ChangeScent(ScentWeapon(),box);
         EquipmentCraftTests.CheckSupply(box,result.Assets);
         Check.Equal((byte)3,EquipmentSelectionTests.Item(result.Assets,EquipmentCraftTests.Weapon).Raw119[114]);
+        return Task.CompletedTask;
+    }
+
+    private static Task ScentBoxAccess(bool restricted)
+    {
+        var box=FusionRow(Box,65);
+        foreach(var template in new[]{
+            box.Template with {MinimumLevel=restricted?(byte)101:(byte)100},
+            box.Template with {UsableJobs=restricted?(ushort)2:(ushort)1}})
+        {
+            LocalEquipmentCraftPlan Roll()=>ChangeScent(ScentWeapon(),box with {Template=template});
+            if(restricted)Check.Throws<InvalidDataException>(()=>Roll());
+            else Check.Equal((byte)2,LocalItemRules.All(Roll().Assets).Single().Raw119[115]);
+        }
         return Task.CompletedTask;
     }
 }

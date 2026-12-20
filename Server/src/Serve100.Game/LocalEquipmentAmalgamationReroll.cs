@@ -40,7 +40,7 @@ public static partial class LocalEquipmentCraftRules
             &&row.Location==0&&(LocalItemQuickSlots.OpenInventory(row,before)||LocalSharedMaterialRules.IsShared(row))
             &&LocalItemRules.SameBoxSourceTemplate(row.Template,material)&&LocalItemRules.OrdinaryUsable(row)
             &&(row.Attributes.ExpiresAt is null||row.Attributes.ExpiresAt>now.ToUnixTimeSeconds());
-        if(!Usable(source))throw CraftError(22,"The selected attribute change material cannot be consumed");
+        if(!Usable(source)||command.Mode==1&&!CanUseCraftItem(account.Selected!,material!))throw CraftError(22,"The selected attribute change material cannot be consumed");
         uint cost=command.Mode==0?recipe.RerollMaterialCount:1u;
         uint left=cost;
         var debits=ImmutableArray.CreateBuilder<LocalAssetDebit>();
