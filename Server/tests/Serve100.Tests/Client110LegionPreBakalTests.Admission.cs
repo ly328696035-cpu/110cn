@@ -113,4 +113,13 @@ public static partial class Client110LegionPreBakalTests
             Check.Equal(!changed, frames.Any(f => f.Class == 0));
         }
     }
+
+    private static async Task CardAction(bool changed)
+    {
+        await using var h = await CreateHarnessAsync(84, 160, Client110LegionBakalCatalog.Default, false);
+        await h.SendAsync(2042, BuildC2042(102), 1);
+        var frames = await h.SendAsync(2079, BuildC2046OrC2079(changed ? 3u : 1u, -1), 2);
+        Check.Equal(!changed, Ack(frames, 2079)[0] == 1);
+        Check.Equal(!changed, frames.Any(f => f.Opcode == 2322));
+    }
 }
