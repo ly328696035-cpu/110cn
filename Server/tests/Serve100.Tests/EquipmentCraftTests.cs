@@ -1047,4 +1047,17 @@ internal static class EquipmentCraftTests
     {
         public LocalItemTemplate? Get(uint id)=>id==replacement.TemplateId?replacement:items.Get(id);
     }
+
+    internal static LocalItemAsset TradableSupply(LocalItemAsset source,bool traded)
+    {
+        var template=source.Template with {PvfGiftItem=true,AccountAfterFirstTrade=true,TradePolicy=new(1,true,source.Template.ResourceHash)};
+        var state=LocalItemTradeRules.NewState(template)! with {Completed=traded?1:0};
+        return source with {Template=template,Attributes=source.Attributes with {TradeState=state}};
+    }
+
+    internal static void CheckSupply(LocalItemAsset source,LocalAssetsSnapshot result,uint consumed=1)
+    {
+        var remaining=LocalItemRules.All(result).Single(x=>x.InstanceId==source.InstanceId);
+        Check.True(LocalItemRules.Same(source with {Count=source.Count-consumed},remaining));
+    }
 }

@@ -10,6 +10,8 @@ internal static partial class EquipmentAmalgamationTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN B655 reroll consumes a box that completed its final trade",()=>ScentBoxTrade(true));
+        yield return ("110CN B655 reroll preserves an unused trade allowance",()=>ScentBoxTrade(false));
         yield return ("110CN B654 legacy separation and reroll reject modern fusion groups",()=>ScentFamily(true));
         yield return ("110CN B654 legacy scent remains separable and rerollable",()=>ScentFamily(false));
         yield return ("110CN B653 separation refuses a mismatched return slot",()=>ReturnedFilm(true));
@@ -260,6 +262,15 @@ internal static partial class EquipmentAmalgamationTests
             Check.Equal(1u,EquipmentSelectionTests.Item(Split().Assets,LocalAmalgamationCore.ScentTemplateId).Count);
             Check.Equal((byte)3,LocalItemRules.All(Roll().Assets).Single().Raw119[114]);
         }
+        return Task.CompletedTask;
+    }
+
+    private static Task ScentBoxTrade(bool traded)
+    {
+        var box=EquipmentCraftTests.TradableSupply(FusionRow(Box,65,2),traded);
+        var result=ChangeScent(ScentWeapon(),box);
+        EquipmentCraftTests.CheckSupply(box,result.Assets);
+        Check.Equal((byte)3,EquipmentSelectionTests.Item(result.Assets,EquipmentCraftTests.Weapon).Raw119[114]);
         return Task.CompletedTask;
     }
 }

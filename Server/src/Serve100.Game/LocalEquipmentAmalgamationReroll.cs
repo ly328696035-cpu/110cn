@@ -38,7 +38,7 @@ public static partial class LocalEquipmentCraftRules
         var now=DateTimeOffset.UtcNow;
         bool Usable(LocalItemAsset row)=>material is {Kind:LocalItemKind.Stackable}&&row.Template.TemplateId==materialId
             &&row.Location==0&&(LocalItemQuickSlots.OpenInventory(row,before)||LocalSharedMaterialRules.IsShared(row))
-            &&LocalItemRules.SameBoxSourceTemplate(row.Template,material)&&LocalItemRules.OrdinaryNew(row)
+            &&LocalItemRules.SameBoxSourceTemplate(row.Template,material)&&LocalItemRules.OrdinaryUsable(row)
             &&(row.Attributes.ExpiresAt is null||row.Attributes.ExpiresAt>now.ToUnixTimeSeconds());
         if(!Usable(source))throw CraftError(22,"The selected attribute change material cannot be consumed");
         uint cost=command.Mode==0?recipe.RerollMaterialCount:1u;
