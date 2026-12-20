@@ -245,7 +245,7 @@ public static class Client110GuildSocialExtModule
                     nextTakable,
                     member.HongbaoTodayTakenCount,
                     successMsg);
-            });
+            }, roster);
 
         if (outcome.Success)
         {

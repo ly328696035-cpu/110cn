@@ -46,6 +46,8 @@ internal static partial class LocalGuildTests
         yield return ("110CN B517 guild same week awards update guild and member totals", () => WeeklyCredits(false));
         yield return ("110CN B518 guild partial point credit records only available room", () => GuildPointHistory(true));
         yield return ("110CN B518 guild full point credit matches its history", () => GuildPointHistory(false));
+        yield return ("110CN B519 guild gift claim honors the higher guardian level from the current roster", () => CoreGiftCap(true));
+        yield return ("110CN B519 guild same gift fits existing extension guardian capacity", () => CoreGiftCap(false));
     }
 
     private sealed class GuildFiles : IDisposable
@@ -387,5 +389,26 @@ internal static partial class LocalGuildTests
         await Manage(player, player.Guild, 739, []);
         var body = player.Frames.Single(f => f.Opcode == 739).Body;
         Check.Equal(available, BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(45)));
+    }
+
+    private static async Task CoreGiftCap(bool core)
+    {
+        await using var player = new GuildClient();
+        await player.Select();
+        SeedHongbao(player);
+        player.Store.Mutate(7, GuildNow, row =>
+        {
+            if (!core) row.Npcs[400001060].Level = 2;
+            var gift = row.Hongbaos.Single();
+            gift.RemainingShares = 1;
+            for (ushort i = 10; i < 14; i++) gift.Takers.Add(new() { CharacterId = i, Amount = 50 });
+            return Client110GuildStateStore.EnsureMember(row, 2, "Cinema", GuildNow).GuildCoin = 11950;
+        });
+        var guild = player.Guild with { Progress = player.Guild.Progress with { Guardian = new(core ? (byte)2 : (byte)1, 0) } };
+        var result = await Client110GuildSocialExtModule.TryTakeLatestHongbaoAsync(
+            player.Context, player.Store, 1, default, GuildNow, 15, new SelectedGuildStore(guild));
+        Check.True(result.Success);
+        Check.Equal(12000u, player.Store.Read(7, GuildNow, row => row.Members[2].GuildCoin));
+        Check.Equal(0, (int)player.Store.Read(7, GuildNow, row => row.Hongbaos.Single().RemainingShares));
     }
 }
