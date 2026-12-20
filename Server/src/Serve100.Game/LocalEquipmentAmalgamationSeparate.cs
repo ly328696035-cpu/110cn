@@ -16,6 +16,9 @@ public static partial class LocalEquipmentCraftRules
             ||catalog.FindEquipment(target.Template.TemplateId)?.ResourceHash!=target.Template.ResourceHash)
             throw new InvalidDataException("Separation requires an unlocked fused equipment instance in the ordinary bag");
         LocalItemRules.Validate(target,before);
+        // Scent owns only the first two lanes. WithoutState clears all five.
+        if(fusion.SourceTemplateId==LocalAmalgamationCore.ScentTemplateId&&target.Raw119.AsSpan(116,3).IndexOfAnyExcept((byte)0)>=0)
+            throw new InvalidDataException("Scent separation cannot discard unrecognized ability bytes");
         var recipe=catalog.QuoteAmalgamation(fusion.SourceTemplateId,target.Template.TemplateId);
         catalog.RequireAccess(TownCharacter(account,townScene),command with {Mode=recipe.Group});
         var material=templates.Get(fusion.SourceTemplateId)

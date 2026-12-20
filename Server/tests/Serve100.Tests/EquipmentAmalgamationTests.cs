@@ -10,6 +10,8 @@ internal static partial class EquipmentAmalgamationTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN B657 scent separation refuses to erase a third ability",()=>ExtraScentLanes(true));
+        yield return ("110CN B657 scent separation clears its two known abilities",()=>ExtraScentLanes(false));
         yield return ("110CN B656 reroll refuses an underlevel or wrong class box user",()=>ScentBoxAccess(true));
         yield return ("110CN B656 reroll accepts the intended class at minimum level",()=>ScentBoxAccess(false));
         yield return ("110CN B655 reroll consumes a box that completed its final trade",()=>ScentBoxTrade(true));
@@ -287,6 +289,18 @@ internal static partial class EquipmentAmalgamationTests
             if(restricted)Check.Throws<InvalidDataException>(()=>Roll());
             else Check.Equal((byte)2,LocalItemRules.All(Roll().Assets).Single().Raw119[115]);
         }
+        return Task.CompletedTask;
+    }
+
+    private static Task ExtraScentLanes(bool extra)
+    {
+        var weapon=ScentWeapon();
+        if(extra)weapon=weapon with {Raw119=weapon.Raw119.SetItem(116,9)};
+        var (account,bag)=EquipmentCraftTests.CraftBag(weapon);
+        var request=new LocalEquipmentCraftCommand(2,LocalEquipmentCraftMethod.AmalgamationSeparate,0,weapon.Slot,weapon.Template.TemplateId);
+        LocalEquipmentCraftPlan Split()=>LocalEquipmentCraftRules.Plan(account,bag,request,new Catalog(),new Catalog(),0);
+        if(extra)Check.Throws<InvalidDataException>(()=>Split());
+        else Check.True(EquipmentSelectionTests.Item(Split().Assets,EquipmentCraftTests.Weapon).Attributes.Amalgamation is null);
         return Task.CompletedTask;
     }
 }
