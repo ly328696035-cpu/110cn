@@ -11,6 +11,8 @@ public static class Client110HostM2Tests
 {
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN B618 a committed sibling parcel cannot project its bag to a later selection", () => SentSibling(true));
+        yield return ("110CN B618 a committed sibling parcel projects its ACK and bag to its original selection", () => SentSibling(false));
         yield return ("110CN B617 same account recipient query cannot write after reselection in the send queue", () => RecipientAtWrite(true));
         yield return ("110CN B617 same account recipient query addresses the same selection after reload", () => RecipientAtWrite(false));
         yield return ("110CN B616 a queued sibling parcel cannot charge a new selection", () => SiblingAdmission(true));
@@ -2047,5 +2049,19 @@ public static class Client110HostM2Tests
         await RouteMail(output, 324, new PacketWriter().Block("Recv110"u8).U8(1).Bytes());
         Check.Equal(change ? 0 : 1, h.Sent.Count);
         if (!change) Check.Bytes(Client110SkillsMailPackets.RecipientFound("Recv110", 1, 85, 2, 3), h.Sent.Single().Body);
+    }
+
+    private static RouteContext AfterMailOutcome(HostHarness h, bool reselected)
+        => h.Context with { RecordResultAsync = async (_, _) => await RefreshMailOwner(h, reselected) };
+
+    private static async Task SentSibling(bool change)
+    {
+        await using var h = new HostHarness();
+        await SeedMailRoute(h);
+        await RouteMail(AfterMailOutcome(h, change), 94, SiblingLetter());
+        Check.Equal(1, h.Store.Account.Characters[1].Gameplay.Mailbox.Mails.Length);
+        Check.Equal(97950L, h.Session.Snapshot.Get<LocalAssetsSnapshot>()!.Gold);
+        Check.Equal(change ? 0 : 2, h.Sent.Count);
+        if (!change) Check.Equal("94,14", string.Join(',', h.Sent.Select(p => p.Opcode)));
     }
 }

@@ -1783,6 +1783,7 @@ public static class Client110AssetsSkillsModule
         {
             ushort opcode = packet.Opcode;
             var owner = LocalMailSelection.Capture(context.Session.Snapshot);
+            context = MailReplies(context, owner);
             LocalPlayerMailSendCommand command;
             try
             {
