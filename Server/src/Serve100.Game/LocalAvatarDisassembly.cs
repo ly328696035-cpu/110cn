@@ -67,7 +67,12 @@ public static class LocalAvatarDisassemblyRules
         void Draw(uint id,int depth)
         {
             if(depth>8||++steps>4096||!d.Nodes.TryGetValue(id,out var node))throw new InvalidDataException("Invalid disassembly reward graph");
-            if(node.Leaf is not null){rewards[id]=checked(rewards.GetValueOrDefault(id)+1);return;}
+            if(node.Leaf is {} leaf)
+            {
+                if(leaf.TemplateId!=id)throw new InvalidDataException("Disassembly reward template differs from the draw");
+                rewards[id]=checked(rewards.GetValueOrDefault(id)+1);
+                return;
+            }
             var pools=node.Pools.Where(pool=>pool.PermitsJob(c.Job)&&c.Level>=pool.MinimumLevel&&c.Level<=pool.MaximumLevel
                 &&(pool.GrowType is null||pool.GrowType==(c.Gameplay.Progression.GrowType&15))).ToArray();
             if(pools.Length==0)throw new InvalidDataException("Disassembly reward pool does not match the character");

@@ -10,6 +10,28 @@ using Serve100.Protocol;
 namespace Serve100.Tests;
 internal static class AvatarDisassemblyTests
 {
+    private static Task RewardIdentity(bool edge)
+    {
+        var c=new Catalog();
+        var (account,assets)=AvatarServiceTestSeed.Empty();
+        var prior=account.Selected!;
+        var profile=GrantAvatar(prior.Gameplay,c).MaterializeSpecialAssets(Guid.NewGuid,()=>throw new InvalidOperationException());
+        LocalAvatarDisassemblyPlan Apply()
+        {
+            var selected=prior with {Gameplay=profile};
+            return LocalAvatarDisassemblyRules.Plan(account with {Selected=selected,Characters=[selected]},assets,Request(),c,1800000000,123);
+        }
+
+        var nodes=c.Definition.Nodes;
+        if(edge)
+        {
+            c.Definition=c.Definition with {Nodes=nodes.SetItem(201,new(nodes[201].Leaf! with {TemplateId=202},[]))};
+            Check.Throws<InvalidDataException>(()=>Apply());
+        }
+        else Check.Equal(201u,Apply().Assets.Items.Single().Template.TemplateId);
+        return Task.CompletedTask;
+    }
+
     private static Task SocketScore(bool edge)
     {
         var c=new Catalog();
@@ -56,6 +78,8 @@ internal static class AvatarDisassemblyTests
     private static LocalAvatarDisassemblyCommand Request()=>new(202,0,100);
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("110CN B560 disassembly preserves avatar for a mismatched reward template",()=>RewardIdentity(true));
+        yield return("110CN B560 disassembly gives the product selected by the draw",()=>RewardIdentity(false));
         yield return("110CN B559 disassembly refuses points after a closed socket",()=>SocketScore(true));
         yield return("110CN B559 disassembly scores an installed emblem in an open socket",()=>SocketScore(false));
         yield return("Avatar disassembly independent C202 ACK vectors and every avatar part",Rules);
