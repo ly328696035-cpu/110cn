@@ -79,7 +79,7 @@ public static class LocalSkillCombinations
         if(groups.IsDefaultOrEmpty)return groups;
         var owned=learned.Select(row=>row.Id).ToHashSet();
         return groups.Select(group=>new LocalComboGroup(group.RootSkillId,
-            group.ChildSkillIds.Where(id=>owned.Contains(id)
+            group.ChildSkillIds.Where(id=>id is <FirstRootSkillId or >LastRootSkillId && owned.Contains(id)
                 && (catalog?.Get(job,id) is not {} definition || definition.Active)).ToImmutableArray()))
             .ToImmutableArray();
     }

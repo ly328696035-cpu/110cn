@@ -14,6 +14,15 @@ namespace Serve100.Tests;
 /// </summary>
 internal static class LocalComboChainTests
 {
+    private static Task ContainerChild(bool edge)
+    {
+        ImmutableArray<ushort> sequence=edge?[46,118,119,77]:[46,77];
+        var groups=LocalSkillCombinations.Clean([new(118,sequence)],
+            [new(118,1,0),new(119,1,1),new(46,1,14),new(77,1,15)],null,9);
+        Check.True(groups.Single().ChildSkillIds.SequenceEqual(new ushort[]{46,77}));
+        return Task.CompletedTask;
+    }
+
     private static readonly string Hash=new('A',64);
     // Real client capture (49 bytes): commit 0, six groups, one trailing byte.
     private const string Capture=
@@ -21,6 +30,8 @@ internal static class LocalComboChainTests
 
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("110CN B551 combo cannot invoke a root as its own step",()=>ContainerChild(true));
+        yield return("110CN B551 combo keeps a learned child in sequence",()=>ContainerChild(false));
         yield return("Combination upload decodes the captured client body with or without its trailing byte",Decode);
         yield return("Combination upload rejects truncated, zero-group and oversized bodies",Malformed);
         yield return("Combination projection prefers the uploaded chains over the trimmed preset",Projection);
