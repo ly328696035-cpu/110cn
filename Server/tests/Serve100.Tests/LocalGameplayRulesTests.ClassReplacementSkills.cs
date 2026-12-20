@@ -5,8 +5,28 @@ namespace Serve100.Tests;
 
 internal static partial class LocalGameplayRulesTests
 {
+    private sealed class FixedBranchSkills:ILocalSkillCatalog
+    {
+        public bool SupportsBranch(byte job,byte grow)=>grow is 1 or 2;
+        public ImmutableArray<LocalLearnedSkill> Initial(byte job)=>[];
+        public ImmutableArray<LocalSkillDefinition> AutomaticAwakeningSkills(byte job)=>[Get(job,91)!,Get(job,92)!];
+        public LocalSkillDefinition? Get(byte job,ushort id)=>id is 91 or 92
+            ?new(id,true,50,5,[20],id==91?[0,20,0]:[0,0,20],[],[1],[],[0],[],0,"FIXED",false){FixedLevel=true}:null;
+    }
+    private static Task FixedAwakeningTransfer(bool edge)
+    {
+        var prior=ReplacementSkillProfile();
+        var before=prior with {Skills=edge?[new(91,4,3)]:[],Progression=prior.Progression with {GrowType=0x11}};
+        var after=LocalClassReplacementSkills.Replace(0,65,before,0x12,new FixedBranchSkills());
+        Check.Equal(before.Progression.Sp,after.Progression.Sp);
+        Check.Equal(new LocalLearnedSkill(92,4,0),after.Skills.Single());
+        return Task.CompletedTask;
+    }
+
     internal static IEnumerable<(string,Func<Task>)> ClassReplacementSkillCases()
     {
+        yield return("110CN B554 branch switch accepts a grown fixed awakening without refunding it",()=>FixedAwakeningTransfer(true));
+        yield return("110CN B554 branch switch grants the new automatic first awakening",()=>FixedAwakeningTransfer(false));
         yield return("Gameplay class replacement skills refund only purchased SP and preserve shared facts across branch round trips",ClassReplacementSkillRefund);
         yield return("Gameplay class replacement skills honor explicit free grants and reject unsafe saved ranks atomically",ClassReplacementSkillRefusals);
     }

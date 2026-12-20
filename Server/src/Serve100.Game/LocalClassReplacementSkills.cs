@@ -23,7 +23,8 @@ public static class LocalClassReplacementSkills
             var definition=Definition(saved.Id);
             if(definition.ExpertSkill){rows.Add(saved);continue;}
             int commonFree=Math.Max(definition.FreeLevel,initialLevels.GetValueOrDefault(saved.Id));
-            int oldFree=Math.Max(commonFree,oldGrants.GetValueOrDefault(saved.Id));
+            int oldFree=Math.Max(Math.Max(commonFree,oldGrants.GetValueOrDefault(saved.Id)),
+                LocalAutomaticAwakeningRules.FreeLevel(definition,level,profile,skillMaster));
             if(!definition.Purchasable && saved.Level>oldFree)
                 throw new LocalSkillRuleException("Class replacement cannot account for special paid skill ranks",7);
             for(int rank=oldFree+1;rank<=saved.Level;rank++)
