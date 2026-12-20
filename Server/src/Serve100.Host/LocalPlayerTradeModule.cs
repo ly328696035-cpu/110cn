@@ -270,7 +270,8 @@ public sealed partial class LocalPlayerTradeModule(ILocalSocialTransferStore sto
         {
             if(request.SourceSlot==0)
             {
-                Require(request.DestinationList==0&&request.SourceInstance==0&&destination==0,"Player trade gold return is invalid");
+                Require(request.DestinationList==0&&request.SourceInstance==0&&destination==0&&trade.Gold>0
+                    &&(request.Count==0||request.Count==trade.Gold),"Player trade gold return is invalid");
                 next=trade with {Gold=0};
                 preview=peer.Client110Bridge?LocalPlayerTradePackets.GoldOffer110(0):LocalPlayerTradePackets.GoldOffer(0);
                 count=checked((uint)trade.Gold);

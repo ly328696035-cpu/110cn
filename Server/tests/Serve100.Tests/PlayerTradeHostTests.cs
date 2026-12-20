@@ -9,6 +9,9 @@ internal static class PlayerTradeHostTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN B595 delayed withdrawal cannot cancel a different gold quote",()=>ReturnGold(500));
+        yield return ("110CN B595 matching amount withdraws the full gold quote",()=>ReturnGold(600));
+        yield return ("110CN B595 automatic zero amount withdraws the full gold quote",()=>ReturnGold(0));
         yield return ("110CN B594 repeated gold placement has no second success or duplicate preview",()=>RepeatGold(true));
         yield return ("110CN B594 a changed gold amount replaces the previous quote",()=>RepeatGold(false));
         yield return ("110CN B593 truncated trade moves stay in the trade handler without cancelling the peer",()=>TruncatedMove(true));
@@ -798,5 +801,19 @@ internal static class PlayerTradeHostTests
         Check.Equal(duplicate?0:1,f.Frames[f.Right.Session.Id].Count(p=>p.Opcode==15));
         Check.Equal(duplicate?500L:600L,f.State(f.Left)!.Gold);
         Check.Equal(10000L,f.Store.Participants["cloud:1"].Assets!.Gold);
+    }
+
+    private static async Task ReturnGold(uint count)
+    {
+        await using var f=await Fixture.Create();
+        await f.Accept();
+        await f.Move(f.Left,0,0,0,500,4,0);
+        await f.Move(f.Left,0,0,0,600,4,0);
+        foreach(var frames in f.Frames.Values)frames.Clear();
+        await f.Move(f.Left,4,0,0,count,0,0);
+        bool stale=count==500;
+        Check.Equal(stale?600L:0L,f.State(f.Left)!.Gold);
+        Check.Equal(stale?0:1,f.Frames[f.Right.Session.Id].Count(p=>p.Opcode==15));
+        Check.Equal((byte)(stale?0:1),f.Frames[f.Left.Session.Id].Last(p=>p.Opcode==19).Body[0]);
     }
 }
