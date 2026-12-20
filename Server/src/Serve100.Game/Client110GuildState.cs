@@ -443,6 +443,18 @@ public sealed class Client110GuildStateStore
         catch (DirectoryNotFoundException) { return new(); }
     }
 
+    private static Client110GuildRecord CopyRecord(Client110GuildRecord source)
+        => JsonSerializer.Deserialize<Client110GuildRecord>(
+            JsonSerializer.SerializeToUtf8Bytes(source, JsonOptions), JsonOptions)!;
+
+    private Client110GuildRecord PrepareCopy(uint id, DateTimeOffset now, LocalGuildSnapshot? core)
+    {
+        var staged = new Client110GuildPersistenceSnapshot();
+        if (_snapshot.Guilds.TryGetValue(id, out var stored))
+            staged.Guilds.Add(id, CopyRecord(stored));
+        return PrepareGuild(staged, id, now, core);
+    }
+
     private void SaveLocked()
     {
         if (_filePath is null) return;
@@ -479,9 +491,13 @@ public sealed class Client110GuildStateStore
                 : mutator(PrepareGuild(_persistence.Read(), guildId, now, core));
         lock (_gate)
         {
-            var rec = PrepareGuild(_snapshot, guildId, now, core);
+            var rec = PrepareCopy(guildId, now, core);
             T result = mutator(rec);
-            if (persist) SaveLocked();
+            if (persist)
+            {
+                _snapshot.Guilds[guildId] = rec;
+                SaveLocked();
+            }
             return result;
         }
     }

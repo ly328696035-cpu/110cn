@@ -12,6 +12,8 @@ internal static partial class LocalGuildTests
     {
         yield return ("110CN B501 guild unrecognized file fields cannot be overwritten", () => SnapshotOpen(true));
         yield return ("110CN B501 guild known version one file survives reopening", () => SnapshotOpen(false));
+        yield return ("110CN B502 guild failed callback leaves no changed balance or history", () => CallbackCommit(true));
+        yield return ("110CN B502 guild successful callback publishes balance and history together", () => CallbackCommit(false));
     }
 
     private sealed class GuildFiles : IDisposable
@@ -37,6 +39,25 @@ internal static partial class LocalGuildTests
             new Client110GuildStateStore(files.FileName).Mutate(7, GuildNow, row => row.PublicFunds++);
             Check.Equal(124u, new Client110GuildStateStore(files.FileName).Read(7, GuildNow, row => row.PublicFunds));
         }
+        return Task.CompletedTask;
+    }
+
+    private static Task CallbackCommit(bool fail)
+    {
+        var store = new Client110GuildStateStore();
+        store.Mutate(7, GuildNow, row => row.PublicFunds = 200);
+        bool Change(Client110GuildRecord row)
+        {
+            row.PublicFunds -= 100;
+            row.MileageHistory.Add(new() { DeltaFunds = -100 });
+            if (fail) throw new InvalidDataException("Cancelled purchase");
+            return true;
+        }
+        if (fail) Check.Throws<InvalidDataException>(() => store.Mutate(7, GuildNow, Change));
+        else Check.True(store.Mutate(7, GuildNow, Change));
+        var saved = store.Read(7, GuildNow, row => row);
+        Check.Equal(fail ? 200u : 100u, saved.PublicFunds);
+        Check.Equal(fail ? 0 : 1, saved.MileageHistory.Count);
         return Task.CompletedTask;
     }
 }
