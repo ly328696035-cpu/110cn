@@ -84,6 +84,8 @@ public static class LocalRuneSynthesisRules
         foreach(byte grade in recipe.UpgradeChance==0?new[]{recipe.Rarity}:recipe.UpgradeChance==10000?new[]{checked((byte)(recipe.Rarity+1))}:new[]{recipe.Rarity,checked((byte)(recipe.Rarity+1))})
         {
             var pool=catalog.Candidates.Where(p=>p.Group==request.Group&&p.Rarity==grade).ToArray();
+            if(pool.Any(p=>!MatchingProduct(p)))
+                throw new InvalidDataException("Rune synthesis candidate does not match its actual product");
             if(pool.Length==0||advanced&&(recipe.OwnClassChance>0&&!pool.Any(Own)||recipe.OwnClassChance<10000&&!pool.Any(p=>!Own(p))))
                 throw new InvalidDataException("Rune synthesis has an incomplete profession or grade candidate pool");
         }
@@ -100,6 +102,16 @@ public static class LocalRuneSynthesisRules
         var assets=LocalAssetMutations.PlanChange(account,before,debits,[],
             new(Gold:ticket is null?-(long)recipe.Gold:0),nextCharacter:character,debitTime:now);
         return new(request,time,seed,character,assets,catalog,result.Slot,result.Template.TemplateId,upgraded){TownScene=townScene};
+    }
+    private static bool MatchingProduct(LocalRuneGiftCandidate entry)
+    {
+        var product=entry.Product.Template;
+        if(product.TemplateId!=entry.TemplateId)return false;
+        return entry.Group==0
+            ?product.Kind==LocalSpecialItemKind.RuneStone&&product.RuneStone is {} stone
+                &&stone.Rarity==entry.Rarity&&stone.Job==entry.Job&&entry.GrowType<=5&&(stone.GrowTypes&(1<<entry.GrowType))!=0
+            :product.Kind==LocalSpecialItemKind.RuneTotem&&product.Rune is {} rune
+                &&rune.Group==entry.Group&&rune.Rarity==entry.Rarity&&rune.Job==entry.Job&&rune.GrowType==entry.GrowType;
     }
     private static LocalItemAsset? RequireEntry(LocalCharacter character,LocalAssetsSnapshot assets,LocalRuneSynthesisCommand request,
         ILocalRuneSynthesisCatalog catalog,long time)

@@ -10,6 +10,20 @@ using Serve100.Protocol;
 namespace Serve100.Tests;
 internal static partial class RuneSynthesisTests
 {
+    private static Task SynthesisPoolIdentity(bool edge)
+    {
+        var f=Setup();
+        var candidates=f.Catalog.Candidates;
+        var other=candidates[3];
+        var template=other.Product.Template;
+        if(edge)template=template with {Rune=template.Rune! with {Rarity=2}};
+        var catalog=new Catalog(candidates.SetItem(3,other with {Product=other.Product with {Template=template}}));
+        LocalRuneSynthesisPlan Apply()=>LocalRuneSynthesisRules.Plan(f.Account,f.Assets,Request,catalog,1800000000,123);
+        if(edge)Check.Throws<InvalidDataException>(()=>Apply());
+        else Check.Equal(52000L,Apply().Assets.Gold);
+        return Task.CompletedTask;
+    }
+
     private sealed class Catalog(ImmutableArray<LocalRuneGiftCandidate> candidates,uint upgrade=0,uint chance=10000):ILocalRuneSynthesisCatalog
     {
         public ImmutableArray<LocalRuneGiftCandidate> Candidates=>candidates;
@@ -30,6 +44,8 @@ internal static partial class RuneSynthesisTests
     private static LocalRuneSynthesisCommand Request=>new(1,1,0,3,3,[0,1,2,ushort.MaxValue,ushort.MaxValue]);
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("110CN B573 synthesis rejects a candidate promising the wrong grade",()=>SynthesisPoolIdentity(true));
+        yield return("110CN B573 synthesis accepts the complete matching talisman pool",()=>SynthesisPoolIdentity(false));
         yield return("Rune synthesis C1650 admitted channel scene retains exact NPC location and dedicated frozen proof",ChannelTownExecutor);
         yield return("Native rune synthesis1650 exact39B request and8B result use one Host route",Wire);
         yield return("Rune synthesis freezes complete reward with three debits and PVF gold in one plan",Rules);
