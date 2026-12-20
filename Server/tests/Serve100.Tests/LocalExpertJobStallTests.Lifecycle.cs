@@ -299,4 +299,14 @@ internal static partial class LocalExpertJobStallTests
         if(stale)await Reselect(f.Buyer);
         Check.Equal(!stale,receipt.Current);
     }
+
+    private static async Task QuoteWhileWaiting(bool changed)
+    {
+        await using var f=await TownStall.Start();
+        await f.Enter();
+        var valid=f.Buyer.Session.Snapshot.Get<LocalExpertJobShopVisit>()!;
+        if(changed)await Change(f.Buyer,_=>[valid with {ShopId=Guid.NewGuid()}]);
+        await WaitInGate(f.Keeper,()=>f.Serve(),()=>changed?Change(f.Buyer,_=>[valid]):Task.CompletedTask,
+            result=>Settlement(f,!changed,result));
+    }
 }

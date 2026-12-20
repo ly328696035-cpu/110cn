@@ -11,6 +11,8 @@ internal static partial class LocalExpertJobStallTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("110CN B700 旧代工请求不借用等待期间才取得的报价",()=>QuoteWhileWaiting(true));
+        yield return("110CN B700 quote unchanged during wait",()=>QuoteWhileWaiting(false));
         yield return("110CN B699 代工双方结算回包分别跟随原选角身份",()=>IncomeQueued(true));
         yield return("110CN B699 both still selected",()=>IncomeQueued(false));
         yield return("110CN B698 进摊回包出队前核实顾客报价和本次选择",()=>VisitorQueued(true));

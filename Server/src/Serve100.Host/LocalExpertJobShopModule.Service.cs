@@ -9,7 +9,9 @@ public sealed partial class LocalExpertJobShopModule
     private async ValueTask<RouteResult> ServiceAsync(WirePacket packet,RouteContext context,ushort owner,CancellationToken token)
     {
         Require(context.NativeRequestIsNew!=false,"Profession service request has already been received");
-        var original=Assets(context.Session.Snapshot);
+        var received=context.Session.Snapshot;
+        var original=Assets(received);
+        var quoted=received.Get<LocalExpertJobShopVisit>();
         var peer=Peer(context,owner);LocalExpertJobCommand request;
         if(packet.Opcode==235)
         {
@@ -38,7 +40,7 @@ public sealed partial class LocalExpertJobShopModule
         var shop=owners.Snapshot(peer).Get<LocalExpertJobShopState>();
         var visit=owners.Snapshot(context).Get<LocalExpertJobShopVisit>();
         Require(shop is not null&&Live(peer,shop)&&SamePlace(context,peer),"Profession service stall is unavailable");
-        Require(visit is not null&&visit.Owner==context.Session.Id&&visit.Epoch==customer.Account.Epoch
+        Require(visit is not null&&visit==quoted&&visit.Owner==context.Session.Id&&visit.Epoch==customer.Account.Epoch
             &&visit.SelectionGeneration==owners.Snapshot(context).Get<LocalChannelState>()!.SelectionGeneration
             &&visit.Character==customer.Account.Selected!.Id&&visit.Keeper==peer.Session.Id&&visit.ShopId==shop!.ShopId&&visit.Fee==shop.Fee,
             "Profession service requires the current quoted stall");
