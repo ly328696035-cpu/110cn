@@ -84,4 +84,22 @@ internal static partial class LocalExpertJobStallTests
         Check.Equal(id,f.Shop.ShopId);
         Check.Equal(keep?0:1,f.Frames.Count(p=>p.Opcode==526));
     }
+
+    private sealed record ChangeStall(Func<SessionSnapshot,IModuleState[]> Update):SessionCommand;
+
+    private static async Task Change(RouteContext peer,Func<SessionSnapshot,IModuleState[]> update)
+        =>await peer.Session.SubmitAsync(new ChangeStall(update));
+
+    private static async Task Room(bool room,bool bridge=true)
+    {
+        await using var f=await TownStall.Start(open:false);
+        if(room)await Change(f.Keeper,s=>
+        {
+            var acc=s.Get<LocalAccountSnapshot>()!;
+            var owner=acc.Selected! with {Area=1};
+            return [acc with {Selected=owner,Characters=[owner]}];
+        });
+        Check.Equal(room&&bridge?"LocalExpertJobShopRejected":"LocalExpertJobShopOpened",(await f.Open(f.Keeper with {Client110Bridge=bridge})).Outcome);
+        Check.Equal(!room||!bridge,f.Shop is {Active:true});
+    }
 }

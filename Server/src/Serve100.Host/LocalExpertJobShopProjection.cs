@@ -7,9 +7,10 @@ namespace Serve100.Host;
 // The town actor module owns actors. This projection tracks only stalls a peer may have seen.
 internal sealed class LocalExpertJobShopProjection(LocalExpertJobShopModule shops)
 {
-    private sealed record Scene(Guid Owner,long Epoch,long Selection,ushort Character,int Channel,ushort Town,ushort Area)
+    private sealed record Scene(Guid Owner,long Epoch,long Selection,ushort Character,int Channel,ushort Town,ushort Area,bool Client110)
     {
-        internal bool SameArea(Scene other)=>Channel==other.Channel&&Town==other.Town&&Area==other.Area;
+        internal bool SameArea(Scene other)=>Channel==other.Channel&&(Client110||other.Client110
+            ?LocalTownVisibility.SharedArea(Town,Area,other.Town,other.Area):Town==other.Town&&Area==other.Area);
     }
 
     private sealed record Stall(RouteContext Source,Scene Scene,LocalExpertJobShopState State,byte Level,byte[] Rarities);
@@ -126,7 +127,7 @@ internal sealed class LocalExpertJobShopProjection(LocalExpertJobShopModule shop
         if(!LocalPartyAuthority.Ready(snapshot)||snapshot.Get<LocalChannelState>() is not {Kind:LocalChannelKind.Town} channel
             ||snapshot.Get<LocalAccountSnapshot>() is not {Phase:LocalEntryPhase.TownReady,Selected:{} character} account
             ||account.OwnerGuid!=peer.Session.Id)return null;
-        return new(account.OwnerGuid,account.Epoch,channel.SelectionGeneration,character.Id,peer.ChannelId,character.Town,character.Area);
+        return new(account.OwnerGuid,account.Epoch,channel.SelectionGeneration,character.Id,peer.ChannelId,character.Town,character.Area,peer.Client110Bridge);
     }
 
     private static bool Same(Stall? left,Stall? right)=>left is null?right is null:right is not null

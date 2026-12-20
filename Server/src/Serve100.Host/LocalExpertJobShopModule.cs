@@ -99,7 +99,8 @@ public sealed partial class LocalExpertJobShopModule(ILocalSocialTransferStore s
     private static void Require(bool valid,string reason){if(!valid)throw new Rejected(reason);}
     private static bool Eligible(RouteContext context,SessionSnapshot snapshot)=>snapshot.Active&&LocalPartyAuthority.Ready(snapshot)&&snapshot.Get<LocalChannelState>() is {Kind:LocalChannelKind.Town}
         &&snapshot.Get<LocalAccountSnapshot>() is {Phase:LocalEntryPhase.TownReady,Selected:{Gameplay.Progression.Hp:>0}} account
-        &&account.OwnerGuid==context.Session.Id&&snapshot.Get<LocalPlayerTradeState>() is not {Active:true};
+        &&account.OwnerGuid==context.Session.Id&&(!context.Client110Bridge||!LocalTownVisibility.PrivateRoom(account.Selected.Town,account.Selected.Area))
+        &&snapshot.Get<LocalPlayerTradeState>() is not {Active:true};
     internal static bool Live(RouteContext context,LocalExpertJobShopState shop)
     {
         var snapshot=context.Session.Snapshot;var account=snapshot.Get<LocalAccountSnapshot>();
@@ -108,7 +109,9 @@ public sealed partial class LocalExpertJobShopModule(ILocalSocialTransferStore s
     }
     private static bool SamePlace(RouteContext left,RouteContext right)=>left.ChannelId==right.ChannelId
         &&left.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected is {} first
-        &&right.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected is {} second&&first.Town==second.Town&&first.Area==second.Area;
+        &&right.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected is {} second
+        &&(left.Client110Bridge||right.Client110Bridge?LocalTownVisibility.SharedArea(first.Town,first.Area,second.Town,second.Area)
+            :first.Town==second.Town&&first.Area==second.Area);
     private static RouteContext Peer(RouteContext context,ushort character)
     {
         var found=context.OnlinePeers?.Invoke().Where(peer=>peer.Session!=context.Session&&peer.Session.Snapshot.Active

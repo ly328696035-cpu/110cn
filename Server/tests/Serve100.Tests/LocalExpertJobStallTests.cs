@@ -11,6 +11,9 @@ internal static partial class LocalExpertJobStallTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("110CN B681 禁止在赛丽亚私人房间开摊及跨房看摊",()=>Room(true));
+        yield return("110CN B681 public town",()=>Room(false));
+        yield return("110CN B681 legacy town keeps its original map rules",()=>Room(true,false));
         yield return("110CN B680 分解师移动物品被拒或仅重放时保留摊位",()=>Interrupt(19,new byte[17],true?"Client110AssetsRejected":"Client110AssetsMoved",true));
         yield return("110CN B680 committed inventory move",()=>Interrupt(19,new byte[17],false?"Client110AssetsRejected":"Client110AssetsMoved",false));
         yield return("110CN B679 修理升级或制作失败时不撤销摊位",()=>Interrupt(236,[],true?"LocalExpertJobRejected":"LocalExpertJobCompleted",true));
@@ -383,6 +386,13 @@ internal static partial class LocalExpertJobStallTests
     {
         public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command, CommandContext context, CancellationToken token)
         {
+            if(command is ChangeStall change)
+            {
+                var states=change.Update(context.Snapshot);
+                store.Put(new(states.OfType<LocalAccountSnapshot>().SingleOrDefault()??context.Snapshot.Get<LocalAccountSnapshot>()!,
+                    states.OfType<LocalAssetsSnapshot>().SingleOrDefault()??context.Snapshot.Get<LocalAssetsSnapshot>()!));
+                return ValueTask.FromResult(new CommandEffect("Updated",new LocalSocialOutcome("Updated",states.ToImmutableArray())));
+            }
             if (command is ObserveFrameCommand)
             {
                 var boundAcc = initial.Account with { OwnerGuid = context.SessionId };
