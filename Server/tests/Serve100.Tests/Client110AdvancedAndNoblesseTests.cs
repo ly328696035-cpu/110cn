@@ -26,6 +26,8 @@ public static partial class Client110AdvancedAndNoblesseTests
     {
         yield return ("110CN B626 team preset refuses a repeat character under a different member key", () => NoblesseTeamPreset(true));
         yield return ("110CN B626 team preset keeps two account characters", () => NoblesseTeamPreset(false));
+        yield return ("110CN B627 character refresh rejects a repeated identity without overwriting the preset", () => NoblesseTeamRefresh(true));
+        yield return ("110CN B627 character refresh initializes both distinct room members", () => NoblesseTeamRefresh(false));
         yield return ("110CN Meister native vehicle skip closes phase 1 before phase 2 without waiting for a dungeon run", MeisterNativeVehicleSkipSequence);
         yield return ("110CN Noblesse battle admission rejection never acknowledges success and permits retry", NoblesseBoardBattleAdmissionAck);
         yield return ("110CN advanced ordinary-channel party start retreat and restart synchronize both members", AdvancedSemiRaidPartyStartAndRetreat);

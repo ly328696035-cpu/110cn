@@ -847,6 +847,11 @@ public static partial class Client110NoblesseCodeModule
                 case Client110NoblesseCodePackets.UpdateCharacsOpcode: // C1993
                 {
                     var req = Client110NoblesseCodePackets.ReadC1993(packet.Body);
+                    if (HasDuplicateCharacters(req.Members))
+                    {
+                        await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110NoblesseCodePackets.AckFailure(4), token);
+                        return new("Client110NoblesseRejected", "Duplicate character snapshot");
+                    }
                     var account = context.Session.Snapshot.Get<LocalAccountSnapshot>();
                     byte[] n2184, n2187;
                     bool inCombat;
