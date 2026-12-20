@@ -11,6 +11,12 @@ public static class Client110HostM2Tests
 {
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN B611 sibling mail replays when a skipped position becomes known", () => SiblingSequenceWindow(0));
+        yield return ("110CN B611 sibling mail replays after the counter leaves the native window", () => SiblingSequenceWindow(40001));
+        yield return ("110CN B611 sibling mail at the next real native sequence remains independent", () => SiblingSequenceWindow(1));
+        yield return ("110CN B611 sibling mail after a full real native sequence round remains independent", () => SiblingSequenceWindow(65536));
+        yield return ("110CN B611 sibling mail after native counter wrap creates a new letter", () => SiblingWrap(true));
+        yield return ("110CN B611 sibling mail retransmission keeps the first letter", () => SiblingWrap(false));
         yield return ("110CN C7 roster return ignores late C120 and C143 without changing selection or blocking re-entry",
             LateSyncAfterRosterReturn);
         yield return ("110CN C36 Seon warp gate accepts only the qualified native sentinel and replays without saving again",
@@ -1870,5 +1876,59 @@ public static class Client110HostM2Tests
         };
 
         public ImmutableArray<LocalLearnedSkill> Initial(byte job) => [];
+    }
+
+    private static async Task SeedMailRoute(HostHarness h)
+    {
+        var letter = new LocalMail(700, "test-mail-700", "fp-700", "Seria", "Reward", "Gift", 5000, 1700000100, []);
+        h.SeedCharacter(1, "Sender110", 0, 110, 0, true, gold: 100000,
+            items: [MakeStackAsset(MaterialTemplate, 0, 121, 10)],
+            mailbox: LocalMailboxState.Empty with { Mails = [letter] });
+        h.SeedCharacter(2, "Recv110", 2, 85, 3, true);
+        await h.EnterTownReadyAsync();
+        h.Sent.Clear();
+    }
+
+    private static byte[] SiblingLetter()
+        => new PacketWriter(64).Block("Recv110"u8).U32(1000).U8(0).U16(121).U32(MaterialTemplate.TemplateId).U32(2)
+            .Block("hello"u8).U32(0).U8(1).Bytes();
+
+    private static ValueTask<RouteResult> RouteMail(RouteContext context, ushort opcode, byte[] body, ushort sequence = 40)
+        => Client110AssetsSkillsModule.Routes([]).Single(r => r.Key.Opcode == opcode).Value
+            .HandleAsync(MakeC2SPacket(opcode, body, sequence), context, default);
+
+    private static async Task SiblingWrap(bool nextRound)
+    {
+        await using var h = new HostHarness();
+        await SeedMailRoute(h);
+        await RouteMail(h.Context with { NativeRequestPosition = 40, NativeRequestIsNew = true }, 94, SiblingLetter());
+        var reply = await RouteMail(h.Context with { NativeRequestPosition = nextRound ? 65576 : 40, NativeRequestIsNew = nextRound },
+            94, SiblingLetter());
+        Check.Equal(nextRound ? "Client110PlayerMailSent" : "Client110PlayerMailReplayed", reply.Outcome);
+        Check.Equal(nextRound ? 2 : 1, h.Store.Account.Characters[1].Gameplay.Mailbox.Mails.Length);
+        Check.Equal(nextRound ? 95900L : 97950L, h.Session.Snapshot.Get<LocalAssetsSnapshot>()!.Gold);
+    }
+
+    private static async Task SiblingSequenceWindow(int distance)
+    {
+        await using var h = new HostHarness();
+        await SeedMailRoute(h);
+        var sequence = new NativeRequestSequence();
+        sequence.Observe(distance == 0 ? (ushort)40 : (ushort)41);
+        ValueTask<RouteResult> Send(ushort counter)
+        {
+            long position = sequence.Observe(counter);
+            return RouteMail(h.Context with { NativeRequestPosition = position, NativeRequestIsNew = sequence.IsNew },
+                94, SiblingLetter(), counter);
+        }
+        await Send(42);
+        if (distance == 0) sequence.Observe(41);
+        for (int i = 1; i < distance; ++i) sequence.Observe(unchecked((ushort)(42 + i)));
+        bool independent = distance is 1 or 65536;
+        var reply = await Send(distance == 1 ? (ushort)43 : (ushort)42);
+        Check.Equal(independent ? "Client110PlayerMailSent" : "Client110PlayerMailReplayed", reply.Outcome);
+        Check.Equal(independent ? 2 : 1, h.Store.Account.Characters[1].Gameplay.Mailbox.Mails.Length);
+        Check.Equal(independent ? 95900L : 97950L, h.Session.Snapshot.Get<LocalAssetsSnapshot>()!.Gold);
+        Check.Equal(independent ? 6u : 8u, h.Session.Snapshot.Get<LocalAssetsSnapshot>()!.Items.Single().Count);
     }
 }

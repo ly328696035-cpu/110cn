@@ -42,7 +42,11 @@ public sealed record LocalPlayerMailAttachmentInput(byte Space,ushort Slot,uint 
 public abstract record LocalPlayerMailCommand(ushort Sequence) : SessionCommand;
 public sealed record LocalPlayerMailRecipientCommand(ushort Seq,string Name,byte Mode=0) : LocalPlayerMailCommand(Seq);
 public sealed record LocalPlayerMailSendCommand(ushort Seq,string Recipient,uint Gold,ImmutableArray<LocalPlayerMailAttachmentInput> Attachments,
-    string Body,uint SpecialRecipient=0,byte Mode=0) : LocalPlayerMailCommand(Seq);
+    string Body,uint SpecialRecipient=0,byte Mode=0) : LocalPlayerMailCommand(Seq)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public long? NativePosition {get;init;}
+}
 public sealed record LocalPlayerMailContext(LocalAccountSnapshot Account,LocalAssetsSnapshot Assets);
 public sealed record LocalPlayerMailPlan(LocalAssetsSnapshot Assets,LocalCharacter Sender,LocalCharacter Recipient,long MailId,uint Fee,
     LocalPlayerMailSendCommand Request,long PlannedAt,Guid Operation);
@@ -53,7 +57,10 @@ public interface ILocalPlayerMailStore
         LocalPlayerMailPlan plan,CancellationToken token);
 }
 public sealed record LocalPlayerMailReplay(string Request,long SenderRevision,long RecipientRevision,long AccountRevision,
-    LocalPlayerMailOutcome Result) : IModuleState;
+    LocalPlayerMailOutcome Result) : IModuleState
+{
+    public long? NativePosition {get;init;}
+}
 public sealed record LocalPlayerMailOutcome(LocalPlayerMailStatus Result,LocalAccountSnapshot Account,LocalAssetsSnapshot? Assets,
     LocalCharacter? Recipient=null,long MailId=0,uint Fee=0,string? Reason=null,LocalPlayerMailError Error=LocalPlayerMailError.None,
     bool Apply=false,LocalPlayerMailReplay? Replay=null) : IModuleOutcome
@@ -374,7 +381,8 @@ public sealed class LocalPlayerMailExecutor(ILocalPlayerMailStore store,ILocalPl
             // as one character. Keep the original command for planning and persistence.
             string request=JsonSerializer.Serialize(policy.AllowClient110ExtendedMail && send.Recipient is { } name
                 ? send with {Recipient=LocalEntryRules.NameKey(name)} : send);
-            if(context.Snapshot.Get<LocalPlayerMailReplay>() is {} replay && replay.Request==request
+            var replay=context.Snapshot.Get<LocalPlayerMailReplay>();
+            if(replay is not null && replay.Request==request && LocalPlayerMailRules.SameRequestPosition(replay.NativePosition,send.NativePosition)
                 && replay.SenderRevision==before.Revision && replay.AccountRevision==before.AccountRevision
                 && replay.Result.Account.OwnerGuid==account.OwnerGuid && replay.Result.Account.Epoch==account.Epoch
                 && replay.Result.Account.Selected?.Id==account.Selected!.Id
@@ -407,7 +415,8 @@ public sealed class LocalPlayerMailExecutor(ILocalPlayerMailStore store,ILocalPl
             var recipient=write.ProposedAccount.Characters.Single(c=>c.Id==plan.Recipient.Id);
             _deadline=LocalPlayerMailRules.CommitDeadline(recipient,plan.MailId);
             var result=new LocalPlayerMailOutcome(LocalPlayerMailStatus.Sent,write.ProposedAccount,write.ProposedAssets,recipient,plan.MailId,plan.Fee,Apply:true);
-            var replay=new LocalPlayerMailReplay(request,write.ProposedAssets.Revision,recipient.Revision,write.ProposedAssets.AccountRevision,result);
+            var replay=new LocalPlayerMailReplay(request,write.ProposedAssets.Revision,recipient.Revision,write.ProposedAssets.AccountRevision,result)
+                {NativePosition=plan.Request.NativePosition};
             Success=new("LocalPlayerMail",result with {Replay=replay});
             _failure=new("LocalPlayerMail",new LocalPlayerMailOutcome(LocalPlayerMailStatus.PersistenceFailure,account,before,Reason:"Commit",Error:LocalPlayerMailError.PersistenceFailure));
         }

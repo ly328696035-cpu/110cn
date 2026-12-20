@@ -1775,7 +1775,11 @@ public static class Client110AssetsSkillsModule
                     send.Gold,
                     send.Attachments.Select(a => new LocalPlayerMailAttachmentInput(a.Space, a.Slot, a.TemplateId, a.Count)).ToImmutableArray(),
                     send.Body,
-                    send.SpecialRecipient);
+                    send.SpecialRecipient)
+                {
+                    NativePosition = context.NativeRequestPosition is { } native && native >= 0
+                        && unchecked((ushort)native) == packet.Sequence ? native : null
+                };
             }
             catch (ProtocolException ex)
             {
