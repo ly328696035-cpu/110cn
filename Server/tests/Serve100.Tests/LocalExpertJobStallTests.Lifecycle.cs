@@ -1,0 +1,87 @@
+using System.Collections.Immutable;
+using Serve100.Game;
+using Serve100.Host;
+using Serve100.Protocol;
+
+namespace Serve100.Tests;
+
+internal static partial class LocalExpertJobStallTests
+{
+    private sealed class Inner(string outcome):IFrameHandler
+    {
+        public ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+            =>ValueTask.FromResult(new RouteResult(outcome));
+    }
+
+    private sealed class TownStall : IAsyncDisposable
+    {
+        private readonly InMemoryExpertShopStore110 _store=new();
+        private readonly byte _kind;
+        internal readonly RouteContext Buyer,Keeper;
+        internal readonly LocalExpertJobShopModule Module;
+        internal readonly List<WirePacket> Frames=[];
+        internal RouteContext[] Peers;
+        internal LocalExpertJobShopState? Shop=>Keeper.Session.Snapshot.Get<LocalExpertJobShopState>();
+
+        private TownStall(byte job)
+        {
+            _kind=job==3?(byte)0:(byte)3;
+            var resources=new Craft110Resources();
+            Module=new(_store,resources,resources,resources,resources);
+            Peers=[];
+            Keeper=Connect(Player110(32,new(job,1,0,300,ImmutableHashSet<uint>.Empty),10));
+            Buyer=Connect(Player110(31,null,200,Item(Armor,9)));
+            Peers=[Keeper,Buyer];
+        }
+
+        private RouteContext Connect(LocalSocialParticipant player)
+        {
+            var session=new GameSession(16,new BootAndExec110(_store,player,new FoundationExecutor()));
+            return new RouteContext(session,(raw,_)=>
+            {
+                Frames.Add(PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient));
+                return ValueTask.CompletedTask;
+            },(_,_)=>ValueTask.CompletedTask)
+            {
+                Client110Bridge=true, NativeRequestIsNew=true, NativeRequestPosition=12, OnlinePeers=()=>Peers
+            };
+        }
+
+        internal static async Task<TownStall> Start(bool open=true,byte job=3)
+        {
+            var f=new TownStall(job);
+            foreach(var peer in f.Peers)await peer.Session.SubmitAsync(new ObserveFrameCommand("Boot110"));
+            if(open)Check.Equal("LocalExpertJobShopOpened",(await f.Open()).Outcome);
+            f.Frames.Clear();
+            return f;
+        }
+
+        internal Task<RouteResult> Open(RouteContext? target=null)=>Send(target??Keeper,590,
+            new PacketWriter(16).U8(_kind).U32(1).U8(1).U32(Fee).U16(410).U16(300).U16(0).Bytes());
+        internal Task<RouteResult> Enter(RouteContext? target=null)=>Send(target??Buyer,591,[32,0]);
+        internal Task<RouteResult> Serve(RouteContext? target=null)=>Send(target??Buyer,235,[32,0,0,1,9,0]);
+        internal Task<RouteResult> End(RouteContext? target=null)=>Send(target??Keeper,592,[0]);
+
+        internal Task<RouteResult> Send(RouteContext peer,ushort opcode,byte[] body,string outcome="Delegated")
+        {
+            var p=new WirePacket(TransportKind.Game,PacketDirection.ClientToServer,1,opcode,12,false,body,[]);
+            return Module.Routes([new(p.Key,new Inner(outcome))]).Single(x=>x.Key==p.Key).Value.HandleAsync(p,peer,default).AsTask();
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await Buyer.Session.DisposeAsync();
+            await Keeper.Session.DisposeAsync();
+        }
+    }
+
+    private static async Task Interrupt(ushort op,byte[] body,string outcome,bool keep)
+    {
+        await using var f=await TownStall.Start();
+        var id=f.Shop!.ShopId;
+        Check.Equal(outcome,(await f.Send(f.Keeper,op,body,outcome)).Outcome);
+        Check.Equal(keep,f.Shop!.Active);
+        Check.Equal(id,f.Shop.ShopId);
+        Check.Equal(keep?0:1,f.Frames.Count(p=>p.Opcode==526));
+    }
+}

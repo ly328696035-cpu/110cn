@@ -65,6 +65,7 @@ public sealed partial class LocalExpertJobShopModule(ILocalSocialTransferStore s
                     // Enchanters can equip and unequip targets while their stall is deployed.
                     // A real trade or scene change still invalidates the stall through Live.
                     if(context.NativeRequestIsNew!=false&&context.Session.Snapshot.Get<LocalExpertJobShopState>() is {Active:true} stall
+                        &&(packet.Opcode is not (10 or 11)||packet.Body is [_,_,1,..])
                         &&(packet.Opcode is 240 or 236 or 603 or 44 or 238 or 10 or 11 or 24 || packet.Opcode==19&&stall.Job!=1))
                         await EndAsync(context,token);
                 }
