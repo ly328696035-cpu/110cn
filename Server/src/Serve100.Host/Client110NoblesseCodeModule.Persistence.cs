@@ -46,7 +46,12 @@ public static partial class Client110NoblesseCodeModule
                     unchecked((uint)a.BossHpRate),
                     a.IsCleared,
                     a.IsVisited,
-                    a.SubParam < 0 ? (byte)255 : checked((byte)Math.Clamp(a.SubParam, 0, 254))));
+                    a.SubParam < 0 ? (byte)255 : checked((byte)Math.Clamp(a.SubParam, 0, 254)))
+                {
+                    ExpandHp0 = a.ExpandHp0,
+                    ExpandHp1 = a.ExpandHp1,
+                    ExpandHp2 = a.ExpandHp2
+                });
             }
         }
 
@@ -157,6 +162,8 @@ public static partial class Client110NoblesseCodeModule
             for (int i = 0; i < 48; i++)
             {
                 var a = saved.Areas[i];
+                int initialHp = a.IsCleared == 0 && a.EventType is 1 or 2 or 3 or 5
+                    ? Client110NoblesseCodePackets.FullHpMpRate : 0;
                 state.Areas[i] = new Client110NoblesseAreaInfo(
                     AreaIndex: i,
                     NodeType: unchecked((int)a.EventType),
@@ -165,9 +172,9 @@ public static partial class Client110NoblesseCodeModule
                     SubParam: a.ClearStage == 255 ? -1 : a.ClearStage,
                     IsCleared: a.IsCleared,
                     BossHpRate: unchecked((int)a.DungeonId),
-                    ExpandHp0: 0,
-                    ExpandHp1: 0,
-                    ExpandHp2: 0);
+                    ExpandHp0: a.ExpandHp0 ?? initialHp,
+                    ExpandHp1: a.ExpandHp1 ?? initialHp,
+                    ExpandHp2: a.ExpandHp2 ?? initialHp);
             }
         }
 

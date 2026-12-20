@@ -160,6 +160,13 @@ public static partial class Client110AdvancedAndNoblesseTests
             await Save(board with { CurrentAreaIndex = 2, Areas = board.Areas.SetItem(2, eventCell) });
         }
 
+        public async Task Expand(int index)
+        {
+            routes.Outbound.Clear();
+            await routes.SendAsync(2005, Args(index, 0, 500000, 700000));
+            Check.True(routes.Outbound.Count == 0, "C2005 has no response");
+        }
+
         public ValueTask DisposeAsync() => session.DisposeAsync();
     }
 
@@ -370,5 +377,20 @@ public static partial class Client110AdvancedAndNoblesseTests
         await b.Send(1997, []);
         Check.Equal(wipe ? 2 : 1, b.NoticeInt(2185));
         Check.Equal(wipe ? 0 : 1000000, b.NoticeInt(2187, 12));
+    }
+
+    private static async Task NoblessePartsRestart(bool restart)
+    {
+        await using var b = await BoardProbe.Open();
+        await b.Send(1996, []);
+        await b.Expand(8);
+        await b.Send(1998, BoardProbe.Args(1));
+        if (restart)
+            b.Restart();
+        await b.Send(1997, []);
+        const int area = 8 + 8 * 40;
+        Check.Equal(0, b.NoticeInt(2186, area + 28));
+        Check.Equal(500000, b.NoticeInt(2186, area + 32));
+        Check.Equal(700000, b.NoticeInt(2186, area + 36));
     }
 }

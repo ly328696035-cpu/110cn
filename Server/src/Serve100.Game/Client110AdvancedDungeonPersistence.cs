@@ -238,7 +238,13 @@ public sealed record Client110NoblessePersistedArea(
     uint DungeonId,
     byte IsCleared,
     byte HiddenFlag,
-    byte ClearStage);
+    byte ClearStage)
+{
+    // 旧版快照没有部件血量，null 用于区分未保存与已被打空。
+    public int? ExpandHp0 { get; init; }
+    public int? ExpandHp1 { get; init; }
+    public int? ExpandHp2 { get; init; }
+}
 
 public sealed record Client110NoblessePersistedMember(
     int CharacNo,
