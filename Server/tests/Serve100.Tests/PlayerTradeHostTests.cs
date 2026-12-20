@@ -9,6 +9,8 @@ internal static class PlayerTradeHostTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN B593 truncated trade moves stay in the trade handler without cancelling the peer",()=>TruncatedMove(true));
+        yield return ("110CN B593 complete item withdrawal still restores its original slot",()=>TruncatedMove(false));
         yield return ("110CN B592 reselecting a trader invalidates both pending and accepted offers",()=>ReenterTrade(true));
         yield return ("110CN B592 refreshing a channel without reselecting keeps the trade",()=>ReenterTrade(false));
         yield return ("110CN B591 invitation refuses a stale wallet snapshot",()=>WalletView(true,false));
@@ -762,5 +764,24 @@ internal static class PlayerTradeHostTests
             Check.Equal(changed?0:accepted?1:0,f.State(f.Left)!.Offers.Length);
             Check.Equal(0,f.Store.Prepares);
         }
+    }
+
+    private static async Task TruncatedMove(bool malformed)
+    {
+        await using var f=await Fixture.Create(client110:true);
+        await f.Accept();
+        await f.Move(f.Left,0,121,110,2,4,3);
+        foreach(var frames in f.Frames.Values)frames.Clear();
+        if(malformed)
+        {
+            await f.Send(f.Left,19,[4,3,0]);
+            await f.Send(f.Left,19,new PacketWriter().U8(0).U16(121).U32(110).U32(2).U8(4).Bytes());
+            Check.Equal(2,f.Frames[f.Left.Session.Id].Count(p=>p.Opcode==19&&p.Body[0]==0));
+            Check.Equal(0,f.Frames[f.Right.Session.Id].Count);
+        }
+        else await f.Move(f.Left,4,3,110,2,0,121);
+        Check.True(f.State(f.Left)!.Active&&f.State(f.Right)!.Active);
+        Check.Equal(malformed?1:0,f.State(f.Left)!.Offers.Length);
+        Check.Equal(0,f.Fallback);
     }
 }

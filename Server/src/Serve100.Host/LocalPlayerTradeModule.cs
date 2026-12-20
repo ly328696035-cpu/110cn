@@ -40,9 +40,10 @@ public sealed partial class LocalPlayerTradeModule(ILocalSocialTransferStore sto
                         return await module.InviteAsync(packet,context,invite,token);
                     if(packet.Opcode==11&&isTradePeerOpcode&&LocalPlayerTradePackets.ReadResponse(packet.Body) is {Mode:1} response)
                         return await module.ResponseAsync(packet,context,response,token);
-                    if(packet.Opcode==19&&TryReadTradeMove(packet.Body,out var move))
+                    if(packet.Opcode==19&&(packet.Body.Length>0&&packet.Body[0]==4||packet.Body.Length>11&&packet.Body[11]==4))
                     {
                         adapting=true;
+                        var move=LocalAssetsPackets.ReadMove(packet.Body);
                         return await module.MoveAsync(packet,context,move,token);
                     }
                     if(packet.Opcode==24)return await module.StateAsync(packet,context,LocalPlayerTradePackets.ReadState(packet.Body),token);
@@ -81,17 +82,6 @@ public sealed partial class LocalPlayerTradeModule(ILocalSocialTransferStore sto
                 return new("LocalPlayerTradeRejected",ex.Message);
             }
         }
-    }
-    private static bool TryReadTradeMove(ReadOnlySpan<byte> body,out EquipmentMoveRequest move)
-    {
-        try
-        {
-            var parsed=LocalAssetsPackets.ReadMove(body);
-            if(parsed.SourceList==4||parsed.DestinationList==4){move=parsed;return true;}
-        }
-        catch(ProtocolException) { }
-        move=default!;
-        return false;
     }
     private static bool IsTradableSpecialChannel(int channelId)=>LocalSpecialChannelRules.Find(channelId) is not null;
     private static uint ClampWireGold(long gold)=>(uint)Math.Clamp(gold,0L,int.MaxValue);
