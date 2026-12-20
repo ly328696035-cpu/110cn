@@ -193,16 +193,18 @@ public sealed partial class LocalExpertJobShopModule(ILocalSocialTransferStore s
             {SelectionGeneration=owners.Snapshot(context).Get<LocalChannelState>()!.SelectionGeneration};
         owners.Commit(new Dictionary<GameSession,CommandEffect>{{context.Session,Effect("Entered",visit)},{peer.Session,Effect("Observed")}},static()=>{},token);
         await owners.ReleaseReservationsAsync();
-        await SendEnteredAsync(packet,context,peer,shop,expert,token);
+        await SendEnteredAsync(packet,context,peer,shop,expert,token,visit);
         return new("LocalExpertJobShopEntered");
     }
     private async ValueTask SendEnteredAsync(WirePacket packet,RouteContext context,RouteContext peer,
-        LocalExpertJobShopState shop,LocalExpertJobState expert,CancellationToken token)
+        LocalExpertJobShopState shop,LocalExpertJobState expert,CancellationToken token,LocalExpertJobShopVisit? visit=null)
     {
         byte[] body=shop.Job==3?LocalExpertJobShopPackets.EnteredDisassembly(expert.MachineLevel,checked((int)shop.Fee),expert.Durability)
             :LocalExpertJobShopPackets.EnteredEnchant(shop.Character,expert.Durability);
         await LocalSocialDelivery.SendFramesAsync(context,[Opened(peer,shop,packet.Sequence,expert),Frame(591,body,packet.Sequence,1)],token,
-            TimeSpan.FromSeconds(5),_=>peer.Session.Snapshot.Get<LocalExpertJobShopState>() is {} latest
+            TimeSpan.FromSeconds(5),buyer=>(visit is null||buyer.Get<LocalExpertJobShopVisit>()==visit
+                &&buyer.Get<LocalChannelState>()?.SelectionGeneration==visit.SelectionGeneration&&Eligible(context,buyer))
+                &&peer.Session.Snapshot.Get<LocalExpertJobShopState>() is {} latest
                 &&latest.ShopId==shop.ShopId&&Live(peer,latest)&&SamePlace(context,peer)
                 &&LocalExpertJobRules.Same(expert,peer.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected?.Gameplay.ExpertJob));
     }
