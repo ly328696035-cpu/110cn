@@ -4,7 +4,10 @@ namespace Serve100.Game;
 
 /// <summary>Only a successfully sent notification baseline; authoritative mail stays in Gameplay.Mailbox.</summary>
 public sealed record LocalMailAlarmState(Guid Owner,long Epoch,ushort CharacterId,ImmutableHashSet<long> ObservedUnread,bool Positive)
-    : IModuleState;
+    : IModuleState
+{
+    public LocalMailSelection? Selection {get;init;}
+}
 public sealed record LocalMailAlarmPlan(LocalMailAlarmState? ExpectedPrevious,LocalMailAlarmState Next,long Revision,string UnreadStamp,int? Count);
 public sealed record LocalMailAlarmCommand(bool SuppressPositive=false,bool Reset=false) : SessionCommand;
 public sealed record LocalMailAlarmSentCommand(LocalMailAlarmPlan Plan) : SessionCommand;
@@ -46,10 +49,18 @@ public sealed class LocalMailboxPresentationExecutor(ICommandExecutor inner) : I
         token.ThrowIfCancellationRequested();var account=context.Snapshot.Get<LocalAccountSnapshot>();
         if(account?.Selected is null || !LocalEntryRules.Owns(account,context.SessionId))throw new LocalEntryLeaseException();
         var previous=context.Snapshot.Get<LocalMailAlarmState>();
+        var selection=LocalMailSelection.Capture(context.Snapshot);
+        LocalMailAlarmPlan Plan(LocalMailAlarmCommand request)
+        {
+            bool reset=request.Reset || previous?.Selection is {} original && original!=selection;
+            var plan=LocalMailAlarmRules.Plan(account,previous,request.SuppressPositive,reset);
+            return plan with {Next=plan.Next with {Selection=selection}};
+        }
         LocalMailAlarmOutcome outcome=command switch
         {
-            LocalMailAlarmCommand request=>new(LocalMailAlarmRules.Plan(account,previous,request.SuppressPositive,request.Reset)),
-            LocalMailAlarmSentCommand sent when LocalMailAlarmRules.CanPublish(account,previous,sent.Plan)=>new(sent.Plan,true),
+            LocalMailAlarmCommand request=>new(Plan(request)),
+            LocalMailAlarmSentCommand sent when (sent.Plan.Next.Selection is not {} original || original==selection)
+                && LocalMailAlarmRules.CanPublish(account,previous,sent.Plan)=>new(sent.Plan,true),
             _=>new(null)
         };
         return ValueTask.FromResult(new CommandEffect("LocalMailboxPresentation",outcome with {Account=account}));

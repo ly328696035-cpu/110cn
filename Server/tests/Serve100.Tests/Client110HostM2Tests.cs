@@ -11,6 +11,10 @@ public static class Client110HostM2Tests
 {
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN B624 a fresh selection can show unread mail again", () => ReopenedAlarm(true));
+        yield return ("110CN B624 the existing selection keeps its already sent baseline", () => ReopenedAlarm(false));
+        yield return ("110CN B624 late N99 completion cannot publish a previous selection alarm baseline", () => AlarmCompletion(true));
+        yield return ("110CN B624 N99 completion publishes when the original selection still owns the projection", () => AlarmCompletion(false));
         yield return ("110CN B623 a previous FedEx rejection cannot clear a later selection list", () => FedExAfterAck(true));
         yield return ("110CN B623 a FedEx rejection clears only its own list", () => FedExAfterAck(false));
         yield return ("110CN B622 mailbox open ACK cannot load the next selection inbox", () => OpenAfterAck(true, 0));
@@ -2160,5 +2164,29 @@ public static class Client110HostM2Tests
         Check.Bytes(LocalCommercePackets.Rejected(22), h.Sent.Single(p => p.Opcode == 2086).Body);
         Check.Equal(change ? 0 : 1, h.Sent.Count(p => p.Opcode == 2345));
         Check.True(!h.Sent.Any(p => p.Opcode == 97));
+    }
+
+    private static async Task AlarmCompletion(bool changed)
+    {
+        await using var h = new HostHarness();
+        await SeedMailRoute(h);
+        var account = h.Session.Snapshot.Get<LocalAccountSnapshot>()!;
+        await h.SeedStateAsync(new LocalMailAlarmState(account.OwnerGuid, account.Epoch, 1, ImmutableHashSet<long>.Empty, false));
+        var baseline = h.Session.Snapshot.Get<LocalMailAlarmState>();
+        var result = await h.Session.SubmitAsync(new LocalMailAlarmCommand(Reset: true));
+        var plan = ((LocalMailAlarmOutcome)result.Outcome!).Plan!;
+        await RefreshMailOwner(h, changed);
+        var sent = await h.Session.SubmitAsync(new LocalMailAlarmSentCommand(plan));
+        Check.Equal(!changed, ((LocalMailAlarmOutcome)sent.Outcome!).Applied);
+        Check.Equal(changed, ReferenceEquals(baseline, h.Session.Snapshot.Get<LocalMailAlarmState>()));
+    }
+
+    private static async Task ReopenedAlarm(bool changed)
+    {
+        await using var h = new HostHarness();
+        await SeedMailRoute(h);
+        await RefreshMailOwner(h, changed);
+        var result = await h.Session.SubmitAsync(new LocalMailAlarmCommand());
+        Check.Equal<int?>(changed ? 1 : null, ((LocalMailAlarmOutcome)result.Outcome!).Count);
     }
 }
