@@ -9,6 +9,25 @@ using Serve100.Protocol;
 namespace Serve100.Tests;
 internal static partial class AvatarConversionTests
 {
+    private static Task ConversionPair(bool edge)
+    {
+        var c=new Catalog();
+        var (a,b)=AvatarServiceTestSeed.Materialized(c.Source.Source,65);
+        LocalAvatarConversionPlan ConvertAvatar()=>LocalAvatarConversionRules.Plan(a,b,Request(),c,1800000000);
+        if(edge)
+        {
+            var source=c.Source;
+            c.Source=source with {Replacements=source.Replacements.SetItem(100,100)};
+            Check.Throws<InvalidDataException>(()=>ConvertAvatar());
+            c.Source=source;
+            c.Output=c.Output with {Template=c.Output.Template with {TemplateId=102}};
+            Check.Throws<InvalidDataException>(()=>ConvertAvatar());
+            Check.Equal(3u,b.Items.Single().Count);
+        }
+        else Check.Equal(101u,Avatar(a with {Selected=ConvertAvatar().Character}).Template.TemplateId);
+        return Task.CompletedTask;
+    }
+
     private static ImmutableArray<byte> ConvertedCore(LocalSpecialAsset original,uint id)
     {
         var expected=original.Core153.ToArray();
@@ -42,6 +61,8 @@ internal static partial class AvatarConversionTests
     }
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("110CN B558 conversion rejects a self mapping before ticket debit",()=>ConversionPair(true));
+        yield return("110CN B558 conversion follows a listed source and output pair",()=>ConversionPair(false));
         yield return("110CN B557 avatar conversion rewrites the stored template number",()=>ConvertedIdentity(true));
         yield return("110CN B557 avatar conversion preserves detail and instance",()=>ConvertedIdentity(false));
         yield return("Beast conversion action grammar monetary acquisition and clone appearance reset",BeastMetadataAndRules);

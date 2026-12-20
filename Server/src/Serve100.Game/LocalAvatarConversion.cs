@@ -47,12 +47,13 @@ public static class LocalAvatarConversionRules
         LocalSpecialAssetsRules.Validate(character.Gameplay.SpecialAssets);
         var target=character.Gameplay.SpecialAssets.Items.SingleOrDefault(x=>x.Location==1&&x.Slot==request.AvatarSlot)
             ??throw new InvalidDataException("Conversion target is not in the avatar bag");
-        if(!definition.Replacements.TryGetValue(target.Template.TemplateId,out uint replacement))
+        if(!definition.Replacements.TryGetValue(target.Template.TemplateId,out uint replacement)||replacement==target.Template.TemplateId)
             throw new InvalidDataException("Conversion input is not listed by this ticket's PVF");
         var rule=catalog.GetTarget(target.Template.TemplateId)??throw new InvalidDataException("Conversion input resource is unavailable");
         var output=catalog.GetTarget(replacement)??throw new InvalidDataException("Conversion output resource is unavailable");
         if(target.Template.Kind!=LocalSpecialItemKind.Avatar||target.Avatar is not {} detail||target.Attributes.Locked
             ||target.Attributes.ExpiresAt is not null||detail.Option!=0&&(!rule.IsClone||output.IsClone)||target.Template.WornSlot>7
+            ||rule.Template.TemplateId!=target.Template.TemplateId||output.Template.TemplateId!=replacement
             ||rule.Template.ResourceHash!=target.Template.ResourceHash||rule.Template.WornSlot!=target.Template.WornSlot
             ||rule.Grade is not (3 or 4)||(output.Grade!=rule.Grade&&!(definition.AllowsGradeUpgrade&&rule.Grade==3&&output.Grade==4))||output.Template.WornSlot!=target.Template.WornSlot
             ||output.Template.Kind!=LocalSpecialItemKind.Avatar||output.Template.ResourceExpiration is not null
