@@ -9,6 +9,8 @@ internal static class PlayerTradeHostTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN B600 a known old transport position cannot reopen accept quote or cancel a new trade",()=>TradeTransport(true));
+        yield return ("110CN B600 a new position after sequence wrap still executes the current trade operation",()=>TradeTransport(false));
         yield return ("110CN B599 registration and confirmation stop when the opposite offer has expired",()=>RegisterTimed(true));
         yield return ("110CN B599 registration and confirmation still work before the item deadline",()=>RegisterTimed(false));
         yield return ("110CN B598 disconnect and cancel never return an old offer into a replacement character window",()=>CancelIdentity(true));
@@ -897,6 +899,29 @@ internal static class PlayerTradeHostTests
             Check.Equal(!expired,f.State(f.Right)!.Active);
             Check.Equal(expired,f.Frames[f.Left.Session.Id].Any(p=>p.Opcode==16));
             Check.Equal(0,f.Store.Prepares);
+        }
+    }
+
+    private static async Task TradeTransport(bool replay)
+    {
+        foreach(ushort op in new ushort[]{10,11,19,24})
+        {
+            await using var f=await Fixture.Create();
+            if(op==11)await f.Invite();
+            if(op is 19 or 24)await f.Accept();
+            var actor=op==11?f.Right:f.Left;
+            var route=actor with {NativeRequestPosition=replay?1:65537,NativeRequestIsNew=!replay};
+            switch(op)
+            {
+                case 10:await f.Send(route,op,new PacketWriter().U16(2).U8(1).U32(10000).U32(0).Bytes());break;
+                case 11:await f.Send(route,op,new PacketWriter().U16(1).U8(1).U32(0).Bytes());break;
+                case 19:await f.Move(route,0,121,110,3,4,3);break;
+                case 24:await f.StateRequest(route,2);break;
+            }
+            var state=f.State(f.Left);
+            bool applied=op switch {10=>state is {Active:true},11=>state!.Accepted,19=>state!.Offers.Length==1,_=>!state!.Active};
+            Check.Equal(!replay,applied);
+            Check.Equal(0,f.Store.Commits);
         }
     }
 }

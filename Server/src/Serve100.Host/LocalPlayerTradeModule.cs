@@ -36,13 +36,19 @@ public sealed partial class LocalPlayerTradeModule(ILocalSocialTransferStore sto
             {
                 if(packet.Class==1)
                 {
+                    bool tradeMove=packet.Opcode==19&&(packet.Body.Length>0&&packet.Body[0]==4||packet.Body.Length>11&&packet.Body[11]==4);
+                    adapting|=tradeMove;
+                    // Only a transport position mapped to this header confirms a replay.
+                    // A forward gap without a mapped position carries no such evidence.
+                    if(adapting&&context.NativeRequestIsNew==false&&context.NativeRequestPosition is {} pos
+                        &&pos>=0&&unchecked((ushort)pos)==packet.Sequence)
+                        throw new Rejected("Player trade request belongs to an earlier transport position");
                     if(packet.Opcode==10&&isTradePeerOpcode&&LocalPlayerTradePackets.ReadInvite(packet.Body) is {Mode:1} invite)
                         return await module.InviteAsync(packet,context,invite,token);
                     if(packet.Opcode==11&&isTradePeerOpcode&&LocalPlayerTradePackets.ReadResponse(packet.Body) is {Mode:1} response)
                         return await module.ResponseAsync(packet,context,response,token);
-                    if(packet.Opcode==19&&(packet.Body.Length>0&&packet.Body[0]==4||packet.Body.Length>11&&packet.Body[11]==4))
+                    if(tradeMove)
                     {
-                        adapting=true;
                         var move=LocalAssetsPackets.ReadMove(packet.Body);
                         return await module.MoveAsync(packet,context,move,token);
                     }
