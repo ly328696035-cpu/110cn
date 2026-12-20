@@ -961,7 +961,7 @@ public static partial class Client110NoblesseCodeModule
                     bool invalidState = false;
                     lock (state.SyncRoot)
                     {
-                        if (state.RoomState != 4)
+                        if (state.RoomState != 4 || state.HasPendingRewards)
                         {
                             invalidState = true;
                         }

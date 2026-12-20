@@ -84,6 +84,20 @@ public static partial class Client110AdvancedAndNoblesseTests
             LootItems = [new(100051162, 1, []), new(100051163, 1, [])]
         };
 
+        public static byte[] Args(params int[] values)
+        {
+            var w = new PacketWriter(13 + 4 * values.Length).Raw(Garbage13(6));
+            foreach (var v in values)
+                w.I32(v);
+            return w.Bytes();
+        }
+
+        public int NoticeInt(ushort op, int offset = 0)
+        {
+            var bytes = routes.Outbound.Last(p => p.Class == 0 && p.Opcode == op).Body;
+            return BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(offset, 4));
+        }
+
         public ValueTask DisposeAsync() => session.DisposeAsync();
     }
 
@@ -130,5 +144,18 @@ public static partial class Client110AdvancedAndNoblesseTests
         Check.Equal(pending ? 5 : 1, next.RunCounter);
         Check.Equal(pending ? 2 : 0, next.LootItems.Length);
         Check.Equal(!pending, next.BoardInitialized);
+    }
+
+    private static async Task NoblesseRewardDifficulty(bool pending)
+    {
+        await using var b = await BoardProbe.Open();
+        if (pending)
+            await b.Save(BoardProbe.Victory());
+        else
+            await b.Send(1994, BoardProbe.Args(2));
+        await b.Send(1995, BoardProbe.Args(1), !pending);
+        if (pending)
+            await b.Send(1997, []);
+        Check.Equal(pending ? 2 : 1, b.NoticeInt(2185, 4));
     }
 }
