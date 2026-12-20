@@ -24,6 +24,8 @@ internal static partial class LocalGuildTests
         yield return ("110CN B506 guild rank includes a saved guild without a directory", () => RankWithNoDirectory(false));
         yield return ("110CN B507 guild queries cannot create rows or consume future resets", () => PreviewGuild(true));
         yield return ("110CN B507 guild explicit changes advance the saved period", () => PreviewGuild(false));
+        yield return ("110CN B508 guild a facility cannot carry the identity of a different station", () => SnapshotFacility(true));
+        yield return ("110CN B508 guild matching persisted facility identity keeps its upgrade", () => SnapshotFacility(false));
     }
 
     private sealed class GuildFiles : IDisposable
@@ -164,6 +166,23 @@ internal static partial class LocalGuildTests
         Check.Equal(1, saved.Count);
         Check.Equal(preview ? 120u : 0u, saved[7].WeeklyContribution);
         Check.Equal(preview ? 0u : 200u, saved[7].PublicFunds);
+        return Task.CompletedTask;
+    }
+
+    private static Task SnapshotFacility(bool mismatch)
+    {
+        var snapshot = new Client110GuildPersistenceSnapshot();
+        var row = Client110GuildStateStore.PrepareGuild(snapshot, 7, GuildNow);
+        var npc = row.Npcs[400001060];
+        npc.UpgradeEndsAt = GuildNow.AddDays(1).ToUnixTimeSeconds();
+        if (mismatch) npc.NpcId = 400001061;
+        byte[] bytes = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(snapshot);
+        if (mismatch)
+        {
+            Check.Throws<InvalidDataException>(() => Client110GuildSnapshotDocument.Read(bytes));
+            Check.Throws<InvalidDataException>(() => Client110GuildSnapshotDocument.Write(snapshot));
+        }
+        else Check.Equal(npc.UpgradeEndsAt, Client110GuildSnapshotDocument.Read(bytes).Guilds[7].Npcs[400001060].UpgradeEndsAt);
         return Task.CompletedTask;
     }
 }

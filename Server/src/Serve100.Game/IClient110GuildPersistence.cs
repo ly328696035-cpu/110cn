@@ -33,16 +33,7 @@ public static class Client110GuildSnapshotDocument
                 throw new InvalidDataException("Invalid 110CN guild snapshot version or structure.");
             var snapshot = document.Deserialize<Client110GuildPersistenceSnapshot>(Options)
                 ?? throw new InvalidDataException("The 110CN guild snapshot is absent.");
-            foreach (var (id, guild) in snapshot.Guilds)
-            {
-                if (id == 0 || guild is null || guild.GuildId != id || guild.Members is null ||
-                    guild.Npcs is null || guild.CommonBenefits is null || guild.Hongbaos is null ||
-                    guild.TodayAttendedMembers is null || guild.CargoHistory is null || guild.MileageHistory is null ||
-                    guild.ChatHistory is null ||
-                    guild.Members.Any(row => row.Key == 0 || row.Value is null || row.Value.CharacterId != row.Key ||
-                        row.Value.IndividualBenefits is null || row.Value.ClaimedSpecRewards is null))
-                    throw new InvalidDataException("Invalid identity or missing collections in the 110CN guild snapshot.");
-            }
+            Validate(snapshot);
             return snapshot;
         }
         catch (JsonException ex)
@@ -52,5 +43,25 @@ public static class Client110GuildSnapshotDocument
     }
 
     public static byte[] Write(Client110GuildPersistenceSnapshot snapshot)
-        => JsonSerializer.SerializeToUtf8Bytes(snapshot, Options);
+    {
+        Validate(snapshot);
+        return JsonSerializer.SerializeToUtf8Bytes(snapshot, Options);
+    }
+
+    private static void Validate(Client110GuildPersistenceSnapshot snapshot)
+    {
+        if (snapshot.Version != 1 || snapshot.Guilds is null)
+            throw new InvalidDataException("Invalid 110CN guild snapshot version or structure.");
+        foreach (var (id, guild) in snapshot.Guilds)
+            {
+                if (id == 0 || guild is null || guild.GuildId != id || guild.Members is null ||
+                    guild.Npcs is null || guild.CommonBenefits is null || guild.Hongbaos is null ||
+                    guild.TodayAttendedMembers is null || guild.CargoHistory is null || guild.MileageHistory is null ||
+                    guild.ChatHistory is null ||
+                    guild.Npcs.Any(row => row.Value is null || row.Key == 0 || row.Value.NpcId != row.Key) ||
+                    guild.Members.Any(row => row.Key == 0 || row.Value is null || row.Value.CharacterId != row.Key ||
+                        row.Value.IndividualBenefits is null || row.Value.ClaimedSpecRewards is null))
+                    throw new InvalidDataException("Invalid identity or missing collections in the 110CN guild snapshot.");
+            }
+    }
 }
