@@ -15,6 +15,10 @@ internal static partial class PetEvolutionPersistenceTests
 
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN B569 evolution preserves an earlier original resource cutoff",
+            () => EvolveAt(7, 80, false, lifetime: 600, original: 1900000900, sourceEnd: 1900000030, expectedEnd: 1900000030));
+        yield return ("110CN B569 evolution keeps an earlier saved instance cutoff",
+            () => EvolveAt(7, 80, false, original: 1900000030, sourceEnd: 1900000900, expectedEnd: 1900000030));
         yield return ("110CN B422 evolution applies relative lifetime to both pet representations", () => EvolveAt(7, 80, false, lifetime: 600, expectedEnd: 1900000600));
         yield return ("110CN B422 evolution cannot produce an already expired pet", () => EvolveAt(7, 80, true, end: 1900000000));
         yield return ("110CN B422 pet evolution keeps the shorter original lifetime", () => EvolveAt(7, 80, false, lifetime: 600, original: 1900000030, expectedEnd: 1900000030));
@@ -539,10 +543,11 @@ internal static partial class PetEvolutionPersistenceTests
     }
 
     private static Task EvolveAt(byte list, ushort slot, bool reject, ushort jobs = ushort.MaxValue, byte level = 1,
-        uint lifetime = 0, long? end = null, int? original = null, long? expectedEnd = null)
+        uint lifetime = 0, long? end = null, int? original = null, long? expectedEnd = null, long? sourceEnd = null)
     {
         var (account, empty) = AvatarServiceTestSeed.Empty();
         var pet = SpecialAssetsTests.Asset(LocalSpecialItemKind.Pet, id: Input) with { Location = list, Slot = slot };
+        if (sourceEnd is not null) pet = pet with { Template = pet.Template with { ResourceExpiration = sourceEnd } };
         if (original is { } prior)
         {
             byte[] core = pet.Core153.ToArray();

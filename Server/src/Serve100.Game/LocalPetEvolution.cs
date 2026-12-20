@@ -187,12 +187,12 @@ public static class LocalPetEvolutionRules
         BinaryPrimitives.WriteUInt32LittleEndian(core.AsSpan(2), outputDef.Template.TemplateId);
         byte binding = outputDef.Template.InitialSealed ? (byte)1 : (byte)0;
         core[13] = binding;
-        long? petExpiry = target.Attributes.ExpiresAt;
+        long? petExpiry = LocalFixedExpirationPolicy.EffectiveExpiry(target);
+        if (LocalFixedExpirationPolicy.EffectiveResourceExpiration(target.Template) is { } limit)
+            petExpiry = Math.Min(petExpiry ?? limit, limit);
         if (LocalGiftSpecialRewards.Expiration(outputDef.Template, DateTimeOffset.FromUnixTimeSeconds(now)) is { } deadline)
-        {
-            petExpiry = LocalFixedExpirationPolicy.EffectiveExpiry(target) is { } original ? Math.Min(original, deadline) : deadline;
-            BinaryPrimitives.WriteInt32LittleEndian(core.AsSpan(56), checked((int)petExpiry.Value));
-        }
+            petExpiry = Math.Min(petExpiry ?? deadline, deadline);
+        BinaryPrimitives.WriteInt32LittleEndian(core.AsSpan(56), checked((int)(petExpiry ?? 0)));
         string nextName = string.IsNullOrEmpty(detail.Name) || detail.Name == inputDef.Name ? outputDef.Name : detail.Name;
         var nextDetail = definition.ResetLevel
             ? detail with { Name = nextName, Level = 1, Exp = 0 }
