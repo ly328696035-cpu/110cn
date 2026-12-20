@@ -376,6 +376,7 @@ public static partial class Client110NoblesseCodeModule
         public int Difficulty = 0;
         public int StateTimestamp = 0;
         public bool LastRunSucceeded;
+        public bool HasPendingRewards => LastRunSucceeded && LootItems.Count > 0;
         public bool UsedEnhancedTicket;
         public uint RunCounter;
         public int CurrentAreaIndex = 0;
@@ -916,7 +917,7 @@ public static partial class Client110NoblesseCodeModule
                     {
                         if (state.InDungeonCombat
                             || (state.BoardInitialized && state.RoomState is 1 or 2 or 3)
-                            || (state.LastRunSucceeded && state.LootItems.Count > 0))
+                            || state.HasPendingRewards)
                         {
                             busy = true;
                         }
@@ -986,7 +987,8 @@ public static partial class Client110NoblesseCodeModule
                     int selectedDiff;
                     lock (state.SyncRoot)
                     {
-                        alreadyStarted = state.BoardInitialized && state.RoomState is 0 or 1 or 2 or 3;
+                        alreadyStarted = state.HasPendingRewards || state.InDungeonCombat
+                            || (state.BoardInitialized && state.RoomState is 0 or 1 or 2 or 3);
                         selectedDiff = state.Difficulty;
                     }
                     if (alreadyStarted)
@@ -1107,7 +1109,7 @@ public static partial class Client110NoblesseCodeModule
                     lock (state.SyncRoot)
                     {
                         if ((state.BoardInitialized && state.RoomState is 0 or 1 or 2 or 3)
-                            || (state.LastRunSucceeded && state.LootItems.Count > 0))
+                            || state.HasPendingRewards)
                         {
                             canRejoin = true;
                             // 断线重连必须复位战斗锁定标志，防止副本中掉线后永久 err=7 卡死

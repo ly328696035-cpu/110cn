@@ -66,6 +66,24 @@ public static partial class Client110AdvancedAndNoblesseTests
                 .U32(0).U32(0).I32(-1).U32(0).U32(0).I32(-1).Bytes();
         }
 
+        public async Task Save(Client110NoblessePersistedState state)
+        {
+            await store.MutateNoblesseAsync(Account, _ => state, default);
+            Restart();
+        }
+
+        public static Client110NoblessePersistedState Victory() => new()
+        {
+            ActiveCharacterId = 1001,
+            Difficulty = 2,
+            RunCounter = 5,
+            RoomState = 4,
+            LastRunSucceeded = true,
+            UsedEnhancedTicket = true,
+            RewardSlots = [new(1001, 2), new(1002, 1)],
+            LootItems = [new(100051162, 1, []), new(100051163, 1, [])]
+        };
+
         public ValueTask DisposeAsync() => session.DisposeAsync();
     }
 
@@ -100,5 +118,17 @@ public static partial class Client110AdvancedAndNoblesseTests
         var saved = await b.Read();
         Check.Equal(running ? 0 : 7, saved.SelectedTeamIndex);
         Check.Equal(running, saved.BoardInitialized);
+    }
+
+    private static async Task NoblesseStartWithRewards(bool pending)
+    {
+        await using var b = await BoardProbe.Open();
+        if (pending)
+            await b.Save(BoardProbe.Victory());
+        await b.Send(1996, [], !pending);
+        var next = await b.Read();
+        Check.Equal(pending ? 5 : 1, next.RunCounter);
+        Check.Equal(pending ? 2 : 0, next.LootItems.Length);
+        Check.Equal(!pending, next.BoardInitialized);
     }
 }
