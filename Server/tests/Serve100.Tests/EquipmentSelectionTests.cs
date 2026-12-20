@@ -14,6 +14,8 @@ internal static class EquipmentSelectionTests
     internal sealed record State(LocalAccountSnapshot Account,LocalAssetsSnapshot Assets);
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN B664 selection rejects paid changes between tied maximum abilities",()=>TiedMaximum(true));
+        yield return ("110CN B664 selection upgrades a lower grade in a tied list",()=>TiedMaximum(false));
         yield return("Selection weighted boundaries charge once and keep the candidate separate from the active item",WeightedCandidates);
         yield return("Selection apply needs the exact committed candidate receipt and current owner revision scene and instance",ApplyProof);
         yield return("Selection applies the last paid candidate once across online luck ticks",()=>EquipmentSelectionTransactionTests.ApplyAfterLuck());
@@ -351,6 +353,23 @@ internal static class EquipmentSelectionTests
         var paid=Commit(before,plan);var applied=Plan(paid,Command(paid.Assets,Remodel,1) with {SelectionPending=Pending(paid,plan)});
         Check.Equal(candidate,Item(applied.Assets,Remodel).Attributes.Selection!);
         Check.Bytes(new byte[]{1,2,3,4,5},Item(applied.Assets,Remodel).Detail.ToArray());
+        return Task.CompletedTask;
+    }
+
+    private static Task TiedMaximum(bool atMaximum)
+    {
+        var before=Active(Fixture(),Pants,atMaximum?(byte)83:(byte)65);
+        var catalog=new Catalog();
+        var definition=catalog.Definitions[Pants];
+        var lane=definition.Lanes[0];
+        var grouped=lane with {ListId=1000,Options=lane.Options.Select(option=>option with {Group=1}).ToImmutableArray()};
+        catalog.Definitions[Pants]=definition with {Type="spring festival",Lanes=[grouped]};
+        foreach(byte mode in new byte[]{1,2})
+        {
+            LocalEquipmentCraftPlan Upgrade()=>Plan(before,Command(before.Assets,mode:mode),catalog);
+            if(atMaximum)Check.Throws<InvalidDataException>(()=>Upgrade());
+            else Check.Equal((byte)97,Item(Upgrade().Assets,Pants).Attributes.Selection!.First);
+        }
         return Task.CompletedTask;
     }
 }

@@ -93,7 +93,8 @@ public static partial class LocalEquipmentCraftRules
                     var maximum=lane.Options.Where(option=>option.AbilityId!=lane.DefaultAbilityId&&option.Group==current.Group)
                         .OrderByDescending(option=>option.Grade).FirstOrDefault()
                         ??throw new InvalidDataException("Selection maximum is unavailable");
-                    ids[lane.Ordinal]=maximum.AbilityId;
+                    // Several distinct abilities may share the highest grade.
+                    if(maximum.Grade>current.Grade)ids[lane.Ordinal]=maximum.AbilityId;
                 }
                 candidate=active=SelectionState(source,ids);
                 if(active==source.Attributes.Selection)throw new InvalidDataException("Selection is already at its maximum");
