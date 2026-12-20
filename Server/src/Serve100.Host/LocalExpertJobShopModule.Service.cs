@@ -31,7 +31,8 @@ public sealed partial class LocalExpertJobShopModule
                 PrepareEquipment?.Invoke(ids.Concat(ids.Select(id=>catalog.FindCard(id)?.BeadId??0).Where(id=>id!=0)));
             }
         }
-        await using var owners=await LocalSocialOwners.AcquireAsync([context,peer],token);
+        await using var owners=await LocalSocialOwners.TryAcquirePeerAsync(context,peer,token)
+            ??throw new Rejected("Profession keeper disconnected before service");
         Require(LocalItemRules.SameAssets(original,Assets(owners.Snapshot(context))),"Profession inputs changed while waiting");
         var customer=await ReadAsync(context,owners,token);var keeper=await ReadAsync(peer,owners,token);
         var shop=owners.Snapshot(peer).Get<LocalExpertJobShopState>();
