@@ -145,6 +145,9 @@ public static class LocalPetGrowthRules
         ValidatePlan(account,before,petGrowth);
         var original=account.Selected!.Gameplay.SpecialAssets.Items;
         var planned=petGrowth.Character.Gameplay.SpecialAssets.Items;
+        var grownPet=planned.Single(row=>row.Location==3&&row.Slot==26);
+        if(!character.Gameplay.SpecialAssets.Items.Any(row=>LocalSpecialAssetsRules.Same(grownPet,row)))
+            throw new InvalidDataException("Pet growth receipt requires its exact updated pet");
         var restored=character.Gameplay.SpecialAssets.Items.Select(row=>
             row.InstanceId!=Guid.Empty
             &&planned.FirstOrDefault(p=>p.InstanceId==row.InstanceId) is {} grown

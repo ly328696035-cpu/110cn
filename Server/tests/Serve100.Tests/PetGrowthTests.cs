@@ -25,6 +25,8 @@ internal static class PetGrowthTests
     {public string Hash=>PetGrowthTests.Hash;public uint Reward(uint monsterLevel,uint playerLevel,uint type,decimal multiplier)=>0;}
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN B566 growth proof rejects the unchanged pet alongside a new receipt",()=>SharedGrowth(1,true));
+        yield return ("110CN B566 growth proof permits the matching upgraded pet",()=>SharedGrowth(1));
         yield return ("110CN B565 pet growth never lowers a retained level",()=>SharedGrowth(5));
         yield return ("110CN B565 ordinary pet keeps level one below the first threshold",()=>SharedGrowth(1));
         yield return ("110CN B317 pet with nonzero starting rank cannot regress to level one", () => SpeciesStart(5, 1, 5));
@@ -96,7 +98,7 @@ internal static class PetGrowthTests
         public ValueTask<IPreparedLocalAssetsWrite> PrepareAssetsAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalAssetsSnapshot next,CancellationToken token)=>throw new NotSupportedException();
     }
     private static Task SharedDungeonValidateAndRestore()=>SharedGrowth(1);
-    private static async Task SharedGrowth(byte savedLevel)
+    private static async Task SharedGrowth(byte savedLevel,bool checkMissing=false)
     {
         var owner=Guid.NewGuid();var now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         var c=new Catalog(isClient110:true);
@@ -170,6 +172,11 @@ internal static class PetGrowthTests
         Check.Throws<InvalidDataException>(()=>LocalAssetsRules.ValidateGameplayPlan(account,assets,plan.Character,plan.Assets));
 
         // With ValidateAndRestore, ValidateGameplayPlan succeeds.
+        if(checkMissing)
+        {
+            var missing=LocalPetGrowthRules.RestoreDetails(plan.Character,character);
+            Check.Throws<InvalidDataException>(()=>LocalPetGrowthRules.ValidateAndRestore(account,assets,missing,growth));
+        }
         var verified=LocalPetGrowthRules.ValidateAndRestore(account,assets,plan.Character,growth);
         LocalAssetsRules.ValidateGameplayPlan(account,assets,verified,plan.Assets);
 
