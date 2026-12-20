@@ -181,6 +181,8 @@ public static partial class Client110LegionPreBakalModule
         if (!scope.IsMultiMemberParty || dungeonId == 0)
             return;
 
+        var runId = senderContext.Session.Snapshot.Get<LocalDungeonState>()?.RunId ?? Guid.Empty;
+        if (runId == Guid.Empty) return;
         byte[] selfStateFrame = EncodeNoticeFrame(3, 0, LocalDungeonPackets.State(senderCharacter.Id));
         foreach (var member in scope.OnlineMembers)
         {
@@ -189,12 +191,13 @@ public static partial class Client110LegionPreBakalModule
                 continue;
             var peerRun = peer.Session.Snapshot.Get<LocalDungeonState>();
             if (peerRun is not { Phase: LocalDungeonPhase.Loading or LocalDungeonPhase.Ready, Definition.Id: var peerDungeonId }
-                || peerDungeonId != dungeonId)
+                || peerDungeonId != dungeonId || peerRun.RunId != runId)
                 continue;
 
             await SendNoticeFrameAsync(senderContext, 3, sequence, LocalDungeonPackets.State(member.Character.Id), token);
             if (peer.TrySendBatch is not null)
-                peer.TrySendBatchChunked([selfStateFrame], () => peer.Session.Snapshot.Active);
+                peer.TrySendBatchChunked([selfStateFrame], () => scope.CanDeliver(member)
+                    && peer.Session.Snapshot.Get<LocalDungeonState>()?.RunId == runId);
         }
     }
 
