@@ -440,18 +440,18 @@ public static partial class Client110LegionPreBakalModule
                                 var pool = IspinsOperationPools[state.IspinsSelectedCardId == 7 ? 1 : 2];
                                 consumableLimit = checked((ushort)pool.Single(card => card.OperIndex == state.IspinsSelectedCardId).OperParam);
                             }
-                            phase = phase is >= 0 and < 4 ? phase : Math.Clamp(state.IspinsPhaseIndex, 0, 3);
+                            if (phase is < 0 or >= 4) break;
                             if (runtime.Catalog.Ispins.TryGetDragonByIndex(phase, out var dragon))
                                 targetDungeon = dragon.DungeonId;
                             break;
                         case Client110LegionType.DimensionCloister:
-                            phase = phase is >= 0 and < 3 ? phase : Math.Clamp(state.CloisterPhaseIndex, 0, 2);
+                            if (phase is < 0 or >= 3) break;
                             short bossIndex = state.CloisterWeeklyBossOrder[phase];
                             if (runtime.Catalog.DimensionCloister.TryGetBossByIndex(bossIndex is >= 0 and < 5 ? bossIndex : (short)phase, out var cloisterBoss))
                                 targetDungeon = cloisterBoss.DungeonId;
                             break;
                         case Client110LegionType.DuskyIsland:
-                            phase = phase is >= 0 and < 3 ? phase : Math.Clamp(state.DuskyPhaseIndex, 0, 2);
+                            if (phase is < 0 or >= 3) break;
                             if (runtime.Catalog.DuskyIsland.TryGetBossByIndex(phase, out var duskyBoss))
                                 targetDungeon = duskyBoss.DungeonId;
                             duskyEnteringCard = ResolveEnteringDuskyStageCardLocked(state, phase);

@@ -193,4 +193,16 @@ public static partial class Client110LegionPreBakalTests
         Check.Equal(!changed, Ack(card, 2046)[0] == 1);
         Check.Equal(!changed, h.Session.Snapshot.Get<LocalDungeonState>()?.Phase == LocalDungeonPhase.Loading);
     }
+
+    private static async Task LegionPhaseRange(bool changed)
+    {
+        foreach (var (channel, town, type, count) in new[] { (81, 146, 101u, 4), (84, 160, 102u, 3), (91, 178, 103u, 3) })
+        {
+            await using var h = await CreateHarnessAsync(channel, (ushort)town, Client110LegionBakalCatalog.Default, false);
+            var frames = await h.SendAsync(2044, BuildC2044(type, changed ? count : count - 1), 1);
+            Check.Equal(!changed, Ack(frames, 2044)[0] == 1);
+            Check.Equal(!changed, frames.Any(f => f.Opcode == 29));
+            if (changed) Check.Equal((byte)0, Ack(await h.SendAsync(2044, BuildC2044(type, -1), 2), 2044)[0]);
+        }
+    }
 }
