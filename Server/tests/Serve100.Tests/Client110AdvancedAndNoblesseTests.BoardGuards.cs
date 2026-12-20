@@ -360,4 +360,15 @@ public static partial class Client110AdvancedAndNoblesseTests
         Check.Equal(defeated ? 0 : 850000, b.NoticeInt(2187, 12));
         Check.Equal(defeated ? 2 : 1, b.NoticeInt(2185));
     }
+
+    private static async Task NoblesseWipeRestart(bool wipe)
+    {
+        await using var b = await BoardProbe.Open();
+        await b.Send(1996, []);
+        await b.Send(2001, BoardProbe.Args(0, 0, wipe ? 0 : 1000000, 500000));
+        b.Restart();
+        await b.Send(1997, []);
+        Check.Equal(wipe ? 2 : 1, b.NoticeInt(2185));
+        Check.Equal(wipe ? 0 : 1000000, b.NoticeInt(2187, 12));
+    }
 }

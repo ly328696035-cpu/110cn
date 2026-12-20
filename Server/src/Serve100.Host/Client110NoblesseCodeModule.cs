@@ -1415,6 +1415,8 @@ public static partial class Client110NoblesseCodeModule
                             state.Areas[req.TargetId] = state.Areas[req.TargetId] with { BossHpRate = hp };
                         }
                     }
+                    if (wipeN2189 is not null)
+                        await PersistNoblesseStateAsync(context, character.Id, state, runtime, token);
                     await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110NoblesseCodePackets.AckEmptySuccess(), token);
                     if (wipeN2189 is not null && wipeN2185 is not null && wipeN2187 is not null)
                     {
