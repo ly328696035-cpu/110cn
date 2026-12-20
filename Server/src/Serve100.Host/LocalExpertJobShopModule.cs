@@ -62,11 +62,6 @@ public sealed partial class LocalExpertJobShopModule(ILocalSocialTransferStore s
                         handling=true;LocalExpertJobPackets.ReadEmpty(packet.Body);
                         throw new Rejected("请先收摊，再放弃副职业。");
                     }
-                    // Enchanters can equip and unequip targets while their stall is deployed.
-                    // A real trade or scene change still invalidates the stall through Live.
-                    if(context.NativeRequestIsNew!=false&&context.Session.Snapshot.Get<LocalExpertJobShopState>() is {Active:true} stall
-                        &&packet.Opcode==19&&stall.Job!=1)
-                        await EndAsync(context,token);
                 }
                 delegated=true;
                 var result=inner is null?new RouteResult("LocalExpertJobShopIgnored"):await inner.HandleAsync(packet,context,token);
@@ -74,6 +69,10 @@ public sealed partial class LocalExpertJobShopModule(ILocalSocialTransferStore s
                     &&result.Outcome is "LocalPlayerTradeInvited" or "LocalPlayerTradeAccepted")
                     await EndAsync(context,token);
                 if(packet.Class==1&&packet.Opcode is 44 or 240 or 236 or 603 or 238&&context.NativeRequestIsNew!=false&&result.Outcome=="LocalExpertJobCompleted")
+                    await EndAsync(context,token);
+                if(packet.Class==1&&packet.Opcode==19&&context.NativeRequestIsNew!=false
+                    &&context.Session.Snapshot.Get<LocalExpertJobShopState>() is {Active:true,Job:3}
+                    &&result.Outcome is "Client110AssetsMoved" or "LocalAssetsMoved" or "Client110SpecialAssetsMoved")
                     await EndAsync(context,token);
                 placementMovement=packet.Class==1
                     &&(packet.Opcode==35&&result.Outcome=="LocalEntryPositionSaved"

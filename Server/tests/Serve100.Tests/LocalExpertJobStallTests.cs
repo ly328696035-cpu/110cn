@@ -11,6 +11,8 @@ internal static partial class LocalExpertJobStallTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("110CN B680 分解师移动物品被拒或仅重放时保留摊位",()=>Interrupt(19,new byte[17],true?"Client110AssetsRejected":"Client110AssetsMoved",true));
+        yield return("110CN B680 committed inventory move",()=>Interrupt(19,new byte[17],false?"Client110AssetsRejected":"Client110AssetsMoved",false));
         yield return("110CN B679 修理升级或制作失败时不撤销摊位",()=>Interrupt(236,[],true?"LocalExpertJobRejected":"LocalExpertJobCompleted",true));
         yield return("110CN B679 repair succeeds",()=>Interrupt(236,[],false?"LocalExpertJobRejected":"LocalExpertJobCompleted",false));
         yield return("110CN B678 使用消耗品不再触发学习配方的收摊动作",()=>Interrupt(44,new byte[15],true?"Client110PotionUsed":"LocalExpertJobCompleted",true));
