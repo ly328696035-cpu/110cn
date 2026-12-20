@@ -62,6 +62,7 @@ public static class LocalAbsoluteAvatarRules
             ??throw new InvalidDataException("Absolute compound output is not in this source's job and generation table");
         if(product.Template.WornSlot>7||!LocalItemRules.PermitsJob(product.Template.UsableJobs,c.Job)||product.ResourcePeriod!=0
             ||product.Template.ResourceExpiration is not null||product.Template.RelativeLifetimeSeconds!=0
+            ||product.Template.DailyDeletion||product.Template.WeeklyDeletionDay is not null
             ||!product.Abilities.TryGetValue((byte)request.Ability,out ushort jobs)||!LocalItemRules.PermitsJob(jobs,c.Job))
             throw new InvalidDataException("Absolute compound output ability, part or lifetime is unavailable");
         var remaining=state.Items.Where(x=>!consumed.Contains(x.InstanceId)).ToImmutableArray();

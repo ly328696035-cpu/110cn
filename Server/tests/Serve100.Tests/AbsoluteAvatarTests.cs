@@ -12,17 +12,38 @@ namespace Serve100.Tests;
 
 internal static class AbsoluteAvatarTests
 {
-    private sealed class Catalog(byte count=4,byte grade=2):ILocalAbsoluteAvatarCatalog
+    private static Task PermanentOutput(bool edge)
+    {
+        var c=new Catalog();
+        var (a,b)=AvatarServiceTestSeed.Materialized(c.Source,65);
+        var profile=a.Selected!.Gameplay with {SpecialAssets=LocalGameplayProfile.Empty.SpecialAssets};
+        var grants=c.Inputs.Values.Select(x=>LocalGiftSpecialRewards.Avatar(Catalog.Product(x.Template),4,DateTimeOffset.FromUnixTimeSeconds(1800000000),123456)).ToImmutableArray();
+        profile=LocalSpecialAssetsRules.PlanGrant(profile,grants).MaterializeSpecialAssets(Guid.NewGuid,()=>throw new InvalidOperationException());
+        var selected=a.Selected with {Gameplay=profile};
+        a=a with {Selected=selected,Characters=[selected]};
+        LocalAbsoluteAvatarPlan Apply(Catalog catalog)=>LocalAbsoluteAvatarRules.Plan(a,b,Request(),catalog,1800000000,123456);
+        if(edge)
+        {
+            Check.Throws<InvalidDataException>(()=>Apply(new(daily:true)));
+            Check.Throws<InvalidDataException>(()=>Apply(new(weekly:3)));
+        }
+        else Check.True(Apply(c).Character.Gameplay.SpecialAssets.Items.Single().Attributes.ExpiresAt is null);
+        return Task.CompletedTask;
+    }
+
+    private sealed class Catalog(byte count=4,byte grade=2,bool daily=false,byte? weekly=null):ILocalAbsoluteAvatarCatalog
     {
         public LocalItemTemplate Source=new(490706390,LocalItemKind.Stackable,65,120,ushort.MaxValue,1000,0,1,ushort.MaxValue,new('A',64)){PvfGiftItem=true};
         public Dictionary<uint,LocalAvatarCompoundInput> Inputs=Enumerable.Range(0,count).ToDictionary(i=>(uint)(100+i),i=>new LocalAvatarCompoundInput(SpecialAssetsTests.Template(LocalSpecialItemKind.Avatar,(ushort)(i%8),(uint)(100+i)),grade,true));
         public static LocalAvatarBoxProduct Product(LocalSpecialTemplate template)=>new(template,ImmutableDictionary<byte,ushort>.Empty.Add(4,ushort.MaxValue)){Model=3};
-        public LocalAbsoluteAvatarDefinition? Definition(byte job,uint source)=>job==0&&source==Source.TemplateId?new(Source,count,grade,[Product(SpecialAssetsTests.Template(LocalSpecialItemKind.Avatar,3,300))]):null;
+        public LocalAbsoluteAvatarDefinition? Definition(byte job,uint source)=>job==0&&source==Source.TemplateId?new(Source,count,grade,[Product(SpecialAssetsTests.Template(LocalSpecialItemKind.Avatar,3,300) with {DailyDeletion=daily,WeeklyDeletionDay=weekly})]):null;
         public LocalAvatarCompoundInput? Input(uint id)=>Inputs.GetValueOrDefault(id);
     }
     private static LocalAbsoluteAvatarCompoundCommand Request(int count=4)=>new(1113,65,300,4,Enumerable.Range(0,count).Select(i=>new LocalAbsoluteAvatarInput((ushort)i,(uint)(100+i))).ToImmutableArray());
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("110CN B562 absolute compound refuses scheduled deletion outputs",()=>PermanentOutput(true));
+        yield return("110CN B562 absolute compound creates a permanent avatar",()=>PermanentOutput(false));
         yield return("Absolute avatar1113 independent144B opaque request and exact55B eight signed input slots ACK",Wire);
     }
     public static IEnumerable<(string,Func<Task>)> MySqlCases()
