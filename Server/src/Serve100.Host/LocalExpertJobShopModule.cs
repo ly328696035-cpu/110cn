@@ -228,7 +228,9 @@ public sealed partial class LocalExpertJobShopModule(ILocalSocialTransferStore s
         }
         owners.Commit(new Dictionary<GameSession,CommandEffect>{{context.Session,Effect("Closed",shop with {Active=false})}},static()=>{},token);
         await owners.ReleaseReservationsAsync();
-        await LocalSocialDelivery.SendFramesAsync(context,[Frame(526,LocalExpertJobShopPackets.Closed(shop.Character),0)],token);
+        await LocalSocialDelivery.SendFramesAsync(context,[Frame(526,LocalExpertJobShopPackets.Closed(shop.Character),0)],token,
+            TimeSpan.FromSeconds(5),current=>current.Get<LocalExpertJobShopState>() is {Active:false} closed
+                &&closed.ShopId==shop.ShopId&&current.Get<LocalChannelState>()?.SelectionGeneration==shop.SelectionGeneration);
     }
     internal byte[] Opened(RouteContext source,LocalExpertJobShopState shop,ushort sequence=0,LocalExpertJobState? frozen=null)
     {

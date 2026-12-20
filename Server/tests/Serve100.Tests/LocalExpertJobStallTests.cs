@@ -11,6 +11,8 @@ internal static partial class LocalExpertJobStallTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("110CN B696 重开摊位后丢弃旧摊位的延迟关闭通知",()=>CloseQueued(true));
+        yield return("110CN B696 closed shop still current",()=>CloseQueued(false));
         yield return("110CN B695 开摊回包出队前确认店铺仍有效",()=>OpenQueued(true));
         yield return("110CN B695 open notification current",()=>OpenQueued(false));
         yield return("110CN B694 代工事务准备后复核材料及目标的到期时间",()=>ExpiryDuringPrepare(true));
