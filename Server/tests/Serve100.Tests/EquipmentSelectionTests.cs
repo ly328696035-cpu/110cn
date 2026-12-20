@@ -14,6 +14,8 @@ internal static class EquipmentSelectionTests
     internal sealed record State(LocalAccountSnapshot Account,LocalAssetsSnapshot Assets);
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN B667 selection coupon requires the declared user class and level",()=>CouponUser(true));
+        yield return ("110CN B667 selection coupon works for the declared user at the threshold",()=>CouponUser(false));
         yield return ("110CN B666 selection accepts a legitimately traded blessing voucher",()=>CouponTrade(true));
         yield return ("110CN B666 selection still consumes one unused blessing voucher",()=>CouponTrade(false));
         yield return ("110CN B665 selection replacement rejects a second identifier of the same damage group",()=>ReplacementGroup(true));
@@ -401,6 +403,22 @@ internal static class EquipmentSelectionTests
         Check.Equal((byte)97,Item(plan.Assets,Pants).Attributes.Selection!.First);
         Check.True(LocalItemRules.All(plan.Assets).All(row=>row.InstanceId!=coupon.InstanceId));
         Check.Equal(before.Assets.Gold,plan.Assets.Gold);
+        return Task.CompletedTask;
+    }
+
+    private static Task CouponUser(bool restricted)
+    {
+        foreach(var template in new[]{
+            Items.Get(Coupon)! with {MinimumLevel=restricted?(byte)101:(byte)100},
+            Items.Get(Coupon)! with {UsableJobs=restricted?(ushort)2:(ushort)1}})
+        {
+            var before=Change(Active(Fixture(),Pants,11),Coupon,row=>row with {Template=template});
+            var command=Command(before.Assets,mode:2);
+            LocalEquipmentCraftPlan Use()=>LocalEquipmentCraftRules.Plan(before.Account,before.Assets,command,new Catalog(),
+                new EquipmentCraftTests.OverrideTemplate(Items,template),0);
+            if(restricted)Check.Throws<InvalidDataException>(()=>Use());
+            else Check.Equal((byte)97,Item(Use().Assets,Pants).Attributes.Selection!.First);
+        }
         return Task.CompletedTask;
     }
 }

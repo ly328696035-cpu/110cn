@@ -105,6 +105,7 @@ public static partial class LocalEquipmentCraftRules
                         {
                             var blessing=catalog.FindSelectionBlessing(row.Template.TemplateId)!;
                             return SelectionPaymentRow(row,before,templates)&&row.Template.ResourceHash==blessing.ResourceHash
+                                &&CanUseCraftItem(account.Selected!,row.Template)
                                 &&(!blessing.RequireSingleInInventory||all.Where(other=>other.Location==0&&other.Template.TemplateId==row.Template.TemplateId).Sum(other=>(long)other.Count)==1);
                         })??throw new InvalidDataException("A matching maximum selection voucher is unavailable or must be stored singly");
                     coupon=voucher.Template.TemplateId;
