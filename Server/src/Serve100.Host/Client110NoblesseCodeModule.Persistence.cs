@@ -396,6 +396,14 @@ public static partial class Client110NoblesseCodeModule
             }
         }
 
+        var preparedTemplates = new Dictionary<uint, LocalItemTemplate>();
+        foreach (uint id in distinctIds)
+        {
+            if (templates.Get(id) is not { } template)
+                return (false, true);
+            preparedTemplates.Add(id, template);
+        }
+
         var now = DateTimeOffset.FromUnixTimeSeconds(nowUnix);
         var optionRule = ResolveNoblesseOptionLevelRule(difficulty, usedEnhancedTicket);
 
@@ -412,8 +420,9 @@ public static partial class Client110NoblesseCodeModule
         int eqIndex = 0;
         foreach (var (_, rawTargetCharNo, itemId, count) in chosenLoots)
         {
-            if (itemId == 0 || count == 0 || templates.Get(itemId) is not { } template)
+            if (itemId == 0 || count == 0)
                 return (false, true);
+            var template = preparedTemplates[itemId];
             ushort recipientId = IsAccountChar(rawTargetCharNo)
                 ? checked((ushort)rawTargetCharNo)
                 : checked((ushort)currentCharacterId);
@@ -453,7 +462,7 @@ public static partial class Client110NoblesseCodeModule
             foreach (var (itemId, count) in clearMaterials)
             {
                 if (itemId == 0 || count == 0)
-                    continue;
+                    return (false, true);
                 map[itemId] = map.TryGetValue(itemId, out ulong prev) ? prev + count : count;
             }
         }
@@ -476,8 +485,7 @@ public static partial class Client110NoblesseCodeModule
             {
                 foreach (var (itemId, totalCount) in stacks)
                 {
-                    if (templates.Get(itemId) is not { } tpl)
-                        continue;
+                    var tpl = preparedTemplates[itemId];
                     uint stackLimit = Math.Max(1u, tpl.StackLimit);
                     ulong remaining = totalCount;
                     while (remaining > 0)

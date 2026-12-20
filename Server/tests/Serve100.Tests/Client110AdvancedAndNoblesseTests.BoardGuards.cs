@@ -42,7 +42,7 @@ public static partial class Client110AdvancedAndNoblesseTests
                 return ValueTask.CompletedTask;
             }, (_, _) => ValueTask.CompletedTask) { Client110Bridge = true, ChannelId = 80 };
             var handlers = Client110NoblesseCodeModule.Routes([], () => DateTimeOffset.FromUnixTimeSeconds(1800000000),
-                itemTemplates: new FakeNoblesseItemTemplates(), advancedStore: store);
+                itemTemplates: Templates, advancedStore: store);
             routes = new Harness(session, ctx, handlers.ToDictionary(p => p.Key, p => p.Value), frames);
         }
 
@@ -172,6 +172,8 @@ public static partial class Client110AdvancedAndNoblesseTests
 
         public int AltMailCount => store.ReadDeliveredMails(Account, 1002).Count;
         public List<string> MailKeys { get; } = [];
+
+        public ILocalItemTemplates Templates { get; set; } = new FakeNoblesseItemTemplates();
 
         public ValueTask DisposeAsync() => session.DisposeAsync();
     }
@@ -448,5 +450,24 @@ public static partial class Client110AdvancedAndNoblesseTests
         Check.Equal(missing ? 0 : 1, b.MailKeys.Count);
         Check.Equal(missing ? 0 : 1, b.AltMailCount);
         Check.Equal(missing, (await b.Read()).LastRunSucceeded);
+    }
+
+    private sealed class MissingNoblesseMaterial : ILocalItemTemplates
+    {
+        private readonly FakeNoblesseItemTemplates inner = new();
+        public LocalItemTemplate? Get(uint id)
+            => id == Client110NoblesseCodeModule.DarkEyeBatteryItemId ? null : inner.Get(id);
+    }
+
+    private static async Task NoblesseMissingMaterials(bool missing)
+    {
+        await using var b = await BoardProbe.Open();
+        if (missing)
+            b.Templates = new MissingNoblesseMaterial();
+        await b.Save(BoardProbe.Victory());
+        await b.Send(2004, BoardProbe.Divide(0, 1), !missing);
+        Check.Equal(missing ? 0 : 1, b.MailKeys.Count);
+        Check.Equal(missing ? 0 : 1, b.AltMailCount);
+        Check.Equal(missing ? 2 : 0, (await b.Read()).LootItems.Length);
     }
 }
