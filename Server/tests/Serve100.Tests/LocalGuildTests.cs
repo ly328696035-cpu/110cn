@@ -15,6 +15,7 @@ internal static partial class LocalGuildTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        foreach (var test in GuildExtensionCases()) yield return test;
         foreach (var test in GuildSocialCases()) yield return test;
         yield return("110CN B161 guild history includes accepted guild messages",()=>GuildHistory(6, "hello", 1));
         yield return("110CN B161 guild history excludes area messages",()=>GuildHistory(3, "hello", 0));

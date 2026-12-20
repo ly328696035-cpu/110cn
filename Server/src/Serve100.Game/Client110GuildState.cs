@@ -420,7 +420,7 @@ public sealed class Client110GuildStateStore
         _filePath = string.IsNullOrWhiteSpace(filePath) ? null : filePath;
         _persistence = persistence;
         if (persistence is null)
-            _snapshot = Load(_filePath);
+            _snapshot = LoadForImport(_filePath);
         else
         {
             _snapshot = new(); // Used only by unbound callers.
@@ -434,25 +434,13 @@ public sealed class Client110GuildStateStore
             return new();
         try
         {
-            return Client110GuildSnapshotDocument.Read(File.ReadAllBytes(path));
+            ReadOnlyMemory<byte> data = File.ReadAllBytes(path);
+            if (data.Span.StartsWith(System.Text.Encoding.UTF8.Preamble))
+                data = data[System.Text.Encoding.UTF8.Preamble.Length..];
+            return Client110GuildSnapshotDocument.Read(data);
         }
         catch (FileNotFoundException) { return new(); }
         catch (DirectoryNotFoundException) { return new(); }
-    }
-
-    private static Client110GuildPersistenceSnapshot Load(string? path)
-    {
-        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
-            return new();
-        try
-        {
-            string json = File.ReadAllText(path);
-            return JsonSerializer.Deserialize<Client110GuildPersistenceSnapshot>(json, JsonOptions) ?? new();
-        }
-        catch
-        {
-            return new();
-        }
     }
 
     private void SaveLocked()
