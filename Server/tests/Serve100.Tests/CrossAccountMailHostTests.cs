@@ -10,6 +10,8 @@ internal static class CrossAccountMailHostTests
 {
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN B601 cross account gold stops at the daily reset after prepare", () => ParcelDay(true));
+        yield return ("110CN B601 cross account gold commits one second before reset", () => ParcelDay(false));
         yield return ("110CN B86 mail sender reselection during name lookup cannot charge postage", () => PendingSender(94));
         yield return ("110CN B86 mail sender reselection during peer reservation cannot commit a parcel", PendingParcel);
         yield return ("110CN B86 mail stale same-account lookup cannot enter the delegated send", () => PendingSender(94, same: true));
@@ -503,7 +505,7 @@ internal static class CrossAccountMailHostTests
         private readonly CancellationTokenSource _deadline = new(TimeSpan.FromSeconds(10));
 
         public static async Task<Fixture> Create(bool otherSelected = false, bool characterList = false, bool offline = false,
-            ImmutableArray<LocalItemAsset> weiyang = default)
+            ImmutableArray<LocalItemAsset> weiyang = default, TimeProvider? clock = null)
         {
             var f = new Fixture();
             f.Policy.Weiyang = weiyang;
@@ -540,7 +542,7 @@ internal static class CrossAccountMailHostTests
             f.RecipientContext = new(f.Recipient, (raw, _) => Send(false, raw), (_, _) => ValueTask.CompletedTask) { AuthenticatedAccount = "cloud:2" };
             f.SenderContext = f.SenderContext with { OnlinePeers = () => offline ? [f.SenderContext] : [f.SenderContext, f.RecipientContext] };
             var fallback = new Fallback(f);
-            var routes = new LocalCrossAccountMailModule(f.Store, f.Policy).Routes(new ushort[] { 94, 315, 324 }
+            var routes = new LocalCrossAccountMailModule(f.Store, f.Policy, clock).Routes(new ushort[] { 94, 315, 324 }
                 .Select(op => new KeyValuePair<RouteKey, IFrameHandler>(new(TransportKind.Game, PacketDirection.ClientToServer, 1, op), fallback)));
             f._handlers = routes.ToDictionary(r => r.Key.Opcode, r => r.Value);
             return f;
@@ -624,6 +626,7 @@ internal static class CrossAccountMailHostTests
         public LocalSocialCharacter? FoundOverride;
         public Exception? CommitError;
         public int Prepares, Commits;
+        public Action? AfterPrepare;
         public Func<Task>? DuringFind;
         public async Task<LocalSocialCharacter?> FindSocialCharacterAsync(string name, CancellationToken token)
         {
@@ -641,6 +644,7 @@ internal static class CrossAccountMailHostTests
             plan.Proof.Validate(plan, policy); Prepares++;
             var write = new Write(this, Materialize(plan.Sender, plan.SenderNext), Materialize(plan.Recipient, plan.RecipientNext), plan);
             plan.Proof.ValidateMaterialized(plan, write);
+            AfterPrepare?.Invoke();
             return ValueTask.FromResult<IPreparedLocalSocialTransferWrite>(write);
         }
         private static LocalSocialParticipant Materialize(LocalSocialParticipant before, LocalSocialCharacterChange change)
@@ -666,5 +670,26 @@ internal static class CrossAccountMailHostTests
             }
             public void Dispose() { }
         }
+    }
+
+    private sealed class ParcelClock(DateTimeOffset start) : TimeProvider
+    {
+        public DateTimeOffset Now = start;
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    private static async Task ParcelDay(bool reset)
+    {
+        var clock = new ParcelClock(new(2036, 3, 1, 5, 59, 58, TimeSpan.FromHours(8)));
+        await using var f = await Fixture.Create(clock: clock);
+        f.SenderContext = f.SenderContext with { Client110Bridge = true };
+        f.Store.AfterPrepare = () => clock.Now = clock.Now.AddSeconds(reset ? 2 : 1);
+        await f.Handle(server: 1);
+        Check.Equal(1, f.Store.Prepares);
+        Check.Equal(reset ? 0 : 1, f.Store.Commits);
+        Check.Equal(reset ? 100000L : 99795L, f.Store.Sender.Assets!.Gold);
+        Check.Equal(reset ? 0 : 1, f.RecipientAccount.Selected!.Gameplay.Mailbox.Mails.Length);
+        Check.Equal(reset ? 0 : 1, f.RecipientPackets.Count);
+        Check.Equal(!reset, f.SenderPackets.Single(p => p.Class == 1).Body[0] == 1);
     }
 }

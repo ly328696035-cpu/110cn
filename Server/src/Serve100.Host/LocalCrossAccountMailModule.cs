@@ -130,8 +130,12 @@ public sealed class LocalCrossAccountMailModule(ILocalSocialTransferStore store,
                         [context.Session] = new("LocalPlayerMail", new Publication(afterSender, evidence))
                     };
                     if (recipientContext != null) effects.Add(recipientContext.Session, new("LocalPlayerMailReceived", new Publication(afterRecipient)));
+                    int? goldDay = send.Gold == 0 ? null : LocalPlayerMailRules.DayId(mail.PlannedAt);
                     result = owners.TryCommit(effects, () =>
                     {
+                        long now = module._clock.GetUtcNow().ToUnixTimeSeconds();
+                        if (goldDay is { } day && day != LocalPlayerMailRules.DayId(now))
+                            return false;
                         commitInvoked = true;
                         try { write.Commit(); return true; }
                         catch (LocalEntryPersistenceException error) { rollback = error; return false; }
