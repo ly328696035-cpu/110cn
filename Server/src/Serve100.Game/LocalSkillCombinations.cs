@@ -29,7 +29,7 @@ public static class LocalSkillCombinations
         if(preset is null || skills.IsDefaultOrEmpty)return skills;
         var roots=preset.Groups.Select((row,index)=>(row.RootSkillId,Slot:(ushort)index))
             .ToDictionary(row=>row.RootSkillId,row=>row.Slot);
-        var used=skills.Where(row=>!roots.ContainsKey(row.Id) && row.Slot>5)
+        var used=skills.Where(row=>!roots.ContainsKey(row.Id) && !LocalSkillsRules.ReservedShortcut(Job,row.Slot))
             .Select(row=>row.Slot).ToHashSet();
         var result=skills;
         for(int i=0;i<skills.Length;i++)
@@ -37,7 +37,7 @@ public static class LocalSkillCombinations
             var row=skills[i];
             if(!roots.TryGetValue(row.Id,out ushort slot))
             {
-                if(row.Slot>5)continue;
+                if(!LocalSkillsRules.ReservedShortcut(Job,row.Slot))continue;
                 slot=14;
                 while(used.Contains(slot) && slot<=254)slot++;
                 if(slot>254)throw new InvalidDataException("No free skill position for combination roots");

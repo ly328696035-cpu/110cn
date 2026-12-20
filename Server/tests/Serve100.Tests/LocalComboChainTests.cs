@@ -14,6 +14,19 @@ namespace Serve100.Tests;
 /// </summary>
 internal static class LocalComboChainTests
 {
+    private static Task ReservedBindings(bool edge)
+    {
+        var preset=new LocalComboPreset([new(118,[])]);
+        ImmutableArray<LocalLearnedSkill> rows=[new(118,1,0),new(46,3,edge?(ushort)6:(ushort)12),
+            new(77,1,edge?(ushort)13:(ushort)8),new(22,1,14)];
+        var moved=LocalSkillCombinations.RestoreRootSlots(rows,preset);
+        Check.Equal(edge?(ushort)15:rows[1].Slot,moved[1].Slot);
+        Check.Equal(edge?(ushort)16:rows[2].Slot,moved[2].Slot);
+        Check.Equal(rows[3],moved[3]);
+        Check.True(moved==LocalSkillCombinations.RestoreRootSlots(moved,preset));
+        return Task.CompletedTask;
+    }
+
     private static Task ContainerChild(bool edge)
     {
         ImmutableArray<ushort> sequence=edge?[46,118,119,77]:[46,77];
@@ -30,6 +43,8 @@ internal static class LocalComboChainTests
 
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("110CN B552 combo migration evacuates inaccessible shortcuts",()=>ReservedBindings(true));
+        yield return("110CN B552 combo migration retains the manual Y shortcut",()=>ReservedBindings(false));
         yield return("110CN B551 combo cannot invoke a root as its own step",()=>ContainerChild(true));
         yield return("110CN B551 combo keeps a learned child in sequence",()=>ContainerChild(false));
         yield return("Combination upload decodes the captured client body with or without its trailing byte",Decode);
