@@ -28,4 +28,15 @@ public static partial class Client110LegionPreBakalTests
             Check.Equal((byte)0, Ack(await h.SendAsync(2045, BuildC2045(102, 0, 1), 4), 2045)[0]);
         }
     }
+
+    private static async Task LegionStartReplay(bool changed)
+    {
+        await using var h = await CreateHarnessAsync(81, 146, Client110LegionBakalCatalog.Default, false);
+        Check.Equal(0u, StartError(await h.SendAsync(2042, BuildC2042(101), 1)));
+        await h.SendAsync(2046, BuildC2046OrC2079(2, 8), 2);
+        if (!changed) await h.SendAsync(2043, BuildC2043(1), 3);
+        Check.Equal(changed ? 341u : 0u, StartError(await h.SendAsync(2042, BuildC2042(101), 4)));
+        var card = Ack(await h.SendAsync(2046, BuildC2046OrC2079(1, -1), 5), 2046);
+        Check.Equal(changed ? (short)8 : (short)-1, BinaryPrimitives.ReadInt16LittleEndian(card.AsSpan(5)));
+    }
 }

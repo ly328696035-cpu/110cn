@@ -26,6 +26,8 @@ public static partial class Client110LegionPreBakalTests
     {
         yield return ("110CN B526 Legion foreign type cannot start a run", () => LegionTypeMatchesChannel(true));
         yield return ("110CN B526 Legion matching channel starts and opens cards", () => LegionTypeMatchesChannel(false));
+        yield return ("110CN B527 Legion duplicate start preserves the locked card", () => LegionStartReplay(true));
+        yield return ("110CN B527 Legion new start succeeds after abandon", () => LegionStartReplay(false));
         yield return ("110CN Pre-Bakal named board cells select their native maps and dynamic actors keep later room identities stable",
             PreBakalNamedMapsAndDynamicActorRanges);
         yield return ("110CN Pre-Bakal two sessions countdown entry first combat room leader and follower kills open the next door",

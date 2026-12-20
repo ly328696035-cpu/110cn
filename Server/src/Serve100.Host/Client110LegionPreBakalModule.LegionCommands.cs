@@ -61,6 +61,39 @@ public static partial class Client110LegionPreBakalModule
                 || (scope.IsMultiMemberParty && !scope.IsSenderLeader))
                 errCode = LegionGateErrorCode;
 
+            lock (state.SyncRoot)
+            {
+                bool idle = (Client110LegionType)legionType switch
+                {
+                    Client110LegionType.Ispins => state.IspinsState == LegionContentStateIdle,
+                    Client110LegionType.DimensionCloister => state.CloisterState == LegionContentStateIdle,
+                    Client110LegionType.DuskyIsland => state.DuskyState == LegionContentStateIdle,
+                    _ => false
+                };
+                if (!idle || state.ManagedEntryAttempt != Guid.Empty || state.LegionStartPending)
+                    errCode = LegionGateErrorCode;
+                if (errCode == 0)
+                    state.LegionStartPending = true;
+            }
+            try
+            {
+                return await StartAndPublishAsync(packet, context, channelType, scope, legionType, errCode, token);
+            }
+            finally
+            {
+                if (errCode == 0)
+                {
+                    lock (state.SyncRoot)
+                        state.LegionStartPending = false;
+                }
+            }
+        }
+
+        private async ValueTask<RouteResult> StartAndPublishAsync(
+            WirePacket packet, RouteContext context, int channelType, LegionPartyScope scope,
+            uint legionType, uint errCode, CancellationToken token)
+        {
+            var state = scope.AuthoritativeState;
             if (errCode == 0 && runtime.StrictGates)
             {
                 foreach (var member in scope.OnlineMembers)
@@ -384,7 +417,7 @@ public static partial class Client110LegionPreBakalModule
             Guid attempt;
             lock (state.SyncRoot)
             {
-                attempt = state.ManagedEntryAttempt == Guid.Empty ? Guid.NewGuid() : Guid.Empty;
+                attempt = !state.LegionStartPending && state.ManagedEntryAttempt == Guid.Empty ? Guid.NewGuid() : Guid.Empty;
                 if (attempt != Guid.Empty)
                 {
                     state.ManagedEntryAttempt = attempt;

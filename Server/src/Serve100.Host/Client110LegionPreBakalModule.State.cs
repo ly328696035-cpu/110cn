@@ -243,6 +243,7 @@ public static partial class Client110LegionPreBakalModule
         public Dictionary<string, int> PreBakalMemberDragonKills { get; } = new(StringComparer.Ordinal);
 
         // --- Settlement Deduplication & Pending Safe Town Mail Grants ---
+        public bool LegionStartPending { get; set; }
         public Guid ActivePartyRunToken { get; set; }
         public Guid ManagedEntryAttempt { get; set; }
         public Guid LastSettledRunId { get; set; }
