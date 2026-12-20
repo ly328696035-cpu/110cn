@@ -11,6 +11,8 @@ internal static partial class LocalExpertJobStallTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("110CN B685 顾客重新选角后须重新进摊确认费用",()=>BuyerSelection(true));
+        yield return("110CN B685 quote still current",()=>BuyerSelection(false));
         yield return("110CN B684 摊主重选同一角色后旧摊位失效",()=>KeeperSelection(true));
         yield return("110CN B684 current keeper",()=>KeeperSelection(false));
         yield return("110CN B683 按会话去重摊主目录中的重复路由视图",()=>DirectoryViews(true));

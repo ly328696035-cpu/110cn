@@ -171,7 +171,8 @@ public sealed partial class LocalExpertJobShopModule(ILocalSocialTransferStore s
         Require(shop is not null&&Live(peer,shop)&&SamePlace(context,peer),"Profession stall has closed or moved");
         var expert=keeper.Account.Selected!.Gameplay.ExpertJob!;
         var visit=new LocalExpertJobShopVisit(context.Session.Id,Account(owners.Snapshot(context)).Epoch,
-            Account(owners.Snapshot(context)).Selected!.Id,peer.Session.Id,shop!.ShopId,shop.Fee);
+            Account(owners.Snapshot(context)).Selected!.Id,peer.Session.Id,shop!.ShopId,shop.Fee)
+            {SelectionGeneration=owners.Snapshot(context).Get<LocalChannelState>()!.SelectionGeneration};
         owners.Commit(new Dictionary<GameSession,CommandEffect>{{context.Session,Effect("Entered",visit)},{peer.Session,Effect("Observed")}},static()=>{},token);
         await owners.ReleaseReservationsAsync();
         await SendEnteredAsync(packet,context,peer,shop,expert,token);

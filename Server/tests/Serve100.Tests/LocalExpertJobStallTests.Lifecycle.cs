@@ -133,4 +133,20 @@ internal static partial class LocalExpertJobStallTests
         Check.Equal(stale?"LocalExpertJobShopRejected":"LocalExpertJobShopEntered",(await f.Enter()).Outcome);
         if(stale)Check.Equal("LocalExpertJobShopOpened",(await f.Open()).Outcome);
     }
+
+    private static void Settlement(TownStall f,bool served,RouteResult result)
+    {
+        Check.Equal(served?"LocalExpertJobShopServed":"LocalExpertJobShopRejected",result.Outcome);
+        Check.Equal(served?150L:200L,f.Buyer.Session.Snapshot.Get<LocalAssetsSnapshot>()!.Gold);
+        Check.Equal(served?60L:10L,f.Keeper.Session.Snapshot.Get<LocalAssetsSnapshot>()!.Gold);
+        Check.Equal(!served,f.Buyer.Session.Snapshot.Get<LocalAssetsSnapshot>()!.Items.Any(x=>x.Slot==9));
+    }
+
+    private static async Task BuyerSelection(bool stale)
+    {
+        await using var f=await TownStall.Start();
+        Check.Equal("LocalExpertJobShopEntered",(await f.Enter()).Outcome);
+        if(stale)await Reselect(f.Buyer);
+        Settlement(f,!stale,await f.Serve());
+    }
 }

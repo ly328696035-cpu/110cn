@@ -36,6 +36,7 @@ public sealed partial class LocalExpertJobShopModule
         var visit=owners.Snapshot(context).Get<LocalExpertJobShopVisit>();
         Require(shop is not null&&Live(peer,shop)&&SamePlace(context,peer),"Profession service stall is unavailable");
         Require(visit is not null&&visit.Owner==context.Session.Id&&visit.Epoch==customer.Account.Epoch
+            &&visit.SelectionGeneration==owners.Snapshot(context).Get<LocalChannelState>()!.SelectionGeneration
             &&visit.Character==customer.Account.Selected!.Id&&visit.Keeper==peer.Session.Id&&visit.ShopId==shop!.ShopId&&visit.Fee==shop.Fee,
             "Profession service requires the current quoted stall");
         Require(!LocalExpertJobShopRules.IsReplay(customer,request,context.NativeRequestPosition),"Profession service has already committed");
