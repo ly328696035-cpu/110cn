@@ -98,7 +98,7 @@ public sealed class LocalCrossAccountMailModule(ILocalSocialTransferStore store,
                 var recipient = recipientContext == null
                     ? await module._store.ReadSocialParticipantAsync(destination.Account, token)
                     : await ReadOwner(recipientContext, recipientSnapshot!);
-                var selectedRecipient = recipient.Account.Characters.SingleOrDefault(c => c.Id == destination.Character.Id
+                var selectedRecipient = recipient.Account.Characters.SingleOrDefault(c => c.Id == destination.Character.Id && c.Created == destination.Character.Created
                     && LocalEntryRules.NameKey(c.Name) == LocalEntryRules.NameKey(send.Recipient))
                     ?? throw new LocalPlayerMailRejectedException(LocalPlayerMailError.RecipientMissing, "Player mail recipient changed before reservation");
                 string requestKey = JsonSerializer.Serialize(new { packet.Opcode, Request = send with { Recipient = LocalEntryRules.NameKey(send.Recipient) } });

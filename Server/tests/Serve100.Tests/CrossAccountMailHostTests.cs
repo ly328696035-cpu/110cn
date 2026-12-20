@@ -10,6 +10,8 @@ internal static class CrossAccountMailHostTests
 {
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN B603 parcel cannot follow a reused name and id across owner acquisition", () => AddressAfterLookup(true));
+        yield return ("110CN B603 parcel follows a surviving character after leveling", () => AddressAfterLookup(false));
         yield return ("110CN B602 cross account timed parcel rolls back on its expiry second", () => ParcelDeadline(true));
         yield return ("110CN B602 cross account parcel can still deliver on its final valid second", () => ParcelDeadline(false));
         yield return ("110CN B601 cross account gold stops at the daily reset after prepare", () => ParcelDay(true));
@@ -715,5 +717,25 @@ internal static class CrossAccountMailHostTests
         Check.Equal(expired ? 1 : 0, f.Store.Sender.Assets!.Items.Length);
         Check.Equal(expired ? 0 : 1, f.RecipientAccount.Selected!.Gameplay.Mailbox.Mails.Length);
         Check.Equal(expired ? 0 : 1, f.RecipientPackets.Count);
+    }
+
+    private static async Task AddressAfterLookup(bool reused)
+    {
+        await using var f = await Fixture.Create();
+        f.SenderContext = f.SenderContext with { Client110Bridge = true };
+        var recipient = f.RecipientAccount;
+        var actor = recipient.Selected!;
+        // Lookup observed an earlier roster. A level change is harmless, a new character is not.
+        var earlier = actor with { Level = 4, Created = reused ? actor.Created + 1u : actor.Created };
+        f.Store.FoundOverride = new(recipient with
+        {
+            Selected = earlier,
+            Characters = recipient.Characters.SetItem(0, earlier)
+        }, earlier);
+        await f.Handle(server: 1);
+        Check.Equal(reused ? 0 : 1, f.Store.Prepares);
+        Check.Equal(reused ? 0 : 1, f.Store.Commits);
+        Check.Equal(reused ? 100000L : 99795L, f.Store.Sender.Assets!.Gold);
+        Check.Equal(reused ? 0 : 1, f.RecipientAccount.Selected!.Gameplay.Mailbox.Mails.Length);
     }
 }
