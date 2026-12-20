@@ -279,6 +279,8 @@ public sealed record Client110NoblessePersistedState
     public bool UsedEnhancedTicket { get; init; }
     public int RunCounter { get; init; }
     public int RewardDeliverySequence { get; init; }
+    public ImmutableArray<int> PendingAssignments { get; init; } = [];
+    public int PendingDeliveryTime { get; init; }
     public bool WeeklyEntryCounted { get; init; }
 
     [JsonIgnore]

@@ -541,4 +541,38 @@ public static partial class Client110AdvancedAndNoblesseTests
         Check.Equal(1, b.MailKeys.Count);
         Check.Equal(1, (await b.Read()).RewardDeliverySequence);
     }
+
+    private static async Task NoblesseLostPlanReply(bool lost)
+    {
+        await using var b = await BoardProbe.Open();
+        await b.Save(BoardProbe.Victory());
+        if (lost)
+        {
+            b.LoseWriteReply = true;
+            await b.Send(2004, BoardProbe.Divide(0, 1), false);
+            Check.Equal(0, b.MailKeys.Count);
+            Check.Equal(0, b.AltMailCount);
+            b.Now += 31;
+        }
+        await b.Send(2004, BoardProbe.Divide(0, 1));
+        Check.Equal(1, b.MailKeys.Count);
+        Check.Equal(1, b.AltMailCount);
+        Check.Equal(1, (await b.Read()).RewardDeliverySequence);
+    }
+
+    private static async Task NoblesseRetryPlan(bool changed)
+    {
+        await using var b = await BoardProbe.Open();
+        await b.PartialDistribution();
+        b.Restart();
+        if (changed)
+        {
+            await b.Send(2004, BoardProbe.Divide(1, 0), false);
+            Check.Equal(0, b.MailKeys.Count);
+            Check.True((await b.Read()).LastRunSucceeded, "Rejected plan must preserve the pending victory");
+        }
+        await b.Send(2004, BoardProbe.Divide(0, 1));
+        Check.Equal(1, b.MailKeys.Count);
+        Check.Equal(1, b.AltMailCount);
+    }
 }

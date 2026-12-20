@@ -376,6 +376,7 @@ public static partial class Client110NoblesseCodeModule
         public int Difficulty = 0;
         public int StateTimestamp = 0;
         public bool LastRunSucceeded;
+        public volatile bool VictoryNeedsSave;
         public bool HasPendingRewards => LastRunSucceeded && LootItems.Count > 0;
         public bool UsedEnhancedTicket;
         public uint RunCounter;
@@ -385,6 +386,8 @@ public static partial class Client110NoblesseCodeModule
         public bool PendingTownBoardRefresh;
         public uint ActiveDungeonId;
         public int RewardDeliverySequence;
+        public ImmutableArray<int> PendingAssignments = [];
+        public int PendingDeliveryTime;
         public readonly Client110NoblesseAreaInfo[] Areas = new Client110NoblesseAreaInfo[48];
         public bool BoardInitialized;
         public readonly Client110NoblesseRoomMember[] Members =
@@ -1561,7 +1564,8 @@ public static partial class Client110NoblesseCodeModule
                         atRequest.Get<LocalChannelState>()?.SelectionGeneration ?? 0);
                     string accountName = owner.Account;
                     List<(int MemberIdx, int CharacNo, uint ItemId, uint Count)> chosenLoots = [];
-                    int deliverySeq;
+                    int deliverySeq, deliveryTime;
+                    bool changedPlan;
                     int clearDiff;
                     bool usedEnhanced;
                     uint runCounter;
@@ -1609,6 +1613,9 @@ public static partial class Client110NoblesseCodeModule
                         }
 
                         deliverySeq = state.RewardDeliverySequence + 1;
+                        deliveryTime = state.PendingAssignments.IsDefaultOrEmpty ? now : state.PendingDeliveryTime;
+                        changedPlan = !state.PendingAssignments.IsDefaultOrEmpty
+                            && !state.PendingAssignments.AsSpan().SequenceEqual(req.Assignments12.AsSpan());
                     }
 
                     if (!hadFinalVictory)
@@ -1623,6 +1630,21 @@ public static partial class Client110NoblesseCodeModule
                         return new("Client110NoblesseRejected", "Invalid reward assignment");
                     }
 
+                    if (changedPlan)
+                    {
+                        await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110NoblesseCodePackets.AckFailure(7), token);
+                        await SendNoticeAsync(context, LocalServerNoticePackets.Opcode, packet.Sequence,
+                            LocalServerNoticePackets.Announcement("上次分配尚未完成，请按原方案重试。"), token);
+                        return new("Client110NoblesseRejected", "Pending distribution already has a different assignment");
+                    }
+
+                    // 战斗退图时若曾短暂写入失败，先保存本场胜利，再绑定发奖方案。
+                    if (state.VictoryNeedsSave && !await PersistNoblesseStateAsync(context, character.Id, state, runtime, token))
+                    {
+                        await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110NoblesseCodePackets.AckFailure(7), token);
+                        return new("Client110NoblesseRejected", "Unable to save victory before distribution");
+                    }
+
                     // 重试使用相同的角色、场次和发放序号，确保分配失败不会重抽。
                     string clearSeed = $"noblesse:clear:{character.Id}:{runCounter}:{deliverySeq}";
                     int step = 0;
@@ -1634,7 +1656,8 @@ public static partial class Client110NoblesseCodeModule
 
                     // 铁律：先确认全部收件角色（含同账号副角色）邮件落库成功，再清空 LootItems 并复位状态，彻底杜绝异常丢奖！
                     var (allDelivered, hadItemsToDeliver) = await TryDeliverLootMailByRecipientAsync(
-                        context, packet.Sequence, deliveryScope, now, runCounter, deliverySeq, clearDiff, usedEnhanced,
+                        context, packet.Sequence, deliveryScope, state, req.Assignments12, deliveryTime,
+                        runCounter, deliverySeq, clearDiff, usedEnhanced,
                         chosenLoots, clearMaterials, runtime, token);
                     if (hadItemsToDeliver && !allDelivered)
                     {
@@ -1648,6 +1671,8 @@ public static partial class Client110NoblesseCodeModule
                     lock (state.SyncRoot)
                     {
                         state.RewardDeliverySequence = deliverySeq;
+                        state.PendingAssignments = [];
+                        state.PendingDeliveryTime = 0;
                         state.LootItems.Clear();
                         state.ResetRewardSlots();
                         state.RoomState = 4;

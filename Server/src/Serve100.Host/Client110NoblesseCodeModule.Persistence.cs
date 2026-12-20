@@ -95,7 +95,9 @@ public static partial class Client110NoblesseCodeModule
             LastRunSucceeded = state.LastRunSucceeded,
             UsedEnhancedTicket = state.UsedEnhancedTicket,
             RunCounter = checked((int)state.RunCounter),
-            RewardDeliverySequence = state.RewardDeliverySequence
+            RewardDeliverySequence = state.RewardDeliverySequence,
+            PendingAssignments = state.PendingAssignments,
+            PendingDeliveryTime = state.PendingDeliveryTime
         };
     }
 
@@ -156,6 +158,8 @@ public static partial class Client110NoblesseCodeModule
         state.UsedEnhancedTicket = saved.UsedEnhancedTicket;
         state.RunCounter = (uint)Math.Max(0, saved.RunCounter);
         state.RewardDeliverySequence = saved.RewardDeliverySequence;
+        state.PendingAssignments = saved.PendingAssignments;
+        state.PendingDeliveryTime = saved.PendingDeliveryTime;
 
         if (saved.BoardInitialized && !saved.Areas.IsDefaultOrEmpty && saved.Areas.Length == 48)
         {
@@ -240,6 +244,8 @@ public static partial class Client110NoblesseCodeModule
                 // 同一账号只有一份棋盘。重新开局时须沿用其他角色已完成的场次和发奖序号。
                 if (!state.HydratedFromStore || saved.RunCounter > state.RunCounter
                     || saved.RewardDeliverySequence > state.RewardDeliverySequence
+                    || (!saved.PendingAssignments.IsDefaultOrEmpty && state.PendingAssignments.IsDefaultOrEmpty
+                        && saved.RewardDeliverySequence == state.RewardDeliverySequence)
                     || (saved.LastRunSucceeded && !state.LastRunSucceeded && saved.RewardDeliverySequence == state.RewardDeliverySequence))
                 {
                     if (saved.HasSavedData)
@@ -282,19 +288,28 @@ public static partial class Client110NoblesseCodeModule
             // 在账号写事务内复核，防止另一个已缓存的角色覆盖进行中或尚未分配的棋盘。
             var result = await store.MutateNoblesseAsync(owner.Account, saved =>
                 AnotherCharacterIsPlaying(saved, characterId)
+                || (!saved.PendingAssignments.IsDefaultOrEmpty
+                    && saved.RewardDeliverySequence == snapshot.RewardDeliverySequence
+                    && (saved.PendingDeliveryTime != snapshot.PendingDeliveryTime
+                        || !saved.PendingAssignments.AsSpan().SequenceEqual(snapshot.PendingAssignments.AsSpan())))
                 || saved.RunCounter > snapshot.RunCounter
                 || saved.RewardDeliverySequence > snapshot.RewardDeliverySequence
                 || (saved.LastRunSucceeded && !snapshot.LastRunSucceeded
                     && saved.RewardDeliverySequence == snapshot.RewardDeliverySequence)
                     ? saved : snapshot, token);
             if (ReferenceEquals(result, snapshot))
+            {
+                state.VictoryNeedsSave = false;
                 return true;
+            }
             lock (state.SyncRoot)
                 state.HydratedFromStore = false;
         }
         catch (Exception) when (!token.IsCancellationRequested)
         {
             // 仍保留本次操作的内存进度，已扣费的开局或已结算的战斗不能回退。
+            if (snapshot.LastRunSucceeded)
+                state.VictoryNeedsSave = true;
         }
         return false;
     }
@@ -349,6 +364,52 @@ public static partial class Client110NoblesseCodeModule
         return new Client110NoblesseMemberInventory();
     }
 
+    // 邮件可分多次提交。第一封寄出前固化方案，重试必须对应相同场次、分配和附件时间。
+    private static async ValueTask<bool> BindRewardPlanAsync(
+        BoardSessionState state, RuntimeState runtime, LocalCommerceOwnerScope owner,
+        uint runCounter, int deliverySeq, ImmutableArray<int> assignments, int deliveryTime, CancellationToken token)
+    {
+        if (runtime.AdvancedStore is { } store)
+        {
+            try
+            {
+                bool SameRun(Client110NoblessePersistedState saved) =>
+                    saved.ActiveCharacterId == owner.CharacterId && saved.RunCounter == runCounter
+                    && saved.LastRunSucceeded && saved.RewardDeliverySequence + 1 == deliverySeq;
+                var plan = await store.MutateNoblesseAsync(owner.Account, saved =>
+                    SameRun(saved) && saved.PendingAssignments.IsDefaultOrEmpty
+                        ? saved with { PendingAssignments = assignments, PendingDeliveryTime = deliveryTime }
+                        : saved, token);
+                if (!SameRun(plan) || plan.PendingDeliveryTime != deliveryTime
+                    || !plan.PendingAssignments.AsSpan().SequenceEqual(assignments.AsSpan()))
+                {
+                    lock (state.SyncRoot)
+                        state.HydratedFromStore = false;
+                    return false;
+                }
+            }
+            catch
+            {
+                // 写入可能已经提交。重试必须先取回原方案与附件时间，不能重新生成时间。
+                lock (state.SyncRoot)
+                    state.HydratedFromStore = false;
+                token.ThrowIfCancellationRequested();
+                return false;
+            }
+        }
+
+        lock (state.SyncRoot)
+        {
+            if (!state.HasPendingRewards || state.RunCounter != runCounter || state.RewardDeliverySequence + 1 != deliverySeq)
+                return false;
+            if (!state.PendingAssignments.IsDefaultOrEmpty)
+                return state.PendingDeliveryTime == deliveryTime && state.PendingAssignments.AsSpan().SequenceEqual(assignments.AsSpan());
+            state.PendingAssignments = assignments;
+            state.PendingDeliveryTime = deliveryTime;
+            return true;
+        }
+    }
+
     /// <summary>
     /// 按目标角色 CharacNo 分组投递贵族机要战利品邮件：
     /// 1) 修复 OptionRoll 步进恒为 0 的词条碰撞 Bug（每次 Roll 递增 optStep）；
@@ -360,6 +421,8 @@ public static partial class Client110NoblesseCodeModule
         RouteContext context,
         ushort sequence,
         LocalCommerceOwnerScope deliveryScope,
+        BoardSessionState state,
+        ImmutableArray<int> assignments,
         int nowUnix,
         uint runCounter,
         int deliverySeq,
@@ -480,6 +543,10 @@ public static partial class Client110NoblesseCodeModule
         var allRecipients = groupedEquipments.Keys.Union(groupedStackables.Keys).Order().ToArray();
         if (allRecipients.Length == 0)
             return (true, false);
+
+        if (!IsCurrentOwner() || !await BindRewardPlanAsync(state, runtime, deliveryScope,
+                runCounter, deliverySeq, assignments, nowUnix, token))
+            return (false, true);
 
         bool allSucceeded = true;
         LocalAccountSnapshot? latestMainAccount = null;
