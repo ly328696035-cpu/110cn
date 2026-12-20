@@ -36,6 +36,17 @@ public static partial class Client110LegionPreBakalModule
             Guid settleKey,
             CancellationToken token)
         {
+            if (scope.IsMultiMemberParty)
+            {
+                var participants = scope.OnlineMembers.Where(member =>
+                    member.Context.Session.Snapshot.Get<LocalDungeonState>() is
+                        { Phase: LocalDungeonPhase.Loading or LocalDungeonPhase.Ready, Definition: { } definition } current
+                    && run.RunId != Guid.Empty && current.RunId == run.RunId && definition.Id == dungeonId
+                    && scope.CanDeliver(member)).ToList();
+                if (!participants.Any(member => member.Context.Session == context.Session))
+                    return;
+                scope = scope with { OnlineMembers = participants };
+            }
             var state = scope.AuthoritativeState;
             ulong clearMs = run.ClearElapsedMilliseconds > 0 ? run.ClearElapsedMilliseconds : 60_000ul;
 

@@ -404,7 +404,8 @@ public static partial class Client110LegionPreBakalModule
                         lock (activeScope.AuthoritativeState.SyncRoot)
                         {
                             var auth = activeScope.AuthoritativeState;
-                            partyAlreadySettled = auth.ActivePartyRunToken != Guid.Empty && auth.LastSettledRunId == auth.ActivePartyRunToken;
+                            partyAlreadySettled = auth.ActivePartyRunToken != Guid.Empty && auth.LastSettledRunId == auth.ActivePartyRunToken
+                            && auth.LastSettledDungeonRunId == context.Session.Snapshot.Get<LocalDungeonState>()?.RunId;
                         }
                         if (!partyAlreadySettled)
                         {
@@ -541,7 +542,8 @@ public static partial class Client110LegionPreBakalModule
                     lock (settleScope.AuthoritativeState.SyncRoot)
                     {
                         var auth = settleScope.AuthoritativeState;
-                        partySettled = auth.ActivePartyRunToken != Guid.Empty && auth.LastSettledRunId == auth.ActivePartyRunToken;
+                        partySettled = auth.ActivePartyRunToken != Guid.Empty && auth.LastSettledRunId == auth.ActivePartyRunToken
+                            && auth.LastSettledDungeonRunId == context.Session.Snapshot.Get<LocalDungeonState>()?.RunId;
                         if (partySettled && auth.LastClearNoticeRunId == auth.ActivePartyRunToken)
                         {
                             cached2260 = auth.LastBasicRewardNotice;
@@ -963,7 +965,7 @@ public static partial class Client110LegionPreBakalModule
                             {
                                 var memberRun = member.Context.Session.Snapshot.Get<LocalDungeonState>();
                                 if (memberRun is { Phase: LocalDungeonPhase.Loading or LocalDungeonPhase.Ready, Definition.Id: var mDgn }
-                                    && mDgn == runtime.Catalog.PreBakal.DungeonId)
+                                    && mDgn == runtime.Catalog.PreBakal.DungeonId && memberRun.RunId == runAfter.RunId)
                                 {
                                     string mKey = BuildPreBakalMemberKey(member.Account, member.Character);
                                     state.PreBakalMemberDragonKills[mKey] = state.PreBakalMemberDragonKills.GetValueOrDefault(mKey) + newlyKilledDragons;
@@ -1078,7 +1080,8 @@ public static partial class Client110LegionPreBakalModule
                         {
                             needSettle = true;
                         }
-                        else if (state.LastClearNoticeRunId == settleKey && settleKey != Guid.Empty)
+                        else if (state.LastClearNoticeRunId == settleKey && settleKey != Guid.Empty
+                            && state.LastSettledDungeonRunId == runAfter?.RunId)
                         {
                             cached2260 = state.LastBasicRewardNotice;
                             cached2261 = state.LastAdditionalRewardNotice;

@@ -65,4 +65,20 @@ public static partial class Client110LegionPreBakalTests
         Check.Equal(changed ? (byte)0 : (byte)1, f.Sessions[1].Snapshot.Get<LocalDungeonState>()!.Room!.X);
         Check.Equal(!changed, f.Sent[1].Any(p => p.Opcode == 29));
     }
+
+    private static async Task LegionMonsterIdentity(bool changed)
+    {
+        await using var f = await CreateRaidFlowCloisterPartyAsync();
+        await EnterAndSplitParty(f, changed);
+        for (int i = 0; i < 2; i++) await f.SendAsync(i, 37, new byte[8], (ushort)(31 + i));
+        f.ClearAll();
+        var run = f.Sessions[0].Snapshot.Get<LocalDungeonState>()!;
+        ushort actor = LocalDungeonNavigation.SceneActorBase(run);
+        var kill = new PacketWriter(Client110DungeonPackets.MonsterKillBaseBytes)
+            .U32(actor).U16(f.Characters[0].Id).U64(0).U32(0).U64(0).U32(0).U8(0).Raw(new byte[39]).Bytes();
+        await f.SendAsync(0, 39, kill, 33);
+        Check.True(f.Sessions[0].Snapshot.Get<LocalDungeonState>()!.DungeonCleared);
+        Check.Equal(!changed, f.Sessions[1].Snapshot.Get<LocalDungeonState>()!.DeadActors.Contains(actor));
+        Check.Equal(!changed, f.Sent[1].Any(p => p.Opcode == 2260));
+    }
 }

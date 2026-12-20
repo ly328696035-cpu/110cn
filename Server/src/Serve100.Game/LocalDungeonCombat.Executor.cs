@@ -33,6 +33,9 @@ public sealed partial class LocalDungeonCombatExecutor(ILocalAssetsStore store,I
         var assets=context.Snapshot.Get<LocalAssetsSnapshot>();
         CommandEffect Result(LocalDungeonCombatStatus status,ushort actor=0,string? reason=null)=>new("LocalDungeonCombat",
             new LocalDungeonCombatOutcome(status,account,assets,run,actor,Reason:reason));
+        if (command is LocalDungeonDeathCommand { ExpectedPartyRunId: { } expected }
+            && (expected == Guid.Empty || expected != run.RunId))
+            return Result(LocalDungeonCombatStatus.Rejected, reason: "Party dungeon changed before mirrored death");
         LocalDungeonDeathCommand report;
         if(command is LocalDungeonDrainCleanupCommand drain)
         {

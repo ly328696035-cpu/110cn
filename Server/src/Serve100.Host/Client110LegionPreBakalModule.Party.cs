@@ -568,7 +568,8 @@ public static partial class Client110LegionPreBakalModule
                 continue;
             var peerRun = peer.Session.Snapshot.Get<LocalDungeonState>();
             if (peerRun is { Phase: LocalDungeonPhase.Loading or LocalDungeonPhase.Ready } && peerRun.RunId == runId)
-                peer.TrySendBatch([frame], () => peer.Session.Snapshot.Active);
+                peer.TrySendBatch([frame], () => scope.CanDeliver(member)
+                    && peer.Session.Snapshot.Get<LocalDungeonState>()?.RunId == runId);
         }
     }
 
@@ -629,13 +630,10 @@ public static partial class Client110LegionPreBakalModule
             var peerRun = peer.Session.Snapshot.Get<LocalDungeonState>();
             if (peerRun is not { Definition.Id: var peerDungeonId } || peerDungeonId != dungeonId)
                 continue;
-            if (peerRun.Phase == LocalDungeonPhase.Idle)
-                continue;
-            if (dungeonId == 100003219 && (peerRun.RunId != afterRun?.RunId
-                || peerRun.Room?.MapId != currentRoom?.MapId))
-                continue;
-            if (currentRoom is not null && peerRun.Room is { } peerRoom
-                && (peerRoom.X != currentRoom.X || peerRoom.Y != currentRoom.Y))
+            if (peerRun.Phase is not (LocalDungeonPhase.Loading or LocalDungeonPhase.Ready)
+                || peerRun.RunId == Guid.Empty || peerRun.RunId != afterRun?.RunId
+                || currentRoom is null || peerRun.Room is not { } peerRoom
+                || (peerRoom.X, peerRoom.Y, peerRoom.MapId) != (currentRoom.X, currentRoom.Y, currentRoom.MapId))
                 continue;
             if (actorKey <= ushort.MaxValue && peerRun.DeadActors.Contains((ushort)actorKey))
                 continue;
@@ -643,15 +641,18 @@ public static partial class Client110LegionPreBakalModule
             try
             {
                 if (peerRun.Phase == LocalDungeonPhase.Loading)
-                    await peer.Session.SubmitAsync(new LocalDungeonLoadedCommand(), token);
+                    await peer.Session.SubmitAsync(new LocalDungeonLoadedCommand { ExpectedPartyRunId = peerRun.RunId }, token);
                 // 活着的队友击杀 Boss 通关时，阵亡观战中的队友在服务端静默解除死亡锁，确保其合法拿到 DungeonCleared=true、N31 与后续 C117/C46/C72 结算。
                 if (afterRun is { DungeonCleared: true } && peerRun.Death is not null)
-                    await peer.Session.SubmitAsync(new LocalPhaseRevivalCommand(member.Character.Id), token);
+                    await peer.Session.SubmitAsync(new LocalPhaseRevivalCommand(member.Character.Id) { ExpectedPartyRunId = peerRun.RunId }, token);
                 byte[] peerBody = canonicalBody.ToArray();
                 if (peerBody.Length >= 6)
                     BinaryPrimitives.WriteUInt16LittleEndian(peerBody.AsSpan(4, 2), member.Character.Id);
                 var effect = await peer.Session.SubmitAsync(
-                    new LocalDungeonDeathCommand(actorKey, member.Character.Id, peerBody.ToImmutableArray()),
+                    new LocalDungeonDeathCommand(actorKey, member.Character.Id, peerBody.ToImmutableArray())
+                    {
+                        ExpectedPartyRunId = peerRun.RunId
+                    },
                     token);
                 if (effect.Outcome is LocalDungeonCombatOutcome peerCombat
                     && peerCombat.Result is LocalDungeonCombatStatus.Accepted or LocalDungeonCombatStatus.Replay)
@@ -679,7 +680,8 @@ public static partial class Client110LegionPreBakalModule
                         peerNotices.Add(EncodeNoticeFrame(31, 0, Client110DungeonPackets.DungeonClearedNoticeN31()));
                     }
                     if (peerNotices.Count > 0)
-                        peer.TrySendBatchChunked(peerNotices, () => peer.Session.Snapshot.Active);
+                        peer.TrySendBatchChunked(peerNotices, () => scope.CanDeliver(member)
+                            && peer.Session.Snapshot.Get<LocalDungeonState>()?.RunId == peerRun.RunId);
                 }
             }
             catch

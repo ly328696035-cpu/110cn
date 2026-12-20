@@ -83,7 +83,8 @@ public static partial class Client110LegionPreBakalModule
                 continue;
             var memberRun = memberSession.Snapshot.Get<LocalDungeonState>();
             if (memberRun is not { Phase: LocalDungeonPhase.Loading or LocalDungeonPhase.Ready, Definition.Id: var dgnId, Death: not null }
-                || dgnId != preBakalId)
+                || dgnId != preBakalId || memberRun.RunId == Guid.Empty
+                || memberRun.RunId != senderContext.Session.Snapshot.Get<LocalDungeonState>()?.RunId)
                 continue;
 
             bool quotaAvailable;
@@ -96,7 +97,7 @@ public static partial class Client110LegionPreBakalModule
 
             try
             {
-                var effect = await memberSession.SubmitAsync(new LocalPhaseRevivalCommand(member.Character.Id), token);
+                var effect = await memberSession.SubmitAsync(new LocalPhaseRevivalCommand(member.Character.Id) { ExpectedPartyRunId = memberRun.RunId }, token);
                 if (effect.Outcome is LocalRevivalOutcome { Result: LocalRevivalStatus.Revived })
                 {
                     lock (state.SyncRoot)
@@ -107,7 +108,8 @@ public static partial class Client110LegionPreBakalModule
                     if (member.Context.Session == senderContext.Session)
                         await SendNoticeFrameAsync(senderContext, 32, sequence, n32, token);
                     else if (member.Context.TrySendBatch is { } enqueue)
-                        enqueue([EncodeNoticeFrame(32, 0, n32)], () => memberSession.Snapshot.Active);
+                        enqueue([EncodeNoticeFrame(32, 0, n32)], () => scope.CanDeliver(member)
+                            && memberSession.Snapshot.Get<LocalDungeonState>()?.RunId == memberRun.RunId);
                     BroadcastLifeStateToPartyPeers(scope, member.Context, n32);
                 }
             }

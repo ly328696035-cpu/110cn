@@ -17,7 +17,10 @@ public sealed record LocalCoinRevivalCommand(ushort Target) : SessionCommand
     public uint SponsoredDeathCycle { get; init; }
     public string? SponsoredDeathInput { get; init; }
 }
-public sealed record LocalPhaseRevivalCommand(ushort Target) : SessionCommand;
+public sealed record LocalPhaseRevivalCommand(ushort Target) : SessionCommand
+{
+    [System.Text.Json.Serialization.JsonIgnore] public Guid? ExpectedPartyRunId { get; init; }
+}
 public sealed record LocalDungeonReturnCommand(bool Expired=false) : SessionCommand
 {
     public bool Client110Native {get;init;}
@@ -327,6 +330,8 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
                 progression=progression with {Hp=checked((uint)character.Stats.Get("hp_max")),Mp=checked((uint)character.Stats.Get("mp_max"))};
                 nextRun=run with {Death=null,LastRevived=true};status=LocalRevivalStatus.Revived;break;
             case LocalPhaseRevivalCommand phaseRevive:
+                if (phaseRevive.ExpectedPartyRunId is { } expectedPartyRun && (expectedPartyRun == Guid.Empty || run.RunId != expectedPartyRun))
+                    return Result(LocalRevivalStatus.Rejected, "Party dungeon changed before phase revival");
                 if(phaseRevive.Target!=character.Id)return Result(LocalRevivalStatus.Rejected,"Phase revival target is not the current player");
                 if(run.Death is null)return Result(LocalRevivalStatus.Replay,"Player is already alive");
                 uint phaseHp=Math.Max(1u,checked((uint)(character.Stats.Get("hp_max")*3L/10L)));
