@@ -583,7 +583,9 @@ public static class Client110GuildHallModule
             return RejectAction(2, 14, "无效的续约时长选项。", "invalid_contract_option");
 
         long baseTime = npc.ContractEndsAt > unix ? npc.ContractEndsAt : unix;
-        long newEndsAt = checked(baseTime + days * 86400L);
+        if (baseTime > uint.MaxValue - days * 86400L || baseTime + days * 86400L <= 0)
+            return RejectAction(2, 14, "契约截止时间超出协议范围。", "deadline_out_of_range");
+        long newEndsAt = baseTime + days * 86400L;
         long maxEndsAt = checked(unix + Client110GuildRules.MaxContractDays * 86400L);
         if (newEndsAt > maxEndsAt)
             return RejectAction(2, 95, "契约累计时长不能超过 90 天上限。", "contract_limit_exceeded");
@@ -658,6 +660,8 @@ public static class Client110GuildHallModule
 
         // 分支 2：公共 / 个人 Buff（强化、锻造、徽章、增幅 3001..8008）
         long expireAt = spec.DurationMinutes > 0 ? checked(unix + spec.DurationMinutes * 60L) : 0L;
+        if (spec.DurationMinutes > 0 && (expireAt <= 0 || expireAt > uint.MaxValue))
+            return RejectAction(3, 14, "福利截止时间超出协议范围。", "deadline_out_of_range");
         if (spec.IsCommon)
         {
             if (grade is not (1 or 2))
@@ -723,6 +727,8 @@ public static class Client110GuildHallModule
             return RejectAction(4, 14, "对应大厅 NPC 等级不足，无法开始制作。", "npc_level_too_low");
 
         long expireAt = checked(unix + Math.Max(1u, spec.DurationMinutes) * 60L);
+        if (expireAt <= 0 || expireAt > uint.MaxValue)
+            return RejectAction(4, 14, "制作截止时间超出协议范围。", "deadline_out_of_range");
 
         if (spec.IsCommon)
         {

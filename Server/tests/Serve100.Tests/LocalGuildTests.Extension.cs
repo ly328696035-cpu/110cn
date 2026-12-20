@@ -36,6 +36,8 @@ internal static partial class LocalGuildTests
         yield return ("110CN B512 guild extension funds and crystals remain independently spendable", () => CoreBalance(false));
         yield return ("110CN B513 guild maturing crystal production never shrinks an overcap balance", () => CrystalOverflow(true));
         yield return ("110CN B513 guild crystal production fills the last available slot", () => CrystalOverflow(false));
+        yield return ("110CN B514 guild out of range deadlines are rejected before spending", () => HallDeadlines(true));
+        yield return ("110CN B514 guild last representable second remains available for timed purchases", () => HallDeadlines(false));
     }
 
     private sealed class GuildFiles : IDisposable
@@ -292,5 +294,24 @@ internal static partial class LocalGuildTests
         Check.Equal(excess ? uint.MaxValue : 5000u, updated.GuildCrystal);
         Check.Equal(0, updated.CommonBenefits.Count);
         return Task.CompletedTask;
+    }
+
+    private static async Task HallDeadlines(bool late)
+    {
+        foreach (var (action, argument, npc, duration, price) in new[]
+        {
+            (2u, 1u, 400001064u, 86400, 3000u), (3u, 3001u, 0u, 10800, 30000u), (4u, 1004u, 0u, 86400, 10000u)
+        })
+        {
+            await using var player = new GuildClient();
+            await player.Select();
+            var now = DateTimeOffset.FromUnixTimeSeconds((long)uint.MaxValue - duration + (late ? 1 : 0));
+            player.Store.Mutate(7, now, row => row.PublicFunds = price);
+            var result = await Hall(player, action, argument, now, npc: npc);
+            Check.Equal(late ? "Client110GuildHallRejected" : "Client110GuildHallChanged", result.Outcome);
+            var saved = player.Store.Read(7, now, row => row);
+            Check.Equal(late ? price : 0u, saved.PublicFunds);
+            Check.Equal(late ? 0 : 1, saved.MileageHistory.Count);
+        }
     }
 }
