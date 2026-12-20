@@ -172,4 +172,15 @@ internal static partial class LocalExpertJobStallTests
             result=>Check.Equal(changed?"LocalExpertJobShopRejected":"LocalExpertJobShopOpened",result.Outcome));
         Check.Equal(!changed,f.Shop is {Active:true});
     }
+
+    private static Task ReplaceShop(RouteContext owner)=>Change(owner,s=>
+        [s.Get<LocalExpertJobShopState>()! with {ShopId=Guid.NewGuid()}]);
+
+    private static async Task DelayedClose(bool changed)
+    {
+        await using var f=await TownStall.Start();
+        await WaitInGate(f.Keeper,()=>f.End(),()=>changed?ReplaceShop(f.Keeper):Task.CompletedTask,
+            _=>Check.Equal(changed,f.Shop!.Active));
+        Check.Equal(changed?0:1,f.Frames.Count(x=>x.Opcode==526));
+    }
 }

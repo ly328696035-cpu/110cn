@@ -63,17 +63,18 @@ public sealed partial class LocalExpertJobShopModule(ILocalSocialTransferStore s
                         throw new Rejected("请先收摊，再放弃副职业。");
                     }
                 }
+                var previous=context.Session.Snapshot.Get<LocalExpertJobShopState>();
                 delegated=true;
                 var result=inner is null?new RouteResult("LocalExpertJobShopIgnored"):await inner.HandleAsync(packet,context,token);
-                if(packet.Class==1&&packet.Opcode is 10 or 11 or 24&&context.NativeRequestIsNew!=false
-                    &&result.Outcome is "LocalPlayerTradeInvited" or "LocalPlayerTradeAccepted")
-                    await EndAsync(context,token);
-                if(packet.Class==1&&packet.Opcode is 44 or 240 or 236 or 603 or 238&&context.NativeRequestIsNew!=false&&result.Outcome=="LocalExpertJobCompleted")
-                    await EndAsync(context,token);
-                if(packet.Class==1&&packet.Opcode==19&&context.NativeRequestIsNew!=false
-                    &&context.Session.Snapshot.Get<LocalExpertJobShopState>() is {Active:true,Job:3}
-                    &&result.Outcome is "Client110AssetsMoved" or "LocalAssetsMoved" or "Client110SpecialAssetsMoved")
-                    await EndAsync(context,token);
+                if(packet.Class==1&&context.NativeRequestIsNew!=false&&previous is {Active:true}
+                    &&(packet.Opcode switch
+                    {
+                        10 or 11=>result.Outcome is "LocalPlayerTradeInvited" or "LocalPlayerTradeAccepted",
+                        44 or 240 or 236 or 603 or 238=>result.Outcome=="LocalExpertJobCompleted",
+                        19 when previous.Job==3=>result.Outcome is "Client110AssetsMoved" or "LocalAssetsMoved" or "Client110SpecialAssetsMoved",
+                        _=>false
+                    }))
+                    await EndAsync(context,token,expected:previous.ShopId);
                 placementMovement=packet.Class==1
                     &&(packet.Opcode==35&&result.Outcome=="LocalEntryPositionSaved"
                         ||packet.Opcode==623&&result.Outcome=="LocalEntryMotionSaved");
@@ -90,7 +91,7 @@ public sealed partial class LocalExpertJobShopModule(ILocalSocialTransferStore s
             finally
             {
                 if(delegated&&context.Session.Snapshot.Active&&context.Session.Snapshot.Get<LocalExpertJobShopState>() is {Active:true} active
-                    &&!Live(context,active))await EndAsync(context,token,placementMovement);
+                    &&!Live(context,active))await EndAsync(context,token,placementMovement,active.ShopId);
             }
         }
     }
@@ -206,11 +207,12 @@ public sealed partial class LocalExpertJobShopModule(ILocalSocialTransferStore s
         Require(context.NativeRequestIsNew!=false,"Profession stall close request was already consumed");
         await EndAsync(context,token);return new("LocalExpertJobShopClosed");
     }
-    private static async ValueTask EndAsync(RouteContext context,CancellationToken token,bool placementMovement=false)
+    private static async ValueTask EndAsync(RouteContext context,CancellationToken token,bool placementMovement=false,Guid? expected=null)
     {
+        if(context.Session.Snapshot.Get<LocalExpertJobShopState>() is not {Active:true} closing||expected.HasValue&&expected!=closing.ShopId)return;
         await using var owners=await LocalSocialOwners.AcquireAsync([context],token);
         var snapshot=owners.Snapshot(context);
-        if(snapshot.Get<LocalExpertJobShopState>() is not {Active:true} shop)return;
+        if(snapshot.Get<LocalExpertJobShopState>() is not {Active:true} shop||shop.ShopId!=closing.ShopId)return;
         if(placementMovement&&snapshot.Get<LocalAccountSnapshot>() is {} account
             &&shop.Job==1&&shop.AdvancePlacement(account) is {} advanced&&Live(context,advanced))
         {
