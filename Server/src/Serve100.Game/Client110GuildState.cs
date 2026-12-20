@@ -499,8 +499,10 @@ public sealed class Client110GuildStateStore
             T result = mutator(rec);
             if (persist)
             {
-                SaveLocked(guildId, rec);
-                _snapshot.Guilds[guildId] = rec;
+                // The callback can retain or return a nested mutable object.
+                var committed = CopyRecord(rec);
+                SaveLocked(guildId, committed);
+                _snapshot.Guilds[guildId] = committed;
             }
             return result;
         }

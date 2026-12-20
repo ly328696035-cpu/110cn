@@ -16,6 +16,8 @@ internal static partial class LocalGuildTests
         yield return ("110CN B502 guild successful callback publishes balance and history together", () => CallbackCommit(false));
         yield return ("110CN B503 guild write failure preserves prior disk and memory state", () => SnapshotSave(true));
         yield return ("110CN B503 guild successful file commit preserves unrelated guilds", () => SnapshotSave(false));
+        yield return ("110CN B504 guild returned member cannot edit committed assets outside the owner", () => RetainedMember(true));
+        yield return ("110CN B504 guild explicit second mutation can spend committed coins", () => RetainedMember(false));
     }
 
     private sealed class GuildFiles : IDisposable
@@ -93,6 +95,21 @@ internal static partial class LocalGuildTests
             Check.Equal(fail ? 200u : 150u, source.Read(7, GuildNow, row => row.PublicFunds));
             Check.Equal(300u, source.Read(8, GuildNow, row => row.PublicFunds));
         }
+        return Task.CompletedTask;
+    }
+
+    private static Task RetainedMember(bool escaped)
+    {
+        var store = new Client110GuildStateStore();
+        var member = store.Mutate(7, GuildNow, row =>
+        {
+            var entry = Client110GuildStateStore.EnsureMember(row, 2, "Cinema", GuildNow);
+            entry.GuildCoin = 300;
+            return entry;
+        });
+        if (escaped) member.GuildCoin = 0;
+        else store.Mutate(7, GuildNow, row => row.Members[2].GuildCoin = 0);
+        Check.Equal(escaped ? 300u : 0u, store.Read(7, GuildNow, row => row.Members[2].GuildCoin));
         return Task.CompletedTask;
     }
 }
