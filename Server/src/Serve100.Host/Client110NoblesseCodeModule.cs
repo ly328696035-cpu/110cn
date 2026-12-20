@@ -1336,6 +1336,7 @@ public static partial class Client110NoblesseCodeModule
                                 n2184 = state.BuildN2184();
                         }
 
+                        await PersistNoblesseStateAsync(context, character.Id, state, runtime, token);
                         await SendReplyAsync(context, packet.Opcode, packet.Sequence,
                             Client110NoblesseCodePackets.AckAction12Success(areaIdx, contentIdx, targetMember), token);
                         if (decreaseCdSec is int cd)

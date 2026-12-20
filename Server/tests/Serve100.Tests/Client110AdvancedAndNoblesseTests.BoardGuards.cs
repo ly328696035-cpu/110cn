@@ -152,6 +152,14 @@ public static partial class Client110AdvancedAndNoblesseTests
             }));
         }
 
+        public async Task StandOnEvent()
+        {
+            await Send(1996, []);
+            var board = await Read();
+            var eventCell = board.Areas[2] with { EventType = 4, EventId = 4, HiddenFlag = 1 };
+            await Save(board with { CurrentAreaIndex = 2, Areas = board.Areas.SetItem(2, eventCell) });
+        }
+
         public ValueTask DisposeAsync() => session.DisposeAsync();
     }
 
@@ -327,5 +335,17 @@ public static partial class Client110AdvancedAndNoblesseTests
         await b.Send(2000, BoardProbe.Args(switchOnFailure ? 0 : 1), false);
         await b.Send(1993, BoardProbe.Team(1993, 1002));
         Check.Equal(1, (await b.Read()).ActiveMemberIndex);
+    }
+
+    private static async Task NoblesseEventRestart(bool restart)
+    {
+        await using var b = await BoardProbe.Open();
+        await b.StandOnEvent();
+        await b.Send(2000, BoardProbe.Args(0));
+        if (restart)
+            b.Restart();
+        await b.Send(1997, []);
+        Check.Equal(1, b.NoticeInt(2187, 96));
+        await b.Send(2000, BoardProbe.Args(0), false);
     }
 }
