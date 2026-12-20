@@ -173,4 +173,24 @@ public static partial class Client110LegionPreBakalTests
         var reply = Ack(await h.SendAsync(2046, BuildC2046OrC2079(1, -1), 2), 2046);
         Check.Equal(changed ? 1800000030u : 1800000065u, BinaryPrimitives.ReadUInt32LittleEndian(reply.AsSpan(12)));
     }
+
+    private static async Task SetLegionFame(ModuleHarness h)
+    {
+        var account = h.Session.Snapshot.Get<LocalAccountSnapshot>()!;
+        var current = account.Selected!;
+        var character = current with { Stats = new(current.Stats.Values.SetItem("fame", 70000L)) };
+        await h.Session.SubmitAsync(new SeedStateCommand(account with { Selected = character, Characters = [character] }));
+    }
+
+    private static async Task StrictLegionAdmission(bool changed)
+    {
+        await using var h = await CreateHarnessAsync(81, 146, Client110LegionBakalCatalog.Default, true);
+        await SetLegionFame(h);
+        if (!changed) Check.Equal(0u, StartError(await h.SendAsync(2042, BuildC2042(101), 1)));
+        var card = await h.SendAsync(2046, BuildC2046OrC2079(2, 8), 2);
+        var enter = await h.SendAsync(2044, BuildC2044(101, 0), 3);
+        Check.Equal(!changed, Ack(enter, 2044)[0] == 1);
+        Check.Equal(!changed, Ack(card, 2046)[0] == 1);
+        Check.Equal(!changed, h.Session.Snapshot.Get<LocalDungeonState>()?.Phase == LocalDungeonPhase.Loading);
+    }
 }

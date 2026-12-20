@@ -52,6 +52,8 @@ public static partial class Client110LegionPreBakalTests
         yield return ("110CN B538 Legion lobby permits reroll before entry", () => CardInCombat(false));
         yield return ("110CN B539 Legion repeated query retains live deadline", () => CardQueryDeadline(true));
         yield return ("110CN B539 Legion expired selector can reopen", () => CardQueryDeadline(false));
+        yield return ("110CN B540 Legion strict admission rejects bypass of paid start", () => StrictLegionAdmission(true));
+        yield return ("110CN B540 Legion strict admission accepts started and selected run", () => StrictLegionAdmission(false));
         yield return ("110CN Pre-Bakal named board cells select their native maps and dynamic actors keep later room identities stable",
             PreBakalNamedMapsAndDynamicActorRanges);
         yield return ("110CN Pre-Bakal two sessions countdown entry first combat room leader and follower kills open the next door",

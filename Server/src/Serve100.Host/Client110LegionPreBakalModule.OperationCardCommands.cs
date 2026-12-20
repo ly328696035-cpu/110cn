@@ -51,7 +51,9 @@ public static partial class Client110LegionPreBakalModule
 
             lock (state.SyncRoot)
             {
-                if (!CanChangeOperation(scope))
+                if (!CanChangeOperation(scope)
+                    || (runtime.StrictGates && state.IspinsState is not
+                        (LegionContentStateWaitOperSelect or LegionContentStateInProgress)))
                 {
                     rejected = true;
                     selected = state.IspinsSelectedCardId;
@@ -200,7 +202,9 @@ public static partial class Client110LegionPreBakalModule
 
             lock (state.SyncRoot)
             {
-                if (!CanChangeOperation(scope))
+                if (!CanChangeOperation(scope)
+                    || (runtime.StrictGates && state.CloisterState is not
+                        (LegionContentStateWaitOperSelect or LegionContentStateInProgress)))
                 {
                     rejected = true;
                     selected = state.CloisterSelectedCardId;
@@ -346,7 +350,9 @@ public static partial class Client110LegionPreBakalModule
 
             lock (state.SyncRoot)
             {
-                if (!CanChangeOperation(scope))
+                if (!CanChangeOperation(scope)
+                    || (runtime.StrictGates && state.DuskyState is not
+                        (LegionContentStateWaitOperSelect or LegionContentStateInProgress)))
                 {
                     rejected = true;
                     selected = state.DuskySelectedCardId;

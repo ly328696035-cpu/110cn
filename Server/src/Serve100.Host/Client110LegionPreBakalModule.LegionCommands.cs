@@ -419,7 +419,15 @@ public static partial class Client110LegionPreBakalModule
             Guid attempt;
             lock (state.SyncRoot)
             {
-                attempt = !state.LegionStartPending && state.ManagedEntryAttempt == Guid.Empty ? Guid.NewGuid() : Guid.Empty;
+                bool selected = (Client110LegionType)legionType switch
+                {
+                    Client110LegionType.Ispins => state.IspinsState == LegionContentStateInProgress && state.IspinsSelectedCardId > 0,
+                    Client110LegionType.DimensionCloister => state.CloisterState == LegionContentStateInProgress && state.CloisterSelectedCardId > 0,
+                    Client110LegionType.DuskyIsland => state.DuskyState == LegionContentStateInProgress && state.DuskySelectedCardId > 0,
+                    _ => false
+                };
+                attempt = !state.LegionStartPending && state.ManagedEntryAttempt == Guid.Empty && (!runtime.StrictGates || selected)
+                    ? Guid.NewGuid() : Guid.Empty;
                 if (attempt != Guid.Empty)
                 {
                     state.ManagedEntryAttempt = attempt;
