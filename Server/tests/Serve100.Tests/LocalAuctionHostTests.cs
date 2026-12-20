@@ -14,6 +14,8 @@ internal static class LocalAuctionHostTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN B578 expiry will not retire a lot whose return mail vanished during preparation",()=>ReturnProjection(true));
+        yield return ("110CN B578 expiry verifies the exact returned asset before commit",()=>ReturnProjection(false));
         yield return ("110CN B577 expiry defers a prepared return on clock rewind and retries once",()=>ExpiryRewind(true));
         yield return ("110CN B577 expiry returns one consignment as the clock advances",()=>ExpiryRewind(false));
         yield return ("110CN B576 expiry continues past a failed seller lookup within the page",()=>LookupIsolation(true));
@@ -188,6 +190,7 @@ internal static class LocalAuctionHostTests
         public readonly List<long> ExpiryCursors=[];
         public Func<ushort,Exception?>? LookupError;
         public Action? PrepareExpiry;
+        public Func<LocalCharacter,LocalCharacter>? ChangeReturn;
         public ExpiryStore(long now)
         {
             for(ushort id=1;id<=41;id++)
@@ -225,6 +228,7 @@ internal static class LocalAuctionHostTests
             if(id<=40)throw new InvalidDataException("Mailbox is full");
             var character=LocalAuctionRules.CloseCharacter(owner.Account.Characters.Single(),listingId,true,policy,now);
             character=character with {Revision=character.Revision+1};
+            character=ChangeReturn?.Invoke(character)??character;
             PrepareExpiry?.Invoke();
             return ValueTask.FromResult<IPreparedLocalAuctionExpiryWrite>(new Expired(this,id,new(owner.Account with {Characters=[character]},null)));
         }
@@ -511,5 +515,17 @@ internal static class LocalAuctionHostTests
         }
         Check.Equal(1,store.Commits);
         Check.Equal(1_000_000u,store.Owners[41].Account.Characters.Single().Gameplay.Mailbox.Mails.Single().Gold);
+    }
+
+    private static async Task ReturnProjection(bool lost)
+    {
+        var clock=new Clock();
+        var store=LastPage(clock);
+        if(lost)store.ChangeReturn=c=>c with {Gameplay=c.Gameplay with {Mailbox=LocalGameplayProfile.Empty.Mailbox}};
+        var module=new LocalAuctionModule(store,store,new Catalog(),clock);
+        Check.Equal(lost?0:1,await module.ExpireAsync([],default));
+        var state=store.Owners[41].Account.Characters.Single().Gameplay;
+        Check.Equal(lost?LocalAuctionStatus.Active:LocalAuctionStatus.Expired,state.Auction.Listings.Single().Status);
+        Check.Equal(lost?0:1,state.Mailbox.Mails.Length);
     }
 }

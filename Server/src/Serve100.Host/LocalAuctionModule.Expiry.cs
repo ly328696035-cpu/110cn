@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using Serve100.Game;
 using Microsoft.Extensions.Logging;
 
@@ -43,6 +44,17 @@ public sealed partial class LocalAuctionModule
                 using(var write=await auctions.PrepareAuctionExpiryAsync(current,candidate.CharacterId,listing.Id,catalog,plannedAt,token))
                 {
                     after=write.Proposed;
+                    var returned=LocalAuctionRules.CloseCharacter(current.Account.Characters.Single(c=>c.Id==candidate.CharacterId),
+                        listing.Id,true,catalog,plannedAt);
+                    returned=returned with {Revision=checked(returned.Revision+1)};
+                    var expected=current.Account with
+                    {
+                        Characters=current.Account.Characters.Select(c=>c.Id==returned.Id?returned:c).ToImmutableArray(),
+                        Selected=current.Account.Selected?.Id==returned.Id?returned:current.Account.Selected
+                    };
+                    var assets=current.Assets;
+                    if(assets?.CharacterId==returned.Id)assets=assets with {Revision=returned.Revision};
+                    if(!Same(after,new(expected,assets)))throw new InvalidDataException("Auction expiry changed the return or owner");
                     if(Now<plannedAt)continue;
                     if(online is null){commitInvoked=true;write.Commit();}
                     else
