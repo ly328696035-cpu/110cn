@@ -348,13 +348,13 @@ public static partial class Client110LegionPreBakalModule
                     {
                         var peekReport = Client110DungeonPackets.ReadMonsterDeath(packet.Body);
                         var peekRun = context.Session.Snapshot.Get<LocalDungeonState>();
-                        if (peekRun?.Room is { } peekRoom)
+                        if (peekReport.ActorKey <= ushort.MaxValue && peekRun?.Room is { } peekRoom)
                         {
                             preBakalDeadActorsBefore = peekRun.DeadActors.Count;
                             preBakalClearedRoomsBefore = peekRun.ClearedRooms.Count;
                             int actorBase = LocalDungeonNavigation.SceneActorBase(peekRun);
-                            int monsterIdx = checked((int)peekReport.ActorKey) - actorBase;
-                            if (monsterIdx >= 0 && monsterIdx < peekRoom.Monsters.Length && peekReport.ActorKey <= ushort.MaxValue)
+                            int monsterIdx = (int)peekReport.ActorKey - actorBase;
+                            if (monsterIdx >= 0 && monsterIdx < peekRoom.Monsters.Length)
                             {
                                 preBakalActor = (ushort)peekReport.ActorKey;
                                 killedPreBakalMonsterCode = peekRoom.Monsters[monsterIdx].Code;

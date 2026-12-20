@@ -81,4 +81,25 @@ public static partial class Client110LegionPreBakalTests
         await h.SendAsync(15, new PacketWriter(4).U32(100003219).Bytes(), 1);
         Check.Equal(!changed, dispatched);
     }
+
+    private static async Task PreBakalWideReport(bool changed)
+    {
+        uint seen = 0;
+        await using var h = await CreateHarnessAsync(83, 161, Client110LegionBakalCatalog.Default, false,
+            innerFallback: (packet, _) =>
+            {
+                seen = BinaryPrimitives.ReadUInt32LittleEndian(packet.Body);
+                return ValueTask.FromResult(new RouteResult("Rejected"));
+            });
+        await h.SendAsync(2064, [], 1);
+        var room = new LocalDungeonRoom(0, 0, 100007901, []);
+        var run = new LocalDungeonState(h.Session.Id, 1, 1001, LocalDungeonPhase.Ready, 339, [100003219],
+            RaidFlowDefinition(100003219, room), 1) { RunId = Guid.NewGuid(), Room = room, Client110SpecialLobbyEntry = true };
+        await h.Session.SubmitAsync(new SeedStateCommand(run));
+        uint actor = changed ? uint.MaxValue : 32u;
+        var report = new byte[Client110DungeonPackets.MonsterKillBaseBytes];
+        BinaryPrimitives.WriteUInt32LittleEndian(report, actor);
+        await h.SendAsync(39, report, 2);
+        Check.Equal(actor, seen);
+    }
 }
