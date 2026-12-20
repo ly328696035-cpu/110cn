@@ -355,17 +355,17 @@ public static class Client110GuildHallPackets
 
         int maxPayload = fixedLength - 1;
         int offset = 0;
-        Span<char> singleChar = stackalloc char[1];
+        Span<char> chars = stackalloc char[2];
         Span<byte> scratch = stackalloc byte[8];
-        foreach (char ch in value)
+        foreach (Rune rune in value.EnumerateRunes())
         {
-            if (char.IsControl(ch))
+            if (Rune.IsControl(rune) || rune == Rune.ReplacementChar)
                 continue;
-            singleChar[0] = ch;
+            int length = rune.EncodeToUtf16(chars);
             int byteCount;
             try
             {
-                byteCount = TextEncoding.GetBytes(singleChar, scratch);
+                byteCount = TextEncoding.GetBytes(chars[..length], scratch);
             }
             catch (EncoderFallbackException)
             {

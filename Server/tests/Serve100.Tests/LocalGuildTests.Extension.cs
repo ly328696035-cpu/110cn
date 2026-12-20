@@ -38,6 +38,8 @@ internal static partial class LocalGuildTests
         yield return ("110CN B513 guild crystal production fills the last available slot", () => CrystalOverflow(false));
         yield return ("110CN B514 guild out of range deadlines are rejected before spending", () => HallDeadlines(true));
         yield return ("110CN B514 guild last representable second remains available for timed purchases", () => HallDeadlines(false));
+        yield return ("110CN B515 guild a supplementary character survives grade refresh", () => GradeUnicode(true));
+        yield return ("110CN B515 guild a two byte character survives grade refresh", () => GradeUnicode(false));
     }
 
     private sealed class GuildFiles : IDisposable
@@ -313,5 +315,17 @@ internal static partial class LocalGuildTests
             Check.Equal(late ? price : 0u, saved.PublicFunds);
             Check.Equal(late ? 0 : 1, saved.MileageHistory.Count);
         }
+    }
+
+    private static async Task GradeUnicode(bool supplementary)
+    {
+        await using var player = new GuildClient();
+        await player.Select();
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        string name = supplementary ? "守𠀀卫" : "守护卫";
+        var encoded = Encoding.GetEncoding(54936).GetBytes(name);
+        await Manage(player, player.Guild, 741, new PacketWriter().U8(3).Block(encoded).Bytes());
+        Check.Equal(name, player.Store.Read(7, GuildNow, row => row.GradeNames[3]));
+        Check.True(player.Frames.Single(f => f.Opcode == 70).Body.AsSpan().IndexOf(encoded) >= 0);
     }
 }
