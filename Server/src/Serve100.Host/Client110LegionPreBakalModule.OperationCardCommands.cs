@@ -17,6 +17,13 @@ public static partial class Client110LegionPreBakalModule
         private uint ComputeOperSelectDeadlineUnix(uint limitSeconds)
             => Client110LegionPreBakalModule.ComputeOperSelectDeadlineUnix(runtime.Clock, limitSeconds);
 
+        private static bool CanChangeOperation(LegionPartyScope scope)
+            => !scope.AuthoritativeState.LegionStartPending
+                && scope.AuthoritativeState.ManagedEntryAttempt == Guid.Empty
+                && scope.OnlineMembers.All(member =>
+                    member.Context.Session.Snapshot.Get<LocalDungeonState>() is not
+                        { Phase: LocalDungeonPhase.Loading or LocalDungeonPhase.Ready, DungeonCleared: false });
+
         private async ValueTask<RouteResult> HandleIspinsOperSelectAsync(
             WirePacket packet,
             RouteContext context,
@@ -44,7 +51,12 @@ public static partial class Client110LegionPreBakalModule
 
             lock (state.SyncRoot)
             {
-                if (req.Action == 2) // CONFIRM_SELECT
+                if (!CanChangeOperation(scope))
+                {
+                    rejected = true;
+                    selected = state.IspinsSelectedCardId;
+                }
+                else if (req.Action == 2) // CONFIRM_SELECT
                 {
                     short targetTier = ResolveIspinsOperTier(req.OperIndex, state.IspinsOperCards);
                     short wireCardId = ResolveIspinsOperCardId(req.OperIndex, targetTier, state.IspinsOperCards);
@@ -184,7 +196,12 @@ public static partial class Client110LegionPreBakalModule
 
             lock (state.SyncRoot)
             {
-                if (req.Action == 2) // CONFIRM_SELECT (0..3 或真实 PVF 卡片 ID 1..9，含超越难度 9)
+                if (!CanChangeOperation(scope))
+                {
+                    rejected = true;
+                    selected = state.CloisterSelectedCardId;
+                }
+                else if (req.Action == 2) // CONFIRM_SELECT (0..3 或真实 PVF 卡片 ID 1..9，含超越难度 9)
                 {
                     short targetTier = ResolveCloisterOperTier(req.OperIndex, state.CloisterOperCards);
                     short wireCardId = ResolveCloisterOperCardId(req.OperIndex, targetTier, state.CloisterOperCards);
@@ -321,7 +338,12 @@ public static partial class Client110LegionPreBakalModule
 
             lock (state.SyncRoot)
             {
-                if (req.Action == 2) // CONFIRM_SELECT (0..3 或真实 PVF 卡片 ID 1..30，含因果毁灭 15/16/17)
+                if (!CanChangeOperation(scope))
+                {
+                    rejected = true;
+                    selected = state.DuskySelectedCardId;
+                }
+                else if (req.Action == 2) // CONFIRM_SELECT (0..3 或真实 PVF 卡片 ID 1..30，含因果毁灭 15/16/17)
                 {
                     short targetTier = ResolveDuskyOperTier(req.OperIndex, state.DuskyOperCards);
                     short wireCardId = ResolveDuskyOperCardId(req.OperIndex, targetTier, state.DuskyOperCards);

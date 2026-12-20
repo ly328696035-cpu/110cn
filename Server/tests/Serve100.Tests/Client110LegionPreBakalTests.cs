@@ -48,6 +48,8 @@ public static partial class Client110LegionPreBakalTests
         yield return ("110CN B536 Cloister enabled card is echoed", () => CloisterDisabledCard(false));
         yield return ("110CN B537 Dusky later liberation card rejected in first phase", () => DuskyLiberationPhase(true));
         yield return ("110CN B537 Dusky liberation card 15 accepted in first phase", () => DuskyLiberationPhase(false));
+        yield return ("110CN B538 Legion loading preserves the admitted card", () => CardInCombat(true));
+        yield return ("110CN B538 Legion lobby permits reroll before entry", () => CardInCombat(false));
         yield return ("110CN Pre-Bakal named board cells select their native maps and dynamic actors keep later room identities stable",
             PreBakalNamedMapsAndDynamicActorRanges);
         yield return ("110CN Pre-Bakal two sessions countdown entry first combat room leader and follower kills open the next door",

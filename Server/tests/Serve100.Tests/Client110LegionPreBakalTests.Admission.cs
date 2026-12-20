@@ -152,4 +152,15 @@ public static partial class Client110LegionPreBakalTests
         Check.Equal(!changed, Ack(frames, 2142)[0] == 1);
         Check.Equal(!changed, frames.Any(f => f.Opcode == 2469));
     }
+
+    private static async Task CardInCombat(bool changed)
+    {
+        await using var f = await CreateRaidFlowCloisterPartyAsync();
+        if (changed)
+            Check.Equal("Client110LegionEnterAccepted", (await f.SendAsync(0, 2044, BuildC2044(102, 0), 22)).Outcome);
+        f.ClearAll();
+        await f.SendAsync(0, 2079, BuildC2046OrC2079(4, -1), 23);
+        Check.Equal(!changed, Ack(f.Sent[0], 2079)[0] == 1);
+        Check.Equal(!changed, f.Sent[1].Any(p => p.Opcode == 2322));
+    }
 }
