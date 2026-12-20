@@ -209,4 +209,35 @@ internal static class LocalCardUpgradeTests
         public LocalCardUpgradeDefinition? Find(uint templateId) => templateId == Card ? new(3,[0,1],Hash) : null;
         public byte Chance(byte rarity,int materials) => rarity == 3 && materials is >= 1 and <= 3 ? (byte)(materials == 3 ? 100 : materials * 40) : (byte)0;
     }
+
+    private static LocalItemAsset UpgradeCard(ushort slot)
+    {
+        var template=new LocalItemTemplate(Card,LocalItemKind.Stackable,233,288,ushort.MaxValue,1000,0,1,ushort.MaxValue,Hash)
+            {MonsterCard=true};
+        return EquipmentCraftTests.CraftRow(template,slot);
+    }
+
+    private static LocalCardUpgradePlan Improve(LocalItemAsset target,LocalItemAsset material,byte expansion=0)
+    {
+        var (account,bag)=EquipmentCraftTests.CraftBag(target,material);
+        return LocalCardUpgradeRules.Plan(account,bag with {BagExpansion=expansion},
+            new(1,target.Slot,[material.Slot]),new Catalog(),1900000000,()=>0);
+    }
+
+    internal static Task UpgradeSlots(bool closed)
+    {
+        var regular=UpgradeCard(233);
+        var extra=UpgradeCard(265);
+        foreach(var (target,material) in new[]{(regular,extra),(extra,regular)})
+        {
+            if(closed)Check.Throws<InvalidDataException>(()=>Improve(target,material));
+            else
+            {
+                var plan=Improve(target,material,8);
+                Check.Equal(target.Slot,plan.ResultSlot);
+                Check.Equal((byte)1,plan.Assets.Items.Single().Attributes.EnchantUpgradeCount);
+            }
+        }
+        return Task.CompletedTask;
+    }
 }

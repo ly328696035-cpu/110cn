@@ -59,6 +59,8 @@ internal static class EquipmentCraftTests
     }
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN B669 upgrade ignores both target and material in a closed card slot",()=>LocalCardUpgradeTests.UpgradeSlots(true));
+        yield return ("110CN B669 upgrade accepts both card roles after expansion",()=>LocalCardUpgradeTests.UpgradeSlots(false));
         foreach(var test in TradedBeadTests.Cases())yield return test;
         foreach(var test in EpicExchangeModeProtocolTests.Cases())yield return test;
         foreach(var test in MythologyTransformTests.Cases())yield return test;

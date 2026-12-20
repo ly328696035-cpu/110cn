@@ -62,7 +62,7 @@ public static class LocalCardUpgradeRules
         LocalCardUpgradeDefinition Qualify(LocalItemAsset item)
         {
             var policy = item.Template.Kind == LocalItemKind.Stackable ? catalog.Find(item.Template.TemplateId) : null;
-            if (policy is null || policy.ResourceHash != item.Template.ResourceHash || item.Raw119.Length != 119
+            if (!LocalItemQuickSlots.OpenInventory(item,before) || policy is null || policy.ResourceHash != item.Template.ResourceHash || item.Raw119.Length != 119
                 || item.Raw119[18] != item.Attributes.EnchantUpgradeCount
                 || item.Attributes.ExpiresAt is {} expiry && expiry <= at
                 || !LocalItemRules.OrdinaryCore(WithLevel(item,0)))
