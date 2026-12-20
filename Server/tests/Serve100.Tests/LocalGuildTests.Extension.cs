@@ -14,6 +14,8 @@ internal static partial class LocalGuildTests
         yield return ("110CN B501 guild known version one file survives reopening", () => SnapshotOpen(false));
         yield return ("110CN B502 guild failed callback leaves no changed balance or history", () => CallbackCommit(true));
         yield return ("110CN B502 guild successful callback publishes balance and history together", () => CallbackCommit(false));
+        yield return ("110CN B503 guild write failure preserves prior disk and memory state", () => SnapshotSave(true));
+        yield return ("110CN B503 guild successful file commit preserves unrelated guilds", () => SnapshotSave(false));
     }
 
     private sealed class GuildFiles : IDisposable
@@ -58,6 +60,39 @@ internal static partial class LocalGuildTests
         var saved = store.Read(7, GuildNow, row => row);
         Check.Equal(fail ? 200u : 100u, saved.PublicFunds);
         Check.Equal(fail ? 0 : 1, saved.MileageHistory.Count);
+        return Task.CompletedTask;
+    }
+
+    private static Task SnapshotSave(bool fail)
+    {
+        using var files = new GuildFiles();
+        var store = new Client110GuildStateStore(files.FileName);
+        store.Mutate(7, GuildNow, row => row.PublicFunds = 200);
+        store.Mutate(8, GuildNow, row => row.PublicFunds = 300);
+        if (fail)
+        {
+            string original = files.FileName + ".saved";
+            File.Move(files.FileName, original);
+            Directory.CreateDirectory(files.FileName);
+            try
+            {
+                bool rejected = false;
+                try { store.Mutate(7, GuildNow, row => row.PublicFunds -= 50); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { rejected = true; }
+                Check.True(rejected);
+            }
+            finally
+            {
+                Directory.Delete(files.FileName);
+                File.Move(original, files.FileName);
+            }
+        }
+        else store.Mutate(7, GuildNow, row => row.PublicFunds -= 50);
+        foreach (var source in new[] { store, new Client110GuildStateStore(files.FileName) })
+        {
+            Check.Equal(fail ? 200u : 150u, source.Read(7, GuildNow, row => row.PublicFunds));
+            Check.Equal(300u, source.Read(8, GuildNow, row => row.PublicFunds));
+        }
         return Task.CompletedTask;
     }
 }

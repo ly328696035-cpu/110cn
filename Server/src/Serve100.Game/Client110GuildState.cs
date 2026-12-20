@@ -455,20 +455,24 @@ public sealed class Client110GuildStateStore
         return PrepareGuild(staged, id, now, core);
     }
 
-    private void SaveLocked()
+    private void SaveLocked(uint id, Client110GuildRecord row)
     {
         if (_filePath is null) return;
+        var next = new Client110GuildPersistenceSnapshot { Guilds = new(_snapshot.Guilds) { [id] = row } };
+        string? dir = Path.GetDirectoryName(_filePath);
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+        string tmp = _filePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            string? dir = Path.GetDirectoryName(_filePath);
-            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-            string tmp = _filePath + ".tmp";
-            File.WriteAllText(tmp, JsonSerializer.Serialize(_snapshot, JsonOptions));
+            File.WriteAllBytes(tmp, Client110GuildSnapshotDocument.Write(next));
             File.Move(tmp, _filePath, overwrite: true);
         }
         catch
         {
-            // 非致命磁盘写入错误不阻断在线游戏逻辑
+            try { File.Delete(tmp); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            throw;
         }
     }
 
@@ -495,8 +499,8 @@ public sealed class Client110GuildStateStore
             T result = mutator(rec);
             if (persist)
             {
+                SaveLocked(guildId, rec);
                 _snapshot.Guilds[guildId] = rec;
-                SaveLocked();
             }
             return result;
         }
