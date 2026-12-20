@@ -48,7 +48,7 @@ internal static partial class AvatarConversionTests
         f.Sql("UPDATE local_entry_characters SET gameplay_json=json_set(gameplay_json,'$.SpecialAssets.Items[0].Avatar.Option',400099)");
         await f.Reconnect(Guid.NewGuid());var original=Avatar(f.Account);Check.Equal(400099u,original.Avatar!.Option);
         var plan=Plan(f,c);Check.Equal(0u,Avatar(f.Account with {Selected=plan.Character}).Avatar!.Option);
-        Check.True(LocalSpecialAssetsRules.Same(original with {Template=c.Output.Template,Avatar=original.Avatar with {Option=0}},Avatar(f.Account with {Selected=plan.Character})));
+        Check.True(LocalSpecialAssetsRules.Same(original with {Template=c.Output.Template,Core153=ConvertedCore(original,c.Output.Template.TemplateId),Avatar=original.Avatar with {Option=0}},Avatar(f.Account with {Selected=plan.Character})));
         using(var write=await f.Store.PrepareAvatarConversionAsync(f.Account,f.Assets,plan,default))
         {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
         await f.Reconnect(Guid.NewGuid());Check.Equal(0u,Avatar(f.Account).Avatar!.Option);Check.Equal(original.InstanceId,Avatar(f.Account).InstanceId);

@@ -61,7 +61,9 @@ public static class LocalAvatarConversionRules
             throw new InvalidDataException("Conversion requires a matching permanent unlocked avatar and permanent same-part result");
         // Keep selected ability, sockets, emblems, colors and identity. A clone's
         // copied appearance is not a property of the concrete output avatar.
-        var changed=target with {Template=output.Template,Avatar=detail with {Option=output.IsClone?detail.Option:0}};
+        var core=target.Core153.ToArray();
+        BinaryPrimitives.WriteUInt32LittleEndian(core.AsSpan(2),output.Template.TemplateId);
+        var changed=target with {Template=output.Template,Core153=core.ToImmutableArray(),Avatar=detail with {Option=output.IsClone?detail.Option:0}};
         var profile=character.Gameplay with {SpecialAssets=character.Gameplay.SpecialAssets with
             {Items=character.Gameplay.SpecialAssets.Items.Select(x=>x.InstanceId==target.InstanceId?changed:x).ToImmutableArray()}};
         var nextCharacter=character with {Gameplay=profile};

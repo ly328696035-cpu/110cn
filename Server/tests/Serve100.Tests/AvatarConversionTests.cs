@@ -9,6 +9,29 @@ using Serve100.Protocol;
 namespace Serve100.Tests;
 internal static partial class AvatarConversionTests
 {
+    private static ImmutableArray<byte> ConvertedCore(LocalSpecialAsset original,uint id)
+    {
+        var expected=original.Core153.ToArray();
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(expected.AsSpan(2),id);
+        return expected.ToImmutableArray();
+    }
+    private static Task ConvertedIdentity(bool edge)
+    {
+        var c=new Catalog();
+        var (a,b)=AvatarServiceTestSeed.Materialized(c.Source.Source,65);
+        var original=Avatar(a);
+        var plan=LocalAvatarConversionRules.Plan(a,b,Request(),c,1800000000);
+        var changed=Avatar(a with {Selected=plan.Character});
+        if(edge)Check.Bytes(ConvertedCore(original,101).ToArray(),changed.Core153.ToArray());
+        else
+        {
+            Check.Equal(original.InstanceId,changed.InstanceId);
+            Check.Equal(original.Avatar!,changed.Avatar!);
+            Check.Equal(2u,plan.Assets.Items.Single().Count);
+        }
+        return Task.CompletedTask;
+    }
+
     private sealed class Catalog:ILocalAvatarConversionCatalog
     {
         public LocalAvatarConversionDefinition Source=new(new(7422,LocalItemKind.Stackable,65,120,ushort.MaxValue,10,0,1,ushort.MaxValue,new('A',64)),ImmutableDictionary<uint,uint>.Empty.Add(100,101));
@@ -19,6 +42,8 @@ internal static partial class AvatarConversionTests
     }
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("110CN B557 avatar conversion rewrites the stored template number",()=>ConvertedIdentity(true));
+        yield return("110CN B557 avatar conversion preserves detail and instance",()=>ConvertedIdentity(false));
         yield return("Beast conversion action grammar monetary acquisition and clone appearance reset",BeastMetadataAndRules);
         yield return("Avatar conversion preserves instance details and rejects expired locked unlisted variants",Rules);
         yield return("Avatar conversion atomic debit rollback forgery cold recovery",Storage);
@@ -53,7 +78,7 @@ internal static partial class AvatarConversionTests
         var dto=LocalQuestTicketPackets.Read(body);Check.Equal((ushort)65,dto.Slot);Check.Equal(65u,dto.Action);Check.Equal(1u,dto.Argument0);Check.Equal(43u,dto.Argument1);
         Check.Bytes(Convert.FromHexString("0141000041000000"),LocalQuestTicketPackets.Accepted(dto));
         var(f,c)=await Create();var original=Avatar(f.Account);var plan=Plan(f,c);
-        Check.True(LocalSpecialAssetsRules.Same(original with {Template=c.Output.Template},Avatar(f.Account with {Selected=plan.Character})));
+        Check.True(LocalSpecialAssetsRules.Same(original with {Template=c.Output.Template,Core153=ConvertedCore(original,c.Output.Template.TemplateId)},Avatar(f.Account with {Selected=plan.Character})));
         Check.Equal(30,original.Avatar!.Sockets.Length);
         Check.Equal(2u,plan.Assets.Items.Single().Count);LocalAvatarConversionRules.ValidatePlan(f.Account,f.Assets,plan);
         foreach(var request in new[]{Request() with {List=1},Request() with {Reserved=1},Request() with {TargetList=0},Request() with {Action=66}})
@@ -78,7 +103,7 @@ internal static partial class AvatarConversionTests
         await Check.ThrowsAsync<InvalidDataException>(async()=>{using var ignored=await f.Store.PrepareGameplayChangeAsync(f.Account,before,plan.Character,plan.Assets,default);});
         using(var write=await f.Store.PrepareAvatarConversionAsync(f.Account,before,plan,default)){write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
         await f.Reconnect(Guid.NewGuid());Check.Equal(2u,f.Assets.Items.Single().Count);
-        Check.True(LocalSpecialAssetsRules.Same(original with {Template=c.Output.Template},Avatar(f.Account)));
+        Check.True(LocalSpecialAssetsRules.Same(original with {Template=c.Output.Template,Core153=ConvertedCore(original,c.Output.Template.TemplateId)},Avatar(f.Account)));
         Check.Throws<InvalidDataException>(()=>Plan(f,c));
     }
     private sealed record Boot(LocalAccountSnapshot Account,LocalAssetsSnapshot Assets):IModuleOutcome
