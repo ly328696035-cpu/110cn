@@ -11,6 +11,8 @@ public static class Client110HostM2Tests
 {
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN B615 shared crystal alias uses the same sibling mail receipt", () => CrystalAlias(true));
+        yield return ("110CN B615 different crystal quantity remains a separate compatibility request", () => CrystalAlias(false));
         yield return ("110CN B614 sibling leveling before retry cannot redeliver", () => SiblingActivity(true));
         yield return ("110CN B614 sibling replacement does not inherit a successful receipt", () => SiblingActivity(true, true));
         yield return ("110CN B614 sibling activity permits a later independent parcel", () => SiblingActivity(false));
@@ -1984,5 +1986,22 @@ public static class Client110HostM2Tests
         Check.Equal(replaced ? "Client110PlayerMailRejected" : retry ? "Client110PlayerMailReplayed" : "Client110PlayerMailSent", result.Outcome);
         Check.Equal(retry ? 1 : 2, h.Store.Account.Characters[1].Gameplay.Mailbox.Mails.Length);
         Check.Equal(retry ? 8u : 6u, h.Session.Snapshot.Get<LocalAssetsSnapshot>()!.Items.Single().Count);
+    }
+
+    private static async Task CrystalAlias(bool same)
+    {
+        await using var h = new HostHarness();
+        h.SeedCharacter(1, "Sender110", 0, 110, 0, true, gold: 100000,
+            items: [MakeStackAsset(ClearCubeTemplate, 0, 367, 20)]);
+        h.SeedCharacter(2, "Recv110", 2, 85, 3, true);
+        await h.EnterTownReadyAsync();
+        static byte[] Body(byte space, uint count)
+            => new PacketWriter().Block("Recv110"u8).U32(0).U8(1).U8(space).U16(367)
+                .U32(ClearCubeTemplate.TemplateId).U32(count).Block("gift"u8).U32(0).U8(1).Bytes();
+        await RouteMail(h.Context, 315, Body(36, 5));
+        var result = await RouteMail(h.Context, 315, Body(0, same ? 5u : 4u));
+        Check.Equal(same ? "Client110PlayerMailReplayed" : "Client110PlayerMailSent", result.Outcome);
+        Check.Equal(same ? 15u : 11u, h.Session.Snapshot.Get<LocalAssetsSnapshot>()!.Items.Single().Count);
+        Check.Equal(same ? 1 : 2, h.Store.Account.Characters[1].Gameplay.Mailbox.Mails.Length);
     }
 }

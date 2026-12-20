@@ -93,6 +93,15 @@ public static class LocalPlayerMailRules
     public static bool SameRequestPosition(long? previous,long? current)
         =>previous is null || current is null || previous==current;
 
+    // A 110CN shared crystal can arrive as space 36 or its physical bag.
+    // Only canonicalize slots that are a verified alias for the given template.
+    public static LocalPlayerMailSendCommand ReplayRequest(LocalPlayerMailSendCommand send)
+        =>send with
+        {
+            Recipient=LocalEntryRules.NameKey(send.Recipient),
+            Attachments=send.Attachments.Select(input=>input with {Space=input.SourceLocation(true)}).ToImmutableArray()
+        };
+
     public static long? CommitDeadline(LocalCharacter recipient,long mailId)
         =>recipient.Gameplay.Mailbox.Mails.Single(m=>m.MailId==mailId).Attachments
             .Select(a=>LocalFixedExpirationPolicy.EffectiveDeadline(a.Asset)).Min();
@@ -379,8 +388,8 @@ public sealed class LocalPlayerMailExecutor(ILocalPlayerMailStore store,ILocalPl
             if(send.Attachments.IsDefault || send.Attachments.Any(a=>a is null))throw new InvalidDataException("Player mail attachments are unavailable");
             // The 110CN lookup and cross-account route already treat ASCII case variants
             // as one character. Keep the original command for planning and persistence.
-            string request=JsonSerializer.Serialize(policy.AllowClient110ExtendedMail && send.Recipient is { } name
-                ? send with {Recipient=LocalEntryRules.NameKey(name)} : send);
+            string request=JsonSerializer.Serialize(policy.AllowClient110ExtendedMail && send.Recipient is not null
+                ? LocalPlayerMailRules.ReplayRequest(send) : send);
             var replay=context.Snapshot.Get<LocalPlayerMailReplay>();
             if(replay is not null && replay.Request==request && LocalPlayerMailRules.SameRequestPosition(replay.NativePosition,send.NativePosition)
                 && (policy.AllowClient110ExtendedMail || replay.SenderRevision==before.Revision && replay.AccountRevision==before.AccountRevision)

@@ -101,7 +101,8 @@ public sealed class LocalCrossAccountMailModule(ILocalSocialTransferStore store,
                 var selectedRecipient = recipient.Account.Characters.SingleOrDefault(c => c.Id == destination.Character.Id && c.Created == destination.Character.Created
                     && LocalEntryRules.NameKey(c.Name) == LocalEntryRules.NameKey(send.Recipient))
                     ?? throw new LocalPlayerMailRejectedException(LocalPlayerMailError.RecipientMissing, "Player mail recipient changed before reservation");
-                string requestKey = JsonSerializer.Serialize(new { packet.Opcode, Request = send with { Recipient = LocalEntryRules.NameKey(send.Recipient) } });
+                string requestKey = JsonSerializer.Serialize(new { packet.Opcode, Request = context.Client110Bridge
+                    ? LocalPlayerMailRules.ReplayRequest(send) : send with { Recipient = LocalEntryRules.NameKey(send.Recipient) } });
                 long selection = senderSnapshot.Get<LocalChannelState>()?.SelectionGeneration ?? 0;
                 long? position = context.Client110Bridge && context.NativeRequestPosition is { } native
                     && native >= 0 && unchecked((ushort)native) == packet.Sequence ? native : null;
