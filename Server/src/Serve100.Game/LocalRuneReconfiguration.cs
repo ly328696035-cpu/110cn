@@ -71,9 +71,9 @@ public static class LocalRuneReconfigurationRules
             ??throw new InvalidDataException("Talisman reconfiguration source resource is unavailable");
         if(!LocalItemRules.SameBoxSourceTemplate(source.Template,prepared)||source.Template.FirstBagSlot!=65
             ||!LocalItemQuickSlots.OpenInventory(source,before)||source.Count==0||source.InstanceId==Guid.Empty
-            ||source.Attributes.Locked||!LocalItemRules.OrdinaryNew(source)||!source.Detail.IsEmpty
+            ||source.Attributes.Locked||!LocalItemRules.OrdinaryUsable(source)||!source.Detail.IsEmpty
             ||LocalFixedExpirationPolicy.IsExpired(source,now)
-            ||character.Level<source.Template.MinimumLevel||!LocalItemRules.PermitsJob(source.Template.UsableJobs,character.Job))
+            ||character.Level<source.Template.MinimumLevel||!LocalItemRules.PermitsJob(source.Template,character.Job))
             throw new InvalidDataException("Talisman reconfiguration source identity or qualification changed");
         LocalSpecialAssetsRules.Validate(character.Gameplay.SpecialAssets);
         var target=Target(account,request);
@@ -102,7 +102,7 @@ public static class LocalRuneReconfigurationRules
         var profile=character.Gameplay with {SpecialAssets=character.Gameplay.SpecialAssets with
             {Items=character.Gameplay.SpecialAssets.Items.Select(row=>row.InstanceId==target.InstanceId?changed:row).ToImmutableArray()}};
         var nextCharacter=character with {Gameplay=profile};
-        var next=LocalAssetsRules.PlanChange(account,before,[new(source.InstanceId,1,source)],[],new(),nextCharacter:nextCharacter);
+        var next=LocalAssetsRules.PlanChange(account,before,[new(source.InstanceId,1,source)],[],new(),nextCharacter:nextCharacter,debitTime:DateTimeOffset.FromUnixTimeSeconds(now));
         return new(request,now,camps,nextCharacter,next,catalog){TownScene=townScene};
     }
     public static void ValidatePlan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalRuneReconfigurationPlan plan)

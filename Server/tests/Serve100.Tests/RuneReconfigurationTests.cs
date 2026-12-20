@@ -8,6 +8,26 @@ namespace Serve100.Tests;
 
 internal static partial class RuneReconfigurationTests
 {
+    private static Task TradedReroll(bool edge)
+    {
+        const long now=1800000000;
+        var source=LocalRuneReconfigurationCatalog.ParseSource(10317421,Resource,Hash) with
+            {PvfGiftItem=true,AccountAfterFirstTrade=true,TradePolicy=new(1,true,Hash)};
+        var account=RuneEquipmentTests.Account(RuneEquipmentTests.Item());
+        var empty=new LocalAssetsSnapshot(account.OwnerGuid,account.Epoch,account.Selected!.Id,account.Selected.Revision,[]);
+        var granted=LocalAssetsRules.PlanGrant(account,empty,LocalGiftBoxRules.Grant(source,2,DateTimeOffset.FromUnixTimeSeconds(now)));
+        var ticket=granted.Items.Single();
+        var state=new LocalItemTradeState(edge?1:0,1,true,Hash);
+        var assets=granted with {Items=[ticket with {InstanceId=Guid.NewGuid(),Slot=65,Attributes=ticket.Attributes with {TradeState=state}}]};
+        var request=new LocalRuneReconfigurationCommand(507,65,0,0,180,0,1);
+        var plan=LocalRuneReconfigurationRules.Plan(account,assets,request,new Catalog(source),now,4);
+        LocalRuneReconfigurationRules.ValidatePlan(account,assets,plan);
+        Check.Equal(1u,plan.Assets.Items.Single().Count);
+        Check.Equal(state,plan.Assets.Items.Single().Attributes.TradeState!);
+        Check.Equal(4,plan.Character.Gameplay.SpecialAssets.Items.Single().Rune!.First);
+        return Task.CompletedTask;
+    }
+
     private static readonly string Hash=new('A',64);
     private const string Resource="[name]\n`Talisman Reconfiguration`\n[grade]\n1\n[rarity]\n3\n[usable job]\n`[all]`\n[/usable job]\n[attach type]\n`[trade]`\n[minimum level]\n1\n[stackable type]\n`[town and dungeon]` 0\n[action type]\n`[change rune type]` 0 0\n[/action type]\n";
     private sealed class Catalog(LocalItemTemplate template):ILocalRuneReconfigurationCatalog
@@ -30,6 +50,8 @@ internal static partial class RuneReconfigurationTests
     }
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("110CN B572 talisman ticket after trade retains the remaining bound unit",()=>TradedReroll(true));
+        yield return("110CN B572 untraded talisman ticket changes only one camp",()=>TradedReroll(false));
         yield return("Talisman C1818 admitted special and native lobbies preserve durable phase and saved town",ChannelTownExecutor);
         yield return("Talisman reconfiguration consumes one source and changes only the selected camp in core and detail",Rules);
         yield return("Talisman reconfiguration window registers the native request and reads its exact fields",WindowRoute);
