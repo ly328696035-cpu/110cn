@@ -207,7 +207,7 @@ public static partial class LocalEquipmentCraftRules
             &&row.InstanceId!=Guid.Empty&&row.InstanceId!=target.InstanceId&&LocalItemQuickSlots.OpenInventory(row,before)
             &&LocalItemRules.SameBoxSourceTemplate(row.Template,prepared)&&row.Raw119.Length==119&&row.Detail.IsEmpty
             &&!row.Attributes.Locked&&!LocalFixedExpirationPolicy.IsExpired(row,now)
-            &&LocalItemRules.OrdinaryNew(row)).OrderBy(row=>row.Slot).FirstOrDefault()
+            &&LocalItemRules.OrdinaryUsable(row)).OrderBy(row=>row.Slot).FirstOrDefault()
             ??throw new InvalidDataException("Portable texture voucher is missing locked expired or changed");
         return new(voucher.InstanceId,1,voucher);
     }

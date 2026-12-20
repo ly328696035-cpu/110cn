@@ -68,6 +68,8 @@ internal static class EquipmentTextureTests
     }
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN B659 portable texture uses an account-bound traded converter",()=>PortableTrade(true));
+        yield return ("110CN B659 portable texture keeps the original trade allowance",()=>PortableTrade(false));
         yield return("Equipment texture portable native template ID consumes one voucher without gold materials or NPC",Portable);
         yield return("Equipment texture conversion keeps complete UID core detail and atomically consumes all costs",Plan);
         yield return("Equipment texture mythology keeps all variants and rejects incompatible profiles",Mythology);
@@ -453,5 +455,24 @@ internal static class EquipmentTextureTests
         var saved=f.Assets;await f.Reconnect(Guid.NewGuid());Check.True(LocalItemRules.SameAssets(saved with {Epoch=f.Assets.Epoch},f.Assets));
         Check.Equal(Item(before,Source).InstanceId,Item(f.Assets,Output).InstanceId);Check.Equal(before.Gold-100,f.Assets.Gold);
         await Check.ThrowsAsync<LocalEntryLeaseException>(async()=>{using var ignored=await f.AssetsStore.PrepareEquipmentCraftAsync(f.Account,before,plan,catalog,catalog,default);});
+    }
+
+    private static LocalEquipmentCraftPlan ConvertPortable(LocalItemAsset device)
+    {
+        var catalog=new Catalog(38);
+        var source=EquipmentCraftTests.CraftRow(catalog.Get(Source)!,9);
+        var (account,bag)=EquipmentCraftTests.CraftBag(source,device);
+        var request=Request(bag) with {PortableTemplateId=(int)device.Template.TemplateId};
+        return LocalEquipmentCraftRules.Plan(account,bag,request,catalog,new EquipmentCraftTests.OverrideTemplate(catalog,device.Template),0);
+    }
+
+    private static Task PortableTrade(bool traded)
+    {
+        var device=EquipmentCraftTests.TradableSupply(EquipmentCraftTests.CraftRow(new Catalog().Get(SecondVoucher)!,65,2),traded);
+        var plan=ConvertPortable(device);
+        EquipmentCraftTests.CheckSupply(device,plan.Assets);
+        Check.Equal(Output,Item(plan.Assets,Output).Template.TemplateId);
+        Check.Equal(10000L,plan.Assets.Gold);
+        return Task.CompletedTask;
     }
 }
