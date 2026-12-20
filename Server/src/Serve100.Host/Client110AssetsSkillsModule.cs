@@ -1717,13 +1717,14 @@ public static class Client110AssetsSkillsModule
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)
         {
+            var owner = LocalMailSelection.Capture(context.Session.Snapshot);
             LocalPlayerMailRecipientCommand command;
             try
             {
                 var query = ReadRecipientQuery(packet.Body);
                 if (query.RecipientServer != 0 && query.RecipientServer != mailServerGroup)
                     throw new ProtocolException("Player mail recipient server is not hosted here");
-                command = new LocalPlayerMailRecipientCommand(packet.Sequence, query.Name);
+                command = new LocalPlayerMailRecipientCommand(packet.Sequence, query.Name) { Requester = owner };
             }
             catch (ProtocolException ex)
             {
@@ -1763,6 +1764,7 @@ public static class Client110AssetsSkillsModule
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)
         {
             ushort opcode = packet.Opcode;
+            var owner = LocalMailSelection.Capture(context.Session.Snapshot);
             LocalPlayerMailSendCommand command;
             try
             {
@@ -1777,6 +1779,7 @@ public static class Client110AssetsSkillsModule
                     send.Body,
                     send.SpecialRecipient)
                 {
+                    Requester = owner,
                     NativePosition = context.NativeRequestPosition is { } native && native >= 0
                         && unchecked((ushort)native) == packet.Sequence ? native : null
                 };

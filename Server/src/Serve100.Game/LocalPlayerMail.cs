@@ -39,7 +39,24 @@ public sealed record LocalPlayerMailAttachmentInput(byte Space,ushort Slot,uint 
         =>allowClient110ExtendedMail && Space==36 && LocalSharedMaterialRules.TrySlot(TemplateId,out ushort sharedSlot)
             && Slot==sharedSlot ? (byte)0 : Space;
 }
-public abstract record LocalPlayerMailCommand(ushort Sequence) : SessionCommand;
+// Capture only identity, not an inventory revision or the entire account.
+public readonly record struct LocalMailSelection(string? Account, Guid? Owner, long? Epoch, ushort? Character,
+    uint? Created, long? Selection)
+{
+    public static LocalMailSelection Capture(SessionSnapshot snapshot)
+    {
+        var account = snapshot.Get<LocalAccountSnapshot>();
+        return new(account?.Account, account?.OwnerGuid, account?.Epoch, account?.Selected?.Id,
+            account?.Selected?.Created, snapshot.Get<LocalChannelState>()?.SelectionGeneration);
+    }
+    public bool Current(SessionSnapshot snapshot) => snapshot.Active && this == Capture(snapshot);
+}
+
+public abstract record LocalPlayerMailCommand(ushort Sequence) : SessionCommand
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public LocalMailSelection? Requester {get;init;}
+}
 public sealed record LocalPlayerMailRecipientCommand(ushort Seq,string Name,byte Mode=0) : LocalPlayerMailCommand(Seq);
 public sealed record LocalPlayerMailSendCommand(ushort Seq,string Recipient,uint Gold,ImmutableArray<LocalPlayerMailAttachmentInput> Attachments,
     string Body,uint SpecialRecipient=0,byte Mode=0) : LocalPlayerMailCommand(Seq)
@@ -60,6 +77,7 @@ public sealed record LocalPlayerMailReplay(string Request,long SenderRevision,lo
     LocalPlayerMailOutcome Result) : IModuleState
 {
     public long? NativePosition {get;init;}
+    public LocalMailSelection? Requester {get;init;}
 }
 public sealed record LocalPlayerMailOutcome(LocalPlayerMailStatus Result,LocalAccountSnapshot Account,LocalAssetsSnapshot? Assets,
     LocalCharacter? Recipient=null,long MailId=0,uint Fee=0,string? Reason=null,LocalPlayerMailError Error=LocalPlayerMailError.None,
@@ -375,6 +393,8 @@ public sealed class LocalPlayerMailExecutor(ILocalPlayerMailStore store,ILocalPl
         var account=context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);
         var assets=context.Snapshot.Get<LocalAssetsSnapshot>();
         CommandEffect Failure(LocalPlayerMailStatus status,LocalPlayerMailError error,string? reason=null)=>new("LocalPlayerMail",new LocalPlayerMailOutcome(status,account,assets,Reason:reason,Error:error));
+        if(mail.Requester is {} owner && !owner.Current(context.Snapshot))
+            return Failure(LocalPlayerMailStatus.Rejected,LocalPlayerMailError.InvalidPhase,"Mailbox owner changed before execution");
         if(!LocalEntryRules.Owns(account,context.SessionId))return Failure(LocalPlayerMailStatus.LeaseLost,LocalPlayerMailError.Invalid);
         if(!LocalPlayerMailRules.CanUseMailbox(context,account,out _))
             return Failure(LocalPlayerMailStatus.Rejected,LocalPlayerMailError.InvalidPhase,"Player mail requires the selected ready town owner");
@@ -391,7 +411,7 @@ public sealed class LocalPlayerMailExecutor(ILocalPlayerMailStore store,ILocalPl
             string request=JsonSerializer.Serialize(policy.AllowClient110ExtendedMail && send.Recipient is not null
                 ? LocalPlayerMailRules.ReplayRequest(send) : send);
             var replay=context.Snapshot.Get<LocalPlayerMailReplay>();
-            if(replay is not null && replay.Request==request && LocalPlayerMailRules.SameRequestPosition(replay.NativePosition,send.NativePosition)
+            if(replay is not null && replay.Request==request && LocalPlayerMailRules.SameRequestPosition(replay.NativePosition,send.NativePosition) && replay.Requester==mail.Requester
                 && (policy.AllowClient110ExtendedMail || replay.SenderRevision==before.Revision && replay.AccountRevision==before.AccountRevision)
                 && replay.Result.Account.Account==account.Account && replay.Result.Account.Selected?.Created==account.Selected?.Created
                 && replay.Result.Account.OwnerGuid==account.OwnerGuid && replay.Result.Account.Epoch==account.Epoch
@@ -439,7 +459,7 @@ public sealed class LocalPlayerMailExecutor(ILocalPlayerMailStore store,ILocalPl
             _deadline=LocalPlayerMailRules.CommitDeadline(recipient,plan.MailId);
             var result=new LocalPlayerMailOutcome(LocalPlayerMailStatus.Sent,write.ProposedAccount,write.ProposedAssets,recipient,plan.MailId,plan.Fee,Apply:true);
             var replay=new LocalPlayerMailReplay(request,write.ProposedAssets.Revision,recipient.Revision,write.ProposedAssets.AccountRevision,result)
-                {NativePosition=plan.Request.NativePosition};
+                {NativePosition=plan.Request.NativePosition,Requester=plan.Request.Requester};
             Success=new("LocalPlayerMail",result with {Replay=replay});
             _failure=new("LocalPlayerMail",new LocalPlayerMailOutcome(LocalPlayerMailStatus.PersistenceFailure,account,before,Reason:"Commit",Error:LocalPlayerMailError.PersistenceFailure));
         }

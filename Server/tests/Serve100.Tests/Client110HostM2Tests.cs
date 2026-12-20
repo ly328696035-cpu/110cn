@@ -11,6 +11,8 @@ public static class Client110HostM2Tests
 {
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN B616 a queued sibling parcel cannot charge a new selection", () => SiblingAdmission(true));
+        yield return ("110CN B616 a queued sibling parcel survives a harmless account refresh", () => SiblingAdmission(false));
         yield return ("110CN B615 shared crystal alias uses the same sibling mail receipt", () => CrystalAlias(true));
         yield return ("110CN B615 different crystal quantity remains a separate compatibility request", () => CrystalAlias(false));
         yield return ("110CN B614 sibling leveling before retry cannot redeliver", () => SiblingActivity(true));
@@ -2003,5 +2005,31 @@ public static class Client110HostM2Tests
         Check.Equal(same ? "Client110PlayerMailReplayed" : "Client110PlayerMailSent", result.Outcome);
         Check.Equal(same ? 15u : 11u, h.Session.Snapshot.Get<LocalAssetsSnapshot>()!.Items.Single().Count);
         Check.Equal(same ? 1 : 2, h.Store.Account.Characters[1].Gameplay.Mailbox.Mails.Length);
+    }
+
+    private static Task RefreshMailOwner(HostHarness h, bool reselected)
+    {
+        var channel = h.Session.Snapshot.Get<LocalChannelState>() ?? new(LocalChannelKind.Town, true);
+        return reselected
+            ? h.SeedStateAsync(channel with { SelectionGeneration = channel.SelectionGeneration + 1 })
+            : h.SeedStateAsync(h.Session.Snapshot.Get<LocalAccountSnapshot>()! with { });
+    }
+
+    private static async Task SiblingAdmission(bool reselected)
+    {
+        await using var h = new HostHarness();
+        await SeedMailRoute(h);
+        Task pending;
+        Task<RouteResult> send;
+        await using (await LocalSocialOwners.AcquireAsync([h.Context], default))
+        {
+            pending = RefreshMailOwner(h, reselected);
+            send = RouteMail(h.Context, 94, SiblingLetter()).AsTask();
+        }
+        await pending;
+        await send;
+        Check.Equal(reselected ? 0 : 1, h.Store.Account.Characters[1].Gameplay.Mailbox.Mails.Length);
+        Check.Equal(reselected ? 100000L : 97950L, h.Session.Snapshot.Get<LocalAssetsSnapshot>()!.Gold);
+        Check.Equal(reselected ? 10u : 8u, h.Session.Snapshot.Get<LocalAssetsSnapshot>()!.Items.Single().Count);
     }
 }

@@ -18,25 +18,12 @@ public sealed class LocalCrossAccountMailModule(ILocalSocialTransferStore store,
                 ? new(route.Key, new Handler(this, route.Value)) : route;
     }
 
-    // Capture only identity, not an inventory revision or the entire account.
-    private readonly record struct SenderSelection(string? Account, Guid? Owner, long? Epoch, ushort? Character,
-        uint? Created, long? Selection)
-    {
-        public static SenderSelection Capture(SessionSnapshot snapshot)
-        {
-            var account = snapshot.Get<LocalAccountSnapshot>();
-            return new(account?.Account, account?.OwnerGuid, account?.Epoch, account?.Selected?.Id,
-                account?.Selected?.Created, snapshot.Get<LocalChannelState>()?.SelectionGeneration);
-        }
-        public bool Current(SessionSnapshot snapshot) => snapshot.Active && this == Capture(snapshot);
-    }
-
     private sealed class Handler(LocalCrossAccountMailModule module, IFrameHandler inner) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)
         {
             Func<SessionSnapshot, bool>? senderCurrent = context.Client110Bridge
-                ? SenderSelection.Capture(context.Session.Snapshot).Current : null;
+                ? LocalMailSelection.Capture(context.Session.Snapshot).Current : null;
             LocalSocialOwners? owners = null;
             bool commitInvoked = false, sendingSuccess = false, delegated = false;
             try
