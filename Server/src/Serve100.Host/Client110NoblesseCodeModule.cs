@@ -801,7 +801,13 @@ public static partial class Client110NoblesseCodeModule
             }
 
             var state = runtime.GetOrCreate(character.Id);
-            await HydrateNoblesseStateAsync(context, character.Id, state, runtime, token);
+            if (!await HydrateNoblesseStateAsync(context, character.Id, state, runtime, token,
+                verifyAccount: packet.Opcode is Client110NoblesseCodePackets.StartOpcode or Client110NoblesseCodePackets.DivideRewardOpcode))
+            {
+                if (packet.Opcode != Client110NoblesseCodePackets.SyncExpandOpcode)
+                    await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110NoblesseCodePackets.AckFailure(7), token);
+                return new("Client110NoblesseRejected", "Board unavailable or active on another character");
+            }
             int now = runtime.NowUnix();
 
             switch (packet.Opcode)
@@ -863,10 +869,11 @@ public static partial class Client110NoblesseCodeModule
                     }
                     var account = context.Session.Snapshot.Get<LocalAccountSnapshot>();
                     byte[] n2184, n2187;
-                    bool inCombat;
+                    bool inCombat, preserveVictory;
                     lock (state.SyncRoot)
                     {
                         inCombat = state.InDungeonCombat;
+                        preserveVictory = state.LastRunSucceeded;
                         if (!inCombat && state.RoomState == 4 && !state.LastRunSucceeded)
                         {
                             int slotIdx = state.SelectedTeamIndex is >= 0 and < 10 ? state.SelectedTeamIndex : 0;
@@ -898,7 +905,8 @@ public static partial class Client110NoblesseCodeModule
                         n2184 = state.BuildN2184();
                         n2187 = state.BuildN2187();
                     }
-                    await PersistNoblesseStateAsync(context, character.Id, state, runtime, token);
+                    if (!preserveVictory)
+                        await PersistNoblesseStateAsync(context, character.Id, state, runtime, token);
                     await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110NoblesseCodePackets.AckEmptySuccess(), token);
                     if (!inCombat)
                     {
@@ -944,6 +952,11 @@ public static partial class Client110NoblesseCodeModule
                     {
                         await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110NoblesseCodePackets.AckFailure(7), token);
                         return new("Client110NoblesseRejected", "Board already active");
+                    }
+                    if (!await PersistNoblesseStateAsync(context, character.Id, state, runtime, token))
+                    {
+                        await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110NoblesseCodePackets.AckFailure(7), token);
+                        return new("Client110NoblesseRejected", "Cannot save the waiting room");
                     }
                     await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110NoblesseCodePackets.AckEmptySuccess(), token);
                     await SendNoticeAsync(context, Client110NoblesseCodePackets.UserDataNoticeOpcode, packet.Sequence, n2184!, token);
@@ -1671,7 +1684,8 @@ public static partial class Client110NoblesseCodeModule
             if (channelId == ChannelId && packet.Opcode is 4 or 120 or 143)
             {
                 var state = runtime.GetOrCreate(character.Id);
-                await HydrateNoblesseStateAsync(context, character.Id, state, runtime, token);
+                if (!await HydrateNoblesseStateAsync(context, character.Id, state, runtime, token))
+                    return result;
                 bool inWaiting = IsInWaitingArea(context);
                 byte[] n2184, n2185;
                 byte[]? n2190 = null;

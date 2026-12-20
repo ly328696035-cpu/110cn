@@ -34,6 +34,12 @@ public static partial class Client110AdvancedAndNoblesseTests
         yield return ("110CN B629 start opens the board when there is no prior loot", () => NoblesseStartWithRewards(false));
         yield return ("110CN B630 changing difficulty cannot alter a pending settlement", () => NoblesseRewardDifficulty(true));
         yield return ("110CN B630 the waiting room accepts a difficulty change", () => NoblesseRewardDifficulty(false));
+        yield return ("110CN B631 room creation cannot discard a temporarily unreadable board", () => NoblesseFailedRead(true));
+        yield return ("110CN B631 a readable empty account can create a room", () => NoblesseFailedRead(false));
+        yield return ("110CN B631 teammate refresh cannot take ownership of a pending victory", () => NoblesseSavedOwner(true));
+        yield return ("110CN B631 the original owner can refresh without losing a pending victory", () => NoblesseSavedOwner(false));
+        yield return ("110CN B631 created hard room survives a restart before entry", () => NoblesseCreatedDifficulty(true));
+        yield return ("110CN B631 a restarted normal room still admits on normal", () => NoblesseCreatedDifficulty(false));
         yield return ("110CN Meister native vehicle skip closes phase 1 before phase 2 without waiting for a dungeon run", MeisterNativeVehicleSkipSequence);
         yield return ("110CN Noblesse battle admission rejection never acknowledges success and permits retry", NoblesseBoardBattleAdmissionAck);
         yield return ("110CN advanced ordinary-channel party start retreat and restart synchronize both members", AdvancedSemiRaidPartyStartAndRetreat);

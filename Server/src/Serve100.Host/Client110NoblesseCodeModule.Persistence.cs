@@ -199,45 +199,57 @@ public static partial class Client110NoblesseCodeModule
         }
     }
 
-    private static async ValueTask HydrateNoblesseStateAsync(
+    private static bool AnotherCharacterIsPlaying(Client110NoblessePersistedState saved, uint characterId)
+        => saved.ActiveCharacterId != 0 && saved.ActiveCharacterId != characterId
+            && (saved.BoardInitialized || (saved.LastRunSucceeded && !saved.LootItems.IsDefaultOrEmpty));
+
+    private static async ValueTask<bool> HydrateNoblesseStateAsync(
         RouteContext context,
         uint characterId,
         BoardSessionState state,
         RuntimeState runtime,
-        CancellationToken token)
+        CancellationToken token,
+        bool verifyAccount = false)
     {
         if (runtime.AdvancedStore is not { } store)
-            return;
-        string? accountName = context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Account;
-        if (string.IsNullOrWhiteSpace(accountName))
-            return;
+            return true;
+        if (context.Session.Snapshot.Get<LocalAccountSnapshot>() is not { Selected: { } selected } owner
+            || selected.Id != characterId || string.IsNullOrWhiteSpace(owner.Account))
+            return false;
 
         lock (state.SyncRoot)
         {
-            if (state.HydratedFromStore)
-                return;
+            if (state.HydratedFromStore && !verifyAccount)
+                return true;
         }
 
         try
         {
-            var saved = await store.ReadNoblesseAsync(accountName, token);
+            var saved = await store.ReadNoblesseAsync(owner.Account, token);
+            if (AnotherCharacterIsPlaying(saved, characterId))
+                return false;
             lock (state.SyncRoot)
             {
-                if (!state.HydratedFromStore)
+                // 同一账号只有一份棋盘。重新开局时须沿用其他角色已完成的场次和发奖序号。
+                if (!state.HydratedFromStore || saved.RunCounter > state.RunCounter
+                    || saved.RewardDeliverySequence > state.RewardDeliverySequence
+                    || (saved.LastRunSucceeded && !state.LastRunSucceeded && saved.RewardDeliverySequence == state.RewardDeliverySequence))
                 {
                     if (saved.HasSavedData)
                         ApplyPersistedStateLocked(state, saved);
                     state.HydratedFromStore = true;
                 }
             }
+            return true;
         }
-        catch
+        catch (Exception) when (!token.IsCancellationRequested)
         {
-            // 读取异常时降级内存态，不阻断进城
+            // 读取失败不等于空存档。下次请求继续读取，不覆盖可能存在的进度。
+            return false;
         }
     }
 
-    private static async ValueTask PersistNoblesseStateAsync(
+    private static async ValueTask<bool> PersistNoblesseStateAsync(
         RouteContext context,
         uint characterId,
         BoardSessionState state,
@@ -245,25 +257,39 @@ public static partial class Client110NoblesseCodeModule
         CancellationToken token)
     {
         if (runtime.AdvancedStore is not { } store)
-            return;
-        string? accountName = context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Account;
-        if (string.IsNullOrWhiteSpace(accountName))
-            return;
+            return true;
+        if (context.Session.Snapshot.Get<LocalAccountSnapshot>() is not { Selected: { } selected } owner
+            || selected.Id != characterId || string.IsNullOrWhiteSpace(owner.Account))
+            return false;
 
         Client110NoblessePersistedState snapshot;
         lock (state.SyncRoot)
         {
-            state.HydratedFromStore = true;
+            if (!state.HydratedFromStore)
+                return false;
             snapshot = ExportPersistedStateLocked(state, characterId);
         }
+
         try
         {
-            await store.MutateNoblesseAsync(accountName, _ => snapshot, token);
+            // 在账号写事务内复核，防止另一个已缓存的角色覆盖进行中或尚未分配的棋盘。
+            var result = await store.MutateNoblesseAsync(owner.Account, saved =>
+                AnotherCharacterIsPlaying(saved, characterId)
+                || saved.RunCounter > snapshot.RunCounter
+                || saved.RewardDeliverySequence > snapshot.RewardDeliverySequence
+                || (saved.LastRunSucceeded && !snapshot.LastRunSucceeded
+                    && saved.RewardDeliverySequence == snapshot.RewardDeliverySequence)
+                    ? saved : snapshot, token);
+            if (ReferenceEquals(result, snapshot))
+                return true;
+            lock (state.SyncRoot)
+                state.HydratedFromStore = false;
         }
-        catch
+        catch (Exception) when (!token.IsCancellationRequested)
         {
-            // 落库异常不阻断当前帧返回
+            // 仍保留本次操作的内存进度，已扣费的开局或已结算的战斗不能回退。
         }
+        return false;
     }
 
     private static async ValueTask<Client110NoblesseMemberInventory> BuildMemberInventorySummaryAsync(

@@ -12,7 +12,7 @@ public static partial class Client110AdvancedAndNoblesseTests
         private const string Account = "cloud:9626";
         private readonly GameSession session;
         private Harness routes = null!;
-        private readonly InMemoryClient110AdvancedDungeonStore store = new();
+        private readonly BoardStore store = new();
 
         private BoardProbe()
         {
@@ -98,6 +98,51 @@ public static partial class Client110AdvancedAndNoblesseTests
             return BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(offset, 4));
         }
 
+        public bool FailRead { set => store.FailRead = value; }
+        public bool LoseWriteReply { set => store.LoseWriteReply = value; }
+        public Task ReplaceSaved(Client110NoblessePersistedState state)
+            => store.MutateNoblesseAsync(Account, _ => state, default);
+
+        private sealed class BoardStore : IClient110AdvancedDungeonStore
+        {
+            private readonly InMemoryClient110AdvancedDungeonStore inner = new();
+            public bool FailRead;
+            public bool LoseWriteReply;
+
+            public Task<Client110NoblessePersistedState> ReadNoblesseAsync(string account, CancellationToken token)
+                => FailRead ? throw new IOException("Temporary board read failure") : inner.ReadNoblesseAsync(account, token);
+
+            public async Task<Client110NoblessePersistedState> MutateNoblesseAsync(string account,
+                Func<Client110NoblessePersistedState, Client110NoblessePersistedState> mutate, CancellationToken token)
+            {
+                var saved = await inner.MutateNoblesseAsync(account, mutate, token);
+                if (LoseWriteReply)
+                {
+                    LoseWriteReply = false;
+                    throw new IOException("Response lost after board write");
+                }
+                return saved;
+            }
+
+            public Task<Client110AdvancedDungeonWeeklyState> ReadWeeklyAsync(string account, CancellationToken token)
+                => inner.ReadWeeklyAsync(account, token);
+            public Task<Client110AdvancedDungeonWeeklyState> MutateWeeklyAsync(string account,
+                Func<Client110AdvancedDungeonWeeklyState, Client110AdvancedDungeonWeeklyState> mutate, CancellationToken token)
+                => inner.MutateWeeklyAsync(account, mutate, token);
+            public Task<Client110ElvenmerePersistedState> ReadElvenmereAsync(string account, CancellationToken token)
+                => inner.ReadElvenmereAsync(account, token);
+            public Task<Client110ElvenmerePersistedState> MutateElvenmereAsync(string account,
+                Func<Client110ElvenmerePersistedState, Client110ElvenmerePersistedState> mutate, CancellationToken token)
+                => inner.MutateElvenmereAsync(account, mutate, token);
+            public Task<LocalAssetsSnapshot?> ReadAccountCharacterAssetsAsync(string account, ushort id, CancellationToken token)
+                => inner.ReadAccountCharacterAssetsAsync(account, id, token);
+            public Task<bool> DeliverSystemMailToAccountCharacterAsync(string account, ushort id, string key,
+                LocalSystemMailDraft draft, uint created, CancellationToken token)
+                => inner.DeliverSystemMailToAccountCharacterAsync(account, id, key, draft, created, token);
+            public IReadOnlyList<(string DeliveryKey, LocalSystemMailDraft Draft)> ReadDeliveredMails(string account, ushort id)
+                => inner.ReadDeliveredMails(account, id);
+        }
+
         public ValueTask DisposeAsync() => session.DisposeAsync();
     }
 
@@ -157,5 +202,44 @@ public static partial class Client110AdvancedAndNoblesseTests
         if (pending)
             await b.Send(1997, []);
         Check.Equal(pending ? 2 : 1, b.NoticeInt(2185, 4));
+    }
+
+    private static async Task NoblesseFailedRead(bool unreadable)
+    {
+        await using var b = await BoardProbe.Open();
+        if (unreadable)
+            await b.Save(BoardProbe.Victory());
+        b.FailRead = unreadable;
+        await b.Send(1994, BoardProbe.Args(1), !unreadable);
+        b.FailRead = false;
+        if (unreadable)
+        {
+            await b.Send(1997, []);
+            Check.Equal(2, (await b.Read()).LootItems.Length);
+        }
+        else
+            Check.Equal(1, b.NoticeInt(2185, 4));
+    }
+
+    private static async Task NoblesseSavedOwner(bool other)
+    {
+        await using var b = await BoardProbe.Open();
+        var saved = BoardProbe.Victory() with { ActiveCharacterId = other ? 1002u : 1001u };
+        await b.Save(saved);
+        await b.Send(1993, BoardProbe.Team(1993, 1002), !other);
+        Check.Equal(saved.ActiveCharacterId, (await b.Read()).ActiveCharacterId);
+        Check.Equal(2, (await b.Read()).LootItems.Length);
+    }
+
+    private static async Task NoblesseCreatedDifficulty(bool hard)
+    {
+        await using var b = await BoardProbe.Open();
+        int difficulty = hard ? 2 : 0;
+        await b.Send(1994, BoardProbe.Args(difficulty));
+        b.Restart();
+        await b.Send(1996, []);
+        var saved = await b.Read();
+        Check.Equal(difficulty, saved.Difficulty);
+        Check.Equal(1001, saved.Members[0].CharacNo);
     }
 }
