@@ -42,6 +42,8 @@ internal static partial class LocalGuildTests
         yield return ("110CN B515 guild a two byte character survives grade refresh", () => GradeUnicode(false));
         yield return ("110CN B516 guild overflow cannot erase experience earned before attendance or donation", () => GuildExperience(true));
         yield return ("110CN B516 guild full available experience room is credited and recorded", () => GuildExperience(false));
+        yield return ("110CN B517 guild late awards cannot occupy the next contribution week", () => WeeklyCredits(true));
+        yield return ("110CN B517 guild same week awards update guild and member totals", () => WeeklyCredits(false));
     }
 
     private sealed class GuildFiles : IDisposable
@@ -349,5 +351,24 @@ internal static partial class LocalGuildTests
             Check.Equal(ulong.MaxValue, row.Experience);
             Check.Equal(room, row.MileageHistory.Single().DeltaExperience);
         }
+    }
+
+    private static async Task WeeklyCredits(bool late)
+    {
+        await using var player = new GuildClient();
+        await player.Select();
+        var week = late ? GuildNow.AddDays(7) : GuildNow;
+        player.Store.Mutate(7, week, row =>
+        {
+            row.WeeklyContribution = 50;
+            return Client110GuildStateStore.EnsureMember(row, 2, "Cinema", week).WeeklyContribution = 50;
+        });
+        await Client110GuildHallModule.AwardDungeonClearAsync(player.Context, player.Store, null, 8500, 1, default, GuildNow);
+        await Client110GuildHallModule.AwardChatDonationAsync(player.Context, player.Store, 7, 1000, 2, default, GuildNow);
+        var saved = player.Store.Read(7, week, row => row);
+        Check.Equal(late ? 50u : 5150u, saved.WeeklyContribution);
+        Check.Equal(saved.WeeklyContribution, saved.Members[2].WeeklyContribution);
+        Check.Equal(5100u, saved.Members[2].TotalContribution);
+        Check.Equal(31u, saved.Members[2].GuildCoin);
     }
 }

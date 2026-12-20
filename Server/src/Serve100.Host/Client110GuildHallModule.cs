@@ -172,7 +172,6 @@ public static class Client110GuildHallModule
             {
                 var member = Client110GuildStateStore.EnsureMember(rec, actor.Id, actor.Name, ts);
                 byte guardianLevel = Client110GuildStateStore.GuardianLevel(rec);
-                uint weeklyCap = Client110GuildRules.GetWeeklyContributionCap(guardianLevel);
                 uint fundsCap = Client110GuildRules.GetPublicFundsCap(guardianLevel);
                 uint coinCap = Client110GuildRules.GetGuildCoinCap(guardianLevel);
 
@@ -182,13 +181,7 @@ public static class Client110GuildHallModule
                 const uint rawCoinGain = 30u;
 
                 int actualExperience = Client110GuildRules.CreditExperience(rec, expGain);
-                uint actualWeekly = rec.WeeklyContribution < weeklyCap
-                    ? Math.Min(expGain, weeklyCap - rec.WeeklyContribution)
-                    : 0u;
-                rec.WeeklyContribution += actualWeekly;
-
-                member.WeeklyContribution = AddSaturated(member.WeeklyContribution, expGain);
-                member.TotalContribution = AddSaturated(member.TotalContribution, expGain);
+                CreditContribution(rec, member, ts, guardianLevel, expGain);
 
                 uint actualFunds = rec.PublicFunds < fundsCap
                     ? Math.Min(rawFundsGain, fundsCap - rec.PublicFunds)
@@ -264,7 +257,6 @@ public static class Client110GuildHallModule
             {
                 var member = Client110GuildStateStore.EnsureMember(rec, actor.Id, actor.Name, ts);
                 byte guardianLevel = Client110GuildStateStore.GuardianLevel(rec);
-                uint weeklyCap = Client110GuildRules.GetWeeklyContributionCap(guardianLevel);
                 uint fundsCap = Client110GuildRules.GetPublicFundsCap(guardianLevel);
                 uint coinCap = Client110GuildRules.GetGuildCoinCap(guardianLevel);
 
@@ -273,14 +265,7 @@ public static class Client110GuildHallModule
                 uint rawCoinGain = units;
 
                 int actualExperience = Client110GuildRules.CreditExperience(rec, expGain);
-                uint actualWeekly = rec.WeeklyContribution < weeklyCap
-                    ? (uint)Math.Min(expGain, weeklyCap - rec.WeeklyContribution)
-                    : 0u;
-                rec.WeeklyContribution += actualWeekly;
-
-                uint memberExpDelta = (uint)Math.Min(expGain, uint.MaxValue);
-                member.WeeklyContribution = AddSaturated(member.WeeklyContribution, memberExpDelta);
-                member.TotalContribution = AddSaturated(member.TotalContribution, memberExpDelta);
+                CreditContribution(rec, member, ts, guardianLevel, (uint)Math.Min(expGain, uint.MaxValue));
 
                 uint actualFunds = rec.PublicFunds < fundsCap
                     ? Math.Min(rawFundsGain, fundsCap - rec.PublicFunds)
@@ -1103,6 +1088,18 @@ public static class Client110GuildHallModule
         int overflow = rec.MileageHistory.Count - Client110GuildRules.MaxMileageHistoryCount;
         if (overflow > 0)
             rec.MileageHistory.RemoveRange(0, overflow);
+    }
+
+    private static void CreditContribution(Client110GuildRecord guild, Client110GuildMemberExtState member,
+        DateTimeOffset timestamp, byte guardianLevel, uint amount)
+    {
+        member.TotalContribution = AddSaturated(member.TotalContribution, amount);
+        if (guild.WeeklyResetKey != Client110GuildRules.CurrentThursdayResetKey(timestamp))
+            return;
+        uint cap = Client110GuildRules.GetWeeklyContributionCap(guardianLevel);
+        if (guild.WeeklyContribution < cap)
+            guild.WeeklyContribution += Math.Min(amount, cap - guild.WeeklyContribution);
+        member.WeeklyContribution = AddSaturated(member.WeeklyContribution, amount);
     }
 
     private static uint AddSaturated(uint current, uint delta)
