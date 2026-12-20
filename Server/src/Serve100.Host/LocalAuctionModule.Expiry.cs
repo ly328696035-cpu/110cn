@@ -20,10 +20,11 @@ public sealed partial class LocalAuctionModule
         {
             Interlocked.Exchange(ref _expiryCursor,candidate.ListingId);
             token.ThrowIfCancellationRequested();
-            var seller=await auctions.FindAuctionSellerAsync(candidate.CharacterId,token);if(seller is null)continue;
             LocalSocialOwners? owners=null;bool commitInvoked=false;
             try
             {
+                var seller=await auctions.FindAuctionSellerAsync(candidate.CharacterId,token);
+                if(seller is null)continue;
                 var online=seller.Account.OwnerGuid==Guid.Empty||seller.Account.Phase==LocalEntryPhase.Exited?null:
                     peers.SingleOrDefault(p=>p.Session.Id==seller.Account.OwnerGuid&&p.Session.Snapshot.Active);
                 // An online account can only be changed through its existing live owner.

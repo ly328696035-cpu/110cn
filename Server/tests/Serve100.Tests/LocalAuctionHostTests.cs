@@ -14,6 +14,8 @@ internal static class LocalAuctionHostTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN B576 expiry continues past a failed seller lookup within the page",()=>LookupIsolation(true));
+        yield return ("110CN B576 expiry reaches the next owner when the first mailbox is full",()=>LookupIsolation(false));
         yield return("Auction notice distinguishes town readiness from an active player trade",EligibilityNotice);
         yield return("Auction name search narrows the book for one template and preserves multi-key and category searches",SearchScope);
         yield return("Auction expiry skips blocked mailboxes and rotates bounded batches without starving later sellers",ExpiryFairness);
@@ -182,6 +184,7 @@ internal static class LocalAuctionHostTests
         public readonly Dictionary<ushort,LocalSocialParticipant> Owners=[];public int Commits;
         public readonly List<LocalAuctionSearchPlan> SearchPlans=[];
         public readonly List<long> ExpiryCursors=[];
+        public Func<ushort,Exception?>? LookupError;
         public ExpiryStore(long now)
         {
             for(ushort id=1;id<=41;id++)
@@ -210,7 +213,8 @@ internal static class LocalAuctionHostTests
         public Task<LocalAuctionSearchPage> ReadAuctionPageAsync(LocalAuctionSearchPlan plan,long now,CancellationToken token)
         {SearchPlans.Add(plan);return Task.FromResult(new LocalAuctionSearchPage(0,[],[]));}
         public Task<LocalSocialCharacter?> FindAuctionSellerAsync(ushort id,CancellationToken token)
-            =>Task.FromResult<LocalSocialCharacter?>(new(Owners[id].Account,Owners[id].Account.Characters.Single()));
+            =>LookupError?.Invoke(id) is {} error?Task.FromException<LocalSocialCharacter?>(error)
+                :Task.FromResult<LocalSocialCharacter?>(new(Owners[id].Account,Owners[id].Account.Characters.Single()));
         public Task<LocalSocialParticipant> ReadSocialParticipantAsync(LocalAccountSnapshot expected,CancellationToken token)
             =>Task.FromResult(Owners.Values.Single(p=>p.Account.Account==expected.Account));
         public ValueTask<IPreparedLocalAuctionExpiryWrite> PrepareAuctionExpiryAsync(LocalSocialParticipant owner,ushort id,long listingId,ILocalAuctionPolicy policy,long now,CancellationToken token)
@@ -460,6 +464,29 @@ internal static class LocalAuctionHostTests
             var next=LocalAssetsRules.PlanChange(account,assets,[],items?[new(LocalPlayerTradeTests.Stack,10,new(0,0))]:[],new(Gold:gold-assets.Gold,Cera:cera-assets.Cera));
             using var seed=await store.PrepareGameplayChangeAsync(account,assets,account.Selected! with {Level=10},next,t);
             seed.Commit();return new(seed.ProposedAccount,seed.ProposedAssets);
+        }
+    }
+
+    private static ExpiryStore LastPage(Clock clock)
+    {
+        var store=new ExpiryStore(clock.Current.ToUnixTimeSeconds());
+        foreach(var key in store.Owners.Keys.Where(id=>id<40).ToArray())store.Owners.Remove(key);
+        return store;
+    }
+
+    private static async Task LookupIsolation(bool fail)
+    {
+        var clock=new Clock();
+        foreach(var error in new Exception[]{new LocalEntryLeaseException(),new InvalidDataException("Invalid seller ledger"),
+            new LocalEntryPersistenceException("Read",new IOException())})
+        {
+            var store=LastPage(clock);
+            store.LookupError=id=>fail&&id==40?error:null;
+            var module=new LocalAuctionModule(store,store,new Catalog(),clock);
+            Check.Equal(1,await module.ExpireAsync([],default));
+            Check.Equal(1,store.Commits);
+            Check.True(store.Owners[40].Account.Characters.Single().Gameplay.Mailbox.Mails.IsEmpty);
+            Check.Equal(1_000_000u,store.Owners[41].Account.Characters.Single().Gameplay.Mailbox.Mails.Single().Gold);
         }
     }
 }
