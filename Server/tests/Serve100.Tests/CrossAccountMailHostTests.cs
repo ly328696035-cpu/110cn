@@ -10,6 +10,8 @@ internal static class CrossAccountMailHostTests
 {
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN B607 one committed mail position cannot acquire a new attachment", () => ChangedParcel(true));
+        yield return ("110CN B607 a new mail position may attach the selected stack", () => ChangedParcel(false));
         yield return ("110CN B606 cross mail still replays when a skipped position becomes known", () => CrossSequenceWindow(0));
         yield return ("110CN B606 cross mail still replays when the original position falls outside the window", () => CrossSequenceWindow(40001));
         yield return ("110CN B606 cross mail at the next real native sequence remains independent", () => CrossSequenceWindow(1));
@@ -828,5 +830,18 @@ internal static class CrossAccountMailHostTests
         Check.Equal(independent ? 99590L : 99795L, f.Store.Sender.Assets!.Gold);
         Check.Equal(independent ? 2 : 1, f.RecipientAccount.Selected!.Gameplay.Mailbox.Mails.Length);
         Check.Equal(2, f.SenderPackets.Count(p => p.Class == 1 && p.Body[0] == 1));
+    }
+
+    private static async Task ChangedParcel(bool reused)
+    {
+        await using var f = await Fixture.Create();
+        f.SenderContext = f.SenderContext with { Client110Bridge = true, NativeRequestPosition = 40, NativeRequestIsNew = true };
+        await f.Handle(server: 1);
+        f.SenderContext = f.SenderContext with { NativeRequestPosition = reused ? 40 : 41, NativeRequestIsNew = !reused };
+        await f.Handle(server: 1, attachment: true, sequence: (ushort)(reused ? 40 : 41));
+        Check.Equal(reused ? 1 : 2, f.Store.Prepares);
+        Check.Equal(reused ? 4u : 3u, f.Store.Sender.Assets!.Items.Single().Count);
+        Check.Equal(reused ? 1 : 2, f.RecipientAccount.Selected!.Gameplay.Mailbox.Mails.Length);
+        Check.Equal(!reused, f.SenderPackets.Last(p => p.Class == 1).Body[0] == 1);
     }
 }

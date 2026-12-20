@@ -107,7 +107,10 @@ public sealed class LocalCrossAccountMailModule(ILocalSocialTransferStore store,
                     && native >= 0 && unchecked((ushort)native) == packet.Sequence ? native : null;
                 // The request includes the original sequence and attachments. Reading, claiming or
                 // switching characters at the other end must not turn a retransmission into a second send.
-                if (senderSnapshot.Get<LocalCrossAccountMailReplay>() is { } replay && replay.Request == requestKey
+                var replay = senderSnapshot.Get<LocalCrossAccountMailReplay>();
+                if (position is not null && replay?.NativePosition == position && replay.Request != requestKey)
+                    throw new LocalPlayerMailRejectedException(LocalPlayerMailError.Invalid, "Mail position already committed for a different request");
+                if (replay is not null && replay.Request == requestKey
                     && LocalPlayerMailRules.SameRequestPosition(replay.NativePosition, position) && replay.SenderSelection == selection && Same(sender, replay.Sender)
                     && replay.RecipientAccount == recipient.Account.Account && replay.RecipientCharacter == selectedRecipient.Id)
                 {
