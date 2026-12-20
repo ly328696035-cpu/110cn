@@ -14,6 +14,8 @@ internal static class LocalAuctionHostTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN B577 expiry defers a prepared return on clock rewind and retries once",()=>ExpiryRewind(true));
+        yield return ("110CN B577 expiry returns one consignment as the clock advances",()=>ExpiryRewind(false));
         yield return ("110CN B576 expiry continues past a failed seller lookup within the page",()=>LookupIsolation(true));
         yield return ("110CN B576 expiry reaches the next owner when the first mailbox is full",()=>LookupIsolation(false));
         yield return("Auction notice distinguishes town readiness from an active player trade",EligibilityNotice);
@@ -185,6 +187,7 @@ internal static class LocalAuctionHostTests
         public readonly List<LocalAuctionSearchPlan> SearchPlans=[];
         public readonly List<long> ExpiryCursors=[];
         public Func<ushort,Exception?>? LookupError;
+        public Action? PrepareExpiry;
         public ExpiryStore(long now)
         {
             for(ushort id=1;id<=41;id++)
@@ -222,6 +225,7 @@ internal static class LocalAuctionHostTests
             if(id<=40)throw new InvalidDataException("Mailbox is full");
             var character=LocalAuctionRules.CloseCharacter(owner.Account.Characters.Single(),listingId,true,policy,now);
             character=character with {Revision=character.Revision+1};
+            PrepareExpiry?.Invoke();
             return ValueTask.FromResult<IPreparedLocalAuctionExpiryWrite>(new Expired(this,id,new(owner.Account with {Characters=[character]},null)));
         }
         private sealed class Expired(ExpiryStore store,ushort id,LocalSocialParticipant proposed):IPreparedLocalAuctionExpiryWrite
@@ -488,5 +492,24 @@ internal static class LocalAuctionHostTests
             Check.True(store.Owners[40].Account.Characters.Single().Gameplay.Mailbox.Mails.IsEmpty);
             Check.Equal(1_000_000u,store.Owners[41].Account.Characters.Single().Gameplay.Mailbox.Mails.Single().Gold);
         }
+    }
+
+    private static async Task ExpiryRewind(bool rewind)
+    {
+        var clock=new Clock();
+        var at=clock.Current;
+        var store=LastPage(clock);
+        store.PrepareExpiry=()=>clock.Current=at.AddSeconds(rewind?-2:1);
+        var module=new LocalAuctionModule(store,store,new Catalog(),clock);
+        Check.Equal(rewind?0:1,await module.ExpireAsync([],default));
+        Check.Equal(rewind?0:1,store.Commits);
+        if(rewind)
+        {
+            clock.Current=at;
+            store.PrepareExpiry=null;
+            Check.Equal(1,await module.ExpireAsync([],default));
+        }
+        Check.Equal(1,store.Commits);
+        Check.Equal(1_000_000u,store.Owners[41].Account.Characters.Single().Gameplay.Mailbox.Mails.Single().Gold);
     }
 }

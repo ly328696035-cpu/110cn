@@ -39,15 +39,17 @@ public sealed partial class LocalAuctionModule
                 var listing=current.Account.Characters.Single(c=>c.Id==candidate.CharacterId).Gameplay.Auction.Listings.SingleOrDefault(l=>l.Id==candidate.ListingId);
                 if(listing is not {Status:LocalAuctionStatus.Active}||listing.ExpiresAt>Now)continue;
                 LocalSocialParticipant after;byte[][] frames=[];
-                using(var write=await auctions.PrepareAuctionExpiryAsync(current,candidate.CharacterId,listing.Id,catalog,Now,token))
+                long plannedAt=Now;
+                using(var write=await auctions.PrepareAuctionExpiryAsync(current,candidate.CharacterId,listing.Id,catalog,plannedAt,token))
                 {
                     after=write.Proposed;
+                    if(Now<plannedAt)continue;
                     if(online is null){commitInvoked=true;write.Commit();}
                     else
                     {
                         frames=RefreshFrames(online.Client110Bridge,0,after,candidate.CharacterId);
                         var effects=new Dictionary<GameSession,CommandEffect>{{online.Session,new("LocalAuctionExpired",new Publication(after))}};
-                        var committed=owners!.TryCommit(effects,()=>{commitInvoked=true;try{write.Commit();return true;}catch(LocalEntryPersistenceException){return false;}},token);
+                        var committed=owners!.TryCommit(effects,()=>{if(Now<plannedAt)return false;commitInvoked=true;try{write.Commit();return true;}catch(LocalEntryPersistenceException){return false;}},token);
                         if(committed is null)continue;
                     }
                 }
