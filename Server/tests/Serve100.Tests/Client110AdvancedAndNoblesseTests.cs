@@ -80,6 +80,8 @@ public static partial class Client110AdvancedAndNoblesseTests
         yield return ("110CN B649 regular distribution does not need an extra retry", () => NoblesseLostPlanReply(false));
         yield return ("110CN B649 partial delivery cannot be reassigned after a restart", () => NoblesseRetryPlan(true));
         yield return ("110CN B649 the initial plan remains retryable after restart", () => NoblesseRetryPlan(false));
+        yield return ("110CN B650 concurrent starts submit only one admission", () => NoblesseOverlappingStart(true));
+        yield return ("110CN B650 a sequential repeat cannot start a second board", () => NoblesseOverlappingStart(false));
         yield return ("110CN Meister native vehicle skip closes phase 1 before phase 2 without waiting for a dungeon run", MeisterNativeVehicleSkipSequence);
         yield return ("110CN Noblesse battle admission rejection never acknowledges success and permits retry", NoblesseBoardBattleAdmissionAck);
         yield return ("110CN advanced ordinary-channel party start retreat and restart synchronize both members", AdvancedSemiRaidPartyStartAndRetreat);

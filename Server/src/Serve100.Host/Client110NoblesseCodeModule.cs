@@ -361,6 +361,7 @@ public static partial class Client110NoblesseCodeModule
     {
         public readonly object SyncRoot = new();
         public bool HydratedFromStore;
+        public int PendingOperation;
         public int SelectedTeamIndex = 0;
         public readonly Client110NoblesseMemberKey[][] Teams = CreateEmptyTeams();
         public readonly Client110NoblesseRewardSlot[] RewardSlots =
@@ -805,6 +806,33 @@ public static partial class Client110NoblesseCodeModule
             }
 
             var state = runtime.GetOrCreate(character.Id);
+            // 费用和奖励跨越多次异步提交。并发重传应直接失败，不进入下一轮扣款或发奖。
+            bool exclusive = packet.Opcode is Client110NoblesseCodePackets.StartOpcode or Client110NoblesseCodePackets.DivideRewardOpcode;
+            bool busy = exclusive
+                ? Interlocked.CompareExchange(ref state.PendingOperation, packet.Opcode, 0) != 0
+                : Volatile.Read(ref state.PendingOperation) != 0;
+            if (busy)
+            {
+                if (packet.Opcode != Client110NoblesseCodePackets.SyncExpandOpcode)
+                    await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110NoblesseCodePackets.AckFailure(7), token);
+                return new("Client110NoblesseRejected", "Board entry or distribution in progress");
+            }
+
+            try
+            {
+                return await ProcessAsync(packet, context, state, atRequest, owner, character, token);
+            }
+            finally
+            {
+                if (exclusive)
+                    Volatile.Write(ref state.PendingOperation, 0);
+            }
+        }
+
+        private async ValueTask<RouteResult> ProcessAsync(
+            WirePacket packet, RouteContext context, BoardSessionState state, SessionSnapshot atRequest,
+            LocalAccountSnapshot owner, LocalCharacter character, CancellationToken token)
+        {
             if (!await HydrateNoblesseStateAsync(context, character.Id, state, runtime, token,
                 verifyAccount: packet.Opcode is Client110NoblesseCodePackets.StartOpcode or Client110NoblesseCodePackets.DivideRewardOpcode))
             {

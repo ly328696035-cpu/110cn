@@ -183,6 +183,11 @@ public static partial class Client110AdvancedAndNoblesseTests
 
             public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command, CommandContext context, CancellationToken token)
             {
+                if (command is LocalEndgameAdmissionCommand)
+                {
+                    if (Interlocked.Increment(ref b.admissions) == 1 && b.pauseAdmission)
+                        return PauseThenAdmit(command, context, token);
+                }
                 if (command is LocalSystemMailCommand mail)
                 {
                     if (b.MainMailboxFull)
@@ -194,6 +199,13 @@ public static partial class Client110AdvancedAndNoblesseTests
                         return ValueTask.FromResult(new CommandEffect("StaleSelection", new SeedStateOutcome([])));
                 }
                 return inner.ExecuteAsync(command, context, token);
+            }
+
+            private async ValueTask<CommandEffect> PauseThenAdmit(SessionCommand command, CommandContext context, CancellationToken token)
+            {
+                b.pendingAdmission.TrySetResult();
+                await b.releaseAdmission.Task.WaitAsync(token);
+                return await inner.ExecuteAsync(command, context, token);
             }
         }
 
@@ -208,6 +220,34 @@ public static partial class Client110AdvancedAndNoblesseTests
             MainMailboxFull = false;
             Check.Equal(1, AltMailCount);
             Check.True((await Read()).LastRunSucceeded, "Retryable distribution must retain victory");
+        }
+
+        private readonly TaskCompletionSource pendingAdmission = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource releaseAdmission = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private bool pauseAdmission;
+        private int admissions;
+
+        public async Task RepeatStart(bool overlap)
+        {
+            pauseAdmission = overlap;
+            var first = routes.SendAsync(1996, []).AsTask();
+            Task<RouteResult> second;
+            try
+            {
+                if (overlap)
+                    await pendingAdmission.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                else
+                    await first;
+                second = routes.SendAsync(1996, []).AsTask();
+            }
+            finally
+            {
+                releaseAdmission.TrySetResult();
+            }
+            var outcomes = await Task.WhenAll(first, second);
+            Check.Equal(1, admissions);
+            Check.Equal(1, outcomes.Count(o => o.Outcome == "Client110NoblesseStarted"));
+            Check.Equal(1, (await Read()).RunCounter);
         }
 
         public ValueTask DisposeAsync() => session.DisposeAsync();
@@ -574,5 +614,11 @@ public static partial class Client110AdvancedAndNoblesseTests
         await b.Send(2004, BoardProbe.Divide(0, 1));
         Check.Equal(1, b.MailKeys.Count);
         Check.Equal(1, b.AltMailCount);
+    }
+
+    private static async Task NoblesseOverlappingStart(bool overlap)
+    {
+        await using var b = await BoardProbe.Open();
+        await b.RepeatStart(overlap);
     }
 }
