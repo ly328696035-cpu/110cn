@@ -94,7 +94,7 @@ internal static partial class LocalAuctionMySqlTests
             var parameters=new Dictionary<string,object>
             {
                 ["@templates"]=JsonSerializer.Serialize(new uint[]{110,111,112,113}),["@template0"]=110,
-                ["@subtype"]=0,["@now"]=now,["@minUpgrade"]=0,["@maxUpgrade"]=31,["@minForge"]=0,["@maxForge"]=31,
+                ["@subtype"]=0,["@now"]=now,["@latestEnd"]=now+LocalAuctionRules.LifetimeSeconds,["@minUpgrade"]=0,["@maxUpgrade"]=31,["@minForge"]=0,["@maxForge"]=31,
                 ["@limit"]=60,["@offset"]=0,["@samples"]=20
             };
             var priceKeys=first.Listings.Select(v=>LocalAuctionPriceKey.From(v.Listing)).Distinct().ToArray();

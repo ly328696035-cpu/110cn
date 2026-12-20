@@ -14,6 +14,8 @@ internal static class LocalAuctionHostTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN B580 clock rollback hides not yet created listings in search and both owner views",()=>FutureListing(true));
+        yield return ("110CN B580 the creation second is visible in search and both owner views",()=>FutureListing(false));
         yield return ("110CN B579 seller relogin invalidates the outstanding expiry scan",()=>SellerEpoch(true));
         yield return ("110CN B579 same seller login keeps the return eligible",()=>SellerEpoch(false));
         yield return ("110CN B578 expiry will not retire a lot whose return mail vanished during preparation",()=>ReturnProjection(true));
@@ -543,5 +545,61 @@ internal static class LocalAuctionHostTests
         var module=new LocalAuctionModule(store,store,new Catalog(),clock);
         Check.Equal(changed?0:1,await module.ExpireAsync([],default));
         Check.Equal(changed?0:1,store.Commits);
+    }
+
+    private sealed class AuctionWindow : IAsyncDisposable
+    {
+        public readonly Clock Clock=new(){Current=DateTimeOffset.FromUnixTimeSeconds(1_890_000_000)};
+        public readonly ExpiryStore Store;
+        public readonly RouteContext Context;
+        public readonly List<WirePacket> Replies=[];
+        private readonly Dictionary<RouteKey,IFrameHandler> _routes;
+        public LocalAuctionListing Lot=>Store.Owners[2].Account.Characters.Single().Gameplay.Auction.Listings.Single();
+        public AuctionWindow(int listingAge=0)
+        {
+            long now=Clock.Current.ToUnixTimeSeconds();
+            Store=new ExpiryStore(now);
+            var seller=Store.Owners[2];
+            Store.Owners[2]=seller with {Account=seller.Account with {Characters=[Listed(seller.Account.Characters.Single())]}};
+            LocalCharacter Listed(LocalCharacter c)
+            {
+                var lot=new LocalAuctionListing(((long)c.Id<<32)|1,1,null,2681725,1,100,1_000_000,now-listingAge,now+60);
+                return c with {Gameplay=c.Gameplay with {Auction=new(2,[lot])}};
+            }
+            var session=new GameSession(8,new Boot((owner,_)=>{
+                var p=LocalPlayerTradeTests.Participant(1,"cloud:1",2_000_000);
+                var c=Listed(p.Account.Selected!);
+                var current=new LocalSocialParticipant(p.Account with {OwnerGuid=owner,Cera=500,Selected=c,Characters=[c]},
+                    p.Assets! with {Owner=owner,Cera=500});
+                Store.Owners[1]=current;
+                return Task.FromResult(current);
+            }));
+            Context=new(session,(raw,_)=>{
+                Replies.Add(PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient));
+                return ValueTask.CompletedTask;
+            },(_,_)=>ValueTask.CompletedTask);
+            _routes=new LocalAuctionModule(Store,Store,new Catalog(),Clock).Routes([]).ToDictionary();
+        }
+        public async Task BootAsync()=>await Context.Session.SubmitAsync(new ObserveFrameCommand("Boot"));
+        public async Task<string> Send(ushort op,byte[] body,ushort sequence=1,RouteContext? route=null)
+        {
+            var request=new WirePacket(TransportKind.Game,PacketDirection.ClientToServer,1,op,sequence,false,body,[]);
+            return (await _routes[request.Key].HandleAsync(request,route??Context,default)).Outcome;
+        }
+        public ValueTask DisposeAsync()=>Context.Session.DisposeAsync();
+    }
+
+    private static async Task FutureListing(bool future)
+    {
+        await using var f=new AuctionWindow(future?-1:0);
+        await f.BootAsync();
+        long now=f.Clock.Current.ToUnixTimeSeconds();
+        var result=LocalAuctionQueryRules.Search([new("cloud:2",2,"seller",f.Lot)],new(1,0),_=>null,now);
+        Check.Equal(future?0:1,result.Total);
+        foreach(bool bridge in new[]{false,true})
+        {
+            Check.Equal("LocalAuctionRead",await f.Send(188,[1],route:f.Context with {Client110Bridge=bridge}));
+            Check.Equal((byte)(future?0:1),f.Replies.Last().Body[3]);
+        }
     }
 }

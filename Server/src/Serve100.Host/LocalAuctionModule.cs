@@ -193,15 +193,17 @@ public sealed partial class LocalAuctionModule(ILocalAuctionStore auctions,ILoca
                             Client110=context.Client110Bridge,MinimumPrice=wire.MinPrice,MaximumPrice=wire.MaxPrice};
                     var plan=LocalAuctionQueryRules.Prepare(query,catalog);long now=Now;
                     var result=await auctions.ReadAuctionPageAsync(plan,now,token);
+                    if(result.Listings.Any(v=>v.Listing.CreatedAt>now))
+                        throw new InvalidDataException("Auction page contains a future listing; search again");
                     nextQuotes=LocalAuctionQuoteRules.Issue(current.Account,result.Listings.Select(v=>v.Listing),packet.Sequence,context.NativeRequestPosition,currentTownScene);
                     var priceKeys=result.Listings.Select(v=>LocalAuctionPriceKey.From(v.Listing)).ToHashSet();
                     var averages=result.Sales.Where(s=>priceKeys.Contains(LocalAuctionPriceKey.From(s))).GroupBy(LocalAuctionPriceKey.From)
                         .ToDictionary(g=>g.Key,g=>LocalAuctionMarketRules.RecentAverage(g,now));
                     reply=context.Client110Bridge
                         ?LocalAuctionPackets.SearchReply110(subtype,result.Total,result.Listings.Select(v=>LocalAuctionPackets.SearchRow110(
-                            v.Listing.Id,v.Listing.Price,Hours(v.Listing),Item(v.Listing),averages.GetValueOrDefault(LocalAuctionPriceKey.From(v.Listing),-1))).ToArray())
+                            v.Listing.Id,v.Listing.Price,Hours(v.Listing,now),Item(v.Listing),averages.GetValueOrDefault(LocalAuctionPriceKey.From(v.Listing),-1))).ToArray())
                         :LocalAuctionPackets.SearchReply(subtype,result.Total,result.Listings.Select(v=>LocalAuctionPackets.SearchRow(
-                            v.Listing.Id,v.Listing.Price,Hours(v.Listing),Item(v.Listing),averages.GetValueOrDefault(LocalAuctionPriceKey.From(v.Listing),-1))).ToArray());
+                            v.Listing.Id,v.Listing.Price,Hours(v.Listing,now),Item(v.Listing),averages.GetValueOrDefault(LocalAuctionPriceKey.From(v.Listing),-1))).ToArray());
                     replyOpcode=186;break;
                 }
                 case 188:
@@ -290,14 +292,15 @@ public sealed partial class LocalAuctionModule(ILocalAuctionStore auctions,ILoca
         =>LocalAssetsRules.SameAccountFacts(a.Account,b.Account)&&(a.Assets is null?b.Assets is null:b.Assets is not null&&LocalItemRules.SameAssets(a.Assets,b.Assets));
     private byte[] Mine(bool client110Bridge,LocalCharacter character,byte subtype)
     {
+        long now=Now;
         var active=character.Gameplay.Auction.Listings
-            .Where(l=>l.Subtype==subtype&&l.Status==LocalAuctionStatus.Active&&l.ExpiresAt>Now)
+            .Where(l=>l.Subtype==subtype&&l.Status==LocalAuctionStatus.Active&&l.CreatedAt<=now&&l.ExpiresAt>now)
             .OrderBy(l=>l.Id);
         return client110Bridge
-            ?LocalAuctionPackets.MineReply110(subtype,0,active.Select(l=>LocalAuctionPackets.MineRow110(l.Id,l.Price,character.Name,Hours(l),Item(l))).ToArray())
-            :LocalAuctionPackets.MineReply(subtype,0,active.Select(l=>LocalAuctionPackets.MineRow(l.Id,l.Price,character.Name,Hours(l),Item(l))).ToArray());
+            ?LocalAuctionPackets.MineReply110(subtype,0,active.Select(l=>LocalAuctionPackets.MineRow110(l.Id,l.Price,character.Name,Hours(l,now),Item(l))).ToArray())
+            :LocalAuctionPackets.MineReply(subtype,0,active.Select(l=>LocalAuctionPackets.MineRow(l.Id,l.Price,character.Name,Hours(l,now),Item(l))).ToArray());
     }
-    private byte Hours(LocalAuctionListing listing)=>checked((byte)Math.Clamp((listing.ExpiresAt-Now+3599)/3600,1,255));
+    private static byte Hours(LocalAuctionListing listing,long now)=>checked((byte)Math.Clamp((listing.ExpiresAt-now+3599)/3600,1,255));
     private static LocalBagItemView Item(LocalAuctionListing listing)=>listing.Item is {} item?AuctionItemView(item)
         :new(0,listing.ItemId,listing.Quantity,0,new byte[119],false);
     private static LocalBagItemView AuctionItemView(LocalItemAsset item)

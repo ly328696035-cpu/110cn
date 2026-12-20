@@ -28,7 +28,8 @@ internal sealed partial class MySqlStateStore
                 source+=" STRAIGHT_JOIN (SELECT DISTINCT template_id FROM JSON_TABLE(@templates, '$[*]' COLUMNS(template_id INT PATH '$')) AS ids) AS t ON t.template_id=l.item_id";
                 query.Parameters.AddWithValue("@templates",JsonSerializer.Serialize(plan.TemplateIds));
             }
-            source+=" WHERE l.subtype=@subtype AND l.expires_at>@now";
+            source+=" WHERE l.subtype=@subtype AND l.expires_at>@now AND l.expires_at<=@latestEnd";
+            query.Parameters.AddWithValue("@latestEnd",checked(now+LocalAuctionRules.LifetimeSeconds));
             query.Parameters.AddWithValue("@subtype",plan.Query.Subtype);query.Parameters.AddWithValue("@now",now);
             if(explicitTemplates)
             {

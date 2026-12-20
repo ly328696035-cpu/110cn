@@ -57,7 +57,7 @@ public static class LocalAuctionQueryRules
         bool Match(LocalAuctionListingView view)
         {
             var listing=view.Listing;
-            if(listing.Status!=LocalAuctionStatus.Active||listing.Subtype!=query.Subtype||listing.ExpiresAt<=now
+            if(listing.Status!=LocalAuctionStatus.Active||listing.Subtype!=query.Subtype||listing.CreatedAt>now||listing.ExpiresAt<=now
                 ||keys.Count>0&&!keys.Contains(listing.ItemId))return false;
             if(query.Subtype==1)return true;
             if(listing.UnitPrice<query.MinimumPrice||listing.UnitPrice>query.MaximumPrice)return false;
