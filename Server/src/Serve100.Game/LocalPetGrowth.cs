@@ -92,7 +92,9 @@ public static class LocalPetGrowthRules
             RequireDeath(account,before,next,run,room,actor);
         }
         var definition=catalog.Get(target.Template.TemplateId)!;var pet=target.Pet!;
-        uint exp=checked(pet.Exp+1);byte level=Level(definition,exp,isClient110);
+        uint exp=checked(pet.Exp+1);
+        // Existing 110 pets may retain a higher level after evolution or a table change.
+        byte level=Math.Max(pet.Level,Level(definition,exp,isClient110));
         var notification=new LocalPetGrowthNotification(level,0,exp);
         var item=target with {Pet=pet with {Level=level,Exp=exp}};
         changed=changed with {Gameplay=changed.Gameplay with {SpecialAssets=changed.Gameplay.SpecialAssets with

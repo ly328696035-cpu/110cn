@@ -25,6 +25,8 @@ internal static class PetGrowthTests
     {public string Hash=>PetGrowthTests.Hash;public uint Reward(uint monsterLevel,uint playerLevel,uint type,decimal multiplier)=>0;}
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN B565 pet growth never lowers a retained level",()=>SharedGrowth(5));
+        yield return ("110CN B565 ordinary pet keeps level one below the first threshold",()=>SharedGrowth(1));
         yield return ("110CN B317 pet with nonzero starting rank cannot regress to level one", () => SpeciesStart(5, 1, 5));
         yield return ("110CN B317 ordinary pet still follows absolute thresholds", () => SpeciesStart(1, 5, 3));
         yield return ("110CN B317 higher starting level still respects the maximum", () => SpeciesStart(5, 315, 20));
@@ -93,14 +95,15 @@ internal static class PetGrowthTests
         public Task<LocalAssetsSnapshot> ReadAssetsAsync(LocalAccountSnapshot expected,CancellationToken token)=>Task.FromResult(assets);
         public ValueTask<IPreparedLocalAssetsWrite> PrepareAssetsAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalAssetsSnapshot next,CancellationToken token)=>throw new NotSupportedException();
     }
-    private static async Task SharedDungeonValidateAndRestore()
+    private static Task SharedDungeonValidateAndRestore()=>SharedGrowth(1);
+    private static async Task SharedGrowth(byte savedLevel)
     {
         var owner=Guid.NewGuid();var now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         var c=new Catalog(isClient110:true);
         var pet=SpecialAssetsTests.Asset(LocalSpecialItemKind.Pet,id:100330838) with
         {
             Location=3,Slot=26,
-            Pet=new(Guid.NewGuid(),1,"Lugaru",1,0,100,0,0,0,0,0)
+            Pet=new(Guid.NewGuid(),1,"Lugaru",savedLevel,0,100,0,0,0,0,0)
             {
                 SatietyClock=new LocalPetSatietyClock(owner,1,now,100,LocalPetClockMode.Spending,60,360,100,Hash)
             }
@@ -159,6 +162,8 @@ internal static class PetGrowthTests
         Check.True(planning.PetGrowth is not null);
         var plan=planning.Plan!;
         var growth=planning.PetGrowth!;
+        Check.Equal(savedLevel,growth.Notification.Level);
+        Check.Equal(savedLevel,plan.Character.Gameplay.SpecialAssets.Items.Single(x=>x.InstanceId==pet.InstanceId).Pet!.Level);
         Check.Equal(1u,plan.Character.Gameplay.SpecialAssets.Items.Single(x=>x.InstanceId==pet.InstanceId).Pet!.Exp);
 
         // Without ValidateAndRestore, ValidateGameplayPlan rejects the pet EXP mutation (the Exile bug).
