@@ -181,7 +181,7 @@ public static class Client110GuildHallModule
                 const uint pointsGain = 10u;
                 const uint rawCoinGain = 30u;
 
-                rec.Experience = unchecked(rec.Experience + expGain);
+                int actualExperience = Client110GuildRules.CreditExperience(rec, expGain);
                 uint actualWeekly = rec.WeeklyContribution < weeklyCap
                     ? Math.Min(expGain, weeklyCap - rec.WeeklyContribution)
                     : 0u;
@@ -209,7 +209,7 @@ public static class Client110GuildHallModule
                     actor.Name,
                     deltaPoints: (int)pointsGain,
                     deltaFunds: (int)actualFunds,
-                    deltaExperience: (int)expGain);
+                    deltaExperience: actualExperience);
 
                 LocalGuildView baseView = ResolveBaseGuildView(coreGuild, actor, membership, rec);
                 byte[] n70 = BuildGuildInfo110(baseView, grade, rec, reformState: 0);
@@ -272,7 +272,7 @@ public static class Client110GuildHallModule
                 uint rawFundsGain = (uint)Math.Min((ulong)units * 10ul, uint.MaxValue);
                 uint rawCoinGain = units;
 
-                rec.Experience = unchecked(rec.Experience + expGain);
+                int actualExperience = Client110GuildRules.CreditExperience(rec, expGain);
                 uint actualWeekly = rec.WeeklyContribution < weeklyCap
                     ? (uint)Math.Min(expGain, weeklyCap - rec.WeeklyContribution)
                     : 0u;
@@ -301,7 +301,7 @@ public static class Client110GuildHallModule
                     actor.Name,
                     deltaPoints: 0,
                     deltaFunds: (int)actualFunds,
-                    deltaExperience: (int)Math.Min(expGain, int.MaxValue));
+                    deltaExperience: actualExperience);
 
                 LocalGuildView baseView = ResolveBaseGuildView(null, actor, membership, rec);
                 byte[] n70 = BuildGuildInfo110(baseView, grade, rec, reformState: 0);

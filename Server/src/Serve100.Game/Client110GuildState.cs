@@ -384,6 +384,13 @@ public static class Client110GuildRules
         return b.ToImmutable();
     }
 
+    public static int CreditExperience(Client110GuildRecord guild, ulong amount)
+    {
+        ulong credited = Math.Min(amount, ulong.MaxValue - guild.Experience);
+        guild.Experience += credited;
+        return (int)Math.Min(credited, int.MaxValue);
+    }
+
     public static uint CurrentDayKey(DateTimeOffset now)
     {
         var cst = now.ToOffset(TimeSpan.FromHours(8));

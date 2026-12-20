@@ -40,6 +40,8 @@ internal static partial class LocalGuildTests
         yield return ("110CN B514 guild last representable second remains available for timed purchases", () => HallDeadlines(false));
         yield return ("110CN B515 guild a supplementary character survives grade refresh", () => GradeUnicode(true));
         yield return ("110CN B515 guild a two byte character survives grade refresh", () => GradeUnicode(false));
+        yield return ("110CN B516 guild overflow cannot erase experience earned before attendance or donation", () => GuildExperience(true));
+        yield return ("110CN B516 guild full available experience room is credited and recorded", () => GuildExperience(false));
     }
 
     private sealed class GuildFiles : IDisposable
@@ -327,5 +329,25 @@ internal static partial class LocalGuildTests
         await Manage(player, player.Guild, 741, new PacketWriter().U8(3).Block(encoded).Bytes());
         Check.Equal(name, player.Store.Read(7, GuildNow, row => row.GradeNames[3]));
         Check.True(player.Frames.Single(f => f.Opcode == 70).Body.AsSpan().IndexOf(encoded) >= 0);
+    }
+
+    private static async Task GuildExperience(bool nearLimit)
+    {
+        foreach (int award in new[] { 100, 1000, 5000 })
+        {
+            await using var player = new GuildClient();
+            await player.Select();
+            int room = nearLimit ? 5 : award;
+            player.Store.Mutate(7, GuildNow, row => row.Experience = ulong.MaxValue - (ulong)room);
+            if (award == 100)
+                await Client110GuildHallModule.AwardChatDonationAsync(player.Context, player.Store, 7, 1000, 1, default, GuildNow);
+            else if (award == 1000)
+                await Client110GuildManageModule.ProjectTownEntryAsync(player.Context, player.Guild, player.Store, 1, default, GuildNow);
+            else
+                await Client110GuildHallModule.AwardDungeonClearAsync(player.Context, player.Store, null, 8500, 1, default, GuildNow);
+            var row = player.Store.Read(7, GuildNow, row => row);
+            Check.Equal(ulong.MaxValue, row.Experience);
+            Check.Equal(room, row.MileageHistory.Single().DeltaExperience);
+        }
     }
 }

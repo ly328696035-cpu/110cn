@@ -102,7 +102,7 @@ public static class Client110GuildManageModule
                 uint fundsCap = Client110GuildRules.GetPublicFundsCap(guardianLevel);
                 uint coinCap = Client110GuildRules.GetGuildCoinCap(guardianLevel);
 
-                rec.Experience += AttendanceGuildExpReward;
+                int actualExperience = Client110GuildRules.CreditExperience(rec, AttendanceGuildExpReward);
                 uint funds = rec.PublicFunds < fundsCap ? Math.Min(AttendancePublicFundsReward, fundsCap - rec.PublicFunds) : 0;
                 uint coins = member.GuildCoin < coinCap ? Math.Min(AttendanceGuildCoinReward, coinCap - member.GuildCoin) : 0;
                 rec.PublicFunds += funds;
@@ -131,7 +131,7 @@ public static class Client110GuildManageModule
                     CharacterName = actor.Name,
                     DeltaPoints = (int)coins,
                     DeltaFunds = (int)funds,
-                    DeltaExperience = (int)AttendanceGuildExpReward
+                    DeltaExperience = actualExperience
                 });
                 if (rec.MileageHistory.Count > Client110GuildRules.MaxMileageHistoryCount)
                 {
