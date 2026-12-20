@@ -436,4 +436,17 @@ public static partial class Client110AdvancedAndNoblesseTests
         Check.Equal(invalid ? 2 : 0, (await b.Read()).LootItems.Length);
         Check.Equal(invalid ? 0 : 1, b.MailKeys.Count);
     }
+
+    private static async Task NoblesseMissingEquipment(bool missing)
+    {
+        await using var b = await BoardProbe.Open();
+        var state = BoardProbe.Victory();
+        if (missing)
+            state = state with { LootItems = state.LootItems.SetItem(1, new(19, 1, [])) };
+        await b.Save(state);
+        await b.Send(2004, BoardProbe.Divide(0, 1), !missing);
+        Check.Equal(missing ? 0 : 1, b.MailKeys.Count);
+        Check.Equal(missing ? 0 : 1, b.AltMailCount);
+        Check.Equal(missing, (await b.Read()).LastRunSucceeded);
+    }
 }

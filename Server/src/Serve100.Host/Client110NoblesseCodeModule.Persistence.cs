@@ -370,8 +370,10 @@ public static partial class Client110NoblesseCodeModule
         RuntimeState runtime,
         CancellationToken token)
     {
-        if ((chosenLoots.Count == 0 && clearMaterials.IsDefaultOrEmpty) || runtime.ItemTemplates is not { } templates)
+        if (chosenLoots.Count == 0 && clearMaterials.IsDefaultOrEmpty)
             return (true, false);
+        if (runtime.ItemTemplates is not { } templates)
+            return (false, true);
 
         uint[] distinctIds = chosenLoots.Select(static x => x.ItemId)
             .Concat(clearMaterials.IsDefault ? [] : clearMaterials.Select(static x => x.ItemId))
@@ -379,7 +381,7 @@ public static partial class Client110NoblesseCodeModule
             .Distinct()
             .ToArray();
         if (distinctIds.Length == 0)
-            return (true, false);
+            return (false, true);
 
         if (runtime.PrepareItems is { } prepare)
         {
@@ -411,7 +413,7 @@ public static partial class Client110NoblesseCodeModule
         foreach (var (_, rawTargetCharNo, itemId, count) in chosenLoots)
         {
             if (itemId == 0 || count == 0 || templates.Get(itemId) is not { } template)
-                continue;
+                return (false, true);
             ushort recipientId = IsAccountChar(rawTargetCharNo)
                 ? checked((ushort)rawTargetCharNo)
                 : checked((ushort)currentCharacterId);
