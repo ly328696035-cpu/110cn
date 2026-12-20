@@ -9,6 +9,8 @@ internal static class PlayerTradeHostTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN B596 an expired invitation can be replaced before the next heartbeat",()=>InviteTimeout(true));
+        yield return ("110CN B596 an unexpired invitation cannot be replaced",()=>InviteTimeout(false));
         yield return ("110CN B595 delayed withdrawal cannot cancel a different gold quote",()=>ReturnGold(500));
         yield return ("110CN B595 matching amount withdraws the full gold quote",()=>ReturnGold(600));
         yield return ("110CN B595 automatic zero amount withdraws the full gold quote",()=>ReturnGold(0));
@@ -815,5 +817,25 @@ internal static class PlayerTradeHostTests
         Check.Equal(stale?600L:0L,f.State(f.Left)!.Gold);
         Check.Equal(stale?0:1,f.Frames[f.Right.Session.Id].Count(p=>p.Opcode==15));
         Check.Equal((byte)(stale?0:1),f.Frames[f.Left.Session.Id].Last(p=>p.Opcode==19).Body[0]);
+    }
+
+    private static async Task InviteTimeout(bool expired)
+    {
+        var clock=new Clock();
+        await using var f=await Fixture.Create(clock);
+        await f.Invite();
+        var id=f.State(f.Left)!.TradeId;
+        clock.Utc=clock.Utc.AddSeconds(expired?120:119);
+        foreach(var frames in f.Frames.Values)frames.Clear();
+        await f.Invite();
+        Check.Equal(expired,f.State(f.Left)!.TradeId!=id);
+        Check.True(f.State(f.Left)!.Active&&f.State(f.Right)!.Active);
+        Check.Equal(f.State(f.Left)!.TradeId,f.State(f.Right)!.TradeId);
+        Check.Equal(expired?1:0,f.Frames[f.Right.Session.Id].Count(p=>p.Opcode==7));
+        if(expired)
+        {
+            var log=f.Frames[f.Right.Session.Id];
+            Check.True(log.Any(p=>p.Opcode==16)&&log.FindIndex(p=>p.Opcode==16)<log.FindIndex(p=>p.Opcode==7));
+        }
     }
 }

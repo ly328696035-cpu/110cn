@@ -166,6 +166,8 @@ public sealed partial class LocalPlayerTradeModule(ILocalSocialTransferStore sto
     private async ValueTask<RouteResult> InviteAsync(WirePacket packet,RouteContext context,LocalPlayerTradeInviteRequest request,CancellationToken token)
     {
         var inviter=InviteIdentity(context.Session.Snapshot);
+        if(context.Session.Snapshot.Get<LocalPlayerTradeState>() is {Active:true} prior&&prior.ExpiresAt<=Now)
+            await CancelAsync(context,prior.TradeId,token);
         var candidates=context.OnlinePeers?.Invoke().Where(p=>p.Session!=context.Session&&p.ChannelId==context.ChannelId)
             .Select(p=>(Peer:p,Snapshot:p.Session.Snapshot))
             .Where(p=>p.Snapshot.Active&&p.Snapshot.Get<LocalAccountSnapshot>()?.Selected?.Id==request.TargetId).Take(2).ToArray()??[];
