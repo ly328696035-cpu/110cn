@@ -265,10 +265,8 @@ public static partial class Client110LegionPreBakalModule
         return false;
     }
 
-    private static uint ResolveLegionType(uint requested, int channelType, Client110LegionBakalCatalog catalog)
+    private static uint LegionForChannel(int channelType, Client110LegionBakalCatalog catalog)
     {
-        if (requested is (uint)Client110LegionType.Ispins or (uint)Client110LegionType.DimensionCloister or (uint)Client110LegionType.DuskyIsland)
-            return requested;
         if (channelType == catalog.Ispins.ChannelType)
             return (uint)Client110LegionType.Ispins;
         if (channelType == catalog.DimensionCloister.ChannelType)

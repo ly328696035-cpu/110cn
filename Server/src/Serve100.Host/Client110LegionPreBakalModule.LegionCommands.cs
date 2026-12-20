@@ -53,11 +53,12 @@ public static partial class Client110LegionPreBakalModule
             CancellationToken token)
         {
             var req = Client110LegionPreBakalPackets.ReadC2042(packet.Body);
-            uint legionType = ResolveLegionType(req.LegionType, channelType, runtime.Catalog);
+            uint legionType = LegionForChannel(channelType, runtime.Catalog);
             var state = scope.AuthoritativeState;
 
             uint errCode = 0;
-            if (scope.IsMultiMemberParty && !scope.IsSenderLeader)
+            if (legionType == (uint)Client110LegionType.None || req.LegionType != legionType
+                || (scope.IsMultiMemberParty && !scope.IsSenderLeader))
                 errCode = LegionGateErrorCode;
 
             if (errCode == 0 && runtime.StrictGates)
@@ -308,9 +309,10 @@ public static partial class Client110LegionPreBakalModule
             CancellationToken token)
         {
             var req = Client110LegionPreBakalPackets.ReadC2043(packet.Body);
-            uint legionType = ResolveLegionType(0, channelType, runtime.Catalog);
+            uint legionType = LegionForChannel(channelType, runtime.Catalog);
 
-            if (scope.IsMultiMemberParty && !scope.IsSenderLeader)
+            if (legionType == (uint)Client110LegionType.None
+                || (scope.IsMultiMemberParty && !scope.IsSenderLeader))
             {
                 await SendAckFrameAsync(
                     context,
@@ -318,7 +320,7 @@ public static partial class Client110LegionPreBakalModule
                     packet.Sequence,
                     Client110LegionPreBakalPackets.WrapClass1AckFailure((ushort)LegionGateErrorCode),
                     token);
-                return new("Client110LegionFailRejected", "Only party leader may abandon legion");
+                return new("Client110LegionFailRejected", "Legion channel or party leader mismatch");
             }
 
             var state = scope.AuthoritativeState;
@@ -360,9 +362,10 @@ public static partial class Client110LegionPreBakalModule
             CancellationToken token)
         {
             var req = Client110LegionPreBakalPackets.ReadC2044(packet.Body);
-            uint legionType = ResolveLegionType(req.LegionType, channelType, runtime.Catalog);
+            uint legionType = LegionForChannel(channelType, runtime.Catalog);
 
-            if (scope.IsMultiMemberParty && !scope.IsSenderLeader)
+            if (legionType == (uint)Client110LegionType.None || req.LegionType != legionType
+                || (scope.IsMultiMemberParty && !scope.IsSenderLeader))
             {
                 await SendAckFrameAsync(
                     context,
@@ -370,7 +373,7 @@ public static partial class Client110LegionPreBakalModule
                     packet.Sequence,
                     Client110LegionPreBakalPackets.WrapClass1AckFailure((ushort)LegionGateErrorCode),
                     token);
-                return new("Client110LegionEnterRejected", "Only party leader may enter legion dungeon");
+                return new("Client110LegionEnterRejected", "Legion type, channel or party leader mismatch");
             }
 
             var state = scope.AuthoritativeState;
@@ -571,8 +574,14 @@ public static partial class Client110LegionPreBakalModule
             CancellationToken token)
         {
             var req = Client110LegionPreBakalPackets.ReadC2045(packet.Body);
-            uint legionType = ResolveLegionType(req.LegionType, channelType, runtime.Catalog);
+            uint legionType = LegionForChannel(channelType, runtime.Catalog);
             var state = scope.AuthoritativeState;
+            if (legionType == (uint)Client110LegionType.None || req.LegionType != legionType)
+            {
+                await SendAckFrameAsync(context, packet.Opcode, packet.Sequence,
+                    Client110LegionPreBakalPackets.WrapClass1AckFailure((ushort)LegionGateErrorCode), token);
+                return new("Client110LegionRewardEndRejected", "Legion type does not match channel");
+            }
             bool inDungeonNow = IsInManagedDungeon(context, runtime.Catalog, out uint activeDungeonId);
 
             int resolvedPhase;
