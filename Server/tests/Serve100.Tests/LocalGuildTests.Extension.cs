@@ -22,6 +22,8 @@ internal static partial class LocalGuildTests
         yield return ("110CN B505 guild sequential writers accumulate both credits", () => NestedMutation(false));
         yield return ("110CN B506 guild detached guild membership still has a rank without an index", () => RankWithNoDirectory(true));
         yield return ("110CN B506 guild rank includes a saved guild without a directory", () => RankWithNoDirectory(false));
+        yield return ("110CN B507 guild queries cannot create rows or consume future resets", () => PreviewGuild(true));
+        yield return ("110CN B507 guild explicit changes advance the saved period", () => PreviewGuild(false));
     }
 
     private sealed class GuildFiles : IDisposable
@@ -143,5 +145,25 @@ internal static partial class LocalGuildTests
         Check.Equal(1u, BinaryPrimitives.ReadUInt32LittleEndian(player.Frames.Single().Body.AsSpan(1)));
         await routes[1499].HandleAsync(LocalGuildGrowthHostTests.Packet(1499, 2, [0, 0, 1, 0]), player.Context, default);
         Check.Equal(7u, BinaryPrimitives.ReadUInt32LittleEndian(player.Frames.Last().Body.AsSpan(6)));
+    }
+
+    private static Task PreviewGuild(bool preview)
+    {
+        var store = new Client110GuildStateStore();
+        store.Mutate(7, GuildNow, row => row.WeeklyContribution = 120);
+        var later = GuildNow.AddDays(7);
+        if (preview)
+        {
+            Check.Equal(0u, store.Read(7, later, row => row.WeeklyContribution));
+            store.Read(8, later, row => row.PublicFunds = 100);
+            store.ReadAll(later, rows => rows[7].PublicFunds = 90);
+            store.Mutate(7, later, row => row.PublicFunds = 200, persist: false);
+        }
+        else store.Mutate(7, later, row => row.PublicFunds = 200);
+        var saved = store.ReadAll(GuildNow, rows => rows);
+        Check.Equal(1, saved.Count);
+        Check.Equal(preview ? 120u : 0u, saved[7].WeeklyContribution);
+        Check.Equal(preview ? 0u : 200u, saved[7].PublicFunds);
+        return Task.CompletedTask;
     }
 }

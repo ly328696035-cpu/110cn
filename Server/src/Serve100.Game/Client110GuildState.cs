@@ -481,11 +481,10 @@ public sealed class Client110GuildStateStore
     {
         if (_persistence is not null)
             return selector(PrepareGuild(_persistence.Read(), guildId, now, core));
+        Client110GuildRecord detached;
         lock (_gate)
-        {
-            var rec = PrepareGuild(_snapshot, guildId, now, core);
-            return selector(rec);
-        }
+            detached = PrepareCopy(guildId, now, core);
+        return selector(detached);
     }
 
     public T Mutate<T>(uint guildId, DateTimeOffset now, Func<Client110GuildRecord, T> mutator, LocalGuildSnapshot? core = null, bool persist = true)
@@ -521,8 +520,10 @@ public sealed class Client110GuildStateStore
     {
         if (_persistence is not null)
             return Select(_persistence.Read());
+        Client110GuildPersistenceSnapshot detached;
         lock (_gate)
-            return Select(_snapshot);
+            detached = new() { Guilds = _snapshot.Guilds.ToDictionary(row => row.Key, row => CopyRecord(row.Value)) };
+        return Select(detached);
 
         T Select(Client110GuildPersistenceSnapshot snapshot)
         {
