@@ -10,6 +10,8 @@ internal static class CrossAccountMailHostTests
 {
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN B610 an earlier letter cannot debit again after a second success", () => EarlierLetter(true));
+        yield return ("110CN B610 a third later letter can still be sent", () => EarlierLetter(false));
         yield return ("110CN B609 a replaced recipient cannot inherit the previous successful mail receipt", () => RecipientAfterSend(true));
         yield return ("110CN B609 the original recipient may level up between delivery and retry", () => RecipientAfterSend(false));
         yield return ("110CN B608 unrelated sender spending does not enable another postage debit", () => SenderActivity(true));
@@ -889,5 +891,19 @@ internal static class CrossAccountMailHostTests
         Check.Equal(1, f.Store.Commits);
         Check.Equal(!replaced, f.SenderPackets.Last(p => p.Class == 1).Body[0] == 1);
         Check.Equal(replaced ? 0 : 1, f.Store.Recipient.Account.Characters[0].Gameplay.Mailbox.Mails.Length);
+    }
+
+    private static async Task EarlierLetter(bool stale)
+    {
+        await using var f = await Fixture.Create();
+        foreach (ushort seq in new ushort[] { 40, 41, (ushort)(stale ? 40 : 42) })
+        {
+            f.SenderContext = f.SenderContext with { Client110Bridge = true, NativeRequestPosition = seq,
+                NativeRequestIsNew = f.Store.Commits < 2 || !stale };
+            await f.Handle(server: 1, sequence: seq);
+        }
+        Check.Equal(stale ? 2 : 3, f.Store.Commits);
+        Check.Equal(stale ? 2 : 3, f.RecipientPackets.Count);
+        Check.Equal(!stale, f.SenderPackets.Last(p => p.Class == 1).Body[0] == 1);
     }
 }
