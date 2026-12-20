@@ -47,4 +47,22 @@ public static partial class Client110LegionPreBakalTests
         await f.SendAsync(0, 37, new byte[8], 31);
         Check.Equal(!changed, f.Sent[1].Any(p => p.Class == 0 && p.Opcode == 3));
     }
+
+    private static async Task LegionMoveIdentity(bool changed)
+    {
+        var room = new LocalDungeonRoom(0, 0, 100008001, [], 15);
+        var next = new LocalDungeonRoom(1, 0, 100008002, [new(109015901, 140, Type: 3, BlocksRoom: true)], 15);
+        var definition = RaidFlowDefinition(100003180, room) with { Rooms = [room, next], BossX = 1 };
+        await using var f = await MultiPlayerLegionFixture.CreateAsync(2, 84, 160, 2, new() { [(347, 100003180)] = definition }, []);
+        await JoinRaidFlowPartyAsync(f, 18);
+        await f.SendAsync(0, 2042, BuildC2042(102), 20);
+        await f.SendAsync(0, 2079, BuildC2046OrC2079(2, 1), 21);
+        await EnterAndSplitParty(f, changed);
+        var move = new byte[Client110DungeonPackets.MoveRoomRequestBytes];
+        move[0] = 1;
+        await f.SendAsync(0, 45, move, 31);
+        Check.Equal((byte)1, f.Sessions[0].Snapshot.Get<LocalDungeonState>()!.Room!.X);
+        Check.Equal(changed ? (byte)0 : (byte)1, f.Sessions[1].Snapshot.Get<LocalDungeonState>()!.Room!.X);
+        Check.Equal(!changed, f.Sent[1].Any(p => p.Opcode == 29));
+    }
 }

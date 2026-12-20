@@ -262,7 +262,8 @@ public static partial class Client110LegionPreBakalModule
                                     preScope);
                             }
                             if (!inheritedCleared.IsDefaultOrEmpty)
-                                await SyncPreBakalClearedRoomsToPartyRunsAsync(preScope, inheritedCleared, markDungeonCleared: false, runtime.Catalog.PreBakal.DungeonId, token);
+                                await SyncPreBakalClearedRoomsToPartyRunsAsync(preScope, inheritedCleared, markDungeonCleared: false, runtime.Catalog.PreBakal.DungeonId,
+                                    leaderRun?.RunId ?? Guid.Empty, token);
                             await BroadcastPreBakalPanelsAsync(preScope, context, packet.Sequence, runtime, token);
                         }
                         return enterResult;
@@ -827,7 +828,8 @@ public static partial class Client110LegionPreBakalModule
                     }
 
                     if (!inheritedCleared.IsDefaultOrEmpty)
-                        await SyncPreBakalClearedRoomsToPartyRunsAsync(scope, inheritedCleared, markDungeonCleared: false, runtime.Catalog.PreBakal.DungeonId, token);
+                        await SyncPreBakalClearedRoomsToPartyRunsAsync(scope, inheritedCleared, markDungeonCleared: false, runtime.Catalog.PreBakal.DungeonId,
+                            context.Session.Snapshot.Get<LocalDungeonState>()?.RunId ?? Guid.Empty, token);
 
                     if (autoStarted || (packet.Opcode == 16 && dungeonAfter == runtime.Catalog.PreBakal.DungeonId))
                         await BroadcastPreBakalPanelsAsync(scope, context, packet.Sequence, runtime, token);
@@ -914,7 +916,8 @@ public static partial class Client110LegionPreBakalModule
                         }
 
                         if (!newlyClearedZoneRooms.IsDefaultOrEmpty)
-                            await SyncPreBakalClearedRoomsToPartyRunsAsync(scope, newlyClearedZoneRooms, markDungeonCleared: false, runtime.Catalog.PreBakal.DungeonId, token);
+                            await SyncPreBakalClearedRoomsToPartyRunsAsync(scope, newlyClearedZoneRooms, markDungeonCleared: false, runtime.Catalog.PreBakal.DungeonId,
+                                runAfterMove?.RunId ?? Guid.Empty, token);
                         if (triggerAutoRevive)
                             await TriggerPreBakalAutoReviveDeadPeersAsync(scope, context, packet.Sequence, runtime, token);
 
@@ -978,6 +981,7 @@ public static partial class Client110LegionPreBakalModule
                             newlyClearedZoneRooms,
                             markDungeonCleared: allDragonsNowKilled,
                             runtime.Catalog.PreBakal.DungeonId,
+                            runAfter.RunId,
                             token);
                         runAfter = context.Session.Snapshot.Get<LocalDungeonState>();
                     }

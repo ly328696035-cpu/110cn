@@ -39,6 +39,7 @@ public static partial class Client110LegionPreBakalModule
         ImmutableArray<(byte X, byte Y)> rooms,
         bool markDungeonCleared,
         uint preBakalDungeonId,
+        Guid runId,
         CancellationToken token)
     {
         if (rooms.IsDefaultOrEmpty && !markDungeonCleared)
@@ -51,11 +52,14 @@ public static partial class Client110LegionPreBakalModule
                 continue;
             var memberRun = memberSession.Snapshot.Get<LocalDungeonState>();
             if (memberRun is not { Phase: LocalDungeonPhase.Loading or LocalDungeonPhase.Ready, Definition.Id: var dgnId }
-                || dgnId != preBakalDungeonId)
+                || dgnId != preBakalDungeonId || memberRun.RunId != runId || runId == Guid.Empty)
                 continue;
             try
             {
-                await memberSession.SubmitAsync(new LocalDungeonSyncClearedRoomsCommand(rooms, markDungeonCleared), token);
+                await memberSession.SubmitAsync(new LocalDungeonSyncClearedRoomsCommand(rooms, markDungeonCleared)
+                {
+                    ExpectedPartyRunId = runId
+                }, token);
             }
             catch (NotSupportedException) { }
             catch (InvalidDataException) { }

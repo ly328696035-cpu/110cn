@@ -68,6 +68,8 @@ public static partial class Client110LegionPreBakalTests
         yield return ("110CN B546 Legion queued prompt reaches current member", () => LegionQueuedIdentity(false));
         yield return ("110CN B547 Legion loading does not pair separate challenges", () => LegionLoadedIdentity(true));
         yield return ("110CN B547 Legion loading synchronizes same run", () => LegionLoadedIdentity(false));
+        yield return ("110CN B548 Legion room move leaves other challenge untouched", () => LegionMoveIdentity(true));
+        yield return ("110CN B548 Legion room move advances current teammate", () => LegionMoveIdentity(false));
         yield return ("110CN Pre-Bakal named board cells select their native maps and dynamic actors keep later room identities stable",
             PreBakalNamedMapsAndDynamicActorRanges);
         yield return ("110CN Pre-Bakal two sessions countdown entry first combat room leader and follower kills open the next door",

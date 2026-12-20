@@ -214,6 +214,8 @@ public static partial class Client110LegionPreBakalModule
         if (!scope.IsMultiMemberParty || dungeonId == 0)
             return;
 
+        var runId = senderContext.Session.Snapshot.Get<LocalDungeonState>()?.RunId ?? Guid.Empty;
+        if (runId == Guid.Empty) return;
         foreach (var member in scope.OnlineMembers)
         {
             var peer = member.Context;
@@ -221,7 +223,7 @@ public static partial class Client110LegionPreBakalModule
                 continue;
             var peerRun = peer.Session.Snapshot.Get<LocalDungeonState>();
             if (peerRun is not { Phase: LocalDungeonPhase.Loading or LocalDungeonPhase.Ready, Definition.Id: var peerDungeonId, Room: { X: var px, Y: var py } }
-                || peerDungeonId != dungeonId
+                || peerDungeonId != dungeonId || peerRun.RunId != runId
                 || (px == roomX && py == roomY))
                 continue;
 
@@ -229,7 +231,7 @@ public static partial class Client110LegionPreBakalModule
             {
                 if (peerRun.Phase == LocalDungeonPhase.Loading)
                 {
-                    await peer.Session.SubmitAsync(new LocalDungeonLoadedCommand(), token);
+                    await peer.Session.SubmitAsync(new LocalDungeonLoadedCommand { ExpectedPartyRunId = runId }, token);
                     peerRun = peer.Session.Snapshot.Get<LocalDungeonState>() ?? peerRun;
                 }
                 // 发起方所在旧房已清但队友服务端 ClearedRooms 滞后时先补齐清房状态，避免队友被 LocalDungeonNavigation.Destination 拒掉而裂房。
@@ -238,12 +240,16 @@ public static partial class Client110LegionPreBakalModule
                     && curX == clearedRoom.X && curY == clearedRoom.Y
                     && !peerRun.ClearedRooms.Contains(clearedRoom))
                 {
-                    await peer.Session.SubmitAsync(new LocalDungeonSyncClearedRoomsCommand([clearedRoom], MarkDungeonCleared: false), token);
+                    await peer.Session.SubmitAsync(new LocalDungeonSyncClearedRoomsCommand([clearedRoom], MarkDungeonCleared: false)
+                    {
+                        ExpectedPartyRunId = runId
+                    }, token);
                     peerRun = peer.Session.Snapshot.Get<LocalDungeonState>() ?? peerRun;
                 }
                 var moveEffect = await peer.Session.SubmitAsync(
                     new LocalDungeonMoveCommand(roomX, roomY)
                     {
+                        ExpectedPartyRunId = runId,
                         PartyFollower = peerRun.Death is not null,
                         ExtraRoomMonsters = senderContext.Client110RoomMonsters
                     },
@@ -271,7 +277,9 @@ public static partial class Client110LegionPreBakalModule
                         recipientSlot: recipientSlot,
                         roomExtension: roomExtension);
                     if (roomFrames.Count > 0)
-                        enqueue(roomFrames, () => peer.Session.Snapshot.Active);
+                        enqueue(roomFrames, () => scope.CanDeliver(member)
+                            && peer.Session.Snapshot.Get<LocalDungeonState>() is { Room: { } currentRoom } currentRun
+                            && currentRun.RunId == runId && currentRoom.X == roomX && currentRoom.Y == roomY);
                 }
                 else if (moveEffect.Outcome is LocalDungeonOutcome { Result: LocalDungeonStatus.Rejected } rejectedOutcome)
                 {
