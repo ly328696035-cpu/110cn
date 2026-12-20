@@ -625,116 +625,29 @@ public static partial class Client110LegionPreBakalModule
                     Client110LegionPreBakalPackets.WrapClass1AckFailure((ushort)LegionGateErrorCode), token);
                 return new("Client110LegionRewardEndRejected", "Legion type does not match channel");
             }
-            bool inDungeonNow = IsInManagedDungeon(context, runtime.Catalog, out uint activeDungeonId);
-
-            int resolvedPhase;
-            short resolvedCloisterBossIdx = -1;
+            // A native client may send the next phase index here. Only the committed
+            // clear can publish progression and reward usage, never the closing ACK.
+            var run = context.Session.Snapshot.Get<LocalDungeonState>();
+            bool settled;
             lock (state.SyncRoot)
             {
-                if (legionType == (uint)Client110LegionType.Ispins)
-                {
-                    // 110CN 实机在 C39 击杀推进 N2263 phaseIndex 后 10s 才发 C2045，
-                    // 客户端携带的 req.PhaseIndex 为推进后的下一阶段（如打完第 3 龙发 phase=3）。
-                    // 必须优先按当前/最近激活的真实副本 ID 锁定刚通关的阶段，避免提前把未击杀的下一条龙标为已通关。
-                    uint dungeonId = inDungeonNow ? activeDungeonId : state.IspinsActiveDungeonId;
-                    resolvedPhase = dungeonId != 0 && runtime.Catalog.Ispins.TryGetDragonByDungeon(dungeonId, out var dragon)
-                        ? dragon.DragonIndex
-                        : (req.PhaseIndex is >= 0 and < 4 ? req.PhaseIndex : Math.Clamp(state.IspinsPhaseIndex, 0, 3));
-
-                    state.IspinsPhaseRewardUsed[resolvedPhase] = 1;
-                    state.IspinsDragonStates[resolvedPhase] = 2;
-                    if (state.IspinsDragonStates.All(s => s >= 2))
+                var key = state.ActivePartyRunToken != Guid.Empty ? state.ActivePartyRunToken : run?.RunId ?? Guid.Empty;
+                settled = key != Guid.Empty && state.LastSettledRunId == key
+                    && run is { Definition: { } definition } && run.RunId != Guid.Empty
+                    && state.LastSettledDungeonRunId == run.RunId
+                    && ((Client110LegionType)legionType switch
                     {
-                        if (!inDungeonNow)
-                            state.ResetIspinsRun();
-                        else
-                        {
-                            state.IspinsState = LegionContentStateFinished;
-                            state.IspinsSubState = 0;
-                            state.IspinsOperPromptArmed = false;
-                            state.IspinsOperSelectDeadlineUnix = 0;
-                            state.IspinsOperPromptDeliveredSessions.Clear();
-                        }
-                    }
-                }
-                else if (legionType == (uint)Client110LegionType.DimensionCloister)
-                {
-                    uint dungeonId = inDungeonNow ? activeDungeonId : state.CloisterActiveDungeonId;
-                    if (dungeonId != 0 && runtime.Catalog.DimensionCloister.TryGetBossByDungeon(dungeonId, out var boss))
-                    {
-                        resolvedCloisterBossIdx = (short)boss.BossIndex;
-                        resolvedPhase = Math.Clamp(state.CloisterPhaseIndex, 0, 2);
-                        for (int i = 0; i < 3; i++)
-                        {
-                            if (state.CloisterWeeklyBossOrder[i] == boss.BossIndex)
-                            {
-                                resolvedPhase = i;
-                                break;
-                            }
-                        }
-                    }
-                    else
-                    {
-                        resolvedPhase = req.PhaseIndex is >= 0 and < 3 ? req.PhaseIndex : Math.Clamp(state.CloisterPhaseIndex, 0, 2);
-                        resolvedCloisterBossIdx = state.CloisterWeeklyBossOrder[resolvedPhase];
-                        if (resolvedCloisterBossIdx is < 0 or >= 5)
-                            resolvedCloisterBossIdx = (short)resolvedPhase;
-                    }
-
-                    state.CloisterPhaseRewardUsed[resolvedPhase] = 1;
-                    if (resolvedCloisterBossIdx is >= 0 and < 5)
-                        state.CloisterBossStates[resolvedCloisterBossIdx] = 2;
-                    if (state.AreAllCloisterBossesCleared())
-                    {
-                        if (!inDungeonNow)
-                            state.ResetCloisterRun();
-                        else
-                        {
-                            state.CloisterState = LegionContentStateFinished;
-                            state.CloisterSubState = 0;
-                            state.CloisterOperPromptArmed = false;
-                            state.CloisterOperSelectDeadlineUnix = 0;
-                            state.CloisterOperPromptDeliveredSessions.Clear();
-                        }
-                    }
-                }
-                else if (legionType == (uint)Client110LegionType.DuskyIsland)
-                {
-                    uint dungeonId = inDungeonNow ? activeDungeonId : state.DuskyActiveDungeonId;
-                    resolvedPhase = dungeonId != 0 && runtime.Catalog.DuskyIsland.TryGetBossByDungeon(dungeonId, out var boss)
-                        ? boss.BossIndex
-                        : (req.PhaseIndex is >= 0 and < 3 ? req.PhaseIndex : Math.Clamp(state.DuskyPhaseIndex, 0, 2));
-
-                    state.DuskyPhaseRewardUsed[resolvedPhase] = 1;
-                    state.DuskyBossStates[resolvedPhase] = 2;
-                    if (state.DuskyBossStates.All(s => s >= 2))
-                    {
-                        if (!inDungeonNow)
-                            state.ResetDuskyRun();
-                        else
-                        {
-                            state.DuskyState = LegionContentStateFinished;
-                            state.DuskySubState = 0;
-                            state.DuskyOperPromptArmed = false;
-                            state.DuskyOperSelectDeadlineUnix = 0;
-                            state.DuskyOperPromptDeliveredSessions.Clear();
-                        }
-                    }
-                }
-                else
-                {
-                    resolvedPhase = req.PhaseIndex;
-                }
+                        Client110LegionType.Ispins => runtime.Catalog.Ispins.IsLegionDungeon(definition.Id),
+                        Client110LegionType.DimensionCloister => runtime.Catalog.DimensionCloister.IsCloisterDungeon(definition.Id),
+                        Client110LegionType.DuskyIsland => runtime.Catalog.DuskyIsland.IsDuskyDungeon(definition.Id),
+                        _ => false
+                    });
             }
-
-            lock (ownState.SyncRoot)
+            if (!settled)
             {
-                if (legionType == (uint)Client110LegionType.Ispins && resolvedPhase is >= 0 and < 4)
-                    ownState.IspinsPhaseRewardUsed[resolvedPhase] = 1;
-                else if (legionType == (uint)Client110LegionType.DimensionCloister && resolvedPhase is >= 0 and < 3)
-                    ownState.CloisterPhaseRewardUsed[resolvedPhase] = 1;
-                else if (legionType == (uint)Client110LegionType.DuskyIsland && resolvedPhase is >= 0 and < 3)
-                    ownState.DuskyPhaseRewardUsed[resolvedPhase] = 1;
+                await SendAckFrameAsync(context, packet.Opcode, packet.Sequence,
+                    Client110LegionPreBakalPackets.WrapClass1AckFailure((ushort)LegionGateErrorCode), token);
+                return new("Client110LegionRewardEndRejected", "No cleared and settled legion dungeon");
             }
 
             await SendAckFrameAsync(

@@ -39,6 +39,7 @@ public static partial class Client110LegionPreBakalModule
                     if (state.LastSettledRunId == settleKey && settleKey != Guid.Empty)
                         return;
                     state.LastSettledRunId = settleKey;
+                    state.LastSettledDungeonRunId = run.RunId;
 
                     clearedPhase = runtime.Catalog.Ispins.TryGetDragonByDungeon(dungeonId, out var dragon)
                         ? dragon.DragonIndex
@@ -216,6 +217,7 @@ public static partial class Client110LegionPreBakalModule
                     if (state.LastSettledRunId == settleKey && settleKey != Guid.Empty)
                         return;
                     state.LastSettledRunId = settleKey;
+                    state.LastSettledDungeonRunId = run.RunId;
 
                     clearedPhase = Math.Clamp(state.CloisterPhaseIndex, 0, 2);
                     if (runtime.Catalog.DimensionCloister.TryGetBossByDungeon(dungeonId, out var boss))
@@ -414,6 +416,7 @@ public static partial class Client110LegionPreBakalModule
                     if (state.LastSettledRunId == settleKey && settleKey != Guid.Empty)
                         return;
                     state.LastSettledRunId = settleKey;
+                    state.LastSettledDungeonRunId = run.RunId;
 
                     clearedPhase = runtime.Catalog.DuskyIsland.TryGetBossByDungeon(dungeonId, out var boss)
                         ? boss.BossIndex
@@ -603,6 +606,7 @@ public static partial class Client110LegionPreBakalModule
                     if (state.LastSettledRunId == settleKey && settleKey != Guid.Empty)
                         return;
                     state.LastSettledRunId = settleKey;
+                    state.LastSettledDungeonRunId = run.RunId;
 
                     // 标记三龙全部击杀并清除三龙域（byte[0]=1），地域能量归零，进入胜利演出态 (state=3, subState=1)
                     state.SyncPreBakalProgressFromRun(run, runtime.Catalog.PreBakal);

@@ -247,6 +247,7 @@ public static partial class Client110LegionPreBakalModule
         public Guid ActivePartyRunToken { get; set; }
         public Guid ManagedEntryAttempt { get; set; }
         public Guid LastSettledRunId { get; set; }
+        public Guid LastSettledDungeonRunId { get; set; }
         public Guid LastClearNoticeRunId { get; set; }
         public byte[]? LastBasicRewardNotice { get; set; }
         public byte[]? LastAdditionalRewardNotice { get; set; }

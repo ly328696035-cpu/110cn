@@ -205,4 +205,34 @@ public static partial class Client110LegionPreBakalTests
             if (changed) Check.Equal((byte)0, Ack(await h.SendAsync(2044, BuildC2044(type, -1), 2), 2044)[0]);
         }
     }
+
+    private static Task<ModuleHarness> IspinsPhaseHarness(bool strict = false,
+        Func<RouteContext, Client110LegionRewardGrant, CancellationToken, ValueTask<bool>>? grant = null)
+        => CreateHarnessAsync(81, 146, Client110LegionBakalCatalog.Default, strict, grant,
+            innerFallback: async (packet, ctx) =>
+            {
+                if (packet.Opcode == 117)
+                {
+                    var current = ctx.Session.Snapshot.Get<LocalDungeonState>()!;
+                    await ctx.Session.SubmitAsync(new SeedStateCommand(current with
+                    {
+                        Phase = LocalDungeonPhase.Ready, DungeonCleared = true, ClearElapsedMilliseconds = 30000
+                    }));
+                }
+                else if (packet.Opcode == 72)
+                    await ctx.Session.SubmitAsync(new SeedStateCommand(LocalDungeonState.Empty));
+                return new RouteResult("SyntheticPhase");
+            },
+            clock: () => DateTimeOffset.FromUnixTimeSeconds(1800000000));
+
+    private static async Task LegionSettlementEvidence(bool changed)
+    {
+        await using var h = await IspinsPhaseHarness();
+        await h.SendAsync(2042, BuildC2042(101), 1);
+        await h.SendAsync(2044, BuildC2044(101, 0), 2);
+        if (!changed) await h.SendAsync(117, [0, 0], 3);
+        var frames = await h.SendAsync(2045, BuildC2045(101, 1, 1), 4);
+        Check.Equal(!changed, Ack(frames, 2045)[0] == 1);
+        Check.Equal(!changed, frames.Any(f => f.Opcode == 2262));
+    }
 }
