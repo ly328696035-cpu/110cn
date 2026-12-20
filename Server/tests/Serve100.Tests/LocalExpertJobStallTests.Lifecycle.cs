@@ -110,4 +110,12 @@ internal static partial class LocalExpertJobStallTests
         Check.Equal(pending?"LocalExpertJobShopRejected":"LocalExpertJobShopEntered",(await f.Enter()).Outcome);
         Check.Equal(!pending,f.Buyer.Session.Snapshot.Get<LocalExpertJobShopVisit>() is not null);
     }
+
+    private static async Task DirectoryViews(bool repeated)
+    {
+        await using var f=await TownStall.Start();
+        if(repeated)f.Peers=[..f.Peers,f.Keeper with {NativeRequestPosition=13}];
+        Check.Equal("LocalExpertJobShopEntered",(await f.Enter()).Outcome);
+        Check.Equal(1,f.Frames.Count(p=>p.Opcode==591));
+    }
 }

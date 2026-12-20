@@ -115,7 +115,7 @@ public sealed partial class LocalExpertJobShopModule(ILocalSocialTransferStore s
     private static RouteContext Peer(RouteContext context,ushort character)
     {
         var found=context.OnlinePeers?.Invoke().Where(peer=>peer.Session!=context.Session&&peer.Session.Snapshot.Active
-            &&peer.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected?.Id==character&&SamePlace(context,peer)).ToArray()??[];
+            &&peer.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected?.Id==character&&SamePlace(context,peer)).DistinctBy(peer=>peer.Session).ToArray()??[];
         Require(found.Length==1,"Profession stall owner is not uniquely available in this area");return found[0];
     }
     private async Task<LocalSocialParticipant> ReadAsync(RouteContext context,LocalSocialOwners owners,CancellationToken token)
