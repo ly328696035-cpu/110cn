@@ -165,7 +165,7 @@ public static partial class Client110LegionPreBakalModule
         {
             var req = Client110LegionPreBakalPackets.ReadC2079(packet.Body);
             if (req.Action is not (1 or 2 or 4)
-                || (req.Action == 2 && req.OperIndex is < 0 or > 9)
+                || (req.Action == 2 && req.OperIndex is < 0 or > 9 or 2)
                 || ResolveActiveChannelType(context) != runtime.Catalog.DimensionCloister.ChannelType
                 || (scope.IsMultiMemberParty && !scope.IsSenderLeader))
             {

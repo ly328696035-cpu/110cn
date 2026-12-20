@@ -44,6 +44,8 @@ public static partial class Client110LegionPreBakalTests
         yield return ("110CN B534 Legion query still opens selector", () => CardAction(false));
         yield return ("110CN B535 Legion invalid card cannot select fallback reward", () => CardDomain(true));
         yield return ("110CN B535 Legion legal card ids remain selectable", () => CardDomain(false));
+        yield return ("110CN B536 Cloister disabled card cannot be echoed", () => CloisterDisabledCard(true));
+        yield return ("110CN B536 Cloister enabled card is echoed", () => CloisterDisabledCard(false));
         yield return ("110CN Pre-Bakal named board cells select their native maps and dynamic actors keep later room identities stable",
             PreBakalNamedMapsAndDynamicActorRanges);
         yield return ("110CN Pre-Bakal two sessions countdown entry first combat room leader and follower kills open the next door",
