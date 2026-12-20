@@ -14,6 +14,7 @@ public sealed record LocalAuctionQuoteReceipt(ushort Sequence,uint RequestedQuan
 }
 public sealed record LocalAuctionQuotes(Guid Owner,long Epoch,ushort CharacterId,Guid QuoteId,ImmutableDictionary<long,LocalAuctionQuote> Entries):IModuleState
 {
+    public long? SelectionGeneration {get;init;}
     public ushort? SearchSequence {get;init;}
     public long? SearchPosition {get;init;}
 }

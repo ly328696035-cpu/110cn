@@ -14,6 +14,8 @@ internal static class LocalAuctionHostTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN B589 reselecting the same buyer invalidates old unspent quotes",()=>QuoteSelection(true));
+        yield return ("110CN B589 the original selection can buy after a channel refresh",()=>QuoteSelection(false));
         yield return ("110CN B587 prepared listing stops at the deadline",()=>MutationDeadline(false,true));
         yield return ("110CN B587 prepared listing commits one second before expiry",()=>MutationDeadline(false,false));
         yield return ("110CN B587 prepared cancellation stops at the deadline",()=>MutationDeadline(true,true));
@@ -67,10 +69,13 @@ internal static class LocalAuctionHostTests
         public long ItemWeight(uint id)=>1;
         public LocalPlayerMailAttachmentPolicy? Attachment(uint id)=>id==110?new(id,new string('A',64),LocalMailAttachmentRule.Free):null;
     }
+    private sealed record SelectAgain(long Generation) : SessionCommand;
     private sealed class Boot(Func<Guid,CancellationToken,Task<LocalSocialParticipant>> seed,bool trading=false):ICommandExecutor
     {
         public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
         {
+            if(command is SelectAgain select)
+                return new("Reselect",new LocalSocialOutcome("Reselect",[new LocalChannelState(LocalChannelKind.Town){SelectionGeneration=select.Generation}]));
             var participant=await seed(context.SessionId,token);
             ImmutableArray<IModuleState> states=[participant.Account,participant.Assets!];
             if(trading)states=states.Add(new LocalPlayerTradeState(Guid.NewGuid(),context.SessionId,participant.Account.Epoch,1,Guid.NewGuid(),2,long.MaxValue,true,false,[]));
@@ -732,5 +737,19 @@ internal static class LocalAuctionHostTests
         var owner=f.Store.Owners[1];
         Check.Equal(!cancel&&!late?1_000_000L:2_000_000L,owner.Assets!.Gold);
         Check.Equal(cancel&&!late?1:0,owner.Account.Selected!.Gameplay.Mailbox.Mails.Length);
+    }
+
+    private static async Task QuoteSelection(bool reselect)
+    {
+        await using var f=new AuctionWindow();
+        await f.BootAsync();
+        var session=f.Context.Session;
+        await session.SubmitAsync(new SelectAgain(4));
+        f.Store.Page=f.Page;
+        await f.Search();
+        await session.SubmitAsync(new SelectAgain(reselect?5:4));
+        Check.Equal(reselect?"LocalAuctionRejected":"LocalAuctionPurchased",await f.Buy());
+        Check.Equal(reselect?0:1,f.Store.Commits);
+        Check.Equal(reselect?500L:400L,f.Store.Owners[1].Account.Cera);
     }
 }

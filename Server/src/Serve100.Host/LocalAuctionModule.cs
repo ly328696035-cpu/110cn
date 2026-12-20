@@ -86,6 +86,8 @@ public sealed partial class LocalAuctionModule(ILocalAuctionStore auctions,ILoca
                 var listing=seller.Account.Characters.Single(c=>c.Id==destination.Character.Id).Gameplay.Auction.Listings.SingleOrDefault(l=>l.Id==wire.ListingId)
                     ??throw new InvalidDataException("Auction listing is absent");
                 var quotes=owners.Snapshot(context).Get<LocalAuctionQuotes>()??throw new InvalidDataException("Search the auction listing before purchasing");
+                if(quotes.SelectionGeneration!=owners.Snapshot(context).Get<LocalChannelState>()?.SelectionGeneration)
+                    throw new InvalidDataException("Search the auction listing before purchasing");
                 var decision=LocalAuctionQuoteRules.Resolve(quotes,before.Account,listing,checked((uint)wire.Quantity),wire.Price,
                     checked((uint)wire.TemplateId),wire.Subtype,Now,packet.Sequence,context.NativeRequestPosition,context.NativeRequestIsNew,buyerTownScene);
                 if(decision.Replayed)
@@ -217,7 +219,8 @@ public sealed partial class LocalAuctionModule(ILocalAuctionStore auctions,ILoca
                         throw new InvalidDataException("Auction page contains an unavailable listing; search again");
                     if(subtype==0&&result.Listings.Any(v=>v.Listing.UnitPrice<query.MinimumPrice||v.Listing.UnitPrice>query.MaximumPrice))
                         throw new InvalidDataException("Auction page price differs from the search range");
-                    nextQuotes=LocalAuctionQuoteRules.Issue(current.Account,result.Listings.Select(v=>v.Listing),packet.Sequence,context.NativeRequestPosition,currentTownScene);
+                    nextQuotes=LocalAuctionQuoteRules.Issue(current.Account,result.Listings.Select(v=>v.Listing),packet.Sequence,context.NativeRequestPosition,currentTownScene)
+                        with {SelectionGeneration=owners.Snapshot(context).Get<LocalChannelState>()?.SelectionGeneration};
                     var priceKeys=result.Listings.Select(v=>LocalAuctionPriceKey.From(v.Listing)).ToHashSet();
                     var averages=result.Sales.Where(s=>priceKeys.Contains(LocalAuctionPriceKey.From(s))).GroupBy(LocalAuctionPriceKey.From)
                         .ToDictionary(g=>g.Key,g=>LocalAuctionMarketRules.RecentAverage(g,now));
