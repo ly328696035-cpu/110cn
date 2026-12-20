@@ -176,8 +176,10 @@ public sealed partial class LocalExpertJobShopModule(ILocalSocialTransferStore s
             await SendEnteredAsync(packet,context,context,deployed!,seller.Account.Selected!.Gameplay.ExpertJob!,token);
             return new("LocalExpertJobShopViewed");
         }
+        var applicant=Identify(context.Session.Snapshot);
         var peer=Peer(context,id);
         await using var owners=await LocalSocialOwners.AcquireAsync([context,peer],token);
+        Require(Identify(owners.Snapshot(context))==applicant,"Profession stall visitor changed while waiting");
         await ReadAsync(context,owners,token);var keeper=await ReadAsync(peer,owners,token);
         var shop=owners.Snapshot(peer).Get<LocalExpertJobShopState>();
         Require(shop is not null&&Live(peer,shop)&&SamePlace(context,peer),"Profession stall has closed or moved");
