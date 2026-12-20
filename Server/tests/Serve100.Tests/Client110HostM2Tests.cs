@@ -11,6 +11,9 @@ public static class Client110HostM2Tests
 {
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN B625 a dropped mailbox page cannot publish the unread baseline", () => SkippedPage());
+        yield return ("110CN B625 stale unread pages and N99 are skipped if the mail was read before write", () => UpdatedMailboxAtWrite(true));
+        yield return ("110CN B625 current N97 and N99 complete in order on a stable mailbox", () => UpdatedMailboxAtWrite(false));
         yield return ("110CN B624 a fresh selection can show unread mail again", () => ReopenedAlarm(true));
         yield return ("110CN B624 the existing selection keeps its already sent baseline", () => ReopenedAlarm(false));
         yield return ("110CN B624 late N99 completion cannot publish a previous selection alarm baseline", () => AlarmCompletion(true));
@@ -2188,5 +2191,48 @@ public static class Client110HostM2Tests
         await RefreshMailOwner(h, changed);
         var result = await h.Session.SubmitAsync(new LocalMailAlarmCommand());
         Check.Equal<int?>(changed ? 1 : null, ((LocalMailAlarmOutcome)result.Outcome!).Count);
+    }
+
+    private static async Task UpdatedMailboxAtWrite(bool changed)
+    {
+        await using var h = new HostHarness();
+        await SeedMailRoute(h);
+        var account = h.Session.Snapshot.Get<LocalAccountSnapshot>()!;
+        await h.SeedStateAsync(new LocalMailAlarmState(account.OwnerGuid, account.Epoch, 1, ImmutableHashSet<long>.Empty, false));
+        var baseline = h.Session.Snapshot.Get<LocalMailAlarmState>();
+        bool first = true;
+        var context = h.Context with { SendCompletedAsync = async (frame, current, token) =>
+        {
+            if (first)
+            {
+                first = false;
+                if (changed)
+                {
+                    var actor = account.Selected!;
+                    var box = LocalMailboxRules.ChangeVisible(actor.Gameplay.Mailbox, [700], 2);
+                    var updated = actor with { Revision = actor.Revision + 1, Gameplay = actor.Gameplay with { Mailbox = box } };
+                    await h.SeedStateAsync(account with { Selected = updated, Characters = account.Characters.SetItem(0, updated) });
+                }
+                else await RefreshMailOwner(h, false);
+            }
+            if (current?.Invoke() != false) await h.Context.SendAsync(frame, token);
+        }};
+        await LocalCommerceModule.ProjectMailboxAsync(context, 77, account, default, reset: true);
+        Check.Equal(changed ? 0 : 1, h.Sent.Count(p => p.Opcode == 97));
+        Check.Equal(changed ? 0 : 1, h.Sent.Count(p => p.Opcode == 99));
+        Check.Equal(changed, ReferenceEquals(baseline, h.Session.Snapshot.Get<LocalMailAlarmState>()));
+    }
+
+    private static async Task SkippedPage()
+    {
+        await using var h = new HostHarness();
+        await SeedMailRoute(h);
+        var account = h.Session.Snapshot.Get<LocalAccountSnapshot>()!;
+        await h.SeedStateAsync(new LocalMailAlarmState(account.OwnerGuid, account.Epoch, 1, ImmutableHashSet<long>.Empty, false));
+        var baseline = h.Session.Snapshot.Get<LocalMailAlarmState>();
+        var output = h.Context with { SendCompletedAsync = (_, _, _) => throw new LocalPlayerProjectionStaleException() };
+        await LocalCommerceModule.ProjectMailboxAsync(output, 77, account, default, reset: true);
+        Check.Equal(0, h.Sent.Count);
+        Check.True(ReferenceEquals(baseline, h.Session.Snapshot.Get<LocalMailAlarmState>()));
     }
 }

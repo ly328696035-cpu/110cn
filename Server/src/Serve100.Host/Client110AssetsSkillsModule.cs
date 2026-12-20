@@ -1728,24 +1728,25 @@ public static class Client110AssetsSkillsModule
     }
 
     private static RouteContext MailReplies(RouteContext context, LocalMailSelection owner,
-        LocalAssetsSnapshot? assets = null)
+        LocalAssetsSnapshot? assets = null, Func<SessionSnapshot, bool>? currentPage = null, Action? skipped = null)
     {
         bool Current()
         {
             var snapshot = context.Session.Snapshot;
-            return owner.Current(snapshot) && (assets is null || snapshot.Get<LocalAssetsSnapshot>() is { } current
+            return owner.Current(snapshot) && (currentPage is null || currentPage(snapshot))
+                && (assets is null || snapshot.Get<LocalAssetsSnapshot>() is { } current
                 && (ReferenceEquals(assets, current) || LocalItemRules.SameAssets(assets, current)));
         }
         async ValueTask Send(byte[] frame, CancellationToken token)
         {
-            if (!Current()) return;
+            if (!Current()) { skipped?.Invoke(); return; }
             if (context.SendCompletedAsync is not { } send)
             {
                 await context.SendAsync(frame, token);
                 return;
             }
             try { await send(frame, Current, token); }
-            catch (LocalPlayerProjectionStaleException) { }
+            catch (LocalPlayerProjectionStaleException) { skipped?.Invoke(); }
         }
         return context with { SendAsync = Send };
     }
@@ -1881,6 +1882,7 @@ public static class Client110AssetsSkillsModule
     internal static async ValueTask ProjectMailbox110Async(
         RouteContext context, ushort sequence, LocalAccountSnapshot account, CancellationToken token, bool opening = false, bool reset = false)
     {
+        var owner = LocalMailSelection.Capture(context.Session.Snapshot);
         var effect = await context.Session.SubmitAsync(new LocalMailAlarmCommand(opening, reset), token);
         if (effect.Outcome is LocalMailAlarmOutcome alarmOutcome)
         {
@@ -1895,12 +1897,20 @@ public static class Client110AssetsSkillsModule
             if (plan.UnreadStamp != page.UnreadStamp || !plan.Next.ObservedUnread.SetEquals(page.UnreadIds))
                 throw new ProtocolException("Mailbox projection differs from its frozen notification plan");
 
+            bool skipped = false;
+            bool CurrentPage(SessionSnapshot snapshot)
+                => !skipped && snapshot.Get<LocalAccountSnapshot>() is { Selected: { } current }
+                    && (ReferenceEquals(current.Gameplay.Mailbox, character.Gameplay.Mailbox)
+                        || current.Revision == plan.Revision
+                        && LocalMailboxRules.Project(current.Gameplay.Mailbox).UnreadStamp == plan.UnreadStamp);
+            context = MailReplies(context, owner, currentPage: CurrentPage, skipped: () => skipped = true);
             var pages = Client110SkillsMailPackets.MailboxPages(BuildMailViews(page), page.NotLoaded);
             byte[]? alarm = plan.Count is { } count ? LocalMailPackets.AlarmCount(count) : null;
             foreach (var body in pages)
                 await NoticeAsync(context, sequence, Client110SkillsMailPackets.MailListNoticeOpcode, body, token);
             if (alarm is not null)
                 await NoticeAsync(context, sequence, 99, alarm, token);
+            if (!owner.Current(context.Session.Snapshot) || !CurrentPage(context.Session.Snapshot)) return;
             await context.Session.SubmitAsync(new LocalMailAlarmSentCommand(plan), token);
             return;
         }
