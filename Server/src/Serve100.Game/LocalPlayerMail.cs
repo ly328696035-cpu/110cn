@@ -383,7 +383,8 @@ public sealed class LocalPlayerMailExecutor(ILocalPlayerMailStore store,ILocalPl
                 ? send with {Recipient=LocalEntryRules.NameKey(name)} : send);
             var replay=context.Snapshot.Get<LocalPlayerMailReplay>();
             if(replay is not null && replay.Request==request && LocalPlayerMailRules.SameRequestPosition(replay.NativePosition,send.NativePosition)
-                && replay.SenderRevision==before.Revision && replay.AccountRevision==before.AccountRevision
+                && (policy.AllowClient110ExtendedMail || replay.SenderRevision==before.Revision && replay.AccountRevision==before.AccountRevision)
+                && replay.Result.Account.Account==account.Account && replay.Result.Account.Selected?.Created==account.Selected?.Created
                 && replay.Result.Account.OwnerGuid==account.OwnerGuid && replay.Result.Account.Epoch==account.Epoch
                 && replay.Result.Account.Selected?.Id==account.Selected!.Id
                 && durable.Account.Characters.SingleOrDefault(c=>c.Id==replay.Result.Recipient?.Id)?.Revision==replay.RecipientRevision)

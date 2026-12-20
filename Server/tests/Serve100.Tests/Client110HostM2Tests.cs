@@ -11,6 +11,8 @@ public static class Client110HostM2Tests
 {
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN B613 claiming gold between sibling send and retry keeps the debit unique", () => ClaimBetweenSends(true));
+        yield return ("110CN B613 claiming gold does not block an independent sibling parcel", () => ClaimBetweenSends(false));
         yield return ("110CN B612 delayed first sibling parcel cannot consume a third stack split", () => EarlierSibling(true));
         yield return ("110CN B612 an independent third sibling parcel can split the remaining stack", () => EarlierSibling(false));
         yield return ("110CN B611 sibling mail replays when a skipped position becomes known", () => SiblingSequenceWindow(0));
@@ -1947,5 +1949,19 @@ public static class Client110HostM2Tests
         Check.Equal(stale ? 2 : 3, h.Store.Account.Characters[1].Gameplay.Mailbox.Mails.Length);
         Check.Equal(stale ? 6u : 4u, h.Session.Snapshot.Get<LocalAssetsSnapshot>()!.Items.Single().Count);
         Check.Equal(!stale, h.Sent.Last(p => p.Class == 1).Body[0] == 1);
+    }
+
+    private static async Task ClaimBetweenSends(bool retry)
+    {
+        await using var h = new HostHarness();
+        await SeedMailRoute(h);
+        await RouteMail(h.Context, 94, SiblingLetter());
+        await RouteMail(h.Context, 95, new PacketWriter().U8(0).U32(1).I64(700).Bytes(), 41);
+        Check.Equal(102950L, h.Session.Snapshot.Get<LocalAssetsSnapshot>()!.Gold);
+        var result = await RouteMail(h.Context, 94, SiblingLetter(), (ushort)(retry ? 40 : 42));
+        Check.Equal(retry ? "Client110PlayerMailReplayed" : "Client110PlayerMailSent", result.Outcome);
+        Check.Equal(retry ? 1 : 2, h.Store.Account.Characters[1].Gameplay.Mailbox.Mails.Length);
+        Check.Equal(retry ? 102950L : 100900L, h.Session.Snapshot.Get<LocalAssetsSnapshot>()!.Gold);
+        Check.Equal(retry ? 8u : 6u, h.Session.Snapshot.Get<LocalAssetsSnapshot>()!.Items.Single().Count);
     }
 }
