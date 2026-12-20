@@ -59,6 +59,8 @@ internal static class EquipmentCraftTests
     }
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN B670 upgrade refuses a material carrying an unsupported stage",()=>LocalCardUpgradeTests.MaterialStage(true));
+        yield return ("110CN B670 upgrade still accepts a card at its final declared stage as material",()=>LocalCardUpgradeTests.MaterialStage(false));
         yield return ("110CN B669 upgrade ignores both target and material in a closed card slot",()=>LocalCardUpgradeTests.UpgradeSlots(true));
         yield return ("110CN B669 upgrade accepts both card roles after expansion",()=>LocalCardUpgradeTests.UpgradeSlots(false));
         foreach(var test in TradedBeadTests.Cases())yield return test;

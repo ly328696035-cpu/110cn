@@ -64,6 +64,8 @@ public static class LocalCardUpgradeRules
             var policy = item.Template.Kind == LocalItemKind.Stackable ? catalog.Find(item.Template.TemplateId) : null;
             if (!LocalItemQuickSlots.OpenInventory(item,before) || policy is null || policy.ResourceHash != item.Template.ResourceHash || item.Raw119.Length != 119
                 || item.Raw119[18] != item.Attributes.EnchantUpgradeCount
+                || item.Attributes.EnchantUpgradeCount!=0
+                    && (policy.Levels.IsDefaultOrEmpty||!policy.Levels.Contains(item.Attributes.EnchantUpgradeCount))
                 || item.Attributes.ExpiresAt is {} expiry && expiry <= at
                 || !LocalItemRules.OrdinaryCore(WithLevel(item,0)))
                 throw Reject("Item is not a supported unlocked monster card");

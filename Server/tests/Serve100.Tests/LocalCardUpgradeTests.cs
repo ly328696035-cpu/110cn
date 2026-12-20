@@ -240,4 +240,19 @@ internal static class LocalCardUpgradeTests
         }
         return Task.CompletedTask;
     }
+
+    internal static Task MaterialStage(bool unsupported)
+    {
+        var card=UpgradeCard(234);
+        byte stage=unsupported?(byte)2:(byte)1;
+        var material=card with {Attributes=card.Attributes with {EnchantUpgradeCount=stage},Raw119=card.Raw119.SetItem(18,stage)};
+        if(unsupported)Check.Throws<InvalidDataException>(()=>Improve(UpgradeCard(233),material));
+        else
+        {
+            var plan=Improve(UpgradeCard(233),material);
+            Check.True(plan.Upgraded);
+            Check.Equal((ushort)233,plan.Assets.Items.Single().Slot);
+        }
+        return Task.CompletedTask;
+    }
 }
