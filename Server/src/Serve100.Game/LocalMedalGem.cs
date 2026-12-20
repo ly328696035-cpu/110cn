@@ -68,7 +68,8 @@ public static class LocalMedalGemRules
         if(!LocalMedalInventory.IsGuardianGem(gem.Template)||!LocalMedalInventory.GuardianGemId(gem.Template.TemplateId)
             ||gem.Template.TemplateId!=command.GemTemplateId||gem.Count==0)
             throw new InvalidDataException("Guardian gem slot does not match request");
-        if(gem.Attributes.Locked)throw new InvalidDataException("Guardian gem is locked");
+        if(!LocalItemRules.OrdinaryUsable(gem)||gem.Attributes.QualitySeed!=0||gem.Attributes.Durability!=0)
+            throw new InvalidDataException("Guardian gem is locked or contains independent item data");
 
         var sockets=ReadSockets(medal.Raw119);
         if(sockets[command.SocketIndex]==command.GemTemplateId)
