@@ -211,6 +211,13 @@ public static partial class LocalAuctionRules
     public static void ValidatePrepared(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalAuctionPlan plan,IPreparedLocalAssetsWrite write)
     {
         var actual=write.ProposedAccount.Selected??throw new InvalidDataException("Auction prepared owner lost its selected character");
+        if(plan.Request is not null&&plan.Character.Gameplay.Auction.Listings[^1].Item is {InstanceId:var pending}&&pending==Guid.Empty)
+        {
+            var split=actual.Gameplay.Auction.Listings.SingleOrDefault(l=>l.Id==plan.ListingId)?.Item;
+            if(split is null||split.InstanceId==Guid.Empty||LocalItemRules.All(before).Any(row=>row.InstanceId==split.InstanceId)
+                ||account.Characters.SelectMany(c=>c.Gameplay.ReservedAssets()).Any(row=>row.InstanceId==split.InstanceId))
+                throw new InvalidDataException("Auction split requires a newly allocated instance");
+        }
         var character=plan.Character with {Gameplay=MaterializedProfile(plan.Character.Gameplay,actual.Gameplay)};
         if(!LocalAssetsRules.MatchesMaterialization(before,plan.Assets,write.ProposedAssets)
             ||!LocalAssetsRules.SameAccountFacts(LocalAssetsRules.ProposedGameplayAccount(account,before,character,

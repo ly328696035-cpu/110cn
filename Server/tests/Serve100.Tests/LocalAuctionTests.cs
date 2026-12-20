@@ -8,6 +8,8 @@ internal static class LocalAuctionTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN B588 listing split cannot reuse the remaining bag instance or an empty ID",()=>Run(()=>SplitIdentity(true)));
+        yield return ("110CN B588 listing split keeps the bag remainder and accepts a new ID",()=>Run(()=>SplitIdentity(false)));
         yield return ("110CN B586 return plan cannot commit a future dated mail even within the same window",()=>Run(()=>FutureReturnMail(true)));
         yield return ("110CN B586 both cancellation and expiry mail can commit on the planned second",()=>Run(()=>FutureReturnMail(false)));
         yield return ("110CN B426 auction does not escrow a future listing after a wait",()=>Run(()=>ListingWindow(99)));
@@ -262,5 +264,35 @@ internal static class LocalAuctionTests
             if(rewind)Check.Throws<InvalidDataException>(Verify);
             else {Verify();Check.Equal(1_000_000u,plan.Character.Gameplay.Mailbox.Mails.Single().Gold);}
         }
+    }
+
+    private sealed class ListingWrite(LocalAccountSnapshot account,LocalAssetsSnapshot assets) : IPreparedLocalAssetsWrite
+    {
+        public LocalAccountSnapshot ProposedAccount=>account;
+        public LocalAssetsSnapshot ProposedAssets=>assets;
+        public void Commit()=>throw new InvalidOperationException();
+        public void Dispose(){}
+    }
+
+    private static void SplitIdentity(bool reuse)
+    {
+        var seller=LocalPlayerTradeTests.Participant(1,"seller",10_000,LocalPlayerTradeTests.Item(3));
+        var before=seller.Assets!;
+        var plan=LocalAuctionRules.List(seller.Account,before,new(0,0,121,110,1,10),new Policy(),100);
+        var inventory=plan.Assets with {Revision=before.Revision+1};
+        void Verify(Guid uid)
+        {
+            var c=plan.Character with {Gameplay=plan.Character.Gameplay.MaterializePendingAssets(()=>uid)};
+            var account=LocalAssetsRules.ProposedGameplayAccount(seller.Account,before,c,inventory);
+            using var write=new ListingWrite(account,inventory);
+            LocalAuctionRules.ValidatePrepared(seller.Account,before,plan,write);
+        }
+        if(reuse)
+        {
+            Check.Throws<InvalidDataException>(()=>Verify(before.Items.Single().InstanceId));
+            Check.Throws<InvalidDataException>(()=>Verify(Guid.Empty));
+        }
+        else Verify(Guid.NewGuid());
+        Check.Equal(2u,inventory.Items.Single().Count);
     }
 }
