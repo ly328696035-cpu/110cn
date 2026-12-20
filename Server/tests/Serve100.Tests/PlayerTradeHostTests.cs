@@ -9,6 +9,8 @@ internal static class PlayerTradeHostTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN B597 a stale special channel cannot share another lobby route",()=>TradeLobby(true));
+        yield return ("110CN B597 matching special channel and public area permit invitation",()=>TradeLobby(false));
         yield return ("110CN B596 an expired invitation can be replaced before the next heartbeat",()=>InviteTimeout(true));
         yield return ("110CN B596 an unexpired invitation cannot be replaced",()=>InviteTimeout(false));
         yield return ("110CN B595 delayed withdrawal cannot cancel a different gold quote",()=>ReturnGold(500));
@@ -837,5 +839,14 @@ internal static class PlayerTradeHostTests
             var log=f.Frames[f.Right.Session.Id];
             Check.True(log.Any(p=>p.Opcode==16)&&log.FindIndex(p=>p.Opcode==16)<log.FindIndex(p=>p.Opcode==7));
         }
+    }
+
+    private static async Task TradeLobby(bool stale)
+    {
+        await using var f=await Fixture.Create(client110:true,channelId:83,channelKind:LocalChannelKind.SpecialLobby);
+        await f.Right.Session.SubmitAsync(new ChangeChannel(0,stale?(ushort)69:(ushort)83));
+        await f.Invite();
+        Check.Equal(!stale,f.State(f.Left) is {Active:true});
+        Check.Equal(!stale,f.Frames[f.Right.Session.Id].Any(p=>p.Opcode==7));
     }
 }

@@ -101,10 +101,10 @@ public sealed partial class LocalPlayerTradeModule(ILocalSocialTransferStore sto
             ||snapshot.Get<LocalFateState>()?.Current(account)==true
             ||snapshot.Get<LocalArcadeState>() is {Closed:false} arcade&&arcade.BelongsTo(account))
             return false;
-        if(IsTradableSpecialChannel(context.ChannelId)
-            &&account.Phase is LocalEntryPhase.Selected or LocalEntryPhase.TownReady
-            &&snapshot.Get<LocalChannelState>() is {Kind:LocalChannelKind.SpecialLobby,Ready:true,PendingPlacement:false,Position:not null})
-            return true;
+        if(IsTradableSpecialChannel(context.ChannelId))
+            return account.Phase is LocalEntryPhase.Selected or LocalEntryPhase.TownReady
+                &&snapshot.Get<LocalChannelState>() is {Kind:LocalChannelKind.SpecialLobby,Ready:true,PendingPlacement:false,Position:not null} lobby
+                &&lobby.SpecialChannelId==context.ChannelId;
         return LocalPartyAuthority.Ready(snapshot)&&account.Phase==LocalEntryPhase.TownReady;
     }
     private static bool Current(LocalPlayerTradeState trade,SessionSnapshot snapshot)
