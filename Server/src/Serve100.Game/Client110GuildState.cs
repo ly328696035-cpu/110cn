@@ -657,7 +657,8 @@ public sealed class Client110GuildStateStore
                 if (Client110GuildRules.BenefitSpecs.TryGetValue(entry.BenefitId, out var spec)
                     && spec.Kind == "pure will crystal craft" && spec.OutputCount > 0)
                 {
-                    rec.GuildCrystal = Math.Min(Client110GuildRules.MaxGuildCrystal, rec.GuildCrystal + spec.OutputCount);
+                    if (rec.GuildCrystal < Client110GuildRules.MaxGuildCrystal)
+                        rec.GuildCrystal += Math.Min(spec.OutputCount, Client110GuildRules.MaxGuildCrystal - rec.GuildCrystal);
                 }
                 rec.CommonBenefits.RemoveAt(i);
             }

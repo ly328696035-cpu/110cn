@@ -34,6 +34,8 @@ internal static partial class LocalGuildTests
         yield return ("110CN B511 guild matching core seeds only its own extension", () => GuildCoreIdentity(false));
         yield return ("110CN B512 guild core funds and crystals cannot reappear after spending", () => CoreBalance(true));
         yield return ("110CN B512 guild extension funds and crystals remain independently spendable", () => CoreBalance(false));
+        yield return ("110CN B513 guild maturing crystal production never shrinks an overcap balance", () => CrystalOverflow(true));
+        yield return ("110CN B513 guild crystal production fills the last available slot", () => CrystalOverflow(false));
     }
 
     private sealed class GuildFiles : IDisposable
@@ -276,5 +278,19 @@ internal static partial class LocalGuildTests
         File.WriteAllText(files.FileName, """{"Version":1,"Guilds":{"7":{"GuildId":7,"CachedMasterName":"Former","PublicFunds":15}}}""");
         var old = new Client110GuildStateStore(files.FileName);
         Check.Equal(15u, old.Read(7, GuildNow, row => row.PublicFunds, core));
+    }
+
+    private static Task CrystalOverflow(bool excess)
+    {
+        var store = new Client110GuildStateStore();
+        store.Mutate(7, GuildNow, row =>
+        {
+            row.CommonBenefits.Add(new() { BenefitId = 1004, ExpireAt = GuildNow.ToUnixTimeSeconds() + 10 });
+            return row.GuildCrystal = excess ? uint.MaxValue : 4999;
+        });
+        var updated = store.Read(7, GuildNow.AddSeconds(10), row => row);
+        Check.Equal(excess ? uint.MaxValue : 5000u, updated.GuildCrystal);
+        Check.Equal(0, updated.CommonBenefits.Count);
+        return Task.CompletedTask;
     }
 }
