@@ -989,6 +989,11 @@ public static partial class Client110NoblesseCodeModule
                         await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110NoblesseCodePackets.AckFailure(7), token);
                         return new("Client110NoblesseRejected", "Cannot change difficulty after start");
                     }
+                    if (!await PersistNoblesseStateAsync(context, character.Id, state, runtime, token))
+                    {
+                        await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110NoblesseCodePackets.AckFailure(7), token);
+                        return new("Client110NoblesseRejected", "Cannot save the waiting room");
+                    }
                     await SendNoticeAsync(context, Client110NoblesseCodePackets.RoomInfoNoticeOpcode, packet.Sequence, n2185!, token);
                     await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110NoblesseCodePackets.AckEmptySuccess(), token);
                     return new("Client110NoblesseDifficultyChanged", $"diff={diff}");

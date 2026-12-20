@@ -242,4 +242,31 @@ public static partial class Client110AdvancedAndNoblesseTests
         Check.Equal(difficulty, saved.Difficulty);
         Check.Equal(1001, saved.Members[0].CharacNo);
     }
+
+    private static async Task NoblesseStaleWriter(bool stale)
+    {
+        await using var b = await BoardProbe.Open();
+        await b.Send(1992, BoardProbe.Team(1992, 1002));
+        if (stale)
+            await b.ReplaceSaved(BoardProbe.Victory() with { ActiveCharacterId = 1002 });
+        await b.Send(1995, BoardProbe.Args(1), !stale);
+        if (stale)
+        {
+            Check.Equal(1002u, (await b.Read()).ActiveCharacterId);
+            Check.Equal(2, (await b.Read()).LootItems.Length);
+        }
+        else
+            Check.Equal(1, b.NoticeInt(2185, 4));
+    }
+
+    private static async Task NoblesseChangedDifficulty(bool adventure)
+    {
+        await using var b = await BoardProbe.Open();
+        await b.Send(1994, BoardProbe.Args(2));
+        int difficulty = adventure ? 1 : 0;
+        await b.Send(1995, BoardProbe.Args(difficulty));
+        b.Restart();
+        await b.Send(1996, []);
+        Check.Equal(difficulty, (await b.Read()).Difficulty);
+    }
 }
