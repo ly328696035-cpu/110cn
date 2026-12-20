@@ -10,6 +10,37 @@ using Serve100.Protocol;
 namespace Serve100.Tests;
 internal static class AvatarDisassemblyTests
 {
+    private static Task SocketScore(bool edge)
+    {
+        var c=new Catalog();
+        var (account,assets)=AvatarServiceTestSeed.Empty();
+        var prior=account.Selected!;
+        var profile=GrantAvatar(prior.Gameplay,c).MaterializeSpecialAssets(Guid.NewGuid,()=>throw new InvalidOperationException());
+        LocalAvatarDisassemblyPlan Apply()
+        {
+            var selected=prior with {Gameplay=profile};
+            return LocalAvatarDisassemblyRules.Plan(account with {Selected=selected,Characters=[selected]},assets,Request(),c,1800000000,123);
+        }
+
+        var row=profile.SpecialAssets.Items.Single();
+        void Layout(ImmutableArray<byte> value)=>profile=profile with {SpecialAssets=profile.SpecialAssets with
+            {Items=[row with {Avatar=row.Avatar! with {Sockets=value}}]}};
+        c.Definition=c.Definition with {Emblems=c.Definition.Emblems.Add(50,5)};
+        if(edge)
+        {
+            Layout([0,0,0,0,0,0,1,0,50,0,0,0]);
+            Check.Throws<InvalidDataException>(()=>Apply());
+            Layout([1,0,50]);
+            Check.Throws<InvalidDataException>(()=>Apply());
+        }
+        else
+        {
+            Layout([1,0,50,0,0,0,0,0,0,0,0,0]);
+            Check.Equal(3u,Apply().Assets.Items.Single().Count);
+        }
+        return Task.CompletedTask;
+    }
+
     private sealed class Catalog:ILocalAvatarDisassemblyCatalog
     {
         public LocalAvatarDisassemblyDefinition Definition;
@@ -25,6 +56,8 @@ internal static class AvatarDisassemblyTests
     private static LocalAvatarDisassemblyCommand Request()=>new(202,0,100);
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("110CN B559 disassembly refuses points after a closed socket",()=>SocketScore(true));
+        yield return("110CN B559 disassembly scores an installed emblem in an open socket",()=>SocketScore(false));
         yield return("Avatar disassembly independent C202 ACK vectors and every avatar part",Rules);
         yield return("110CN PVF disassembly accepts repeated matching grades and ignores gift-only option tables",Client110AvatarResources);
     }

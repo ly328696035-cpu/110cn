@@ -46,10 +46,17 @@ public static class LocalAvatarDisassemblyRules
             throw new InvalidDataException("Disassembly requires an unlocked permanent PVF avatar in its bag");
         LocalSpecialAssetsRules.Validate(c.Gameplay.SpecialAssets);
         int points=d.Points;var sockets=target.Avatar.Sockets;
+        if(sockets.Length%6!=0)throw new InvalidDataException("Avatar socket record is truncated");
+        bool closed=false;
         for(int at=0;at<sockets.Length;at+=6)
         {
-            uint id=BinaryPrimitives.ReadUInt32LittleEndian(sockets.AsSpan(at+2,4));
-            if(id is 0 or uint.MaxValue)continue;
+            ushort kind=BinaryPrimitives.ReadUInt16LittleEndian(sockets.AsSpan(at,2));
+            int embedded=BinaryPrimitives.ReadInt32LittleEndian(sockets.AsSpan(at+2,4));
+            if(kind==0&&embedded==0){closed=true;continue;}
+            if(closed||!LocalSpecialAssetsRules.SocketType(kind)||embedded is 0 or < -1)
+                throw new InvalidDataException("Avatar disassembly requires a continuous socket layout");
+            if(embedded==-1)continue;
+            uint id=(uint)embedded;
             if(!d.Emblems.TryGetValue(id,out int add))throw new InvalidDataException("Embedded emblem disassembly points unavailable");
             points=checked(points+add);
         }
