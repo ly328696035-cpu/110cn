@@ -161,7 +161,7 @@ public sealed class LocalCrossAccountMailModule(ILocalSocialTransferStore store,
                         => snapshot.Get<LocalChannelState>()?.SelectionGeneration == recipientSelection
                             && snapshot.Get<LocalAccountSnapshot>() is { Selected: { } current } account
                             && account.Account == committed.Account && account.OwnerGuid == committed.OwnerGuid
-                            && account.Epoch == committed.Epoch && current.Id == selectedRecipient.Id
+                            && account.Epoch == committed.Epoch && current.Id == selectedRecipient.Id && current.Created == selectedRecipient.Created
                             // A separate transaction can reload the same mailbox into a new object.
                             && (ReferenceEquals(current.Gameplay.Mailbox, mailbox)
                                 || page.UnreadIds.SetEquals(LocalMailboxRules.Project(current.Gameplay.Mailbox).UnreadIds));

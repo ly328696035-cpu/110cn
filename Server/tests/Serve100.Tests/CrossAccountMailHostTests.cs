@@ -10,6 +10,8 @@ internal static class CrossAccountMailHostTests
 {
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN B604 queued unread alarm belongs to the original recipient incarnation", () => ArrivalIdentity(true));
+        yield return ("110CN B604 queued unread alarm tolerates reloaded mail of the same recipient", () => ArrivalIdentity(false));
         yield return ("110CN B603 parcel cannot follow a reused name and id across owner acquisition", () => AddressAfterLookup(true));
         yield return ("110CN B603 parcel follows a surviving character after leveling", () => AddressAfterLookup(false));
         yield return ("110CN B602 cross account timed parcel rolls back on its expiry second", () => ParcelDeadline(true));
@@ -588,6 +590,7 @@ internal static class CrossAccountMailHostTests
         new(ImmutableDictionary<string, long>.Empty.Add("inventory_limit", 10000)), 38, 0, 1, 1, 0, 0, Hash);
     private sealed record Boot : SessionCommand;
     private sealed record Reselect : SessionCommand;
+    private sealed record ReplaceCharacter : SessionCommand;
     private sealed record ReloadMailbox : SessionCommand;
     private sealed record Publication(ImmutableArray<IModuleState> StateChanges) : IModuleOutcome { public string Status => "Applied"; }
     private sealed class SeedExecutor(Func<Guid, LocalSocialParticipant> participant) : ICommandExecutor
@@ -596,6 +599,16 @@ internal static class CrossAccountMailHostTests
         {
             if (command is Reselect) return ValueTask.FromResult(new CommandEffect("Reselect",
                 new Publication([new LocalChannelState(LocalChannelKind.Town, true) { SelectionGeneration = 1 }])));
+            if (command is ReplaceCharacter)
+            {
+                var account = context.Snapshot.Get<LocalAccountSnapshot>()!;
+                var actor = account.Selected!;
+                var updated = actor with { Created = actor.Created + 1u };
+                return ValueTask.FromResult(new CommandEffect("ReplaceCharacter", new Publication([account with
+                {
+                    Selected = updated, Characters = account.Characters.Select(c => c.Id == actor.Id ? updated : c).ToImmutableArray()
+                }])));
+            }
             if (command is ReloadMailbox)
             {
                 var account = context.Snapshot.Get<LocalAccountSnapshot>()!;
@@ -737,5 +750,19 @@ internal static class CrossAccountMailHostTests
         Check.Equal(reused ? 0 : 1, f.Store.Commits);
         Check.Equal(reused ? 100000L : 99795L, f.Store.Sender.Assets!.Gold);
         Check.Equal(reused ? 0 : 1, f.RecipientAccount.Selected!.Gameplay.Mailbox.Mails.Length);
+    }
+
+    private static async Task ArrivalIdentity(bool replaced)
+    {
+        await using var f = await Fixture.Create();
+        f.SenderContext = f.SenderContext with { Client110Bridge = true };
+        Func<bool>? alarm = null;
+        f.RecipientContext = f.RecipientContext with { TrySendProjection = (_, guard, _) => { alarm = guard; return true; } };
+        await f.Handle(server: 1);
+        Check.True(alarm is not null && alarm());
+        if (replaced) await f.Recipient.SubmitAsync(new ReplaceCharacter());
+        else await f.Recipient.SubmitAsync(new ReloadMailbox());
+        Check.Equal(!replaced, alarm!());
+        Check.Equal(1, f.Store.Commits);
     }
 }
