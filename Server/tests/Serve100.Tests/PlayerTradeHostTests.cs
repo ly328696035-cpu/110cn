@@ -9,6 +9,10 @@ internal static class PlayerTradeHostTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN B591 invitation refuses a stale wallet snapshot",()=>WalletView(true,false));
+        yield return ("110CN B591 invitation sends a matching wallet snapshot",()=>WalletView(false,false));
+        yield return ("110CN B591 acceptance refuses a stale wallet snapshot",()=>WalletView(true,true));
+        yield return ("110CN B591 acceptance sends a matching wallet snapshot",()=>WalletView(false,true));
         yield return ("110CN B590 a delayed refusal cannot discard an accepted trade and its offers",()=>LateDecline(true));
         yield return ("110CN B590 both refusal modes still release a pending invitation",()=>LateDecline(false));
         yield return ("110CN B152 trade entry notices a single received ticket as soon as its deadline arrives", ()=>TradeEntryExpiry(true));
@@ -719,5 +723,20 @@ internal static class PlayerTradeHostTests
             Check.Equal(accepted?1:0,f.State(f.Left)!.Offers.Length);
             Check.Equal(!accepted,f.Frames[f.Left.Session.Id].Any(p=>p.Opcode==16));
         }
+    }
+
+    private static async Task WalletView(bool changed,bool reply)
+    {
+        await using var f=await Fixture.Create();
+        if(reply)await f.Invite();
+        var id=reply?"cloud:2":"cloud:1";
+        var durable=f.Store.Participants[id];
+        f.Store.Participants[id]=durable with {Assets=durable.Assets! with {Gold=changed?500:10_000}};
+        if(reply)await f.Send(f.Right,11,new PacketWriter().U16(1).U8(1).U32(0).Bytes());
+        else await f.Invite();
+        var peer=f.Frames[(reply?f.Left:f.Right).Session.Id];
+        Check.Equal(!changed,peer.Any(p=>p.Opcode==(reply?8:7)));
+        Check.Equal(!changed,reply?f.State(f.Left)!.Accepted:f.State(f.Right) is {Active:true});
+        Check.Equal(0,f.Store.Prepares);
     }
 }

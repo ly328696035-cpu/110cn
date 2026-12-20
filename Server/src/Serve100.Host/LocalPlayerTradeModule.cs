@@ -159,6 +159,12 @@ public sealed partial class LocalPlayerTradeModule(ILocalSocialTransferStore sto
         catch(Exception ex) when(ex is LocalEntryLeaseException or LocalEntryPersistenceException or InvalidDataException)
         {throw new Rejected("Player trade owner could not be revalidated: "+ex.GetType().Name);}
     }
+    private async Task<LocalSocialParticipant> ReadCurrentAsync(SessionSnapshot snapshot,CancellationToken token)
+    {
+        var current=await ReadAsync(Account(snapshot),token);
+        Require(LocalItemRules.SameAssets(current.Assets!,Assets(snapshot)),"Player trade inventory changed");
+        return current;
+    }
     private static (string Account,Guid Owner,long Epoch,ushort? Character,long? Selection) InviteIdentity(SessionSnapshot snapshot)
     {
         var account=Account(snapshot);
@@ -182,7 +188,7 @@ public sealed partial class LocalPlayerTradeModule(ILocalSocialTransferStore sto
             throw new Rejected("双方需处于同一城镇公共区域且不在副本中才能交易。",showNotice:true);
         if(first.Get<LocalPlayerTradeState>() is {Active:true}||second.Get<LocalPlayerTradeState>() is {Active:true})
             throw new Rejected("当前已有进行中的交易，请稍后再试。",showNotice:true);
-        await ReadAsync(account,token);await ReadAsync(other,token);
+        await ReadCurrentAsync(first,token);await ReadCurrentAsync(second,token);
         var id=Guid.NewGuid();var expiry=checked(Now+LifetimeSeconds);
         var left=new LocalPlayerTradeState(id,account.OwnerGuid,account.Epoch,account.Selected!.Id,peer.Session.Id,other.Selected!.Id,expiry,true,false,[]);
         var right=new LocalPlayerTradeState(id,other.OwnerGuid,other.Epoch,other.Selected.Id,context.Session.Id,account.Selected.Id,expiry,false,false,[]);
@@ -211,7 +217,8 @@ public sealed partial class LocalPlayerTradeModule(ILocalSocialTransferStore sto
             Publish(owners,(context,Effect("Declined",trade with {Active=false})),(peer,Effect("Declined",opposite with {Active=false})),token);
             await SendBoth(context,ownFrames,peer,peerFrames,token);return new("LocalPlayerTradeDeclined");
         }
-        var account=Account(owners.Snapshot(context));var other=Account(owners.Snapshot(peer));var responding=await ReadAsync(account,token);await ReadAsync(other,token);
+        var account=Account(owners.Snapshot(context));var other=Account(owners.Snapshot(peer));var responding=await ReadCurrentAsync(owners.Snapshot(context),token);
+        await ReadCurrentAsync(owners.Snapshot(peer),token);
         var self=new[]{Frame(2,Actor(context,peer,other),packet.Sequence),Frame(11,LocalPlayerTradePackets.ResponseAccepted(trade.PeerCharacter),packet.Sequence,1)};
         var remote=new[]{Frame(2,Actor(peer,context,account),packet.Sequence),Frame(8,LocalPlayerTradePackets.ResponseNotice(trade.Character,1,ClampWireGold(responding.Assets!.Gold)),packet.Sequence)};
         Pair(owners,context,peer,current.TradeId);
