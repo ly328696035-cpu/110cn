@@ -9,6 +9,8 @@ internal static class PlayerTradeHostTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN B599 registration and confirmation stop when the opposite offer has expired",()=>RegisterTimed(true));
+        yield return ("110CN B599 registration and confirmation still work before the item deadline",()=>RegisterTimed(false));
         yield return ("110CN B598 disconnect and cancel never return an old offer into a replacement character window",()=>CancelIdentity(true));
         yield return ("110CN B598 the original trader receives both cancellation and absolute inventory",()=>CancelIdentity(false));
         yield return ("110CN B597 a stale special channel cannot share another lobby route",()=>TradeLobby(true));
@@ -872,6 +874,29 @@ internal static class PlayerTradeHostTests
             Check.Equal(!switched,actual.Any(p=>p.Opcode==16));
             Check.Equal(!switched,actual.Any(p=>p.Opcode==13));
             Check.Equal(0,f.Store.Commits);
+        }
+    }
+
+    private static async Task RegisterTimed(bool expired)
+    {
+        foreach(byte step in new byte[]{5,1})
+        {
+            var template=((ILocalPlayerMailPolicy)new Policy()).TradeTemplate(490707980)!;
+            var end=DateTimeOffset.FromUnixTimeSeconds(template.ResourceExpiration!.Value);
+            var clock=new Clock{Utc=end.AddSeconds(-10)};
+            var grant=LocalGiftBoxRules.Grant(template,1,clock.Utc);
+            var source=LocalPlayerTradeTests.Item(1,126) with {Template=template,Attributes=grant.Attributes,Raw119=grant.Raw119};
+            await using var f=await Fixture.Create(clock,item:source);
+            await f.Accept();
+            await f.Move(f.Left,0,126,template.TemplateId,1,4,3);
+            Check.Equal(1,f.State(f.Left)!.Offers.Length);
+            if(step==1){await f.StateRequest(f.Left,5);await f.StateRequest(f.Right,5);}
+            clock.Utc=end.AddSeconds(expired?0:-1);
+            await f.StateRequest(f.Right,step);
+            Check.Equal(!expired,f.State(f.Left)!.Active);
+            Check.Equal(!expired,f.State(f.Right)!.Active);
+            Check.Equal(expired,f.Frames[f.Left.Session.Id].Any(p=>p.Opcode==16));
+            Check.Equal(0,f.Store.Prepares);
         }
     }
 }

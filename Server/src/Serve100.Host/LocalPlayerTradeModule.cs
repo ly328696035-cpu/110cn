@@ -310,19 +310,16 @@ public sealed partial class LocalPlayerTradeModule(ILocalSocialTransferStore sto
         Require(state==trade.Stage||state==5&&trade.Stage==0||state==1&&trade.Stage==5&&other.Stage is 5 or 1 or 3
             ||state==3&&trade.Stage==1&&other.Stage is 1 or 3,"Player trade transition is out of order");
         var next=trade with {Stage=state};
-        if(state==3)
+        try
         {
-            try
-            {
-                LocalPlayerTradeProof.RequireUnexpired(trade.Offers,other.Offers,Now);
-                if(state!=trade.Stage&&other.Stage==3)return await CompleteAsync(packet,context,peer,owners,next,other,token);
-            }
-            catch(LocalPlayerTradeItemExpiredException expired)
-            {
-                await owners.DisposeAsync();
-                await CancelAsync(context,trade.TradeId,token,expired.Message);
-                throw new Rejected(expired.Message,true);
-            }
+            LocalPlayerTradeProof.RequireUnexpired(trade.Offers,other.Offers,Now);
+            if(state==3&&state!=trade.Stage&&other.Stage==3)return await CompleteAsync(packet,context,peer,owners,next,other,token);
+        }
+        catch(LocalPlayerTradeItemExpiredException expired)
+        {
+            await owners.DisposeAsync();
+            await CancelAsync(context,trade.TradeId,token,expired.Message);
+            throw new Rejected(expired.Message,true);
         }
         if(state==trade.Stage)
         {await owners.ReleaseReservationsAsync();await Send(context,24,LocalPlayerTradePackets.StateAccepted(),packet.Sequence,1,token);return new("LocalPlayerTradeStateReplay");}
