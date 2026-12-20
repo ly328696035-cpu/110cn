@@ -107,7 +107,13 @@ public sealed partial class LocalAuctionModule(ILocalAuctionStore auctions,ILoca
                     var effects=new Dictionary<GameSession,CommandEffect>{{context.Session,new("LocalAuctionPurchase",new Publication(buyerAfter,
                         LocalAuctionReplayRules.Record(history,before.Account,action,context.NativeRequestIsNew),decision.Quotes))}};
                     if(peer is not null)effects.Add(peer.Session,new("LocalAuctionSold",new Publication(sellerAfter)));
-                    var committed=owners.TryCommit(effects,()=>{commitInvoked=true;try{prepared.Commit();return true;}catch(LocalEntryPersistenceException){return false;}},token);
+                    var purchase=(LocalAuctionPurchaseProof)plan.Proof;
+                    var committed=owners.TryCommit(effects,()=>
+                    {
+                        if(!purchase.CanCommit(listing,Now))return false;
+                        commitInvoked=true;
+                        try{prepared.Commit();return true;}catch(LocalEntryPersistenceException){return false;}
+                    },token);
                     if(committed is null)return await Reject("Auction purchase rolled back");
                 }
                 await owners.ReleaseReservationsAsync();sendingSuccess=true;

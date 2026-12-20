@@ -5,6 +5,9 @@ namespace Serve100.Game;
 public sealed record LocalAuctionPurchaseProof(ushort SellerCharacterId,long ListingId,uint Quantity,long ExpectedPrice,
     uint ExpectedItem,byte Subtype,long PlannedAt,LocalChannelTownScene? BuyerTownScene=null) : LocalSocialTransferProof
 {
+    public bool CanCommit(LocalAuctionListing listing,long now)
+        =>listing.Id==ListingId&&listing.Status==LocalAuctionStatus.Active&&listing.CreatedAt<=PlannedAt
+            &&now>=PlannedAt&&now<listing.ExpiresAt;
     public override void Validate(LocalSocialTransferPlan plan,ILocalPlayerMailPolicy policy)
     {
         var verified=LocalAuctionRules.Purchase(plan.Sender,plan.Recipient,SellerCharacterId,ListingId,Quantity,ExpectedPrice,

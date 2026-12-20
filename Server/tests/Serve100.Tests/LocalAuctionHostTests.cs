@@ -14,6 +14,9 @@ internal static class LocalAuctionHostTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN B585 prepared sale cannot debit CERA on the expiry second",()=>SaleDeadline(60));
+        yield return ("110CN B585 prepared sale rejects a clock rewind before the payment plan",()=>SaleDeadline(-1));
+        yield return ("110CN B585 prepared sale before expiry transfers exactly the quoted CERA",()=>SaleDeadline(59));
         yield return ("110CN B583 an older transport search cannot erase a newer live quote",()=>SearchOrder(true));
         yield return ("110CN B583 a fresh empty search replaces the previous page",()=>SearchOrder(false));
         yield return ("110CN B582 search refreshes the whole page once when a lot expires during storage read",()=>PageDeadline(true));
@@ -250,7 +253,31 @@ internal static class LocalAuctionHostTests
         private sealed class Expired(ExpiryStore store,ushort id,LocalSocialParticipant proposed):IPreparedLocalAuctionExpiryWrite
         {public LocalSocialParticipant Proposed=>proposed;public void Commit(){store.Owners[id]=proposed;store.Commits++;}public void Dispose(){ }}
         public Task<LocalSocialCharacter?> FindSocialCharacterAsync(string name,CancellationToken token)=>throw new NotSupportedException();
-        public ValueTask<IPreparedLocalSocialTransferWrite> PrepareSocialTransferAsync(LocalSocialTransferPlan plan,CancellationToken token)=>throw new NotSupportedException();
+        public Action? BeforeWrite;
+        public int Disposed;
+        public ValueTask<IPreparedLocalSocialTransferWrite> PrepareSocialTransferAsync(LocalSocialTransferPlan plan,CancellationToken token)
+        {
+            var write=new SaleWrite(this,plan);
+            BeforeWrite?.Invoke();
+            return ValueTask.FromResult<IPreparedLocalSocialTransferWrite>(write);
+        }
+
+        private sealed class SaleWrite(ExpiryStore store,LocalSocialTransferPlan plan) : IPreparedLocalSocialTransferWrite
+        {
+            private static LocalSocialParticipant Materialize(LocalSocialParticipant p,LocalSocialCharacterChange delta)
+            {
+                var character=delta.Character with {Revision=delta.Character.Revision+1};
+                var account=p.Account with {Cera=delta.AccountCera!.Value,AssetRevision=p.Account.AssetRevision+1,
+                    Selected=p.Account.Selected is null?null:character,Characters=[character]};
+                return new(account,delta.Assets is null?null:delta.Assets with {Revision=character.Revision,AccountRevision=account.AssetRevision});
+            }
+            public LocalSocialParticipant ProposedSender {get;}=Materialize(plan.Sender,plan.SenderNext);
+            public LocalSocialParticipant ProposedRecipient {get;}=Materialize(plan.Recipient,plan.RecipientNext);
+            public LocalCharacter ProposedSenderCharacter=>ProposedSender.Account.Characters.Single();
+            public LocalCharacter ProposedRecipientCharacter=>ProposedRecipient.Account.Characters.Single();
+            public void Commit(){store.Owners[1]=ProposedSender;store.Owners[2]=ProposedRecipient;store.Commits++;}
+            public void Dispose()=>store.Disposed++;
+        }
         public ValueTask<IPreparedLocalAssetsWrite> PrepareAuctionAsync(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalAuctionPlan plan,ILocalAuctionPolicy policy,CancellationToken token)=>throw new NotSupportedException();
     }
     private static async Task NativeFlow(bool tcp)
@@ -589,6 +616,7 @@ internal static class LocalAuctionHostTests
         }
         public Task<string> Search(ushort sequence=1,RouteContext? context=null)
             =>Send(186,new PacketWriter().U8(1).I32(0).U8(0).U8(31).U8(1).U16(0).I32(2681725).Bytes(),sequence,context);
+        public Task<string> Buy()=>Send(185,new PacketWriter().U8(1).I32(100).I64(Lot.Id).I32(2681725).Bytes(),2);
         public LocalAuctionSearchPage Page()=>new(1,[new("cloud:2",2,"seller",Lot)],[]);
         public async Task BootAsync()=>await Context.Session.SubmitAsync(new ObserveFrameCommand("Boot"));
         public async Task<string> Send(ushort op,byte[] body,ushort sequence=1,RouteContext? route=null)
@@ -655,5 +683,21 @@ internal static class LocalAuctionHostTests
         Check.Equal(old?"LocalAuctionRejected":"LocalAuctionRead",status);
         Check.Equal(old,page.QuoteId==original.QuoteId);
         Check.Equal(old?1:0,page.Entries.Count);
+    }
+
+    private static async Task SaleDeadline(int elapsed)
+    {
+        await using var f=new AuctionWindow(10);
+        await f.BootAsync();
+        f.Store.Page=f.Page;
+        await f.Search();
+        f.Store.BeforeWrite=()=>f.Clock.Current=f.Clock.Current.AddSeconds(elapsed);
+        bool allow=elapsed is >=0 and <60;
+        Check.Equal(allow?"LocalAuctionPurchased":"LocalAuctionRejected",await f.Buy());
+        Check.Equal(allow?1:0,f.Store.Commits);
+        Check.Equal(1,f.Store.Disposed);
+        Check.Equal(allow?400L:500L,f.Store.Owners[1].Account.Cera);
+        Check.Equal(allow?95L:0L,f.Store.Owners[2].Account.Cera);
+        Check.Equal(allow,f.Context.Session.Snapshot.Get<LocalAuctionQuotes>()!.Entries.Values.Single().Consumed);
     }
 }

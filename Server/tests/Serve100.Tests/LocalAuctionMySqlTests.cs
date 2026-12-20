@@ -120,16 +120,23 @@ internal static partial class LocalAuctionMySqlTests
             return new(write.ProposedAccount,write.ProposedAssets);
         }
     }
+    private sealed class AuctionClock : TimeProvider
+    {
+        public DateTimeOffset Utc=DateTimeOffset.UtcNow;
+        public override DateTimeOffset GetUtcNow()=>Utc;
+    }
+
     private static async Task Transactions()
     {
         using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(90));var token=deadline.Token;
         await using var database=await MySqlTestDatabase.CreateAsync(token);
         await using var lease=await MySqlLocalEntryTests.Activate(database);
-        var store=new MySqlStateStore(lease);var policy=new LocalAuctionTests.Policy();store.BindAssetCarryPolicy(policy);store.BindAuctionPolicy(policy);
+        var clock=new AuctionClock();
+        var store=new MySqlStateStore(lease,clock);var policy=new LocalAuctionTests.Policy();store.BindAssetCarryPolicy(policy);store.BindAuctionPolicy(policy);
         var seller=await Create(store,"cloud:81","AuctionSeller",4000000,0,new(LocalPlayerTradeTests.Stack,10,new(0,0)),token);
         var buyer=await Create(store,"cloud:82","AuctionBuyer",100000,500,null,token);
         long sellerWalletRevision=seller.Account.AssetRevision;
-        long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();Guid source=seller.Assets!.Items.Single().InstanceId;
+        long now=clock.Utc.ToUnixTimeSeconds();Guid source=seller.Assets!.Items.Single().InstanceId;
         var list=LocalAuctionRules.List(seller.Account,seller.Assets,new(0,0,121,110,4,101),policy,now);
         using(var write=await store.PrepareAuctionAsync(seller.Account,seller.Assets,list,policy,token))
         {write.Commit();seller=new(write.ProposedAccount,write.ProposedAssets);}
@@ -139,6 +146,13 @@ internal static partial class LocalAuctionMySqlTests
         Check.Equal(6U,seller.Assets!.Items.Single().Count);
         var purchase=LocalAuctionRules.Purchase(buyer,seller,seller.Account.Selected.Id,list.ListingId,3,303,110,0,policy,now);
         string baseline=await Facts();
+        using(var late=await store.PrepareSocialTransferAsync(purchase,token))
+        {
+            clock.Utc=clock.Utc.AddSeconds(LocalAuctionRules.LifetimeSeconds);
+            Check.Throws<LocalEntryPersistenceException>(late.Commit);
+            clock.Utc=clock.Utc.AddSeconds(-LocalAuctionRules.LifetimeSeconds);
+        }
+        Check.Equal(baseline,await Facts());
         using(var abandoned=await store.PrepareSocialTransferAsync(purchase,token)){}
         Check.Equal(baseline,await Facts());
         Check.True((await store.ReadAuctionMarketAsync(110,0,token)).Sales.IsEmpty);

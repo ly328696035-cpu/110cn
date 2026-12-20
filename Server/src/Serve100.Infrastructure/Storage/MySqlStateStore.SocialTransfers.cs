@@ -92,9 +92,19 @@ internal sealed partial class MySqlStateStore : ILocalSocialTransferStore
                 };
                 checkInputs();
             }
-            if(plan.Proof is LocalAuctionPurchaseProof purchase&&recipient.Account.Characters.Single(c=>c.Id==purchase.SellerCharacterId)
-                .Gameplay.Auction.Listings.Single(l=>l.Id==purchase.ListingId).ExpiresAt<=DateTimeOffset.UtcNow.ToUnixTimeSeconds())
-                throw new InvalidDataException("Auction listing expired while waiting for participant locks");
+            if(plan.Proof is LocalAuctionPurchaseProof purchase)
+            {
+                var lot=recipient.Account.Characters.Single(c=>c.Id==purchase.SellerCharacterId)
+                    .Gameplay.Auction.Listings.Single(l=>l.Id==purchase.ListingId);
+                if(!purchase.CanCommit(lot,_clock.GetUtcNow().ToUnixTimeSeconds()))
+                    throw new InvalidDataException("Auction listing expired while waiting for participant locks");
+                checkInputs=()=>
+                {
+                    if(!purchase.CanCommit(lot,_clock.GetUtcNow().ToUnixTimeSeconds()))
+                        throw new LocalEntryPersistenceException("AuctionPurchaseExpired",
+                            new InvalidDataException("Auction purchase is outside its transaction window"));
+                };
+            }
             // Lifetime UID uniqueness is reserved by the registry's transactional
             // INSERT below; allocation needs no full-server read before a trade.
             var identities=new HashSet<Guid>();
