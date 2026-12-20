@@ -1290,8 +1290,6 @@ public static partial class Client110NoblesseCodeModule
                             diff = state.Difficulty;
                             var chosenMember = state.Members[memberIdx];
                             memberAlive = chosenMember.ServerId != 0 && chosenMember.CharacNo >= 0 && chosenMember.IsDeadOrDisabled == 0;
-                            if (memberAlive)
-                                state.ActiveMemberIndex = memberIdx;
                         }
                     }
 
@@ -1323,6 +1321,7 @@ public static partial class Client110NoblesseCodeModule
 
                         lock (state.SyncRoot)
                         {
+                            state.ActiveMemberIndex = memberIdx;
                             ApplyBoardEvent(state, areaIdx, contentIdx, memberIdx, character.Id, runtime.EquipmentPool,
                                 ref targetMember, out teleportToArea, out decreaseCdSec, out bool lootAdded);
                             state.Areas[areaIdx] = state.Areas[areaIdx] with { IsCleared = 1 };
@@ -1373,6 +1372,8 @@ public static partial class Client110NoblesseCodeModule
                         return new("Client110NoblesseBattleRejected", $"area={areaIdx},dungeon={targetDungeon}");
                     }
 
+                    lock (state.SyncRoot)
+                        state.ActiveMemberIndex = memberIdx;
                     await SendReplyAsync(context, packet.Opcode, packet.Sequence,
                         Client110NoblesseCodePackets.AckAction12Success(areaIdx, -1, memberIdx), token);
                     await SendPreparedBoardDungeonEntryAsync(preparedEntry, context, packet.Sequence, token);

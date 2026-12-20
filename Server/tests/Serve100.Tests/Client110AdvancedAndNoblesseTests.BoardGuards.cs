@@ -316,4 +316,16 @@ public static partial class Client110AdvancedAndNoblesseTests
         await b.Send(1998, BoardProbe.Args(1));
         Check.Equal(empty ? 0 : 1, (await b.Read()).ActiveMemberIndex);
     }
+
+    private static async Task NoblesseRejectedBehavior(bool switchOnFailure)
+    {
+        await using var b = await BoardProbe.Open();
+        await b.Send(1992, BoardProbe.Team(1992, 1002));
+        await b.Send(1996, []);
+        await b.Send(1998, BoardProbe.Args(1));
+        await b.Send(1999, BoardProbe.Args(1));
+        await b.Send(2000, BoardProbe.Args(switchOnFailure ? 0 : 1), false);
+        await b.Send(1993, BoardProbe.Team(1993, 1002));
+        Check.Equal(1, (await b.Read()).ActiveMemberIndex);
+    }
 }
