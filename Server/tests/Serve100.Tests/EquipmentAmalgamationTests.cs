@@ -10,6 +10,8 @@ internal static partial class EquipmentAmalgamationTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN B651 fusion rejects changed scent and fee metadata under the same hash",()=>FrozenMaterials(true));
+        yield return ("110CN B651 fusion settles unchanged material definitions",()=>FrozenMaterials(false));
         foreach(var test in OzmaAcquisitionCases())yield return test;
         yield return ("Equipment separation C1739 returns scent and preserves target through replay and reconnect",()=>RoundTrip(true,separate:true));
         yield return ("Equipment separation C1739 returns film and preserves target through replay and reconnect",()=>RoundTrip(false,separate:true));
@@ -167,5 +169,31 @@ internal static partial class EquipmentAmalgamationTests
         var restored=LocalItemRules.All(f.Assets).Single(row=>row.InstanceId==target.InstanceId);
         Check.Bytes(native,LocalAssetsPackets.ItemRow(LocalAssetsModule.ItemView(restored)));
         if(separate)await Separate(f,catalog,restored,donorId,database);
+    }
+
+    private static LocalItemAsset FusionRow(uint id,ushort slot,uint count=1)
+        =>EquipmentCraftTests.CraftRow(new Catalog().Get(id)!,slot,count);
+
+    private static LocalEquipmentCraftPlan Fuse(LocalItemAsset target,LocalItemAsset donor,LocalItemAsset payment,ILocalItemTemplates templates)
+    {
+        var (account,bag)=EquipmentCraftTests.CraftBag(target,donor,payment,FusionRow(EquipmentCraftTests.Bead,65,2));
+        var request=new LocalEquipmentCraftCommand(1,LocalEquipmentCraftMethod.Amalgamation,0,target.Slot,target.Template.TemplateId,
+            SourceSlot:donor.Slot){MaterialTemplateId=donor.Template.TemplateId};
+        return LocalEquipmentCraftRules.Plan(account,bag,request,new Catalog(),templates,1,1);
+    }
+
+    private static Task FrozenMaterials(bool stale)
+    {
+        var weapon=FusionRow(EquipmentCraftTests.Weapon,9);
+        var scent=FusionRow(LocalAmalgamationCore.ScentTemplateId,122);
+        var cost=FusionRow(EquipmentCraftTests.Material,121,20);
+        foreach(var row in new[]{cost,scent})
+        {
+            var current=row.Template with {StackLimit=stale?2000u:row.Template.StackLimit};
+            LocalEquipmentCraftPlan Apply()=>Fuse(weapon,scent,cost,new EquipmentCraftTests.OverrideTemplate(new Catalog(),current));
+            if(stale)Check.Throws<InvalidDataException>(()=>Apply());
+            else Check.Equal(scent.Template.TemplateId,LocalItemRules.All(Apply().Assets).Single().Attributes.Amalgamation!.SourceTemplateId);
+        }
+        return Task.CompletedTask;
     }
 }

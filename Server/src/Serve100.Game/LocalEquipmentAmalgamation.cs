@@ -17,7 +17,8 @@ public static partial class LocalEquipmentCraftRules
             var row=all.SingleOrDefault(row=>row.Location==0&&row.Slot==slot);
             if(row is null||row.Template.TemplateId!=template||!LocalItemQuickSlots.OpenInventory(row,before)
                 ||row.InstanceId==Guid.Empty||row.Attributes.Locked||row.Attributes.ExpiresAt is not null
-                ||row.Template.Kind==LocalItemKind.Stackable&&templates.Get(template)?.ResourceHash!=row.Template.ResourceHash)
+                ||row.Template.Kind==LocalItemKind.Stackable&&(templates.Get(template) is not {} current
+                    ||!LocalItemRules.SameBoxSourceTemplate(row.Template,current)))
                 throw new InvalidDataException("Amalgamation inventory item is absent, locked, expired or changed");
             LocalItemRules.Validate(row,before);
             return row;
@@ -49,7 +50,7 @@ public static partial class LocalEquipmentCraftRules
             uint left=quantity;
             var current=templates.Get(id)??throw new InvalidDataException("Amalgamation payment template is unavailable");
             foreach(var row in all.Where(row=>row.Template.TemplateId==id&&row.Template.Kind==LocalItemKind.Stackable
-                &&row.Template.ResourceHash==current.ResourceHash&&LocalItemQuickSlots.OpenInventory(row,before)
+                &&LocalItemRules.SameBoxSourceTemplate(row.Template,current)&&LocalItemQuickSlots.OpenInventory(row,before)
                 &&LocalItemRules.OrdinaryNew(row)&&row.Attributes.ExpiresAt is null).OrderBy(row=>row.Slot))
             {
                 uint take=Math.Min(left,row.Count);

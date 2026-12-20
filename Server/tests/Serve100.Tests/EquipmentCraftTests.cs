@@ -1030,4 +1030,21 @@ internal static class EquipmentCraftTests
         }
         return Task.CompletedTask;
     }
+
+    internal static LocalItemAsset CraftRow(LocalItemTemplate template,ushort slot,uint quantity=1)
+        =>new(Guid.NewGuid(),template,quantity,0,slot,
+            new(template.Kind==LocalItemKind.Stackable?0u:123456u,template.MaximumDurability),new byte[119].ToImmutableArray(),[]);
+
+    internal static EquipmentSelectionTests.State CraftBag(params LocalItemAsset[] rows)
+    {
+        var (account,assets)=EquipmentSelectionTests.Fixture();
+        var state=EquipmentSelectionTests.Match(account,LocalItemRules.WithItems(assets,rows));
+        LocalAssetsRules.Validate(state.Assets,state.Account);
+        return state;
+    }
+
+    internal sealed class OverrideTemplate(ILocalItemTemplates items,LocalItemTemplate replacement):ILocalItemTemplates
+    {
+        public LocalItemTemplate? Get(uint id)=>id==replacement.TemplateId?replacement:items.Get(id);
+    }
 }
