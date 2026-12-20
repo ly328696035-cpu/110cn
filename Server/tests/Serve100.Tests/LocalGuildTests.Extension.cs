@@ -18,6 +18,8 @@ internal static partial class LocalGuildTests
         yield return ("110CN B503 guild successful file commit preserves unrelated guilds", () => SnapshotSave(false));
         yield return ("110CN B504 guild returned member cannot edit committed assets outside the owner", () => RetainedMember(true));
         yield return ("110CN B504 guild explicit second mutation can spend committed coins", () => RetainedMember(false));
+        yield return ("110CN B505 guild nested writer cannot report a lost commit", () => NestedMutation(true));
+        yield return ("110CN B505 guild sequential writers accumulate both credits", () => NestedMutation(false));
     }
 
     private sealed class GuildFiles : IDisposable
@@ -110,6 +112,22 @@ internal static partial class LocalGuildTests
         if (escaped) member.GuildCoin = 0;
         else store.Mutate(7, GuildNow, row => row.Members[2].GuildCoin = 0);
         Check.Equal(escaped ? 300u : 0u, store.Read(7, GuildNow, row => row.Members[2].GuildCoin));
+        return Task.CompletedTask;
+    }
+
+    private static Task NestedMutation(bool nested)
+    {
+        var store = new Client110GuildStateStore();
+        void Credit() => store.Mutate(7, GuildNow, row =>
+        {
+            row.PublicFunds += 3;
+            if (nested) store.Mutate(7, GuildNow, inner => inner.PublicFunds += 5);
+            return 0;
+        });
+        if (nested) Check.Throws<InvalidOperationException>(Credit);
+        else Credit();
+        store.Mutate(7, GuildNow, row => row.PublicFunds += 5);
+        Check.Equal(nested ? 5u : 8u, store.Read(7, GuildNow, row => row.PublicFunds));
         return Task.CompletedTask;
     }
 }

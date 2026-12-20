@@ -411,6 +411,7 @@ public sealed class Client110GuildStateStore
     };
 
     private readonly object _gate = new();
+    private bool _mutating;
     private readonly string? _filePath;
     private readonly IClient110GuildPersistence? _persistence;
     private readonly Client110GuildPersistenceSnapshot _snapshot;
@@ -495,16 +496,23 @@ public sealed class Client110GuildStateStore
                 : mutator(PrepareGuild(_persistence.Read(), guildId, now, core));
         lock (_gate)
         {
-            var rec = PrepareCopy(guildId, now, core);
-            T result = mutator(rec);
-            if (persist)
+            if (_mutating)
+                throw new InvalidOperationException("A guild mutation cannot reenter its store.");
+            _mutating = true;
+            try
             {
-                // The callback can retain or return a nested mutable object.
-                var committed = CopyRecord(rec);
-                SaveLocked(guildId, committed);
-                _snapshot.Guilds[guildId] = committed;
+                var rec = PrepareCopy(guildId, now, core);
+                T result = mutator(rec);
+                if (persist)
+                {
+                    // The callback can retain or return a nested mutable object.
+                    var committed = CopyRecord(rec);
+                    SaveLocked(guildId, committed);
+                    _snapshot.Guilds[guildId] = committed;
+                }
+                return result;
             }
-            return result;
+            finally { _mutating = false; }
         }
     }
 
