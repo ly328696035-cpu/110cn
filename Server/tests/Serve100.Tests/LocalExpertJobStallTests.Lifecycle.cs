@@ -149,4 +149,27 @@ internal static partial class LocalExpertJobStallTests
         if(stale)await Reselect(f.Buyer);
         Settlement(f,!stale,await f.Serve());
     }
+
+    private static async Task WaitInGate(RouteContext target,Func<Task<RouteResult>> action,Func<Task> change,Action<RouteResult> verify)
+    {
+        var gate=LocalSessionProjectionGate.For(target.Session);
+        await gate.WaitAsync();
+        Task<RouteResult> task;
+        try
+        {
+            task=action();
+            Check.True(!task.IsCompleted);
+            await change();
+        }
+        finally {gate.Release();}
+        verify(await task);
+    }
+
+    private static async Task OpenWhileWaiting(bool changed)
+    {
+        await using var f=await TownStall.Start(open:false);
+        await WaitInGate(f.Keeper,()=>f.Open(),()=>changed?Reselect(f.Keeper):Task.CompletedTask,
+            result=>Check.Equal(changed?"LocalExpertJobShopRejected":"LocalExpertJobShopOpened",result.Outcome));
+        Check.Equal(!changed,f.Shop is {Active:true});
+    }
 }

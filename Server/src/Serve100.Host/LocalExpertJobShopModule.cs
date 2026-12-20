@@ -127,10 +127,20 @@ public sealed partial class LocalExpertJobShopModule(ILocalSocialTransferStore s
             &&LocalItemRules.SameAssets(Assets(snapshot),durable.Assets),"Profession owner or complete inventory changed");
         return durable;
     }
+    private readonly record struct Visitor(Guid Owner,string Account,long Epoch,long Selection,ushort Character,ushort Town,ushort Area);
+    private static Visitor Identify(SessionSnapshot snapshot)
+    {
+        var account=Account(snapshot);
+        var channel=snapshot.Get<LocalChannelState>()??throw new Rejected("Profession channel is unavailable");
+        var player=account.Selected??throw new Rejected("Profession character is unavailable");
+        return new(account.OwnerGuid,account.Account,account.Epoch,channel.SelectionGeneration,player.Id,player.Town,player.Area);
+    }
     private async ValueTask<RouteResult> OpenAsync(WirePacket packet,RouteContext context,CancellationToken token)
     {
         var request=LocalExpertJobShopPackets.ReadCreate(packet.Body);
+        var opening=Identify(context.Session.Snapshot);
         await using var owners=await LocalSocialOwners.AcquireAsync([context],token);
+        Require(opening==Identify(owners.Snapshot(context)),"Profession stall applicant changed while waiting");
         var durable=await ReadAsync(context,owners,token);var expert=durable.Account.Selected!.Gameplay.ExpertJob;
         Require(expert is not null&&request.Level==LocalExpertJobModule.ServiceLevel(expert),"Profession stall level differs from saved state");
         Require(context.NativeRequestIsNew!=false,"Profession stall request was already consumed");
