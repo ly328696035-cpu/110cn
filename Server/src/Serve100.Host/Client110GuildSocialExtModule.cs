@@ -106,7 +106,7 @@ public static class Client110GuildSocialExtModule
             },
             coreGuild);
 
-        var ranking = ComputeGlobalGuildRanking(extStore, resolvedNow, rankCategory: 0, coreGuild);
+        var ranking = ComputeGlobalGuildRanking(extStore, resolvedNow, rankCategory: 0, coreGuild, character.Gameplay.Guild);
         uint myRank = FindGuildRank(ranking, guildId);
 
         var frames = new List<(byte Class, ushort Opcode, byte[] Body)>(4)
@@ -325,9 +325,8 @@ public static class Client110GuildSocialExtModule
 
             DateTimeOffset now = clock();
             var coreGuild = await ReadCoreGuildSafeAsync(guilds, account, membership.Id, token);
-            if (coreGuild is null) EnsureCurrentGuildSynced(extStore, membership, null, now);
 
-            var ranking = ComputeGlobalGuildRanking(extStore, now, rankCategory: 0, coreGuild);
+            var ranking = ComputeGlobalGuildRanking(extStore, now, rankCategory: 0, coreGuild, character.Gameplay.Guild);
             if (guilds is ILocalGuildPanelStore panelStore
                 && await ReadExistingGuildIdsSafeAsync(panelStore, account, token) is { } live)
                 ranking = FilterRanking(ranking, live);
@@ -378,11 +377,11 @@ public static class Client110GuildSocialExtModule
                 if (character.Gameplay.Guild is { Id: > 0 } membership)
                 {
                     current = await ReadCoreGuildSafeAsync(guilds, account, membership.Id, token);
-                    if (current is null) EnsureCurrentGuildSynced(extStore, membership, null, now);
                 }
             }
 
-            var ranking = ComputeGlobalGuildRanking(extStore, now, req.RankCategory, current);
+            var ranking = ComputeGlobalGuildRanking(extStore, now, req.RankCategory, current,
+                guilds is null ? capturedAccount?.Selected?.Gameplay.Guild : null);
             if (ranking.Count > 0 && capturedAccount is not null && guilds is ILocalGuildPanelStore panelStore)
             {
                 var existingIds = await ReadExistingGuildIdsSafeAsync(panelStore, capturedAccount, token);
@@ -464,7 +463,6 @@ public static class Client110GuildSocialExtModule
                             Client110GuildSocialExtPackets.MemberRankingScoreFailed(0x64), token);
                         return new("Client110GuildMemberScoreNotFound");
                     }
-                    EnsureCurrentGuildSynced(extStore, membership, coreGuild, now);
                 }
             }
 
@@ -905,25 +903,29 @@ public static class Client110GuildSocialExtModule
     private static List<GuildRankRow> ComputeGlobalGuildRanking(
         Client110GuildStateStore extStore,
         DateTimeOffset now,
-        byte rankCategory, LocalGuildSnapshot? current)
+        byte rankCategory, LocalGuildSnapshot? current, LocalGuildMembership? fallback)
     {
         return extStore.ReadAll(now, records =>
         {
             var raw = new List<GuildRankRow>(records.Count);
-            foreach (var rec in records.Values)
+            IEnumerable<Client110GuildRecord> rows = records.Values;
+            if (current is null && fallback is { Id: > 0 } && !records.ContainsKey(fallback.Id))
+                rows = rows.Append(new Client110GuildRecord { GuildId = fallback.Id });
+            foreach (var rec in rows)
             {
                 if (rec.GuildId == 0)
                     continue;
 
+                var local = current is null && fallback?.Id == rec.GuildId ? fallback : null;
                 double score = ComputeGuildRankingScore(rec, rankCategory);
                 string guildName = !string.IsNullOrEmpty(rec.NameOverride)
                     ? rec.NameOverride
-                    : (!string.IsNullOrEmpty(rec.CachedName) ? rec.CachedName : $"Guild#{rec.GuildId}");
+                    : (!string.IsNullOrEmpty(rec.CachedName) ? rec.CachedName : local?.Name ?? $"Guild#{rec.GuildId}");
                 string masterName = !string.IsNullOrEmpty(rec.CachedMasterName)
                     ? rec.CachedMasterName
                     : (rec.Members.Values.FirstOrDefault()?.CharacterName ?? "");
                 uint markPacked = rec.Mark32 != 0 ? rec.Mark32
-                    : current?.Id == rec.GuildId && current.Mark != 0 ? current.Mark : 1u;
+                    : current?.Id == rec.GuildId && current.Mark != 0 ? current.Mark : local is { Mark: > 0 } ? local.Mark : 1u;
                 // Extension rows survive departure. A known roster size takes priority over historical participants.
                 ushort memberCount = rec.CachedMemberCount > 0 ? rec.CachedMemberCount
                     : (ushort)Math.Clamp(rec.Members.Count, 1, ushort.MaxValue);
@@ -1265,23 +1267,6 @@ public static class Client110GuildSocialExtModule
         {
             return null;
         }
-    }
-
-    private static void EnsureCurrentGuildSynced(
-        Client110GuildStateStore extStore,
-        LocalGuildMembership membership,
-        LocalGuildSnapshot? coreGuild,
-        DateTimeOffset now)
-    {
-        extStore.Read(
-            membership.Id,
-            now,
-            rec =>
-            {
-                SyncFallbackGuildHeader(rec, membership);
-                return 0;
-            },
-            coreGuild);
     }
 
     private static void SyncFallbackGuildHeader(Client110GuildRecord rec, LocalGuildMembership? membership)

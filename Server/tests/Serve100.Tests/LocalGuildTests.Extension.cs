@@ -20,6 +20,8 @@ internal static partial class LocalGuildTests
         yield return ("110CN B504 guild explicit second mutation can spend committed coins", () => RetainedMember(false));
         yield return ("110CN B505 guild nested writer cannot report a lost commit", () => NestedMutation(true));
         yield return ("110CN B505 guild sequential writers accumulate both credits", () => NestedMutation(false));
+        yield return ("110CN B506 guild detached guild membership still has a rank without an index", () => RankWithNoDirectory(true));
+        yield return ("110CN B506 guild rank includes a saved guild without a directory", () => RankWithNoDirectory(false));
     }
 
     private sealed class GuildFiles : IDisposable
@@ -129,5 +131,17 @@ internal static partial class LocalGuildTests
         store.Mutate(7, GuildNow, row => row.PublicFunds += 5);
         Check.Equal(nested ? 5u : 8u, store.Read(7, GuildNow, row => row.PublicFunds));
         return Task.CompletedTask;
+    }
+
+    private static async Task RankWithNoDirectory(bool missing)
+    {
+        await using var player = new GuildClient();
+        await player.Select();
+        var ext = new Client110GuildStateStore(persistence: new DetachedDirectory(!missing));
+        var routes = Client110GuildSocialExtModule.Routes(ext, null, () => GuildNow).ToDictionary(r => r.Key.Opcode, r => r.Value);
+        await routes[1498].HandleAsync(LocalGuildGrowthHostTests.Packet(1498, 1, [0, 0]), player.Context, default);
+        Check.Equal(1u, BinaryPrimitives.ReadUInt32LittleEndian(player.Frames.Single().Body.AsSpan(1)));
+        await routes[1499].HandleAsync(LocalGuildGrowthHostTests.Packet(1499, 2, [0, 0, 1, 0]), player.Context, default);
+        Check.Equal(7u, BinaryPrimitives.ReadUInt32LittleEndian(player.Frames.Last().Body.AsSpan(6)));
     }
 }
