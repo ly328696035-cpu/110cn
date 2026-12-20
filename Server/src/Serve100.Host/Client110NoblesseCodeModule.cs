@@ -1427,23 +1427,31 @@ public static partial class Client110NoblesseCodeModule
 
                 case Client110NoblesseCodePackets.GiveUpOpcode: // C2002
                 {
-                    byte[] n2184, n2189, n2185;
+                    byte[]? n2184 = null, n2189 = null, n2185 = null;
                     lock (state.SyncRoot)
                     {
-                        state.LastRunSucceeded = false;
-                        state.InDungeonCombat = false;
-                        state.PendingTownBoardRefresh = false;
-                        state.BoardInitialized = false;
-                        state.ActiveDungeonId = 0;
-                        state.UsedEnhancedTicket = false;
-                        state.LootItems.Clear();
-                        state.ResetRewardSlots();
-                        state.Buffs.Clear();
-                        state.RoomState = 4;
-                        state.StateTimestamp = 0;
-                        n2184 = state.BuildN2184();
-                        n2189 = Client110NoblesseCodePackets.N2189ResultData(false);
-                        n2185 = state.BuildN2185();
+                        if (!state.HasPendingRewards)
+                        {
+                            state.LastRunSucceeded = false;
+                            state.InDungeonCombat = false;
+                            state.PendingTownBoardRefresh = false;
+                            state.BoardInitialized = false;
+                            state.ActiveDungeonId = 0;
+                            state.UsedEnhancedTicket = false;
+                            state.LootItems.Clear();
+                            state.ResetRewardSlots();
+                            state.Buffs.Clear();
+                            state.RoomState = 4;
+                            state.StateTimestamp = 0;
+                            n2184 = state.BuildN2184();
+                            n2189 = Client110NoblesseCodePackets.N2189ResultData(false);
+                            n2185 = state.BuildN2185();
+                        }
+                    }
+                    if (n2184 is null || n2189 is null || n2185 is null)
+                    {
+                        await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110NoblesseCodePackets.AckFailure(7), token);
+                        return new("Client110NoblesseRejected", "Cannot abandon an unclaimed victory");
                     }
                     await PersistNoblesseStateAsync(context, character.Id, state, runtime, token);
                     await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110NoblesseCodePackets.AckEmptySuccess(), token);

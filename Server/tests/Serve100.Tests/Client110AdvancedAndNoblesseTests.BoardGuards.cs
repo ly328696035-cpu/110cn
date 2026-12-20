@@ -269,4 +269,18 @@ public static partial class Client110AdvancedAndNoblesseTests
         await b.Send(1996, []);
         Check.Equal(difficulty, (await b.Read()).Difficulty);
     }
+
+    private static async Task NoblesseAbandonVictory(bool pending)
+    {
+        await using var b = await BoardProbe.Open();
+        if (pending)
+            await b.Save(BoardProbe.Victory());
+        else
+            await b.Send(1996, []);
+        await b.Send(2002, [], !pending);
+        var saved = await b.Read();
+        Check.Equal(pending, saved.LastRunSucceeded);
+        Check.Equal(pending ? 2 : 0, saved.LootItems.Length);
+        Check.True(!saved.BoardInitialized, "No board should be active in the waiting area");
+    }
 }
