@@ -139,7 +139,7 @@ public static partial class LocalEquipmentCraftRules
                 throw new InvalidDataException("Ability replacement requires a previously applied selection");
             var lane=definition.Lanes.Single(lane=>lane.Ordinal==0);var current=SelectionOption(lane,ids[0]);
             var selected=SelectionOption(lane,checked((byte)command.Selection));
-            if(selected.AbilityId==lane.DefaultAbilityId||selected.Grade!=current.Grade||selected.AbilityId==current.AbilityId)
+            if(selected.AbilityId==lane.DefaultAbilityId||selected.Grade!=current.Grade||selected.Group==current.Group)
                 throw new InvalidDataException("Ability replacement must change the damage group while preserving the current grade");
             ids[0]=selected.AbilityId;candidate=active=SelectionState(source,ids);
         }

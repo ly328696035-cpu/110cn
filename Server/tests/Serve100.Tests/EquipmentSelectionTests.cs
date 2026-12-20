@@ -14,6 +14,8 @@ internal static class EquipmentSelectionTests
     internal sealed record State(LocalAccountSnapshot Account,LocalAssetsSnapshot Assets);
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN B665 selection replacement rejects a second identifier of the same damage group",()=>ReplacementGroup(true));
+        yield return ("110CN B665 selection replacement accepts another damage group at equal grade",()=>ReplacementGroup(false));
         yield return ("110CN B664 selection rejects paid changes between tied maximum abilities",()=>TiedMaximum(true));
         yield return ("110CN B664 selection upgrades a lower grade in a tied list",()=>TiedMaximum(false));
         yield return("Selection weighted boundaries charge once and keep the candidate separate from the active item",WeightedCandidates);
@@ -370,6 +372,20 @@ internal static class EquipmentSelectionTests
             if(atMaximum)Check.Throws<InvalidDataException>(()=>Upgrade());
             else Check.Equal((byte)97,Item(Upgrade().Assets,Pants).Attributes.Selection!.First);
         }
+        return Task.CompletedTask;
+    }
+
+    private static Task ReplacementGroup(bool same)
+    {
+        var before=Active(Fixture(),Pants,41);
+        var request=Command(before.Assets,operation:2) with {Selection=65,SourceSlot=121};
+        var catalog=new Catalog();
+        var definition=catalog.Definitions[Pants];
+        var lane=definition.Lanes[0];
+        if(same)catalog.Definitions[Pants]=definition with {Lanes=[lane with
+            {Options=lane.Options.Select(o=>o.AbilityId==65?o with {Group=1}:o).ToImmutableArray()}]};
+        if(same)Check.Throws<InvalidDataException>(()=>Plan(before,request,catalog));
+        else Check.Equal((byte)65,Item(Plan(before,request,catalog).Assets,Pants).Attributes.Selection!.First);
         return Task.CompletedTask;
     }
 }
