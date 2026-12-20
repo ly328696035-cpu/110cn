@@ -57,7 +57,7 @@ public sealed partial class LocalExpertJobShopModule(ILocalSocialTransferStore s
                         handling=false;
                     }
                     if(packet.Opcode==239&&context.NativeRequestIsNew!=false
-                        &&context.Session.Snapshot.Get<LocalExpertJobShopState>() is {Active:true})
+                        &&context.Session.Snapshot.Get<LocalExpertJobShopState>() is {Active:true} running&&Live(context,running))
                     {
                         handling=true;LocalExpertJobPackets.ReadEmpty(packet.Body);
                         throw new Rejected("请先收摊，再放弃副职业。");
@@ -105,6 +105,7 @@ public sealed partial class LocalExpertJobShopModule(ILocalSocialTransferStore s
     {
         var snapshot=context.Session.Snapshot;var account=snapshot.Get<LocalAccountSnapshot>();
         return account is not null&&shop.Current(account)&&Eligible(context,snapshot)
+            &&shop.SelectionGeneration==snapshot.Get<LocalChannelState>()?.SelectionGeneration
             &&account.Selected!.Gameplay.ExpertJob is {Durability:>0} expert&&expert.Job==shop.Job;
     }
     private static bool SamePlace(RouteContext left,RouteContext right)=>left.ChannelId==right.ChannelId
@@ -140,8 +141,10 @@ public sealed partial class LocalExpertJobShopModule(ILocalSocialTransferStore s
                 LocalTownRules.Point(character) with {X=request.X,Y=request.Y}),"Profession stall placement is outside a public town walkable area");
         }
         var old=owners.Snapshot(context).Get<LocalExpertJobShopState>();
-        Require(old is not {Active:true},"Profession stall is already open");
-        var shop=LocalExpertJobShopRules.Open(durable.Account,request.Kind==0?(byte)3:(byte)1,request.Fee,request.X,request.Y,Guid.NewGuid(),catalog);
+        Require(old is not {Active:true}||old.SelectionGeneration!=owners.Snapshot(context).Get<LocalChannelState>()!.SelectionGeneration,
+            "Profession stall is already open");
+        var shop=LocalExpertJobShopRules.Open(durable.Account,request.Kind==0?(byte)3:(byte)1,request.Fee,request.X,request.Y,Guid.NewGuid(),catalog)
+            with {SelectionGeneration=owners.Snapshot(context).Get<LocalChannelState>()!.SelectionGeneration};
         owners.Commit(new Dictionary<GameSession,CommandEffect>{{context.Session,Effect("Opened",shop)}},static()=>{},token);
         await owners.ReleaseReservationsAsync();
         await LocalSocialDelivery.SendFramesAsync(context,[Frame(590,LocalExpertJobShopPackets.Created(),packet.Sequence,1),Opened(context,shop,packet.Sequence)],token);

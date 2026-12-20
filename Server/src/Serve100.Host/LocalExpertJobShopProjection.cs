@@ -118,7 +118,7 @@ internal sealed class LocalExpertJobShopProjection(LocalExpertJobShopModule shop
         if(scene is null||snapshot.Get<LocalPlayerTradeState>() is {Active:true}
             ||snapshot.Get<LocalExpertJobShopState>() is not {} state
             ||snapshot.Get<LocalAccountSnapshot>() is not {} account||!state.Current(account)
-            ||account.Selected!.Gameplay.ExpertJob is not {Durability:>0} expert)return null;
+            ||scene.Selection!=state.SelectionGeneration||account.Selected!.Gameplay.ExpertJob is not {Durability:>0} expert)return null;
         return new(source,scene,state,LocalExpertJobModule.ServiceLevel(expert),state.Job==1?shops.Rarities(expert):[]);
     }
 

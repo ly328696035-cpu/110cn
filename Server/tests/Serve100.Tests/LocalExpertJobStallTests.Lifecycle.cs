@@ -118,4 +118,19 @@ internal static partial class LocalExpertJobStallTests
         Check.Equal("LocalExpertJobShopEntered",(await f.Enter()).Outcome);
         Check.Equal(1,f.Frames.Count(p=>p.Opcode==591));
     }
+
+    private static Task Reselect(RouteContext peer)=>Change(peer,s=>
+    {
+        var channel=s.Get<LocalChannelState>()!;
+        return [channel with {SelectionGeneration=channel.SelectionGeneration+1}];
+    });
+
+    private static async Task KeeperSelection(bool stale)
+    {
+        await using var f=await TownStall.Start();
+        if(stale)await Reselect(f.Keeper);
+        Check.Equal(!stale,LocalExpertJobShopModule.Live(f.Keeper,f.Shop!));
+        Check.Equal(stale?"LocalExpertJobShopRejected":"LocalExpertJobShopEntered",(await f.Enter()).Outcome);
+        if(stale)Check.Equal("LocalExpertJobShopOpened",(await f.Open()).Outcome);
+    }
 }

@@ -7,6 +7,7 @@ namespace Serve100.Game;
 public sealed record LocalExpertJobShopState(Guid ShopId,Guid Owner,long Epoch,ushort Character,ushort Town,ushort Area,
     byte Job,uint Fee,ushort X,ushort Y,bool Active=true) : IModuleState
 {
+    public long SelectionGeneration {get;init;}
     public ushort AnchorX {get;init;}
     public ushort AnchorY {get;init;}
 
