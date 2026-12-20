@@ -151,6 +151,8 @@ public static partial class LocalEquipmentCraftRules
             destination=all.SingleOrDefault(row=>row.Location==command.SourceList&&row.Slot==command.SourceSlot)
                 ??throw new InvalidDataException("Selection transfer destination is empty");
             destinationDefinition=SelectionDefinition(destination,before,catalog);
+            ValidateSelectionIds(destination,destinationDefinition,
+                Enumerable.Range(0,4).Select(lane=>Ability(destination.Attributes.Selection,lane)).ToArray());
             if(destinationDefinition.Type!=definition.Type||destination.Template.WornSlot!=source.Template.WornSlot
                 ||definition.EquipmentType!=destinationDefinition.EquipmentType
                 ||source.Template.Kind==LocalItemKind.Weapon&&definition.WeaponType!=destinationDefinition.WeaponType

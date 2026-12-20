@@ -14,6 +14,8 @@ internal static class EquipmentSelectionTests
     internal sealed record State(LocalAccountSnapshot Account,LocalAssetsSnapshot Assets);
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN B668 transfer protects unknown applied abilities on the destination",()=>TransferDestination(true));
+        yield return ("110CN B668 transfer can replace a supported destination ability",()=>TransferDestination(false));
         yield return ("110CN B667 selection coupon requires the declared user class and level",()=>CouponUser(true));
         yield return ("110CN B667 selection coupon works for the declared user at the threshold",()=>CouponUser(false));
         yield return ("110CN B666 selection accepts a legitimately traded blessing voucher",()=>CouponTrade(true));
@@ -419,6 +421,15 @@ internal static class EquipmentSelectionTests
             if(restricted)Check.Throws<InvalidDataException>(()=>Use());
             else Check.Equal((byte)97,Item(Use().Assets,Pants).Attributes.Selection!.First);
         }
+        return Task.CompletedTask;
+    }
+
+    private static Task TransferDestination(bool unknown)
+    {
+        var before=Active(Active(Fixture(),Pants,41),TransferPants,unknown?(byte)254:(byte)111);
+        var command=Command(before.Assets,operation:3) with {SourceList=0,SourceSlot=9};
+        if(unknown)Check.Throws<InvalidDataException>(()=>Plan(before,command));
+        else Check.Equal((byte)141,Item(Plan(before,command).Assets,TransferPants).Attributes.Selection!.First);
         return Task.CompletedTask;
     }
 }
