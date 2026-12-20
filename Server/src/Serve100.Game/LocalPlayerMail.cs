@@ -388,6 +388,11 @@ public sealed class LocalPlayerMailExecutor(ILocalPlayerMailStore store,ILocalPl
                 && replay.Result.Account.Selected?.Id==account.Selected!.Id
                 && durable.Account.Characters.SingleOrDefault(c=>c.Id==replay.Result.Recipient?.Id)?.Revision==replay.RecipientRevision)
                 return new("LocalPlayerMail",replay.Result with {Result=LocalPlayerMailStatus.Replayed,Account=account,Assets=before,Apply=true,Replay=replay});
+            if(send.NativePosition is {} native && context.Snapshot.Get<LocalCrossAccountMailReplay>()?.NativePosition is {} remote
+                && native<=remote)
+                return Failure(LocalPlayerMailStatus.Rejected,LocalPlayerMailError.Invalid,"Player mail position predates a cross-account send");
+            if(send.NativePosition is {} position && replay?.NativePosition is {} committed && position<=committed)
+                return Failure(LocalPlayerMailStatus.Rejected,LocalPlayerMailError.Invalid,"Player mail position was already consumed");
             long now=(clock??TimeProvider.System).GetUtcNow().ToUnixTimeSeconds();
             var plan=LocalPlayerMailRules.Plan(durable.Account,before,send,policy,now,Guid.NewGuid());
             var write=await store.PreparePlayerMailAsync(account,before,plan,token);

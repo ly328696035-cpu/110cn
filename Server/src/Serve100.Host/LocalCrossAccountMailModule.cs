@@ -121,6 +121,9 @@ public sealed class LocalCrossAccountMailModule(ILocalSocialTransferStore store,
                     await SendSender(sender.Assets!, replayed: send);
                     return new("LocalPlayerMailReplayed");
                 }
+                if (position is { } localPosition && senderSnapshot.Get<LocalPlayerMailReplay>()?.NativePosition is { } sibling
+                    && localPosition <= sibling)
+                    throw new LocalPlayerMailRejectedException(LocalPlayerMailError.Invalid, "Mail position predates a sibling send");
                 if (position is { } currentPosition && replay?.NativePosition is { } previous && currentPosition <= previous)
                     throw new LocalPlayerMailRejectedException(LocalPlayerMailError.Invalid, "Mail position predates the latest committed send");
                 var mail = LocalPlayerMailRules.PlanToRecipient(sender.Account, sender.Assets!, recipient.Account, selectedRecipient.Id,

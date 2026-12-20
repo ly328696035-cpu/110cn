@@ -11,6 +11,8 @@ public static class Client110HostM2Tests
 {
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN B612 delayed first sibling parcel cannot consume a third stack split", () => EarlierSibling(true));
+        yield return ("110CN B612 an independent third sibling parcel can split the remaining stack", () => EarlierSibling(false));
         yield return ("110CN B611 sibling mail replays when a skipped position becomes known", () => SiblingSequenceWindow(0));
         yield return ("110CN B611 sibling mail replays after the counter leaves the native window", () => SiblingSequenceWindow(40001));
         yield return ("110CN B611 sibling mail at the next real native sequence remains independent", () => SiblingSequenceWindow(1));
@@ -1930,5 +1932,20 @@ public static class Client110HostM2Tests
         Check.Equal(independent ? 2 : 1, h.Store.Account.Characters[1].Gameplay.Mailbox.Mails.Length);
         Check.Equal(independent ? 95900L : 97950L, h.Session.Snapshot.Get<LocalAssetsSnapshot>()!.Gold);
         Check.Equal(independent ? 6u : 8u, h.Session.Snapshot.Get<LocalAssetsSnapshot>()!.Items.Single().Count);
+    }
+
+    private static async Task EarlierSibling(bool stale)
+    {
+        await using var h = new HostHarness();
+        await SeedMailRoute(h);
+        foreach (ushort seq in new ushort[] { 40, 41, (ushort)(stale ? 40 : 42) })
+        {
+            var context = h.Context with { NativeRequestPosition = seq,
+                NativeRequestIsNew = h.Store.Account.Characters[1].Gameplay.Mailbox.Mails.Length < 2 || !stale };
+            await RouteMail(context, 94, SiblingLetter(), seq);
+        }
+        Check.Equal(stale ? 2 : 3, h.Store.Account.Characters[1].Gameplay.Mailbox.Mails.Length);
+        Check.Equal(stale ? 6u : 4u, h.Session.Snapshot.Get<LocalAssetsSnapshot>()!.Items.Single().Count);
+        Check.Equal(!stale, h.Sent.Last(p => p.Class == 1).Body[0] == 1);
     }
 }
