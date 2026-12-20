@@ -9,6 +9,8 @@ internal static class PlayerTradeHostTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN B592 reselecting a trader invalidates both pending and accepted offers",()=>ReenterTrade(true));
+        yield return ("110CN B592 refreshing a channel without reselecting keeps the trade",()=>ReenterTrade(false));
         yield return ("110CN B591 invitation refuses a stale wallet snapshot",()=>WalletView(true,false));
         yield return ("110CN B591 invitation sends a matching wallet snapshot",()=>WalletView(false,false));
         yield return ("110CN B591 acceptance refuses a stale wallet snapshot",()=>WalletView(true,true));
@@ -146,6 +148,7 @@ internal static class PlayerTradeHostTests
             if(kind==2){await f.Accept();await f.Move(f.Right,48,received.Slot,received.Template.TemplateId,1,4,0);Check.True(f.State(f.Right)!.Offers.IsEmpty);}
         }
     }
+    private sealed record ChangeChannel(long Selection,ushort Special=0) : SessionCommand;
     private sealed record SwitchTrader : SessionCommand;
     private static async Task SelectionDuringInvite()
     {
@@ -606,6 +609,12 @@ internal static class PlayerTradeHostTests
     {
         public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
         {
+            if(command is ChangeChannel update)
+            {
+                var state=context.Snapshot.Get<LocalChannelState>()!;
+                return ValueTask.FromResult(new CommandEffect("Channel",new LocalSocialOutcome("Channel",
+                    [state with {SelectionGeneration=update.Selection,SpecialChannelId=update.Special}])));
+            }
             if(command is SwitchTrader)
             {
                 var current=context.Snapshot.Get<LocalAccountSnapshot>()!;
@@ -738,5 +747,20 @@ internal static class PlayerTradeHostTests
         Check.Equal(!changed,peer.Any(p=>p.Opcode==(reply?8:7)));
         Check.Equal(!changed,reply?f.State(f.Left)!.Accepted:f.State(f.Right) is {Active:true});
         Check.Equal(0,f.Store.Prepares);
+    }
+
+    private static async Task ReenterTrade(bool changed)
+    {
+        foreach(bool accepted in new[]{false,true})
+        {
+            await using var f=await Fixture.Create();
+            if(accepted)await f.Accept();else await f.Invite();
+            await f.Right.Session.SubmitAsync(new ChangeChannel(changed?1:0));
+            if(accepted)await f.Move(f.Left,0,121,110,1,4,3);
+            else await f.Send(f.Right,11,new PacketWriter().U16(1).U8(1).U32(0).Bytes());
+            Check.Equal(!changed,f.State(f.Left) is {Active:true,Accepted:true});
+            Check.Equal(changed?0:accepted?1:0,f.State(f.Left)!.Offers.Length);
+            Check.Equal(0,f.Store.Prepares);
+        }
     }
 }

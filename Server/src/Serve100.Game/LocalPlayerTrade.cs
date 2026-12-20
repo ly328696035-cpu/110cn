@@ -19,6 +19,7 @@ public sealed partial record LocalGameplayProfile
 public sealed record LocalPlayerTradeState(Guid TradeId,Guid Owner,long Epoch,ushort Character,Guid PeerSession,ushort PeerCharacter,
     long ExpiresAt,bool Initiator,bool Accepted,ImmutableArray<LocalPlayerTradeOffer> Offers,long Gold=0,byte Stage=0,bool Active=true) : IModuleState
 {
+    public long? SelectionGeneration {get;init;}
     public bool Current(LocalAccountSnapshot account)=>Active&&Owner==account.OwnerGuid&&Epoch==account.Epoch&&Character==account.Selected?.Id;
 }
 public sealed record LocalSocialOutcome(string Status,ImmutableArray<IModuleState> StateChanges) : IModuleOutcome;

@@ -117,14 +117,17 @@ public sealed partial class LocalPlayerTradeModule(ILocalSocialTransferStore sto
             return true;
         return LocalPartyAuthority.Ready(snapshot)&&account.Phase==LocalEntryPhase.TownReady;
     }
+    private static bool Current(LocalPlayerTradeState trade,SessionSnapshot snapshot)
+        =>snapshot.Get<LocalAccountSnapshot>() is {} account&&trade.Current(account)
+            &&trade.SelectionGeneration==snapshot.Get<LocalChannelState>()?.SelectionGeneration;
     private RouteContext? LivePeer(RouteContext context,LocalPlayerTradeState trade)
     {
         var snapshot=context.Session.Snapshot;
-        if(!Eligible(context,snapshot)||!trade.Current(Account(snapshot))||trade.ExpiresAt<=Now)return null;
+        if(!Eligible(context,snapshot)||!Current(trade,snapshot)||trade.ExpiresAt<=Now)return null;
         var peer=context.OnlinePeer(trade.PeerSession);if(peer is null)return null;
         var other=peer.Session.Snapshot;var opposite=other.Get<LocalPlayerTradeState>();
         return Eligible(peer,other)&&opposite is {Active:true}&&opposite.TradeId==trade.TradeId&&opposite.PeerSession==context.Session.Id
-            &&opposite.Current(Account(other))&&opposite.Character==trade.PeerCharacter&&SamePlace(context,snapshot,Account(snapshot),peer,other,Account(other))?peer:null;
+            &&Current(opposite,other)&&opposite.Character==trade.PeerCharacter&&SamePlace(context,snapshot,Account(snapshot),peer,other,Account(other))?peer:null;
     }
     private async Task<LocalSocialOwners> ReservePeerAsync(RouteContext context,RouteContext peer,CancellationToken token)
     {
@@ -190,8 +193,8 @@ public sealed partial class LocalPlayerTradeModule(ILocalSocialTransferStore sto
             throw new Rejected("当前已有进行中的交易，请稍后再试。",showNotice:true);
         await ReadCurrentAsync(first,token);await ReadCurrentAsync(second,token);
         var id=Guid.NewGuid();var expiry=checked(Now+LifetimeSeconds);
-        var left=new LocalPlayerTradeState(id,account.OwnerGuid,account.Epoch,account.Selected!.Id,peer.Session.Id,other.Selected!.Id,expiry,true,false,[]);
-        var right=new LocalPlayerTradeState(id,other.OwnerGuid,other.Epoch,other.Selected.Id,context.Session.Id,account.Selected.Id,expiry,false,false,[]);
+        var left=new LocalPlayerTradeState(id,account.OwnerGuid,account.Epoch,account.Selected!.Id,peer.Session.Id,other.Selected!.Id,expiry,true,false,[]){SelectionGeneration=inviter.Selection};
+        var right=new LocalPlayerTradeState(id,other.OwnerGuid,other.Epoch,other.Selected.Id,context.Session.Id,account.Selected.Id,expiry,false,false,[]){SelectionGeneration=target.Selection};
         var toSelf=new[]{Frame(2,Actor(context,peer,other),packet.Sequence),Frame(10,LocalPlayerTradePackets.RequestAccepted(),packet.Sequence,1)};
         var toPeer=new[]{Frame(2,Actor(peer,context,account),packet.Sequence),Frame(7,LocalPlayerTradePackets.Invitation(account.Selected.Id,ClampWireGold(Assets(first).Gold)),packet.Sequence)};
         Publish(owners,(context,Effect("Invited",left)),(peer,Effect("Invited",right)),token);
@@ -232,7 +235,7 @@ public sealed partial class LocalPlayerTradeModule(ILocalSocialTransferStore sto
         var trade=first.Get<LocalPlayerTradeState>();var other=second.Get<LocalPlayerTradeState>();
         Require(Eligible(context,first)&&Eligible(peer,second)&&trade is {Active:true}&&other is {Active:true}
             &&trade.TradeId==id&&other.TradeId==id&&trade.PeerSession==peer.Session.Id&&other.PeerSession==context.Session.Id
-            &&trade.PeerCharacter==other.Character&&other.PeerCharacter==trade.Character&&trade.Current(Account(first))&&other.Current(Account(second))
+            &&trade.PeerCharacter==other.Character&&other.PeerCharacter==trade.Character&&Current(trade,first)&&Current(other,second)
             &&trade.ExpiresAt>Now&&other.ExpiresAt>Now&&SamePlace(context,first,Account(first),peer,second,Account(second)),"Player trade identity, location or deadline changed");
         return(trade!,other!);
     }
