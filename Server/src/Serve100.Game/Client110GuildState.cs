@@ -610,10 +610,18 @@ public sealed class Client110GuildStateStore
             rec.CachedName = string.IsNullOrEmpty(rec.NameOverride) ? core.Name : rec.NameOverride;
             rec.CachedMemberCount = (ushort)core.Members.Length;
             var master = core.Members.FirstOrDefault(m => m.Grade == 1);
-            if (master is not null) rec.CachedMasterName = master.Name;
+            if (master is not null && !string.IsNullOrWhiteSpace(master.Name))
+            {
+                // In v1 only a complete core sync writes CachedMasterName, together with
+                // both opening balances. Later 110CN income and spending belong to this row.
+                if (string.IsNullOrEmpty(rec.CachedMasterName))
+                {
+                    rec.PublicFunds = Math.Max(rec.PublicFunds, core.Progress.PublicFunds);
+                    rec.GuildCrystal = Math.Max(rec.GuildCrystal, core.Progress.GuildCrystal);
+                }
+                rec.CachedMasterName = master.Name;
+            }
             if (rec.Experience < core.Progress.Experience) rec.Experience = core.Progress.Experience;
-            if (rec.PublicFunds < core.Progress.PublicFunds) rec.PublicFunds = core.Progress.PublicFunds;
-            if (rec.GuildCrystal < core.Progress.GuildCrystal) rec.GuildCrystal = core.Progress.GuildCrystal;
             if (rec.GuildPoints < core.Progress.GuildPoints) rec.GuildPoints = core.Progress.GuildPoints;
             if (rec.LegacyGoldFund < core.Progress.LegacyGoldFund) rec.LegacyGoldFund = core.Progress.LegacyGoldFund;
             if (core.Progress.Guardian is { } g && rec.Npcs[Client110GuildRules.GuardianStoneNpcId].Level < g.Level)

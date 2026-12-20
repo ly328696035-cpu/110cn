@@ -32,6 +32,8 @@ internal static partial class LocalGuildTests
         yield return ("110CN B510 guild absent trainer slots retain legacy defaults", () => SnapshotSlots(false));
         yield return ("110CN B511 guild another guild cannot seed an extension balance", () => GuildCoreIdentity(true));
         yield return ("110CN B511 guild matching core seeds only its own extension", () => GuildCoreIdentity(false));
+        yield return ("110CN B512 guild core funds and crystals cannot reappear after spending", () => CoreBalance(true));
+        yield return ("110CN B512 guild extension funds and crystals remain independently spendable", () => CoreBalance(false));
     }
 
     private sealed class GuildFiles : IDisposable
@@ -229,5 +231,50 @@ internal static partial class LocalGuildTests
         Check.Equal(mismatch ? 0u : 1234u, store.Read(7, GuildNow, row => row.PublicFunds));
         Check.Equal(0u, store.Read(8, GuildNow, row => row.PublicFunds));
         return Task.CompletedTask;
+    }
+
+    private static async Task CoreBalance(bool fromCore)
+    {
+        await using var player = new GuildClient();
+        await player.Select();
+        var core = player.Guild with { Progress = player.Guild.Progress with
+        {
+            PublicFunds = fromCore ? 30000u : 0u, GuildCrystal = fromCore ? 1u : 0u
+        }};
+        player.Store.Mutate(7, GuildNow, row =>
+        {
+            row.GuildCrystal = fromCore ? 0u : 1u;
+            return row.PublicFunds = fromCore ? 0u : 30000u;
+        });
+        player.Context = player.Context with { NativeRequestPosition = 1, NativeRequestIsNew = true };
+        Check.Equal("Client110GuildHallChanged", (await Hall(player, 3, 3001, GuildNow, core)).Outcome);
+        player.Context = player.Context with { NativeRequestPosition = 2, NativeRequestIsNew = true };
+        Check.Equal("Client110GuildHallRejected", (await Hall(player, 3, 4001, GuildNow, core)).Outcome);
+        var spent = player.Store.Read(7, GuildNow, row => row, core);
+        Check.Equal(0u, spent.PublicFunds);
+        Check.Equal(-30000, spent.MileageHistory.Single().DeltaFunds);
+
+        using var files = new GuildFiles();
+        File.WriteAllText(files.FileName, """{"Version":1,"Guilds":{"7":{"GuildId":7,"PublicFunds":1250000}}}""");
+        var store = new Client110GuildStateStore(files.FileName);
+        var initial = store.Mutate(7, GuildNow, row =>
+        {
+            if (!fromCore) row.GuildCrystal = 1;
+            var before = (row.PublicFunds, row.GuildCrystal);
+            row.PublicFunds = 12;
+            row.GuildCrystal--;
+            return before;
+        }, core);
+        Check.Equal((1250000u, 1u), initial);
+        var transferred = core with { Members = [new(3, "Next", 0, 0, 22, 1), core.Members[0] with { Grade = 4 }] };
+        var reopened = new Client110GuildStateStore(files.FileName);
+        var after = reopened.Read(7, GuildNow, row => row, transferred);
+        Check.Equal("Next", after.CachedMasterName);
+        Check.Equal(12u, after.PublicFunds);
+        Check.Equal(0u, after.GuildCrystal);
+        Check.Equal(1, Client110GuildSnapshotDocument.Read(File.ReadAllBytes(files.FileName)).Version);
+        File.WriteAllText(files.FileName, """{"Version":1,"Guilds":{"7":{"GuildId":7,"CachedMasterName":"Former","PublicFunds":15}}}""");
+        var old = new Client110GuildStateStore(files.FileName);
+        Check.Equal(15u, old.Read(7, GuildNow, row => row.PublicFunds, core));
     }
 }
