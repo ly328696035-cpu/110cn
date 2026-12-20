@@ -50,7 +50,7 @@ public static class LocalClassReplacementSkills
             }
             else
             {
-                ushort slot=Allocate(definition.Active);used.Add(slot);rows.Add(new(grant.Id,grant.Level,slot));
+                ushort slot=LocalSkillsRules.Allocate(used,definition.Active,job);used.Add(slot);rows.Add(new(grant.Id,grant.Level,slot));
             }
         }
         // Every retained rank is a proven free grant. Like Initial/Advance, these
@@ -67,12 +67,6 @@ public static class LocalClassReplacementSkills
         {
             var definition=catalog.Get(job,id)??throw new LocalSkillRuleException("Replacement skill is absent from character job",7);
             LocalSkillsRules.ValidateDefinition(definition);return definition;
-        }
-        ushort Allocate(bool active)
-        {
-            if(active)for(ushort slot=0;slot<12;slot++)if(!used.Contains(slot))return slot;
-            for(ushort slot=102;slot<=254;slot++)if(!used.Contains(slot))return slot;
-            throw new LocalSkillRuleException("No learned skill slot is available",7);
         }
     }
 }

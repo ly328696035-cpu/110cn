@@ -5,6 +5,23 @@ namespace Serve100.Tests;
 
 internal static partial class LocalGameplayRulesTests
 {
+    private sealed class FullBarSkills:ILocalSkillCatalog
+    {
+        public bool SupportsBranch(byte job,byte grow)=>true;
+        public ImmutableArray<LocalLearnedSkill> Initial(byte job)=>[];
+        public LocalSkillDefinition? Get(byte job,ushort id)=>new(id,true,1,1,[10],[],[],[],[],[1],[],1,"BAR");
+        public ImmutableArray<LocalSkillRequirement> AdvancementGrants(byte job,byte level,byte growType)=>growType==2?[new(33,1)]:[];
+    }
+    private static Task ReplacementOverflowSlot(bool edge)
+    {
+        var rows=Enumerable.Range(0,edge?12:11).Select(i=>new LocalLearnedSkill((ushort)(i+1),1,(ushort)i)).ToImmutableArray();
+        var prior=ReplacementSkillProfile() with {Skills=rows};
+        var changed=LocalClassReplacementSkills.Replace(0,28,prior,2,new FullBarSkills());
+        Check.Equal(edge?(ushort)14:(ushort)11,changed.Skills.Single(s=>s.Id==33).Slot);
+        Check.True(changed.Skills.Take(rows.Length).SequenceEqual(rows));
+        return Task.CompletedTask;
+    }
+
     private sealed class FixedBranchSkills:ILocalSkillCatalog
     {
         public bool SupportsBranch(byte job,byte grow)=>grow is 1 or 2;
@@ -25,6 +42,8 @@ internal static partial class LocalGameplayRulesTests
 
     internal static IEnumerable<(string,Func<Task>)> ClassReplacementSkillCases()
     {
+        yield return("110CN B555 branch grant uses the active overflow band before passive positions",()=>ReplacementOverflowSlot(true));
+        yield return("110CN B555 branch grant fills the last default shortcut",()=>ReplacementOverflowSlot(false));
         yield return("110CN B554 branch switch accepts a grown fixed awakening without refunding it",()=>FixedAwakeningTransfer(true));
         yield return("110CN B554 branch switch grants the new automatic first awakening",()=>FixedAwakeningTransfer(false));
         yield return("Gameplay class replacement skills refund only purchased SP and preserve shared facts across branch round trips",ClassReplacementSkillRefund);
