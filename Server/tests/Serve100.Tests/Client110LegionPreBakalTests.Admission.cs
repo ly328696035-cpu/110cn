@@ -51,4 +51,12 @@ public static partial class Client110LegionPreBakalTests
         foreach (var session in f.Sessions)
             Check.Equal(changed ? 156 : 126, (int)session.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay.Progression.Fatigue);
     }
+
+    private static async Task PreBakalChannel(bool changed)
+    {
+        await using var h = await CreateHarnessAsync(changed ? 1 : 83, 161, Client110LegionBakalCatalog.Default, false);
+        var frames = await h.SendAsync(2064, [], 1);
+        Check.Equal(changed ? 23 : 1, Ack(frames, 2064).Length);
+        Check.Equal(!changed, frames.Any(f => f.Opcode == 2290));
+    }
 }

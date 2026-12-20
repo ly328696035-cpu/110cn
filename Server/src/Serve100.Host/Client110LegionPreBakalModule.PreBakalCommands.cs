@@ -38,7 +38,7 @@ public static partial class Client110LegionPreBakalModule
                 alreadyStarting = state.PreBakalState == PreBakalStateStarting;
 
             uint[] memberErrors = new uint[4];
-            if (!scope.IsSenderLeader)
+            if (!scope.IsSenderLeader || ResolveActiveChannelType(context) != runtime.Catalog.PreBakal.ChannelType)
                 memberErrors[0] = LegionGateErrorCode;
             else if (!alreadyStarting)
                 CheckPreBakalEntryGates(scope, runtime, memberErrors);

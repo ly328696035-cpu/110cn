@@ -30,6 +30,8 @@ public static partial class Client110LegionPreBakalTests
         yield return ("110CN B527 Legion new start succeeds after abandon", () => LegionStartReplay(false));
         yield return ("110CN B528 Legion absent peer prevents fatigue charge", () => StartNeedsAllMembers(true));
         yield return ("110CN B528 Legion both participants pay once", () => StartNeedsAllMembers(false));
+        yield return ("110CN B529 Pre-Bakal refuses start in the town channel", () => PreBakalChannel(true));
+        yield return ("110CN B529 Pre-Bakal special channel admits a solo start", () => PreBakalChannel(false));
         yield return ("110CN Pre-Bakal named board cells select their native maps and dynamic actors keep later room identities stable",
             PreBakalNamedMapsAndDynamicActorRanges);
         yield return ("110CN Pre-Bakal two sessions countdown entry first combat room leader and follower kills open the next door",
