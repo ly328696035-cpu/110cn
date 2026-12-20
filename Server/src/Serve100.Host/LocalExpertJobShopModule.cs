@@ -158,7 +158,9 @@ public sealed partial class LocalExpertJobShopModule(ILocalSocialTransferStore s
             with {SelectionGeneration=owners.Snapshot(context).Get<LocalChannelState>()!.SelectionGeneration};
         owners.Commit(new Dictionary<GameSession,CommandEffect>{{context.Session,Effect("Opened",shop)}},static()=>{},token);
         await owners.ReleaseReservationsAsync();
-        await LocalSocialDelivery.SendFramesAsync(context,[Frame(590,LocalExpertJobShopPackets.Created(),packet.Sequence,1),Opened(context,shop,packet.Sequence)],token);
+        await LocalSocialDelivery.SendFramesAsync(context,[Frame(590,LocalExpertJobShopPackets.Created(),packet.Sequence,1),Opened(context,shop,packet.Sequence,expert)],token,
+            TimeSpan.FromSeconds(5),snapshot=>snapshot.Get<LocalExpertJobShopState>() is {} current
+                &&current.ShopId==shop.ShopId&&Live(context,current));
         return new("LocalExpertJobShopOpened");
     }
     private async ValueTask<RouteResult> EnterAsync(WirePacket packet,RouteContext context,CancellationToken token)

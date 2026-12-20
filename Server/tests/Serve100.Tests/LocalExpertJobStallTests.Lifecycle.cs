@@ -239,4 +239,23 @@ internal static partial class LocalExpertJobStallTests
         await f.Enter();
         Settlement(f,!expire,await f.Serve());
     }
+
+    private sealed class Pending
+    {
+        private readonly List<Func<bool>> _check=[];
+        internal RouteContext Queue(RouteContext peer)=>peer with
+        {
+            TrySendProjection=(frames,current,sent)=>{_check.Add(()=>current());return true;}
+        };
+        internal bool Current=>_check.Single()();
+    }
+
+    private static async Task OpenQueued(bool stale)
+    {
+        await using var f=await TownStall.Start(open:false);
+        var wait=new Pending();
+        Check.Equal("LocalExpertJobShopOpened",(await f.Open(wait.Queue(f.Keeper))).Outcome);
+        if(stale)await f.End();
+        Check.Equal(!stale,wait.Current);
+    }
 }
