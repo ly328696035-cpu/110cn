@@ -111,7 +111,8 @@ public sealed class LocalCrossAccountMailModule(ILocalSocialTransferStore store,
                 if (position is not null && replay?.NativePosition == position && replay.Request != requestKey)
                     throw new LocalPlayerMailRejectedException(LocalPlayerMailError.Invalid, "Mail position already committed for a different request");
                 if (replay is not null && replay.Request == requestKey
-                    && LocalPlayerMailRules.SameRequestPosition(replay.NativePosition, position) && replay.SenderSelection == selection && Same(sender, replay.Sender)
+                    && LocalPlayerMailRules.SameRequestPosition(replay.NativePosition, position) && replay.SenderSelection == selection
+                    && (context.Client110Bridge ? SameSender(sender.Account, replay.Sender.Account) : Same(sender, replay.Sender))
                     && replay.RecipientAccount == recipient.Account.Account && replay.RecipientCharacter == selectedRecipient.Id)
                 {
                     await owners.ReleaseReservationsAsync(); sendingSuccess = true;
@@ -288,6 +289,10 @@ public sealed class LocalCrossAccountMailModule(ILocalSocialTransferStore store,
             return LocalPlayerMailPackets.ReadSend(opcode, body, LocalMailBodyForm.FinalizedPlaintext, client110: true);
         }
     }
+
+    private static bool SameSender(LocalAccountSnapshot first, LocalAccountSnapshot second)
+        => first.Account == second.Account && first.OwnerGuid == second.OwnerGuid && first.Epoch == second.Epoch
+            && first.Selected is { } actor && actor.Id == second.Selected?.Id && actor.Created == second.Selected.Created;
 
     private static bool Same(LocalSocialParticipant first, LocalSocialParticipant second)
         => LocalAssetsRules.SameAccountFacts(first.Account, second.Account)

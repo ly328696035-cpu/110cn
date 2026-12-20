@@ -10,6 +10,8 @@ internal static class CrossAccountMailHostTests
 {
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN B608 unrelated sender spending does not enable another postage debit", () => SenderActivity(true));
+        yield return ("110CN B608 independent new letter sends after spending", () => SenderActivity(false));
         yield return ("110CN B607 one committed mail position cannot acquire a new attachment", () => ChangedParcel(true));
         yield return ("110CN B607 a new mail position may attach the selected stack", () => ChangedParcel(false));
         yield return ("110CN B606 cross mail still replays when a skipped position becomes known", () => CrossSequenceWindow(0));
@@ -601,6 +603,7 @@ internal static class CrossAccountMailHostTests
     private sealed record Boot : SessionCommand;
     private sealed record Reselect : SessionCommand;
     private sealed record ReplaceCharacter : SessionCommand;
+    private sealed record SpendGold : SessionCommand;
     private sealed record ReloadMailbox : SessionCommand;
     private sealed record Publication(ImmutableArray<IModuleState> StateChanges) : IModuleOutcome { public string Status => "Applied"; }
     private sealed class SeedExecutor(Func<Guid, LocalSocialParticipant> participant) : ICommandExecutor
@@ -618,6 +621,17 @@ internal static class CrossAccountMailHostTests
                 {
                     Selected = updated, Characters = account.Characters.Select(c => c.Id == actor.Id ? updated : c).ToImmutableArray()
                 }])));
+            }
+            if (command is SpendGold)
+            {
+                var account = context.Snapshot.Get<LocalAccountSnapshot>()!;
+                var assets = context.Snapshot.Get<LocalAssetsSnapshot>()!;
+                var actor = account.Selected!;
+                var updated = actor with { Revision = actor.Revision + 1 };
+                return ValueTask.FromResult(new CommandEffect("SpendGold", new Publication([account with
+                {
+                    Selected = updated, Characters = account.Characters.SetItem(0, updated)
+                }, assets with { Revision = updated.Revision, Gold = assets.Gold - 10 }])));
             }
             if (command is ReloadMailbox)
             {
@@ -843,5 +857,19 @@ internal static class CrossAccountMailHostTests
         Check.Equal(reused ? 4u : 3u, f.Store.Sender.Assets!.Items.Single().Count);
         Check.Equal(reused ? 1 : 2, f.RecipientAccount.Selected!.Gameplay.Mailbox.Mails.Length);
         Check.Equal(!reused, f.SenderPackets.Last(p => p.Class == 1).Body[0] == 1);
+    }
+
+    private static async Task SenderActivity(bool retry)
+    {
+        await using var f = await Fixture.Create();
+        f.SenderContext = f.SenderContext with { Client110Bridge = true };
+        await f.Handle(server: 1);
+        await f.Sender.SubmitAsync(new SpendGold());
+        f.Store.Sender = new(f.SenderAccount, f.Sender.Snapshot.Get<LocalAssetsSnapshot>());
+        await f.Handle(server: 1, sequence: (ushort)(retry ? 40 : 41));
+        Check.Equal(retry ? 1 : 2, f.Store.Commits);
+        Check.Equal(retry ? 99785L : 99580L, f.Sender.Snapshot.Get<LocalAssetsSnapshot>()!.Gold);
+        Check.Equal(retry ? 1 : 2, f.RecipientPackets.Count);
+        Check.Equal(2, f.SenderPackets.Count(x => x.Class == 1 && x.Body[0] == 1));
     }
 }
