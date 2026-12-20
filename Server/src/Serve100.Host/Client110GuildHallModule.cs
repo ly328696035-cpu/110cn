@@ -907,11 +907,13 @@ public static class Client110GuildHallModule
     private static async ValueTask NotifyCommonBenefitsAsync(RouteContext source,Client110GuildStateStore store,
         uint guildId,LocalGuildSnapshot? guild,DateTimeOffset now,ushort sequence)
     {
+        var members = guild?.Members.Select(m => m.Id).ToHashSet();
         var targets=Client110GuildManageModule.CollectOnlineGuildPeers(source,guildId,includeSelf:false)
             .Select(pair=>pair.Peer).Where(peer=>peer.Client110Bridge)
             .Select(peer=>(Peer:peer,Snapshot:peer.Session.Snapshot))
             .Select(pair=>(pair.Peer,pair.Snapshot,Character:pair.Snapshot.Get<LocalAccountSnapshot>()?.Selected))
-            .Where(pair=>pair.Character?.Gameplay.Guild?.Id==guildId).ToArray();
+            .Where(pair => pair.Character?.Gameplay.Guild?.Id == guildId
+                && (members is null || members.Contains(pair.Character.Id))).ToArray();
         if(targets.Length==0)return;
         // 一次读取已提交的公共福利，每名收件人只带上自己的个人福利。
         var frames=store.Mutate(guildId,now,rec=>targets.Select(pair=>

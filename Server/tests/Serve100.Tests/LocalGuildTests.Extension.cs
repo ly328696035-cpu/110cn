@@ -52,6 +52,8 @@ internal static partial class LocalGuildTests
         yield return ("110CN B520 guild current day issue and claim consume one allowance each", () => GiftPriorDay(false));
         yield return ("110CN B521 guild claim excludes gifts created after the request", () => GiftCreationTime(true));
         yield return ("110CN B521 guild claim accepts a gift created at the same second", () => GiftCreationTime(false));
+        yield return ("110CN B522 guild former members cannot receive common benefits through a stale projection", () => BenefitRoster(true));
+        yield return ("110CN B522 guild rostered peers retain common benefits", () => BenefitRoster(false));
     }
 
     private sealed class GuildFiles : IDisposable
@@ -445,5 +447,21 @@ internal static partial class LocalGuildTests
         await Social(player, 1294, []);
         var body = player.Frames.Single(f => f.Opcode == 1294).Body;
         Check.Equal(future ? 0u : 1u, BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(11)));
+    }
+
+    private static LocalGuildSnapshot PeerRoster(GuildClient player, bool missing)
+        => missing ? player.Guild : player.Guild with { Members = player.Guild.Members.Add(new(3, "Peer", 0, 0, 22, 4)) };
+
+    private static async Task BenefitRoster(bool missing)
+    {
+        await using var player = new GuildClient();
+        await using var peer = new GuildClient();
+        await player.Select();
+        await SelectPeer(peer);
+        player.Context = player.Context with { OnlinePeers = () => [peer.Context] };
+        player.Store.Mutate(7, GuildNow, row => row.PublicFunds = 30000);
+        await Hall(player, 3, 3001, GuildNow, PeerRoster(player, missing));
+        Check.Equal(1, player.Frames.Count(f => f.Opcode == 1821));
+        Check.Equal(missing ? 0 : 1, peer.Frames.Count(f => f.Opcode == 1821));
     }
 }
