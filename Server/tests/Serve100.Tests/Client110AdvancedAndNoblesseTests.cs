@@ -70,6 +70,8 @@ public static partial class Client110AdvancedAndNoblesseTests
         yield return ("110CN B644 resolvable selected equipment is sent", () => NoblesseMissingEquipment(false));
         yield return ("110CN B645 a missing mandatory material stops both recipients before any mail", () => NoblesseMissingMaterials(true));
         yield return ("110CN B645 a complete template set delivers both recipients", () => NoblesseMissingMaterials(false));
+        yield return ("110CN B646 removed teammate loot is not redirected to the active player", () => NoblesseMissingRecipient(true));
+        yield return ("110CN B646 a teammate on the same account receives assigned loot", () => NoblesseMissingRecipient(false));
         yield return ("110CN Meister native vehicle skip closes phase 1 before phase 2 without waiting for a dungeon run", MeisterNativeVehicleSkipSequence);
         yield return ("110CN Noblesse battle admission rejection never acknowledges success and permits retry", NoblesseBoardBattleAdmissionAck);
         yield return ("110CN advanced ordinary-channel party start retreat and restart synchronize both members", AdvancedSemiRaidPartyStartAndRetreat);

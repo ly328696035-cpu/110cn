@@ -470,4 +470,17 @@ public static partial class Client110AdvancedAndNoblesseTests
         Check.Equal(missing ? 0 : 1, b.AltMailCount);
         Check.Equal(missing ? 2 : 0, (await b.Read()).LootItems.Length);
     }
+
+    private static async Task NoblesseMissingRecipient(bool missing)
+    {
+        await using var b = await BoardProbe.Open();
+        var state = BoardProbe.Victory();
+        if (missing)
+            state = state with { RewardSlots = [new(1001, 2), new(1234, 1)] };
+        await b.Save(state);
+        await b.Send(2004, BoardProbe.Divide(0, 1), !missing);
+        Check.Equal(missing ? 0 : 1, b.MailKeys.Count);
+        Check.Equal(missing ? 0 : 1, b.AltMailCount);
+        Check.Equal(missing, (await b.Read()).LastRunSucceeded);
+    }
 }

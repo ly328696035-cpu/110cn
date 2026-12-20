@@ -1575,9 +1575,7 @@ public static partial class Client110NoblesseCodeModule
                         for (int m = 0; m < 4; m++)
                         {
                             int maxForMember = state.RewardSlots[m].RewardSlotCount;
-                            int targetCharNo = state.RewardSlots[m].CharacNo >= 0
-                                ? state.RewardSlots[m].CharacNo
-                                : checked((int)character.Id);
+                            int targetCharNo = state.RewardSlots[m].CharacNo;
                             if (maxForMember <= 0)
                                 continue;
                             int takenForMember = 0;

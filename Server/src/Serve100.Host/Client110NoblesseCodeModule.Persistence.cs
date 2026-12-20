@@ -423,9 +423,10 @@ public static partial class Client110NoblesseCodeModule
             if (itemId == 0 || count == 0)
                 return (false, true);
             var template = preparedTemplates[itemId];
-            ushort recipientId = IsAccountChar(rawTargetCharNo)
-                ? checked((ushort)rawTargetCharNo)
-                : checked((ushort)currentCharacterId);
+            if (!IsAccountChar(rawTargetCharNo)
+                || (rawTargetCharNo != currentCharacterId && (runtime.AdvancedStore is null || string.IsNullOrWhiteSpace(accountName))))
+                return (false, true);
+            ushort recipientId = checked((ushort)rawTargetCharNo);
             if (template.Kind is LocalItemKind.Weapon or LocalItemKind.Equipment)
             {
                 if (!groupedEquipments.TryGetValue(recipientId, out var eqList))
@@ -518,7 +519,7 @@ public static partial class Client110NoblesseCodeModule
                 bool batchOk = false;
                 try
                 {
-                    if (recipientId == currentCharacterId || runtime.AdvancedStore is null || string.IsNullOrWhiteSpace(accountName))
+                    if (recipientId == currentCharacterId)
                     {
                         var effect = await context.Session.SubmitAsync(
                             new LocalSystemMailCommand(deliveryKey, draft, createdUnix),
@@ -531,8 +532,8 @@ public static partial class Client110NoblesseCodeModule
                     }
                     else
                     {
-                        batchOk = await runtime.AdvancedStore.DeliverSystemMailToAccountCharacterAsync(
-                            accountName, recipientId, deliveryKey, draft, createdUnix, token);
+                        batchOk = await runtime.AdvancedStore!.DeliverSystemMailToAccountCharacterAsync(
+                            accountName!, recipientId, deliveryKey, draft, createdUnix, token);
                     }
                 }
                 catch
