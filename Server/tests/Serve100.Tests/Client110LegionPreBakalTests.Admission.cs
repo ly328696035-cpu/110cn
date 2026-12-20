@@ -39,4 +39,16 @@ public static partial class Client110LegionPreBakalTests
         var card = Ack(await h.SendAsync(2046, BuildC2046OrC2079(1, -1), 5), 2046);
         Check.Equal(changed ? (short)8 : (short)-1, BinaryPrimitives.ReadInt16LittleEndian(card.AsSpan(5)));
     }
+
+    private static async Task StartNeedsAllMembers(bool changed)
+    {
+        await using var f = await MultiPlayerLegionFixture.CreateAsync(2, 84, 160, 2, new(), []);
+        await JoinRaidFlowPartyAsync(f, 18);
+        if (changed) f.Contexts.RemoveAt(1);
+        f.ClearAll();
+        await f.SendAsync(0, 2042, BuildC2042(102), 6);
+        Check.Equal(changed ? 341u : 0u, StartError(f.Sent[0]));
+        foreach (var session in f.Sessions)
+            Check.Equal(changed ? 156 : 126, (int)session.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay.Progression.Fatigue);
+    }
 }

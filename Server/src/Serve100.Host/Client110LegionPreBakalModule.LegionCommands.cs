@@ -57,7 +57,8 @@ public static partial class Client110LegionPreBakalModule
             var state = scope.AuthoritativeState;
 
             uint errCode = 0;
-            if (legionType == (uint)Client110LegionType.None || req.LegionType != legionType
+            if (!IsManagedEntryRosterCurrent(runtime, scope, context)
+                || legionType == (uint)Client110LegionType.None || req.LegionType != legionType
                 || (scope.IsMultiMemberParty && !scope.IsSenderLeader))
                 errCode = LegionGateErrorCode;
 
@@ -170,8 +171,9 @@ public static partial class Client110LegionPreBakalModule
                     freeFatigueTickets: default,
                     missingTicketAnnouncementSuffix: null,
                     now: runtime.Clock(),
-                    token: token);
-                if (!charge.Success)
+                    token: token,
+                    isAdmissionCurrent: () => IsManagedEntryRosterCurrent(runtime, scope, context));
+                if (!charge.Success || !IsManagedEntryRosterCurrent(runtime, scope, context))
                 {
                     errCode = LegionGateErrorCode;
                     fatigueFailAnnouncement = charge.FailureAnnouncement;
