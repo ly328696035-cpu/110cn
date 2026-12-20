@@ -11,6 +11,8 @@ internal static partial class LocalExpertJobStallTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("110CN B679 修理升级或制作失败时不撤销摊位",()=>Interrupt(236,[],true?"LocalExpertJobRejected":"LocalExpertJobCompleted",true));
+        yield return("110CN B679 repair succeeds",()=>Interrupt(236,[],false?"LocalExpertJobRejected":"LocalExpertJobCompleted",false));
         yield return("110CN B678 使用消耗品不再触发学习配方的收摊动作",()=>Interrupt(44,new byte[15],true?"Client110PotionUsed":"LocalExpertJobCompleted",true));
         yield return("110CN B678 recipe learned",()=>Interrupt(44,new byte[15],false?"Client110PotionUsed":"LocalExpertJobCompleted",false));
         yield return("110CN B677 交易邀请被拒或交易状态过期时保留摊位",()=>Interrupt(11,[31,0,1,1],true?"LocalPlayerTradeRejected":"LocalPlayerTradeAccepted",true));
