@@ -38,6 +38,8 @@ public static partial class Client110LegionPreBakalTests
         yield return ("110CN B531 Pre-Bakal relaxed selector still reaches normal route", () => PreBakalAdmission(false));
         yield return ("110CN B532 Pre-Bakal wide object key reaches combat validation", () => PreBakalWideReport(true));
         yield return ("110CN B532 Pre-Bakal normal actor key reaches combat validation", () => PreBakalWideReport(false));
+        yield return ("110CN B533 Legion unrelated channel cannot lock a card", () => CardChannel(true));
+        yield return ("110CN B533 Legion active channel confirms the selected card", () => CardChannel(false));
         yield return ("110CN Pre-Bakal named board cells select their native maps and dynamic actors keep later room identities stable",
             PreBakalNamedMapsAndDynamicActorRanges);
         yield return ("110CN Pre-Bakal two sessions countdown entry first combat room leader and follower kills open the next door",

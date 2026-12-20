@@ -24,11 +24,12 @@ public static partial class Client110LegionPreBakalModule
             CancellationToken token)
         {
             var req = Client110LegionPreBakalPackets.ReadC2046(packet.Body);
-            if (scope.IsMultiMemberParty && !scope.IsSenderLeader)
+            if (ResolveActiveChannelType(context) != runtime.Catalog.Ispins.ChannelType
+                || (scope.IsMultiMemberParty && !scope.IsSenderLeader))
             {
                 await SendAckFrameAsync(context, Client110LegionPreBakalPackets.IspinsOperationSelectOpcode,
                     packet.Sequence, Client110LegionPreBakalPackets.WrapClass1AckFailure((ushort)LegionGateErrorCode), token);
-                return new("Client110IspinsOperRejected", "Only party leader may select operation");
+                return new("Client110IspinsOperRejected", "Operation channel or party leader mismatch");
             }
 
             var state = scope.AuthoritativeState;
@@ -161,11 +162,12 @@ public static partial class Client110LegionPreBakalModule
             CancellationToken token)
         {
             var req = Client110LegionPreBakalPackets.ReadC2079(packet.Body);
-            if (scope.IsMultiMemberParty && !scope.IsSenderLeader)
+            if (ResolveActiveChannelType(context) != runtime.Catalog.DimensionCloister.ChannelType
+                || (scope.IsMultiMemberParty && !scope.IsSenderLeader))
             {
                 await SendAckFrameAsync(context, Client110LegionPreBakalPackets.DimensionCloisterOperationSelectOpcode,
                     packet.Sequence, Client110LegionPreBakalPackets.WrapClass1AckFailure((ushort)LegionGateErrorCode), token);
-                return new("Client110CloisterOperRejected", "Only party leader may select operation");
+                return new("Client110CloisterOperRejected", "Operation channel or party leader mismatch");
             }
 
             var state = scope.AuthoritativeState;
@@ -295,11 +297,12 @@ public static partial class Client110LegionPreBakalModule
             CancellationToken token)
         {
             var req = Client110LegionPreBakalPackets.ReadC2142(packet.Body);
-            if (scope.IsMultiMemberParty && !scope.IsSenderLeader)
+            if (ResolveActiveChannelType(context) != runtime.Catalog.DuskyIsland.ChannelType
+                || (scope.IsMultiMemberParty && !scope.IsSenderLeader))
             {
                 await SendAckFrameAsync(context, Client110LegionPreBakalPackets.DuskyIslandOperationSelectOpcode,
                     packet.Sequence, Client110LegionPreBakalPackets.WrapClass1AckFailure((ushort)LegionGateErrorCode), token);
-                return new("Client110DuskyOperRejected", "Only party leader may select operation");
+                return new("Client110DuskyOperRejected", "Operation channel or party leader mismatch");
             }
 
             var state = scope.AuthoritativeState;

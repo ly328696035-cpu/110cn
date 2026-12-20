@@ -102,4 +102,15 @@ public static partial class Client110LegionPreBakalTests
         await h.SendAsync(39, report, 2);
         Check.Equal(actor, seen);
     }
+
+    private static async Task CardChannel(bool changed)
+    {
+        foreach (var (channel, town, opcode) in new[] { (81, 146, 2046), (84, 160, 2079), (91, 178, 2142) })
+        {
+            await using var h = await CreateHarnessAsync(changed ? 1 : channel, (ushort)town, Client110LegionBakalCatalog.Default, false);
+            var frames = await h.SendAsync((ushort)opcode, BuildC2046OrC2079(2, 1), 1);
+            Check.Equal(!changed, Ack(frames, (ushort)opcode)[0] == 1);
+            Check.Equal(!changed, frames.Any(f => f.Class == 0));
+        }
+    }
 }
