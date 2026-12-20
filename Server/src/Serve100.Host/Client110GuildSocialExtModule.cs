@@ -178,6 +178,11 @@ public static class Client110GuildSocialExtModule
                 var member = Client110GuildStateStore.EnsureMember(rec, character.Id, character.Name, resolvedNow);
                 int currentTakable = CountTakableHongbaos(rec, character.Id, unixNow);
 
+                uint day = Client110GuildRules.CurrentDayKey(resolvedNow);
+                if (rec.TodayAttendanceDay > day || member.HongbaoTodayDay > day)
+                    return new Client110HongbaoTakeResult(false, 0, "", 0, member.GuildCoin, currentTakable,
+                        member.HongbaoTodayTakenCount, "红包请求已跨日，请刷新后重新领取。");
+
                 if (member.HongbaoTodayTakenCount >= Client110GuildRules.MaxHongbaoDailyTake)
                 {
                     return new Client110HongbaoTakeResult(
@@ -673,7 +678,9 @@ public static class Client110GuildSocialExtModule
                 {
                     SyncFallbackGuildHeader(rec, membership);
                     var member = Client110GuildStateStore.EnsureMember(rec, character.Id, character.Name, now);
-                    if (member.HongbaoTodayGiveCount >= MaxDailyHongbaoGiveCount)
+                    uint day = Client110GuildRules.CurrentDayKey(now);
+                    if (rec.TodayAttendanceDay > day || member.HongbaoTodayDay > day
+                        || member.HongbaoTodayGiveCount >= MaxDailyHongbaoGiveCount)
                         return (0x168u, 0u, 0u);
 
                     uint newId = rec.NextHongbaoId == 0 ? 1u : rec.NextHongbaoId;

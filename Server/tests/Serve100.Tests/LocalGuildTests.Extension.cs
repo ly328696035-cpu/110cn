@@ -48,6 +48,8 @@ internal static partial class LocalGuildTests
         yield return ("110CN B518 guild full point credit matches its history", () => GuildPointHistory(false));
         yield return ("110CN B519 guild gift claim honors the higher guardian level from the current roster", () => CoreGiftCap(true));
         yield return ("110CN B519 guild same gift fits existing extension guardian capacity", () => CoreGiftCap(false));
+        yield return ("110CN B520 guild late issue and claim do not consume next day limits", () => GiftPriorDay(true));
+        yield return ("110CN B520 guild current day issue and claim consume one allowance each", () => GiftPriorDay(false));
     }
 
     private sealed class GuildFiles : IDisposable
@@ -410,5 +412,21 @@ internal static partial class LocalGuildTests
         Check.True(result.Success);
         Check.Equal(12000u, player.Store.Read(7, GuildNow, row => row.Members[2].GuildCoin));
         Check.Equal(0, (int)player.Store.Read(7, GuildNow, row => row.Hongbaos.Single().RemainingShares));
+    }
+
+    private static async Task GiftPriorDay(bool late)
+    {
+        await using var player = new GuildClient();
+        await player.Select();
+        SeedHongbao(player);
+        var day = late ? GuildNow.AddDays(1) : GuildNow;
+        player.Store.Mutate(7, day, row => Client110GuildStateStore.EnsureMember(row, 2, "Cinema", day));
+        await Social(player, 1297, GiftRequest());
+        var result = await Client110GuildSocialExtModule.TryTakeLatestHongbaoAsync(player.Context, player.Store, 2, default, GuildNow, 15);
+        var saved = player.Store.Read(7, day, row => row);
+        Check.Equal(!late, result.Success);
+        Check.Equal(late ? 1 : 2, saved.Hongbaos.Count);
+        Check.Equal(late ? 0 : 1, saved.Members[2].HongbaoTodayTakenCount);
+        Check.Equal(late ? 0 : 1, saved.Members[2].HongbaoTodayGiveCount);
     }
 }
