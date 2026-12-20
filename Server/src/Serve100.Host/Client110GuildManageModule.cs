@@ -158,7 +158,7 @@ public static class Client110GuildManageModule
                     serverId: serverId),
                 sequence);
             await BroadcastToGuildPeersAsync(context, membership.Id, [loginNotice], includeSelf: false, token,
-                () => Client110GuildRuntimeBridge.SameMember(snapshot, context.Session));
+                () => Client110GuildRuntimeBridge.SameMember(snapshot, context.Session), coreGuild);
         }
 
         // 回放历史公会聊天 N2081（最多 20 条）
@@ -527,7 +527,7 @@ public static class Client110GuildManageModule
                 Client110GuildManagePackets.MarkChangedNoticeOpcode,
                 Client110GuildManagePackets.MarkChangedNotice(membership.Id),
                 packet.Sequence);
-            await BroadcastToGuildPeersAsync(context, membership.Id, [n60], includeSelf: true, token);
+            await BroadcastToGuildPeersAsync(context, membership.Id, [n60], includeSelf: true, token, roster: coreGuild);
             await BroadcastGuildInfoRefreshAsync(context, membership.Id, coreGuild, updated, packet.Sequence, token);
 
             await context.RecordResultAsync("Client110GuildMarkChanged", $"guild={membership.Id}; mark32=0x{mark32:X8}");
@@ -570,7 +570,7 @@ public static class Client110GuildManageModule
                 Client110GuildManagePackets.GuildNameChangedNoticeOpcode,
                 Client110GuildManagePackets.GuildNameChangedNotice(newName),
                 packet.Sequence);
-            await BroadcastToGuildPeersAsync(context, membership.Id, [n218], includeSelf: true, token);
+            await BroadcastToGuildPeersAsync(context, membership.Id, [n218], includeSelf: true, token, roster: coreGuild);
             await BroadcastGuildInfoRefreshAsync(context, membership.Id, coreGuild, updated, packet.Sequence, token);
 
             await context.RecordResultAsync("Client110GuildRenamed", $"guild={membership.Id}; name={newName}");
@@ -915,15 +915,21 @@ public static class Client110GuildManageModule
         IReadOnlyList<byte[]> frames,
         bool includeSelf,
         CancellationToken token,
-        Func<bool>? stillRelevant = null)
+        Func<bool>? stillRelevant = null,
+        LocalGuildSnapshot? roster = null)
     {
         if (frames.Count == 0)
             return;
 
+        var members = roster?.Members.Select(m => m.Id).ToHashSet();
         foreach (var (peer, _) in CollectOnlineGuildPeers(context, guildId, includeSelf))
         {
+            var snapshot = peer.Session.Snapshot;
+            if (members is not null && (snapshot.Get<LocalAccountSnapshot>()?.Selected is not { } actor
+                || !members.Contains(actor.Id)))
+                continue;
             await SendMemberFramesAsync(peer, guildId, frames,
-                ReferenceEquals(peer.Session, context.Session) ? token : CancellationToken.None, peer.Session.Snapshot,
+                ReferenceEquals(peer.Session, context.Session) ? token : CancellationToken.None, snapshot,
                 stillRelevant: stillRelevant);
         }
     }

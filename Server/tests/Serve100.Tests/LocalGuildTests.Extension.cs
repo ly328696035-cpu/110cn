@@ -54,6 +54,8 @@ internal static partial class LocalGuildTests
         yield return ("110CN B521 guild claim accepts a gift created at the same second", () => GiftCreationTime(false));
         yield return ("110CN B522 guild former members cannot receive common benefits through a stale projection", () => BenefitRoster(true));
         yield return ("110CN B522 guild rostered peers retain common benefits", () => BenefitRoster(false));
+        yield return ("110CN B523 guild login and appearance notices skip departed peers", () => ManagementAudience(true));
+        yield return ("110CN B523 guild login and appearance notices reach current members", () => ManagementAudience(false));
     }
 
     private sealed class GuildFiles : IDisposable
@@ -463,5 +465,21 @@ internal static partial class LocalGuildTests
         await Hall(player, 3, 3001, GuildNow, PeerRoster(player, missing));
         Check.Equal(1, player.Frames.Count(f => f.Opcode == 1821));
         Check.Equal(missing ? 0 : 1, peer.Frames.Count(f => f.Opcode == 1821));
+    }
+
+    private static async Task ManagementAudience(bool missing)
+    {
+        await using var player = new GuildClient();
+        await using var peer = new GuildClient();
+        await player.Select();
+        await SelectPeer(peer);
+        player.Context = player.Context with { OnlinePeers = () => [peer.Context] };
+        var guild = PeerRoster(player, missing);
+        await Client110GuildManageModule.ProjectTownEntryAsync(player.Context, guild, player.Store, 1, default, GuildNow);
+        await Manage(player, guild, 779, [7]);
+        await Manage(player, guild, 179, new PacketWriter().U16(1).U8(0).Block("New"u8).Bytes());
+        foreach (ushort opcode in new ushort[] {64, 60, 218})
+            Check.Equal(missing ? 0 : 1, peer.Frames.Count(f => f.Opcode == opcode));
+        Check.Equal(1, player.Frames.Count(f => f.Opcode == 218));
     }
 }
