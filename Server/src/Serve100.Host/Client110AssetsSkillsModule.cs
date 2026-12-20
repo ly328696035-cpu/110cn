@@ -1713,9 +1713,15 @@ public static class Client110AssetsSkillsModule
         }
     }
 
-    private static RouteContext MailReplies(RouteContext context, LocalMailSelection owner)
+    private static RouteContext MailReplies(RouteContext context, LocalMailSelection owner,
+        LocalAssetsSnapshot? assets = null)
     {
-        bool Current() => owner.Current(context.Session.Snapshot);
+        bool Current()
+        {
+            var snapshot = context.Session.Snapshot;
+            return owner.Current(snapshot) && (assets is null || snapshot.Get<LocalAssetsSnapshot>() is { } current
+                && (ReferenceEquals(assets, current) || LocalItemRules.SameAssets(assets, current)));
+        }
         async ValueTask Send(byte[] frame, CancellationToken token)
         {
             if (!Current()) return;
@@ -1834,6 +1840,7 @@ public static class Client110AssetsSkillsModule
 
             var assets = outcome.Assets ?? throw new ProtocolException("Player mail send omitted its committed sender assets");
             await ReplyAsync(context, opcode, packet.Sequence, LocalPlayerMailPackets.Accepted(), token);
+            context = MailReplies(context, owner, assets);
             if (outcome.Result == LocalPlayerMailStatus.Replayed)
             {
                 // The prior ACK may have been lost. Reassert only the debited wallet and attachment slots.

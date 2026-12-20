@@ -11,6 +11,8 @@ public static class Client110HostM2Tests
 {
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN B619 a second debit during ACK94 suppresses the superseded N14 delta", () => AfterSiblingAck(true));
+        yield return ("110CN B619 an unchanged sibling mail debit still projects its wallet", () => AfterSiblingAck(false));
         yield return ("110CN B618 a committed sibling parcel cannot project its bag to a later selection", () => SentSibling(true));
         yield return ("110CN B618 a committed sibling parcel projects its ACK and bag to its original selection", () => SentSibling(false));
         yield return ("110CN B617 same account recipient query cannot write after reselection in the send queue", () => RecipientAtWrite(true));
@@ -2063,5 +2065,27 @@ public static class Client110HostM2Tests
         Check.Equal(97950L, h.Session.Snapshot.Get<LocalAssetsSnapshot>()!.Gold);
         Check.Equal(change ? 0 : 2, h.Sent.Count);
         if (!change) Check.Equal("94,14", string.Join(',', h.Sent.Select(p => p.Opcode)));
+    }
+
+    private static RouteContext AfterMailAck(HostHarness h, Func<Task> change)
+        => h.Context with { SendAsync = async (frame, token) =>
+        {
+            await h.Context.SendAsync(frame, token);
+            if (h.Sent[^1].Class == 1) await change();
+        }};
+
+    private static async Task AfterSiblingAck(bool changed)
+    {
+        await using var h = new HostHarness();
+        await SeedMailRoute(h);
+        var output = AfterMailAck(h, async () =>
+        {
+            if (!changed) { await RefreshMailOwner(h, false); return; }
+            await RouteMail(h.Context, 94, SiblingLetter(), 41);
+        });
+        await RouteMail(output, 94, SiblingLetter());
+        Check.Equal(changed ? 2 : 1, h.Store.Account.Characters[1].Gameplay.Mailbox.Mails.Length);
+        Check.Equal(1, h.Sent.Count(p => p.Opcode == 14));
+        Check.Equal(changed ? 95900u : 97950u, BinaryPrimitives.ReadUInt32LittleEndian(h.Sent.Last(p => p.Opcode == 14).Body.AsSpan(9)));
     }
 }
