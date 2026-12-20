@@ -1596,7 +1596,8 @@ public static partial class Client110NoblesseCodeModule
                             }
                         }
 
-                        if (chosenLoots.Count == 0 && state.LootItems.Count > 0)
+                        if (chosenLoots.Count == 0 && state.LootItems.Count > 0
+                            && req.Assignments12.All(static index => index == -1))
                         {
                             int fallbackTake = Math.Min(state.LootItems.Count, Math.Max(1, state.RewardSlots[0].RewardSlotCount));
                             for (int i = 0; i < fallbackTake; i++)
@@ -1613,6 +1614,12 @@ public static partial class Client110NoblesseCodeModule
                     {
                         await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110NoblesseCodePackets.AckFailure(7), token);
                         return new("Client110NoblesseRejected", "No victory awaiting distribution");
+                    }
+
+                    if (chosenLoots.Count == 0)
+                    {
+                        await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110NoblesseCodePackets.AckFailure(4), token);
+                        return new("Client110NoblesseRejected", "Invalid reward assignment");
                     }
 
                     // 重试使用相同的角色、场次和发放序号，确保分配失败不会重抽。

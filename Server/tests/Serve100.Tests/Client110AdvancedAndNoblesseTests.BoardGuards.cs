@@ -427,4 +427,13 @@ public static partial class Client110AdvancedAndNoblesseTests
         Check.Equal(premature ? 0 : 1, next.RewardDeliverySequence);
         Check.Equal(premature ? 0 : 1, b.MailKeys.Count);
     }
+
+    private static async Task NoblesseDivisionFallback(bool invalid)
+    {
+        await using var b = await BoardProbe.Open();
+        await b.Save(BoardProbe.Victory());
+        await b.Send(2004, BoardProbe.Divide(invalid ? 9 : -1), !invalid);
+        Check.Equal(invalid ? 2 : 0, (await b.Read()).LootItems.Length);
+        Check.Equal(invalid ? 0 : 1, b.MailKeys.Count);
+    }
 }

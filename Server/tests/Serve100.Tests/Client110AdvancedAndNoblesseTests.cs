@@ -64,6 +64,8 @@ public static partial class Client110AdvancedAndNoblesseTests
         yield return ("110CN B641 skipping during gameplay keeps the active board", () => NoblesseMovieRestart(false));
         yield return ("110CN B642 pre-victory division leaves the board and loot alone", () => NoblessePrematureDivision(true));
         yield return ("110CN B642 a pending victory can still be distributed", () => NoblessePrematureDivision(false));
+        yield return ("110CN B643 invalid indexes cannot trigger automatic loot selection", () => NoblesseDivisionFallback(true));
+        yield return ("110CN B643 an all-empty selection still uses the documented fallback", () => NoblesseDivisionFallback(false));
         yield return ("110CN Meister native vehicle skip closes phase 1 before phase 2 without waiting for a dungeon run", MeisterNativeVehicleSkipSequence);
         yield return ("110CN Noblesse battle admission rejection never acknowledges success and permits retry", NoblesseBoardBattleAdmissionAck);
         yield return ("110CN advanced ordinary-channel party start retreat and restart synchronize both members", AdvancedSemiRaidPartyStartAndRetreat);
