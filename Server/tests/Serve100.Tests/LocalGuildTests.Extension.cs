@@ -58,6 +58,8 @@ internal static partial class LocalGuildTests
         yield return ("110CN B523 guild login and appearance notices reach current members", () => ManagementAudience(false));
         yield return ("110CN B524 guild demotion invalidates queued master information", () => QueuedHallRole(true));
         yield return ("110CN B524 guild unchanged grade keeps queued hall information", () => QueuedHallRole(false));
+        yield return ("110CN B525 guild demotion while reading a roster cancels privileged writes", () => RoleDuringLookup(true));
+        yield return ("110CN B525 guild ordinary movement preserves privileged writes", () => RoleDuringLookup(false));
     }
 
     private sealed class GuildFiles : IDisposable
@@ -507,5 +509,32 @@ internal static partial class LocalGuildTests
         Check.True(checks.All(guard => guard()));
         await PublishGrade(player, changed);
         Check.True(checks.All(guard => guard() == !changed));
+    }
+
+    private static async Task RoleDuringLookup(bool changed)
+    {
+        foreach (bool hall in new[] { false, true })
+        {
+            await using var player = new GuildClient();
+            await player.Select();
+            player.Store.Mutate(7, GuildNow, row => row.PublicFunds = 30000);
+            var roster = new SelectedGuildStore(player.Guild, () => PublishGrade(player, changed));
+            if (hall)
+            {
+                var handler = Client110GuildHallModule.WrapHallAction(new InnerRoute(() => Task.CompletedTask, "unused"),
+                    player.Store, roster, () => GuildNow);
+                byte[] body = new byte[69];
+                BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(13), 3);
+                BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(21), 3001);
+                await handler.HandleAsync(LocalGuildGrowthHostTests.Packet(1762, 2, body), player.Context, default);
+                Check.Equal(changed ? 30000u : 0u, player.Store.Read(7, GuildNow, row => row.PublicFunds));
+            }
+            else
+            {
+                var route = Client110GuildManageModule.Routes(player.Store, roster, () => GuildNow).Single(r => r.Key.Opcode == 779);
+                await route.Value.HandleAsync(LocalGuildGrowthHostTests.Packet(779, 1, [7]), player.Context, default);
+                Check.Equal(changed ? 0u : 7u, player.Store.Read(7, GuildNow, row => row.Mark32));
+            }
+        }
     }
 }

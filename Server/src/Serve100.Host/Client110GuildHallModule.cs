@@ -340,7 +340,7 @@ public static class Client110GuildHallModule
                 return new("Client110GuildHallRejected", "stale_request");
             }
             LocalGuildSnapshot? coreGuild = await TryReadCoreGuildAsync(guilds, account, token);
-            if (!Client110GuildRuntimeBridge.SameMember(initial, context.Session)
+            if (!Client110GuildRuntimeBridge.SameMember(initial, context.Session, requireSameGrade: true)
                 || guilds is not null && (coreGuild is null || coreGuild.Id != membership.Id
                     || !coreGuild.Members.Any(m => m.Id == actor.Id)))
             {
@@ -354,7 +354,9 @@ public static class Client110GuildHallModule
             HallActionOutcome outcome = extStore.Mutate(
                 membership.Id,
                 now,
-                rec => ExecuteHallActionLocked(rec, coreGuild, actor, membership, grade, req, now),
+                rec => Client110GuildRuntimeBridge.SameMember(initial, context.Session, requireSameGrade: true)
+                    ? ExecuteHallActionLocked(rec, coreGuild, actor, membership, grade, req, now)
+                    : RejectAction(req.Action, 14, "公会权限发生变化，请重新打开面板。", "membership_changed"),
                 coreGuild);
 
             await context.SendAsync(

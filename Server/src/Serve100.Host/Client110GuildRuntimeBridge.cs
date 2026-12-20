@@ -172,7 +172,7 @@ internal static class Client110GuildRuntimeBridge
         }
     }
 
-    internal static bool SameMember(SessionSnapshot initial, GameSession session)
+    internal static bool SameMember(SessionSnapshot initial, GameSession session, bool requireSameGrade = false)
     {
         var current = session.Snapshot;
         if (initial.Get<LocalAccountSnapshot>() is not { Selected: { } actor } original
@@ -182,7 +182,8 @@ internal static class Client110GuildRuntimeBridge
             return false;
         var speaker = new LocalChatSpeakerIdentity(original.Account, original.Epoch, actor.Id, actor.Created,
             initial.Get<LocalChannelState>()?.SelectionGeneration);
-        return speaker.Matches(account, current) && selected.Gameplay.Guild?.Id == actor.Gameplay.Guild?.Id;
+        return speaker.Matches(account, current) && selected.Gameplay.Guild?.Id == actor.Gameplay.Guild?.Id
+            && (!requireSameGrade || selected.Gameplay.Guild?.Grade == actor.Gameplay.Guild?.Grade);
     }
 
     private sealed class GuildChatHookHandler(IFrameHandler inner, Client110GuildStateStore extStore, ILocalGuildStore? guilds) : IFrameHandler

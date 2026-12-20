@@ -333,7 +333,7 @@ public static class Client110GuildManageModule
             if (guilds is not null)
             {
                 var member = coreGuild?.Members.FirstOrDefault(m => m.Id == actor.Id);
-                if (member is null || !Client110GuildRuntimeBridge.SameMember(snapshot, context.Session))
+                if (member is null || !Client110GuildRuntimeBridge.SameMember(snapshot, context.Session, requireSameGrade: true))
                 {
                     if (packet.Opcode != Client110GuildManagePackets.FlagAuraOpcode)
                         await SendAckAsync(context, packet, Client110GuildManagePackets.Rejected(PermissionDeniedError), token);
