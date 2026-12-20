@@ -207,7 +207,8 @@ public static class LocalSkillsRules
         long sp=profile.Progression.Sp,tp=profile.Progression.Tp;
         var grants=catalog.AdvancementGrants(job,level,profile.Progression.GrowType).ToDictionary(g=>g.Id,g=>g.Level);
         var next=profile.Skills.ToList();var changed=ImmutableArray.CreateBuilder<LocalLearnedSkill>();
-        var reserved=profile.Skills.Select(s=>s.Slot).ToHashSet();
+        var released=request.Entries.Where(e=>e.Refund).ToDictionary(e=>e.Id,e=>e.Levels);
+        var reserved=profile.Skills.Where(s=>released.GetValueOrDefault(s.Id)!=s.Level).Select(s=>s.Slot).ToHashSet();
         var purchased=new HashSet<ushort>();
         foreach(var entry in request.Entries)
         {
@@ -234,7 +235,8 @@ public static class LocalSkillsRules
                     if(definition.UsesTp)tp=checked(tp-definition.TpCost(i));
                     else sp=checked(sp-definition.Cost(i,profile.Quests));
             }
-            ushort slot=previous?.Slot ?? Allocate(reserved,definition.Active,job);reserved.Add(slot);
+            ushort slot=previous?.Slot ?? Allocate(reserved,definition.Active,job);
+            if(rank>0)reserved.Add(slot);
             var row=new LocalLearnedSkill(entry.Id,checked((byte)rank),slot);
             if(rank==0)next.RemoveAt(index);else if(index<0)next.Add(row);else next[index]=row;
             changed.Add(row);

@@ -5,8 +5,31 @@ namespace Serve100.Tests;
 
 internal static partial class LocalGameplayRulesTests
 {
+    private sealed class PassiveBandSkills:ILocalSkillCatalog
+    {
+        public ImmutableArray<LocalLearnedSkill> Initial(byte job)=>[];
+        public LocalSkillDefinition? Get(byte job,ushort id)=>new(id,false,1,1,[10],[],[],[],[],[1],[],0,"PASSIVE");
+    }
+    private static Task ReuseVacatedPosition(bool edge)
+    {
+        int count=edge?153:152;
+        var rows=Enumerable.Range(0,count).Select(i=>new LocalLearnedSkill((ushort)(i+1),i==0&&!edge?(byte)2:(byte)1,(ushort)(102+i))).ToImmutableArray();
+        var before=ResetProfile() with {Skills=rows};
+        LocalSkillTrainingEntry buy=new(300,1,false),refund=new(1,1,true);
+        foreach(var reverse in new[]{true,false})
+        {
+            var plan=LocalSkillsRules.Train(0,100,before,new(0,0,reverse?[buy,refund]:[refund,buy]),new PassiveBandSkills());
+            Check.Equal(edge?(ushort)102:(ushort)254,plan.Skills.Single(s=>s.Id==300).Slot);
+            Check.Equal(before.Progression.Sp,plan.Sp);
+            Check.Equal(!edge,plan.Skills.Any(s=>s.Id==1));
+        }
+        return Task.CompletedTask;
+    }
+
     internal static IEnumerable<(string,Func<Task>)> SkillResetCases()
     {
+        yield return("110CN B556 full passive band accepts replacement in the same training batch",()=>ReuseVacatedPosition(true));
+        yield return("110CN B556 skill training keeps the position of a partly refunded skill",()=>ReuseVacatedPosition(false));
         yield return("Gameplay duel builds migrate once and keep independent SP TP through reset growth replacement",DuelBuildBalances);
         yield return("Gameplay duel builds apply shared advancement and quest refunds to their own ranks",DuelBuildSharedGrants);
         yield return("Gameplay skill reset refunds paid ranks preserves initial advancement special slots TP and repeats",SkillReset);
