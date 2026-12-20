@@ -11,6 +11,8 @@ internal static partial class LocalExpertJobStallTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("110CN B682 城镇落位未完成时暂缓发放报价",()=>PendingTown(true));
+        yield return("110CN B682 placement completed",()=>PendingTown(false));
         yield return("110CN B681 禁止在赛丽亚私人房间开摊及跨房看摊",()=>Room(true));
         yield return("110CN B681 public town",()=>Room(false));
         yield return("110CN B681 legacy town keeps its original map rules",()=>Room(true,false));

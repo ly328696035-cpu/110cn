@@ -102,4 +102,12 @@ internal static partial class LocalExpertJobStallTests
         Check.Equal(room&&bridge?"LocalExpertJobShopRejected":"LocalExpertJobShopOpened",(await f.Open(f.Keeper with {Client110Bridge=bridge})).Outcome);
         Check.Equal(!room||!bridge,f.Shop is {Active:true});
     }
+
+    private static async Task PendingTown(bool pending)
+    {
+        await using var f=await TownStall.Start();
+        await Change(f.Buyer,s=>[s.Get<LocalChannelState>()! with {PendingPlacement=pending}]);
+        Check.Equal(pending?"LocalExpertJobShopRejected":"LocalExpertJobShopEntered",(await f.Enter()).Outcome);
+        Check.Equal(!pending,f.Buyer.Session.Snapshot.Get<LocalExpertJobShopVisit>() is not null);
+    }
 }

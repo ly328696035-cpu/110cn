@@ -124,7 +124,7 @@ internal sealed class LocalExpertJobShopProjection(LocalExpertJobShopModule shop
 
     private static Scene? TownScene(RouteContext peer,SessionSnapshot snapshot)
     {
-        if(!LocalPartyAuthority.Ready(snapshot)||snapshot.Get<LocalChannelState>() is not {Kind:LocalChannelKind.Town} channel
+        if(!LocalPartyAuthority.Ready(snapshot)||snapshot.Get<LocalChannelState>() is not {Kind:LocalChannelKind.Town,Ready:true,PendingPlacement:false} channel
             ||snapshot.Get<LocalAccountSnapshot>() is not {Phase:LocalEntryPhase.TownReady,Selected:{} character} account
             ||account.OwnerGuid!=peer.Session.Id)return null;
         return new(account.OwnerGuid,account.Epoch,channel.SelectionGeneration,character.Id,peer.ChannelId,character.Town,character.Area,peer.Client110Bridge);

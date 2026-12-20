@@ -97,7 +97,7 @@ public sealed partial class LocalExpertJobShopModule(ILocalSocialTransferStore s
     private static LocalAccountSnapshot Account(SessionSnapshot snapshot)=>snapshot.Get<LocalAccountSnapshot>()??throw new Rejected("Profession account is unavailable");
     private static LocalAssetsSnapshot Assets(SessionSnapshot snapshot)=>snapshot.Get<LocalAssetsSnapshot>()??throw new Rejected("Profession inventory is unavailable");
     private static void Require(bool valid,string reason){if(!valid)throw new Rejected(reason);}
-    private static bool Eligible(RouteContext context,SessionSnapshot snapshot)=>snapshot.Active&&LocalPartyAuthority.Ready(snapshot)&&snapshot.Get<LocalChannelState>() is {Kind:LocalChannelKind.Town}
+    private static bool Eligible(RouteContext context,SessionSnapshot snapshot)=>snapshot.Active&&LocalPartyAuthority.Ready(snapshot)&&snapshot.Get<LocalChannelState>() is {Kind:LocalChannelKind.Town,Ready:true,PendingPlacement:false}
         &&snapshot.Get<LocalAccountSnapshot>() is {Phase:LocalEntryPhase.TownReady,Selected:{Gameplay.Progression.Hp:>0}} account
         &&account.OwnerGuid==context.Session.Id&&(!context.Client110Bridge||!LocalTownVisibility.PrivateRoom(account.Selected.Town,account.Selected.Area))
         &&snapshot.Get<LocalPlayerTradeState>() is not {Active:true};
