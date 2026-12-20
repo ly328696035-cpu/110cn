@@ -26,9 +26,13 @@ public sealed class LocalPetHatchCatalog : ILocalPetHatchCatalog
             var next=_definitions.ToBuilder();
             foreach(uint id in roots.Distinct())
             {
-                if(_attempted.Contains(id))continue;
-                if(_attempted.Count>=32768)throw new InvalidDataException("Pet hatch roots exceed the explicit catalog budget");
-                _attempted.Add(id);string? path=_resources.OptionalIndex("equipment").GetValueOrDefault((long)id);if(path is null)continue;
+                if(_attempted.Contains(id)||next.ContainsKey(id))continue;
+                // Keep the original bound for attempted roots. A full probe cache must
+                // not deny a real equipment entry. Positive results are bounded by that index.
+                string? path=_resources.OptionalIndex("equipment").GetValueOrDefault((long)id);
+                if(_attempted.Count<32768)_attempted.Add(id);
+                else if(path is null)throw new InvalidDataException("Pet hatch roots exceed the explicit catalog budget");
+                if(path is null)continue;
                 try
                 {
                     string source=_resources.Text(path);

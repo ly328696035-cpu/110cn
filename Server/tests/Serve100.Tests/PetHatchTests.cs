@@ -6,8 +6,26 @@ namespace Serve100.Tests;
 
 internal static class PetHatchTests
 {
+    private static LocalPetHatchCatalog HatchCatalog()
+    {
+        string egg="[name]\n`Egg`\n[equipment type]\n`[creature]` 0\n[sub type]\n1\n[output index]\n901\n[attach type]\n`[sealing trade]`\n";
+        string target="[name]\n`Pet`\n[equipment type]\n`[creature]` 0\n[sub type]\n0\n[attach type]\n`[trade]`\n";
+        return new(new CommerceResourceTexts(new Dictionary<string,string>{{"e",egg},{"p",target}},
+            new Dictionary<string,IReadOnlyDictionary<long,string>>
+            {["equipment"]=new Dictionary<long,string>{{900,"e"},{901,"p"}}}));
+    }
+    private static Task HatchRoots(bool edge)
+    {
+        var c=HatchCatalog();
+        if(edge)c.Prepare(Enumerable.Range(10000,32768).Select(x=>(uint)x));
+        Check.Equal(901u,c.Get(900)!.Pet.TemplateId);
+        return Task.CompletedTask;
+    }
+
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("110CN B563 pet hatch ignores unknown roots before a valid egg",()=>HatchRoots(true));
+        yield return("110CN B563 pet hatch accepts indexed roots",()=>HatchRoots(false));
         yield return("Pet hatch native captured request complete length and explicit resource output qualification",Contract);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
