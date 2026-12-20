@@ -54,6 +54,8 @@ public static partial class Client110AdvancedAndNoblesseTests
         yield return ("110CN B636 a rejected battle preserves a previously chosen teammate", () => NoblesseRejectedBehavior(false));
         yield return ("110CN B637 a completed event and buff survive immediate restart", () => NoblesseEventRestart(true));
         yield return ("110CN B637 a completed event stays consumed without restart", () => NoblesseEventRestart(false));
+        yield return ("110CN B638 late hp update cannot revive a defeated team on the results screen", () => NoblesseLateHp(true));
+        yield return ("110CN B638 hp updates still reach members on the active board", () => NoblesseLateHp(false));
         yield return ("110CN Meister native vehicle skip closes phase 1 before phase 2 without waiting for a dungeon run", MeisterNativeVehicleSkipSequence);
         yield return ("110CN Noblesse battle admission rejection never acknowledges success and permits retry", NoblesseBoardBattleAdmissionAck);
         yield return ("110CN advanced ordinary-channel party start retreat and restart synchronize both members", AdvancedSemiRaidPartyStartAndRetreat);

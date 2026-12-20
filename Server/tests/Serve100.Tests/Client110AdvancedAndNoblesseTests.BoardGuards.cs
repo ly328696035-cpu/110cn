@@ -348,4 +348,16 @@ public static partial class Client110AdvancedAndNoblesseTests
         Check.Equal(1, b.NoticeInt(2187, 96));
         await b.Send(2000, BoardProbe.Args(0), false);
     }
+
+    private static async Task NoblesseLateHp(bool defeated)
+    {
+        await using var b = await BoardProbe.Open();
+        await b.Send(1996, []);
+        if (defeated)
+            await b.Send(2001, BoardProbe.Args(0, 0, 0, 0));
+        await b.Send(2001, BoardProbe.Args(0, 0, 850000, 400000));
+        await b.Send(1997, []);
+        Check.Equal(defeated ? 0 : 850000, b.NoticeInt(2187, 12));
+        Check.Equal(defeated ? 2 : 1, b.NoticeInt(2185));
+    }
 }

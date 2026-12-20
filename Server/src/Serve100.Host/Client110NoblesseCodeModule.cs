@@ -1389,7 +1389,9 @@ public static partial class Client110NoblesseCodeModule
                     {
                         int hp = Math.Clamp(req.HpRate, 0, Client110NoblesseCodePackets.FullHpMpRate);
                         int mp = Math.Clamp(req.MpRate, 0, Client110NoblesseCodePackets.FullHpMpRate);
-                        if (req.SyncType == 0 && req.TargetId is >= 0 and < 4)
+                        bool playing = state.BoardInitialized && state.RoomState == 1;
+                        if (playing && req.SyncType == 0 && req.TargetId is >= 0 and < 4
+                            && state.Members[req.TargetId] is { ServerId: not 0, CharacNo: >= 0 })
                         {
                             state.Members[req.TargetId] = state.Members[req.TargetId] with
                             {
@@ -1398,7 +1400,7 @@ public static partial class Client110NoblesseCodeModule
                                 IsDeadOrDisabled = hp == 0 ? (byte)1 : (byte)0
                             };
                             // 若全员阵亡且当前不在副本中，自动进入失败结算防止棋盘死锁
-                            if (hp == 0 && state.BoardInitialized && state.RoomState == 1 && !state.InDungeonCombat && !state.AnyAliveMember())
+                            if (hp == 0 && !state.InDungeonCombat && !state.AnyAliveMember())
                             {
                                 state.LastRunSucceeded = false;
                                 state.RoomState = 2;
@@ -1408,7 +1410,7 @@ public static partial class Client110NoblesseCodeModule
                                 wipeN2187 = state.BuildN2187();
                             }
                         }
-                        else if (req.SyncType == 1 && req.TargetId is >= 0 and < 48 && state.BoardInitialized)
+                        else if (playing && req.SyncType == 1 && req.TargetId is >= 0 and < 48)
                         {
                             state.Areas[req.TargetId] = state.Areas[req.TargetId] with { BossHpRate = hp };
                         }
@@ -1428,7 +1430,7 @@ public static partial class Client110NoblesseCodeModule
                     var req = Client110NoblesseCodePackets.ReadC2005(packet.Body);
                     lock (state.SyncRoot)
                     {
-                        if (state.BoardInitialized && req.AreaIndex is >= 0 and < 48)
+                        if (state.BoardInitialized && state.RoomState == 1 && req.AreaIndex is >= 0 and < 48)
                         {
                             state.Areas[req.AreaIndex] = state.Areas[req.AreaIndex] with
                             {
