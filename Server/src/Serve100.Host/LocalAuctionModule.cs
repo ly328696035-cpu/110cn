@@ -193,6 +193,8 @@ public sealed partial class LocalAuctionModule(ILocalAuctionStore auctions,ILoca
                             Client110=context.Client110Bridge,MinimumPrice=wire.MinPrice,MaximumPrice=wire.MaxPrice};
                     var plan=LocalAuctionQueryRules.Prepare(query,catalog);long now=Now;
                     var result=await auctions.ReadAuctionPageAsync(plan,now,token);
+                    if(subtype==0&&result.Listings.Any(v=>v.Listing.UnitPrice<query.MinimumPrice||v.Listing.UnitPrice>query.MaximumPrice))
+                        throw new InvalidDataException("Auction page price differs from the search range");
                     if(result.Listings.Any(v=>v.Listing.CreatedAt>now))
                         throw new InvalidDataException("Auction page contains a future listing; search again");
                     nextQuotes=LocalAuctionQuoteRules.Issue(current.Account,result.Listings.Select(v=>v.Listing),packet.Sequence,context.NativeRequestPosition,currentTownScene);

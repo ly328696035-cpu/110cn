@@ -38,6 +38,9 @@ internal sealed partial class MySqlStateStore
             }
             if(plan.Query.Subtype==0)
             {
+                source+=" AND l.unit_price BETWEEN @minPrice AND @maxPrice";
+                query.Parameters.AddWithValue("@minPrice",plan.Query.MinimumPrice);
+                query.Parameters.AddWithValue("@maxPrice",plan.Query.MaximumPrice);
                 source+=" AND l.reinforcement BETWEEN @minUpgrade AND @maxUpgrade AND l.forge BETWEEN @minForge AND @maxForge";
                 query.Parameters.AddWithValue("@minUpgrade",plan.Query.MinimumUpgrade);query.Parameters.AddWithValue("@maxUpgrade",plan.Query.MaximumUpgrade);
                 query.Parameters.AddWithValue("@minForge",plan.Query.MinimumForge);query.Parameters.AddWithValue("@maxForge",plan.Query.MaximumForge);

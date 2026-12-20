@@ -14,6 +14,8 @@ internal static class LocalAuctionHostTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN B581 110CN category price floor prevents a mismatched index row from receiving a quote",()=>SearchPrice(true));
+        yield return ("110CN B581 110CN equal price bounds compare unit price on a two item lot",()=>SearchPrice(false));
         yield return ("110CN B580 clock rollback hides not yet created listings in search and both owner views",()=>FutureListing(true));
         yield return ("110CN B580 the creation second is visible in search and both owner views",()=>FutureListing(false));
         yield return ("110CN B579 seller relogin invalidates the outstanding expiry scan",()=>SellerEpoch(true));
@@ -192,6 +194,7 @@ internal static class LocalAuctionHostTests
         public readonly Dictionary<ushort,LocalSocialParticipant> Owners=[];public int Commits;
         public readonly List<LocalAuctionSearchPlan> SearchPlans=[];
         public readonly List<long> ExpiryCursors=[];
+        public Func<LocalAuctionSearchPage>? Page;
         public Func<ushort,Exception?>? LookupError;
         public Action? PrepareExpiry;
         public Func<LocalCharacter,LocalCharacter>? ChangeReturn;
@@ -222,7 +225,7 @@ internal static class LocalAuctionHostTests
         public Task<LocalAuctionBook> ReadAuctionBookAsync(uint? itemId,CancellationToken token)
             =>throw new InvalidOperationException("Native searches must request a database-filtered fixed page, not the complete auction book");
         public Task<LocalAuctionSearchPage> ReadAuctionPageAsync(LocalAuctionSearchPlan plan,long now,CancellationToken token)
-        {SearchPlans.Add(plan);return Task.FromResult(new LocalAuctionSearchPage(0,[],[]));}
+        {SearchPlans.Add(plan);return Task.FromResult(Page?.Invoke()??new LocalAuctionSearchPage(0,[],[]));}
         public Task<LocalSocialCharacter?> FindAuctionSellerAsync(ushort id,CancellationToken token)
             =>LookupError?.Invoke(id) is {} error?Task.FromException<LocalSocialCharacter?>(error)
                 :Task.FromResult<LocalSocialCharacter?>(new(Owners[id].Account,Owners[id].Account.Characters.Single()));
@@ -601,5 +604,19 @@ internal static class LocalAuctionHostTests
             Check.Equal("LocalAuctionRead",await f.Send(188,[1],route:f.Context with {Client110Bridge=bridge}));
             Check.Equal((byte)(future?0:1),f.Replies.Last().Body[3]);
         }
+    }
+
+    private static async Task SearchPrice(bool outside)
+    {
+        await using var f=new AuctionWindow();
+        await f.BootAsync();
+        var lot=f.Lot with {Subtype=0,Item=LocalPlayerTradeTests.Item(2),ItemId=110,Quantity=2,GoldAmount=0,UnitPrice=outside?99:100};
+        f.Store.Page=()=>new(1,[new("cloud:2",2,"seller",lot)],[]);
+        var body=new PacketWriter().U8(0).I32(0).U16(LocalAuctionCategories.Root110).Raw([8,0,31,0,110])
+            .Raw(new byte[9+168]).I32(100).I32(100).Raw(new byte[48]).U8(255).U32(0).U8(14).Bytes();
+        var status=await f.Send(187,body,route:f.Context with {Client110Bridge=true});
+        Check.Equal(outside?"LocalAuctionRejected":"LocalAuctionRead",status);
+        Check.Equal(!outside,f.Context.Session.Snapshot.Get<LocalAuctionQuotes>()?.Entries.ContainsKey(lot.Id)==true);
+        Check.Equal(100,f.Store.SearchPlans.Single().Query.MinimumPrice);
     }
 }

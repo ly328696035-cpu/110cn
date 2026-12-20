@@ -64,6 +64,8 @@ internal static partial class LocalAuctionMySqlTests
             new(0,0),new(0,60),new(0,120),new(0,180),new(0,10000),new(0,int.MaxValue),
             new(0,0){ItemIds=[110]},new(0,0){ItemIds=[110,112,110]},new(0,60){ItemIds=[110,112]},
             new(0,0,13000),new(0,0,13006,2,10,10),new(0,0,32000),new(0,0,9999),
+            new(0,0){MinimumPrice=120,MaximumPrice=130},new(0,60){MinimumPrice=110},
+            new(0,0){ItemIds=[110],MaximumPrice=100},new(0,0){MinimumPrice=170},
             new(0,0,MinimumUpgrade:1,MaximumUpgrade:1,MinimumForge:1,MaximumForge:1),
             new(0,0){OptionKeys=[1]},new(0,0){OptionKeys=[2]},new(0,0){OptionKeys=[1,2]},new(0,0){OptionKeys=[3]},
             new(0,0){OptionKeys=[0,30000]},new(0,0){ItemIds=[114]},
@@ -94,7 +96,7 @@ internal static partial class LocalAuctionMySqlTests
             var parameters=new Dictionary<string,object>
             {
                 ["@templates"]=JsonSerializer.Serialize(new uint[]{110,111,112,113}),["@template0"]=110,
-                ["@subtype"]=0,["@now"]=now,["@latestEnd"]=now+LocalAuctionRules.LifetimeSeconds,["@minUpgrade"]=0,["@maxUpgrade"]=31,["@minForge"]=0,["@maxForge"]=31,
+                ["@subtype"]=0,["@now"]=now,["@latestEnd"]=now+LocalAuctionRules.LifetimeSeconds,["@minPrice"]=0,["@maxPrice"]=int.MaxValue,["@minUpgrade"]=0,["@maxUpgrade"]=31,["@minForge"]=0,["@maxForge"]=31,
                 ["@limit"]=60,["@offset"]=0,["@samples"]=20
             };
             var priceKeys=first.Listings.Select(v=>LocalAuctionPriceKey.From(v.Listing)).Distinct().ToArray();

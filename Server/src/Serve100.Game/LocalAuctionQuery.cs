@@ -42,7 +42,8 @@ public static class LocalAuctionQueryRules
             &&info.Level>=query.MinimumLevel&&(query.MaximumLevel==0||info.Level<=query.MaximumLevel);
     private static ImmutableHashSet<byte>[] Selectors(LocalAuctionQuery query,Func<ushort,ImmutableHashSet<byte>?>? optionIds)
     {
-        if(query.Subtype>1||query.Offset<0||query.MinimumUpgrade>query.MaximumUpgrade||query.MinimumForge>query.MaximumForge
+        if(query.Subtype>1||query.Offset<0||query.MinimumPrice<0||query.MaximumPrice<query.MinimumPrice
+            ||query.MinimumUpgrade>query.MaximumUpgrade||query.MinimumForge>query.MaximumForge
             ||query.MaximumLevel!=0&&query.MinimumLevel>query.MaximumLevel||query.ItemIds.IsDefault||query.ItemIds.Any(id=>id==0)
             ||query.OptionKeys.IsDefault||query.OptionKeys.Length>3||query.Subtype==1&&!query.OptionKeys.IsEmpty)
             throw new InvalidDataException("Auction search range is invalid");
