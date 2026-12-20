@@ -10,6 +10,8 @@ internal static class CrossAccountMailHostTests
 {
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN B605 new debit invalidates the earlier queued absolute wallet without losing the ACK", () => QueuedDebit(true));
+        yield return ("110CN B605 queued wallet survives unrelated mailbox reload", () => QueuedDebit(false));
         yield return ("110CN B604 queued unread alarm belongs to the original recipient incarnation", () => ArrivalIdentity(true));
         yield return ("110CN B604 queued unread alarm tolerates reloaded mail of the same recipient", () => ArrivalIdentity(false));
         yield return ("110CN B603 parcel cannot follow a reused name and id across owner acquisition", () => AddressAfterLookup(true));
@@ -764,5 +766,25 @@ internal static class CrossAccountMailHostTests
         else await f.Recipient.SubmitAsync(new ReloadMailbox());
         Check.Equal(!replaced, alarm!());
         Check.Equal(1, f.Store.Commits);
+    }
+
+    private static async Task QueuedDebit(bool changed)
+    {
+        await using var f = await Fixture.Create();
+        List<(ushort Opcode, Func<bool> Guard)> queue = [];
+        f.SenderContext = f.SenderContext with { Client110Bridge = true, TrySendProjection = (frames, guard, _) =>
+        {
+            foreach (var frame in frames)
+                queue.Add((PacketCodec.Decode(frame, TransportKind.Game, PacketDirection.ServerToClient).Opcode, guard));
+            return true;
+        }};
+        await f.Handle(server: 1);
+        Check.True(queue.All(x => x.Guard()));
+        if (changed) await f.Handle(server: 1, sequence: 41);
+        else await f.Sender.SubmitAsync(new ReloadMailbox());
+        Check.True(queue.First(x => x.Opcode == 94).Guard());
+        Check.Equal(!changed, queue.First(x => x.Opcode == 13).Guard());
+        Check.True(queue.Last(x => x.Opcode == 13).Guard());
+        Check.Equal(changed ? 2 : 1, f.Store.Commits);
     }
 }

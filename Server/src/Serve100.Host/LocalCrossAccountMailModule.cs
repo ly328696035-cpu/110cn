@@ -231,6 +231,17 @@ public sealed class LocalCrossAccountMailModule(ILocalSocialTransferStore store,
                             .Select(body=>PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,14,packet.Sequence,body)).ToArray()
                         : [PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,13,packet.Sequence,LocalAssetsModule.BagPacket(assets))];
                 }
+                if (senderCurrent is not null)
+                {
+                    // ACK refers to the operation. An absolute wallet/bag snapshot may
+                    // expire independently while a subsequent operation is queued.
+                    await Ack(LocalPlayerMailPackets.Accepted());
+                    bool InventoryCurrent(SessionSnapshot snapshot)
+                        => senderCurrent(snapshot) && snapshot.Get<LocalAssetsSnapshot>() is { } current
+                            && (ReferenceEquals(assets, current) || LocalItemRules.SameAssets(assets, current));
+                    await LocalSocialDelivery.SendFramesAsync(context, inventory, token, TimeSpan.FromSeconds(5), InventoryCurrent);
+                    return;
+                }
                 await Reply([PacketCodec.EncodeGame(PacketDirection.ServerToClient, 1, packet.Opcode, packet.Sequence,
                     LocalPlayerMailPackets.Accepted()), ..inventory]);
             }
