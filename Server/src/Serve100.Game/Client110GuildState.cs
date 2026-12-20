@@ -588,6 +588,8 @@ public sealed class Client110GuildStateStore
     public static Client110GuildRecord PrepareGuild(Client110GuildPersistenceSnapshot snapshot,
         uint guildId, DateTimeOffset now, LocalGuildSnapshot? core = null)
     {
+        if (guildId == 0 || core is not null && (core.Id != guildId || core.Progress.GuildId != guildId))
+            throw new InvalidDataException("The guild, roster and progress must belong to the same guild.");
         if (!snapshot.Guilds.TryGetValue(guildId, out var rec))
         {
             rec = new Client110GuildRecord { GuildId = guildId };

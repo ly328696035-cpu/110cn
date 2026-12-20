@@ -30,6 +30,8 @@ internal static partial class LocalGuildTests
         yield return ("110CN B509 guild empty legacy gift history survives opening", () => SnapshotRows(false));
         yield return ("110CN B510 guild an incomplete trainer purchase array cannot be silently reset", () => SnapshotSlots(true));
         yield return ("110CN B510 guild absent trainer slots retain legacy defaults", () => SnapshotSlots(false));
+        yield return ("110CN B511 guild another guild cannot seed an extension balance", () => GuildCoreIdentity(true));
+        yield return ("110CN B511 guild matching core seeds only its own extension", () => GuildCoreIdentity(false));
     }
 
     private sealed class GuildFiles : IDisposable
@@ -207,6 +209,25 @@ internal static partial class LocalGuildTests
         var bytes = Encoding.UTF8.GetBytes(json);
         if (shortArray) Check.Throws<InvalidDataException>(() => Client110GuildSnapshotDocument.Read(bytes));
         else Check.Equal(16, Client110GuildSnapshotDocument.Read(bytes).Guilds[7].Members[2].TrainerBuffStates.Length);
+        return Task.CompletedTask;
+    }
+
+    private static Task GuildCoreIdentity(bool mismatch)
+    {
+        var core = new LocalGuildSnapshot(7, "Alpha", 1, [new(2, "Cinema", 0, 0, 22, 1)])
+        {
+            Progress = LocalGuildProgressState.Empty(7) with { PublicFunds = 1234 }
+        };
+        var store = new Client110GuildStateStore();
+        if (mismatch)
+        {
+            Check.Throws<InvalidDataException>(() => store.Mutate(8, GuildNow, row => row.PublicFunds, core));
+            Check.Throws<InvalidDataException>(() => store.Mutate(7, GuildNow, row => row.PublicFunds,
+                core with { Progress = LocalGuildProgressState.Empty(8) }));
+        }
+        else store.Mutate(7, GuildNow, row => row.PublicFunds, core);
+        Check.Equal(mismatch ? 0u : 1234u, store.Read(7, GuildNow, row => row.PublicFunds));
+        Check.Equal(0u, store.Read(8, GuildNow, row => row.PublicFunds));
         return Task.CompletedTask;
     }
 }
