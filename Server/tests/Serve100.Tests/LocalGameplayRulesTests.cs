@@ -10,8 +10,25 @@ namespace Serve100.Tests;
 
 internal static partial class LocalGameplayRulesTests
 {
+    private static Task ArcherBranchTicket(bool edge)
+    {
+        var definition=TicketDefinition();
+        var template=definition.Template with {UsableJobs=edge?(ushort)0:ushort.MaxValue,ArcherPermitted=edge};
+        var (a,b)=AvatarServiceTestSeed.Materialized(template,65);
+        var hero=a.Selected! with {Job=16,Level=100,Gameplay=ReplacementSkillProfile() with {Skills=[]}};
+        a=a with {Selected=hero,Characters=[hero]};
+        var request=new LocalClassTicketCommand(65,2,0);
+        var plan=LocalClassTicketRules.Plan(a,b,request,definition with {Template=template},new FullBarSkills(),
+            new ProgressionCatalog(),new QuestCatalog(),1800000000);
+        Check.Equal((byte)2,plan.Character.Gameplay.Progression.GrowType);
+        Check.Equal(2u,plan.Assets.Items.Single().Count);
+        return Task.CompletedTask;
+    }
+
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("110CN B571 class replacement respects an explicit archer ticket permit",()=>ArcherBranchTicket(true));
+        yield return("110CN B571 class replacement accepts a shared ticket for archer",()=>ArcherBranchTicket(false));
         yield return("Gameplay identical skill settings use a version fence without loading assets and stale versions fall back safely",SkillSettingsReadScope);
         foreach(var test in QuestMaterialCases())yield return test;
         yield return("Gameplay implicit active skill execution metadata preserves priest253 purchase refunds and strict type validation",ImplicitActiveSkill);

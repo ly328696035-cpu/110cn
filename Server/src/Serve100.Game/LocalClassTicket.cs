@@ -16,13 +16,13 @@ public static class LocalClassTicketRules
             ??throw new InvalidDataException("Class ticket source slot is empty");
         var template=definition.Template;
         bool lifetime=LocalFixedExpirationPolicy.EffectiveResourceExpiration(template) is not null||template.RelativeLifetimeSeconds!=0||template.DailyDeletion||template.WeeklyDeletionDay is not null;
-        bool jobAllowed=character.Job<16?(template.UsableJobs&(1<<character.Job))!=0:character.Job==16&&template.UsableJobs==ushort.MaxValue;
+        bool jobAllowed=LocalItemRules.PermitsJob(template,character.Job);
         if(request.Mode>1||request.Grow is <1 or >5||character.Job is >16 or 9 or 10
             ||!profile.Initialized||profile.Progression.Hp==0||packed>0x35||(packed&15) is <1 or >5
             ||!skills.SupportsBranch(character.Job,request.Grow)||!LocalItemRules.ValidTemplate(template)
             ||template.Kind!=LocalItemKind.Stackable||template.FirstBagSlot!=65||template.LastBagSlot!=120
             ||!LocalItemRules.SameBoxSourceTemplate(source.Template,template)||!LocalItemQuickSlots.OpenInventory(source,assets)
-            ||source.InstanceId==Guid.Empty||source.Count==0||!LocalItemRules.OrdinaryNew(source)||!source.Detail.IsEmpty||source.Attributes.Locked
+            ||source.InstanceId==Guid.Empty||source.Count==0||!LocalItemRules.OrdinaryUsable(source)||!source.Detail.IsEmpty||source.Attributes.Locked
             ||now<=0||LocalFixedExpirationPolicy.IsExpired(source,now)||LocalFixedExpirationPolicy.EffectiveResourceExpiration(template) is {} resourceExpiry&&resourceExpiry<=now
             ||lifetime&&source.Attributes.ExpiresAt is null||character.Level<template.MinimumLevel||character.Level>definition.MaximumLevel
             ||!jobAllowed)
@@ -41,7 +41,7 @@ public static class LocalClassTicketRules
         var receipt=new LocalRewardReceipt($"class-ticket:{source.InstanceId:N}:{checked(assets.Revision+1)}",
             JsonSerializer.Serialize(new{Request=request,Source=source.InstanceId,Template=template.TemplateId,Hash=template.ResourceHash}),
             JsonSerializer.Serialize(new{Version=1,Before=packed,After=target}));
-        var planned=LocalAssetsRules.PlanChange(account,assets,[new(source.InstanceId,1,source)],[],new(),receipt,next);
+        var planned=LocalAssetsRules.PlanChange(account,assets,[new(source.InstanceId,1,source)],[],new(),receipt,next,debitTime:DateTimeOffset.FromUnixTimeSeconds(now));
         return new(next,planned);
     }
 }
