@@ -116,7 +116,7 @@ public static class LocalPetCareRules
             bool frozen=old is {Mode:LocalPetClockMode.Paused}&&old.ResourceHash==rule.CommonHash
                 &&old.SpendSeconds==rule.SpendSeconds&&old.RecoverSeconds==rule.RecoverSeconds
                 &&old.Maximum==rule.MaximumSatiety&&(byte)old.Baseline==pet.Satiety;
-            double value=owned?ValueUntilExpiry(row,old!,now):frozen?old!.Baseline:pet.Satiety;
+            double value=owned?ValueUntilExpiry(row,old!,now):frozen?old!.Baseline:Math.Min(pet.Satiety,rule.MaximumSatiety);
             var target=pause||row.Location!=3||row.Slot!=26||artifacts
                 ||LocalFixedExpirationPolicy.IsExpired(row,now/1000)?LocalPetClockMode.Paused:mode;
             var clock=owned&&old!.Mode==target?old:

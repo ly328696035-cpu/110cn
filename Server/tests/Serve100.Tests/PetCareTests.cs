@@ -12,6 +12,24 @@ namespace Serve100.Tests;
 
 internal static class PetCareTests
 {
+    private static Task NewMaximum(bool edge)
+    {
+        const long now=1800000000000;
+        var (a,_)=AvatarServiceTestSeed.Empty();
+        var row=SpecialAssetsTests.Asset(LocalSpecialItemKind.Pet,id:100330838);
+        var prior=new LocalPetSatietyClock(a.OwnerGuid,a.Epoch,now,80,LocalPetClockMode.Spending,60,360,100,new('B',64));
+        row=row with {Location=3,Slot=26,Pet=row.Pet! with {Satiety=80,SatietyClock=prior}};
+        var hero=a.Selected! with {Gameplay=a.Selected!.Gameplay with {SpecialAssets=new([row])}};
+        a=a with {Selected=hero,Characters=[hero]};
+        var catalog=new Catalog();
+        catalog.Pet=catalog.Pet with {MaximumSatiety=edge?(byte)70:(byte)90};
+        var next=LocalPetCareRules.Advance(a,catalog,now+60000,LocalPetClockMode.Spending,false);
+        var pet=next.Gameplay.SpecialAssets.Items.Single().Pet!;
+        Check.Equal(edge?(byte)70:(byte)80,pet.Satiety);
+        Check.Equal((double)pet.Satiety,pet.SatietyClock!.Baseline);
+        return Task.CompletedTask;
+    }
+
     private static Task ClockCutoff(bool edge)
     {
         const long start=1800000000000;
@@ -42,6 +60,8 @@ internal static class PetCareTests
     }
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("110CN B568 pet resource change caps old satiety before rebuilding the clock",()=>NewMaximum(true));
+        yield return("110CN B568 pet resource change preserves satiety below the new limit",()=>NewMaximum(false));
         yield return("110CN B567 pet clock stops at its effective expiry before a delayed sync",()=>ClockCutoff(true));
         yield return("110CN B567 pet clock still advances to current time for a live pet",()=>ClockCutoff(false));
         yield return ("110CN B423 new pet resource never runs the prior spending clock", () => CommonResource(true));
