@@ -9,6 +9,8 @@ internal static class PlayerTradeHostTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN B598 disconnect and cancel never return an old offer into a replacement character window",()=>CancelIdentity(true));
+        yield return ("110CN B598 the original trader receives both cancellation and absolute inventory",()=>CancelIdentity(false));
         yield return ("110CN B597 a stale special channel cannot share another lobby route",()=>TradeLobby(true));
         yield return ("110CN B597 matching special channel and public area permit invitation",()=>TradeLobby(false));
         yield return ("110CN B596 an expired invitation can be replaced before the next heartbeat",()=>InviteTimeout(true));
@@ -848,5 +850,28 @@ internal static class PlayerTradeHostTests
         await f.Invite();
         Check.Equal(!stale,f.State(f.Left) is {Active:true});
         Check.Equal(!stale,f.Frames[f.Right.Session.Id].Any(p=>p.Opcode==7));
+    }
+
+    private static async Task CancelIdentity(bool switched)
+    {
+        foreach(bool closed in new[]{false,true})
+        {
+            await using var f=await Fixture.Create(client110:true);
+            await f.Accept();
+            await f.Move(f.Left,0,121,110,2,4,3);
+            if(switched)await f.Left.Session.SubmitAsync(new SwitchTrader());
+            foreach(var frames in f.Frames.Values)frames.Clear();
+            if(closed)
+            {
+                f.Right.Session.Cancel();
+                await f.Module.ClosedAsync(f.Right.Session,[f.Left],default);
+            }
+            else await f.StateRequest(f.Right,2);
+            Check.True(!f.State(f.Left)!.Active);
+            var actual=f.Frames[f.Left.Session.Id];
+            Check.Equal(!switched,actual.Any(p=>p.Opcode==16));
+            Check.Equal(!switched,actual.Any(p=>p.Opcode==13));
+            Check.Equal(0,f.Store.Commits);
+        }
     }
 }

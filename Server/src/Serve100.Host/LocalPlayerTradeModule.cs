@@ -406,7 +406,7 @@ public sealed partial class LocalPlayerTradeModule(ILocalSocialTransferStore sto
         var snapshot=owners.Snapshot(peer);var trade=snapshot.Get<LocalPlayerTradeState>();
         if(trade is not {Active:true}||trade.TradeId!=old.TradeId||trade.PeerSession!=closed.Id)return;
         var frames=CancelFrames(peer.Client110Bridge,snapshot,trade,0);Publish(owners,(peer,Effect("PeerDisconnected",trade with {Active=false})),token);
-        await SendFrames(peer,frames,token);
+        if(frames.Length>0)await SendFrames(peer,frames,token);
     }
     private async ValueTask CancelAsync(RouteContext context,Guid expected,CancellationToken token,string? peerReason=null)
     {
@@ -424,18 +424,19 @@ public sealed partial class LocalPlayerTradeModule(ILocalSocialTransferStore sto
             if(matching)
             {
                 var cancelled=CancelFrames(owner.Client110Bridge,snapshot,trade!,0);
-                if(owner==peer&&peerReason is not null)cancelled=[..cancelled,Frame(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(peerReason),0)];
-                frames.Add((owner,cancelled));
+                if(cancelled.Length>0&&owner==peer&&peerReason is not null)cancelled=[..cancelled,Frame(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(peerReason),0)];
+                if(cancelled.Length>0)frames.Add((owner,cancelled));
             }
         }
         Publish(owners,changes,token);await Task.WhenAll(frames.Select(f=>SendFrames(f.Item1,f.Item2,CancellationToken.None).AsTask()));
     }
     private static byte[][] CancelFrames(bool client110Bridge,SessionSnapshot snapshot,LocalPlayerTradeState trade,ushort sequence)
     {
+        if(!Current(trade,snapshot))return [];
         var rows=trade.Offers.Select(o=>new LocalPlayerTradeReturn(o.TradeSlot,o.Source.Location,o.Source.Slot)).ToList();
         if(trade.Gold>0)rows.Add(new(0,0,0));
         var frames=new List<byte[]>{Frame(16,LocalPlayerTradePackets.Cancel(rows),sequence)};
-        if(snapshot.Get<LocalAccountSnapshot>() is {} account&&trade.Current(account)&&snapshot.Get<LocalAssetsSnapshot>() is {} assets)
+        if(snapshot.Get<LocalAssetsSnapshot>() is {} assets&&assets.Current(Account(snapshot)))
             frames.AddRange(InventoryFrames(client110Bridge,assets,sequence,trade.Offers));
         return frames.ToArray();
     }
