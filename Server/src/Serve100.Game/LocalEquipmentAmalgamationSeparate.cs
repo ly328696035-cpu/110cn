@@ -21,7 +21,9 @@ public static partial class LocalEquipmentCraftRules
         var material=templates.Get(fusion.SourceTemplateId)
             ??throw new InvalidDataException("Separation return template is unavailable");
         if(recipe.Group is not (1 or 2 or 4)||recipe.ResourceHash.Length!=64
-            ||(recipe.Group==1?material.Kind!=LocalItemKind.Stackable:material.Kind!=LocalItemKind.Equipment))
+            ||material.TemplateId!=fusion.SourceTemplateId
+            ||(recipe.Group==1?material.Kind!=LocalItemKind.Stackable||material.TemplateId!=LocalAmalgamationCore.ScentTemplateId
+                :material.Kind!=LocalItemKind.Equipment||!material.WornSlotIsNative||material.WornSlot!=target.Template.WornSlot))
             throw new InvalidDataException("Separation recipe is incomplete");
         var attributes=material.Kind==LocalItemKind.Stackable?new LocalItemAttributes(0,0)
             :new LocalItemAttributes((uint)seed%999999998+1,material.MaximumDurability);

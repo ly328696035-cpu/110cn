@@ -10,6 +10,8 @@ internal static partial class EquipmentAmalgamationTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN B653 separation refuses a mismatched return slot",()=>ReturnedFilm(true));
+        yield return ("110CN B653 separation returns the film matching its target slot",()=>ReturnedFilm(false));
         yield return ("110CN B652 fusion preserves a donor with independent detail by refusing consumption",()=>FilmDetail(true));
         yield return ("110CN B652 fusion consumes a plain matching film",()=>FilmDetail(false));
         yield return ("110CN B651 fusion rejects changed scent and fee metadata under the same hash",()=>FrozenMaterials(true));
@@ -206,6 +208,22 @@ internal static partial class EquipmentAmalgamationTests
         LocalEquipmentCraftPlan Apply()=>Fuse(armor,film,FusionRow(EquipmentCraftTests.Material,121,20),new Catalog());
         if(opaque)Check.Throws<InvalidDataException>(()=>Apply());
         else Check.Equal(Film,LocalItemRules.All(Apply().Assets).Single().Attributes.Amalgamation!.SourceTemplateId);
+        return Task.CompletedTask;
+    }
+
+    private static Task ReturnedFilm(bool wrongPart)
+    {
+        var armor=FusionRow(EquipmentCraftTests.Armor,9);
+        var film=FusionRow(Film,10);
+        var fused=LocalAmalgamationCore.Apply(armor,film);
+        var (account,bag)=EquipmentCraftTests.CraftBag(fused);
+        var request=new LocalEquipmentCraftCommand(2,LocalEquipmentCraftMethod.AmalgamationSeparate,0,armor.Slot,armor.Template.TemplateId);
+        var template=film.Template with {WornSlot=wrongPart?(ushort)14:film.Template.WornSlot};
+        var catalog=new Catalog();
+        LocalEquipmentCraftPlan SeparateFilm()=>LocalEquipmentCraftRules.Plan(account,bag,request,catalog,
+            new EquipmentCraftTests.OverrideTemplate(catalog,template),0,1);
+        if(wrongPart)Check.Throws<InvalidDataException>(()=>SeparateFilm());
+        else Check.Equal(film.Template,EquipmentSelectionTests.Item(SeparateFilm().Assets,Film).Template);
         return Task.CompletedTask;
     }
 }
