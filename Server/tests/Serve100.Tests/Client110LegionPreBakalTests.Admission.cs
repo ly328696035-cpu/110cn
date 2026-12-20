@@ -235,4 +235,16 @@ public static partial class Client110LegionPreBakalTests
         Check.Equal(!changed, Ack(frames, 2045)[0] == 1);
         Check.Equal(!changed, frames.Any(f => f.Opcode == 2262));
     }
+
+    private static async Task LegionNextPhase(bool changed)
+    {
+        await using var h = await IspinsPhaseHarness();
+        await h.SendAsync(2042, BuildC2042(101), 1);
+        int phase = changed ? 3 : 0;
+        await h.SendAsync(2044, BuildC2044(101, phase), 2);
+        var clear = await h.SendAsync(117, [0, 0], 3);
+        var panel = clear.Last(f => f.Opcode == 2263).Body;
+        Check.Equal(2, BinaryPrimitives.ReadInt32LittleEndian(panel.AsSpan(0x17 + phase * 8)));
+        Check.Equal(changed ? 0 : 1, BinaryPrimitives.ReadInt32LittleEndian(panel.AsSpan(0x0b)));
+    }
 }

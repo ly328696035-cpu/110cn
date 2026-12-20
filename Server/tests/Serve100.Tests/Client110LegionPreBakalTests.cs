@@ -58,6 +58,8 @@ public static partial class Client110LegionPreBakalTests
         yield return ("110CN B541 Legion final valid phase is still accessible", () => LegionPhaseRange(false));
         yield return ("110CN B542 Legion premature reward ACK cannot clear a dragon", () => LegionSettlementEvidence(true));
         yield return ("110CN B542 Legion confirmed clear tolerates next phase index", () => LegionSettlementEvidence(false));
+        yield return ("110CN B543 Legion clearing final dragon first preserves its clear", () => LegionNextPhase(true));
+        yield return ("110CN B543 Legion first dragon advances to second", () => LegionNextPhase(false));
         yield return ("110CN Pre-Bakal named board cells select their native maps and dynamic actors keep later room identities stable",
             PreBakalNamedMapsAndDynamicActorRanges);
         yield return ("110CN Pre-Bakal two sessions countdown entry first combat room leader and follower kills open the next door",

@@ -14,6 +14,19 @@ public static partial class Client110LegionPreBakalModule
 {
     private sealed partial class PassThroughSyncWrapper
     {
+        private static int NextPendingPhase(int cleared, int[] statuses, short[]? order = null)
+        {
+            int count = order is null ? statuses.Length : 3;
+            for (int offset = 1; offset <= count; offset++)
+            {
+                int phase = (cleared + offset) % count;
+                int boss = order is not null && (uint)order[phase] < (uint)statuses.Length ? order[phase] : phase;
+                if (statuses[boss] < 2)
+                    return phase;
+            }
+            throw new InvalidOperationException("Completed legion has no pending phase");
+        }
+
         private async ValueTask HandleManagedDungeonClearedAsync(
             RouteContext context,
             ushort sequence,
@@ -61,7 +74,7 @@ public static partial class Client110LegionPreBakalModule
                     }
                     else
                     {
-                        state.IspinsPhaseIndex = Math.Min(3, clearedPhase + 1);
+                        state.IspinsPhaseIndex = NextPendingPhase(clearedPhase, state.IspinsDragonStates);
                         state.IspinsDragonStates[state.IspinsPhaseIndex] = 1;
                         state.IspinsSelectedOper = -1;
                         state.IspinsSelectedCardId = -1;
@@ -255,7 +268,7 @@ public static partial class Client110LegionPreBakalModule
                     }
                     else
                     {
-                        state.CloisterPhaseIndex = Math.Min(2, clearedPhase + 1);
+                        state.CloisterPhaseIndex = NextPendingPhase(clearedPhase, state.CloisterBossStates, state.CloisterWeeklyBossOrder);
                         short nextBoss = state.CloisterWeeklyBossOrder[state.CloisterPhaseIndex];
                         if (nextBoss is >= 0 and < 5)
                             state.CloisterBossStates[nextBoss] = 1;
@@ -438,7 +451,7 @@ public static partial class Client110LegionPreBakalModule
                     }
                     else
                     {
-                        state.DuskyPhaseIndex = Math.Min(2, clearedPhase + 1);
+                        state.DuskyPhaseIndex = NextPendingPhase(clearedPhase, state.DuskyBossStates);
                         state.DuskyBossStates[state.DuskyPhaseIndex] = 1;
                         state.DuskyStageSelectedCards[state.DuskyPhaseIndex] = default;
                         state.DuskySelectedOper = -1;
