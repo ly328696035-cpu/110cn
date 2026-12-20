@@ -1500,6 +1500,8 @@ public static class Client110AssetsSkillsModule
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)
         {
+            var owner = LocalMailSelection.Capture(context.Session.Snapshot);
+            context = MailReplies(context, owner);
             byte tab;
             try
             {
@@ -1556,7 +1558,8 @@ public static class Client110AssetsSkillsModule
             ushort notLoaded = checked((ushort)Math.Min(short.MaxValue, page.NotLoaded));
             await ReplyAsync(context, Client110SkillsMailPackets.OpenMailboxOpcode, packet.Sequence,
                 Client110SkillsMailPackets.OpenMailboxAccepted(tab, notLoaded), token);
-            await ProjectMailbox110Async(context, packet.Sequence, outcome.Account, token, opening: true);
+            if (owner.Current(context.Session.Snapshot))
+                await ProjectMailbox110Async(context, packet.Sequence, outcome.Account, token, opening: true);
             return new("Client110Mailbox" + outcome.Result);
         }
     }

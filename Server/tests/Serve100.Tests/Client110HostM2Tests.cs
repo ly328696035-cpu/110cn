@@ -11,6 +11,10 @@ public static class Client110HostM2Tests
 {
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN B622 mailbox open ACK cannot load the next selection inbox", () => OpenAfterAck(true, 0));
+        yield return ("110CN B622 FedEx open ACK cannot clear the next selection list", () => OpenAfterAck(true, 1));
+        yield return ("110CN B622 mailbox open ACK refreshes an unchanged inbox", () => OpenAfterAck(false, 0));
+        yield return ("110CN B622 FedEx open ACK refreshes its original tab", () => OpenAfterAck(false, 1));
         yield return ("110CN B621 a saved letter cannot mark a new selection mailbox as seen", () => SaveAfterSelection(true));
         yield return ("110CN B621 saving a letter still refreshes the originating selection", () => SaveAfterSelection(false));
         yield return ("110CN B620 a committed mail claim does not update a later selection or its alarm baseline", () => ClaimAfterSelection(true));
@@ -2131,5 +2135,17 @@ public static class Client110HostM2Tests
             Check.Bytes(LocalCommercePackets.MailChanged([700], 3), h.Sent.Single(p => p.Opcode == 134).Body);
             Check.True(h.Sent.Any(p => p.Opcode == 97));
         }
+    }
+
+    private static async Task OpenAfterAck(bool change, byte tab)
+    {
+        await using var h = new HostHarness();
+        await SeedMailRoute(h);
+        var baseline = h.Session.Snapshot.Get<LocalMailAlarmState>();
+        var output = AfterMailAck(h, () => RefreshMailOwner(h, change));
+        await RouteMail(output, 96, [tab]);
+        Check.Equal((ushort)96, h.Sent.First().Opcode);
+        Check.Equal(change ? 0 : 1, h.Sent.Count(p => p.Opcode == (tab == 0 ? 97 : 2345)));
+        if (change) Check.True(ReferenceEquals(baseline, h.Session.Snapshot.Get<LocalMailAlarmState>()));
     }
 }
