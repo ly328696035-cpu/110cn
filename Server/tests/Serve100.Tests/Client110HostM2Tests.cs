@@ -11,6 +11,8 @@ public static class Client110HostM2Tests
 {
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN B620 a committed mail claim does not update a later selection or its alarm baseline", () => ClaimAfterSelection(true));
+        yield return ("110CN B620 a committed mail claim refreshes its own wallet and mailbox", () => ClaimAfterSelection(false));
         yield return ("110CN B619 a second debit during ACK94 suppresses the superseded N14 delta", () => AfterSiblingAck(true));
         yield return ("110CN B619 an unchanged sibling mail debit still projects its wallet", () => AfterSiblingAck(false));
         yield return ("110CN B618 a committed sibling parcel cannot project its bag to a later selection", () => SentSibling(true));
@@ -2087,5 +2089,26 @@ public static class Client110HostM2Tests
         Check.Equal(changed ? 2 : 1, h.Store.Account.Characters[1].Gameplay.Mailbox.Mails.Length);
         Check.Equal(1, h.Sent.Count(p => p.Opcode == 14));
         Check.Equal(changed ? 95900u : 97950u, BinaryPrimitives.ReadUInt32LittleEndian(h.Sent.Last(p => p.Opcode == 14).Body.AsSpan(9)));
+    }
+
+    private static async Task ClaimAfterSelection(bool change)
+    {
+        await using var h = new HostHarness();
+        await SeedMailRoute(h);
+        var baseline = h.Session.Snapshot.Get<LocalMailAlarmState>();
+        await RouteMail(AfterMailOutcome(h, change), 95, new PacketWriter().U8(0).U32(1).I64(700).Bytes());
+        Check.True(h.Store.Account.Selected!.Gameplay.Mailbox.Mails.Single().GoldClaimed);
+        Check.Equal(105000L, h.Session.Snapshot.Get<LocalAssetsSnapshot>()!.Gold);
+        if (change)
+        {
+            Check.Equal(0, h.Sent.Count);
+            Check.True(ReferenceEquals(baseline, h.Session.Snapshot.Get<LocalMailAlarmState>()));
+        }
+        else
+        {
+            Check.True(h.Sent.Any(p => p.Opcode == 95 && p.Body[0] == 1));
+            Check.True(h.Sent.Any(p => p.Opcode == 14));
+            Check.True(h.Sent.Any(p => p.Opcode == 97));
+        }
     }
 }

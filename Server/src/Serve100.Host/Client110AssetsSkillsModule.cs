@@ -1565,6 +1565,8 @@ public static class Client110AssetsSkillsModule
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)
         {
+            var owner = LocalMailSelection.Capture(context.Session.Snapshot);
+            context = MailReplies(context, owner);
             Client110ReceiveMailRequest req;
             try
             {
@@ -1616,14 +1618,18 @@ public static class Client110AssetsSkillsModule
             var claimed = outcome.Claims.Select(c => (MailId: c.Mail, ClaimId: c.Claim)).ToArray();
             await ReplyAsync(context, Client110SkillsMailPackets.ReceiveMailOpcode, packet.Sequence,
                 Client110SkillsMailPackets.ReceiveMailAccepted(req.Tab, claimed), token);
-            await ProjectOrdinaryBagChange110Async(context, packet.Sequence, beforeAssets, assets, token);
-            await ProjectCommonInventoryChange110Async(context, packet.Sequence, beforeAssets, assets, token);
-            await ProjectWeiyangInventoryChanges110Async(context, packet.Sequence, beforeAssets, assets, token);
-            await ProjectPetConsumableChange110Async(context, packet.Sequence, outcome.Account.Selected!, beforeAssets, assets, token);
-            await ProjectMedalInventoryChange110Async(context, packet.Sequence, beforeAssets, assets, token);
-            await ProjectMailbox110Async(context, packet.Sequence, outcome.Account, token);
+            if (!owner.Current(context.Session.Snapshot))
+                return new("Client110MailClaim" + outcome.Result);
+            var inventory = MailReplies(context, owner, assets);
+            await ProjectOrdinaryBagChange110Async(inventory, packet.Sequence, beforeAssets, assets, token);
+            await ProjectCommonInventoryChange110Async(inventory, packet.Sequence, beforeAssets, assets, token);
+            await ProjectWeiyangInventoryChanges110Async(inventory, packet.Sequence, beforeAssets, assets, token);
+            await ProjectPetConsumableChange110Async(inventory, packet.Sequence, outcome.Account.Selected!, beforeAssets, assets, token);
+            await ProjectMedalInventoryChange110Async(inventory, packet.Sequence, beforeAssets, assets, token);
+            if (owner.Current(context.Session.Snapshot))
+                await ProjectMailbox110Async(context, packet.Sequence, outcome.Account, token);
             if (outcome.PremiumChanged)
-                await Client110MallGiftModule.ProjectPremiumContractsAsync(context, packet.Sequence, assets.Premium, DateTimeOffset.UtcNow, includeZeroCharSlots: false, token);
+                await Client110MallGiftModule.ProjectPremiumContractsAsync(inventory, packet.Sequence, assets.Premium, DateTimeOffset.UtcNow, includeZeroCharSlots: false, token);
             return new("Client110MailClaim" + outcome.Result);
         }
     }
