@@ -16,7 +16,7 @@ public static partial class Client110AdvancedAndNoblesseTests
 
         private BoardProbe()
         {
-            session = new GameSession(64, new Audit20261205Executor(MailKeys));
+            session = new GameSession(64, new BoardDeliveryExecutor(this));
         }
 
         public static async Task<BoardProbe> Open()
@@ -174,6 +174,26 @@ public static partial class Client110AdvancedAndNoblesseTests
         public List<string> MailKeys { get; } = [];
 
         public ILocalItemTemplates Templates { get; set; } = new FakeNoblesseItemTemplates();
+
+        public bool ChangedSelection { get; set; }
+
+        private sealed class BoardDeliveryExecutor(BoardProbe b) : ICommandExecutor
+        {
+            private readonly Audit20261205Executor inner = new(b.MailKeys);
+
+            public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command, CommandContext context, CancellationToken token)
+            {
+                if (command is LocalSystemMailCommand mail)
+                {
+                    var channel = context.Snapshot.Get<LocalChannelState>()!;
+                    if (b.ChangedSelection)
+                        channel = channel with { SelectionGeneration = channel.SelectionGeneration + 1 };
+                    if (mail.ExpectedScope is { } scope && !scope.Matches(context.Snapshot.Get<LocalAccountSnapshot>(), channel))
+                        return ValueTask.FromResult(new CommandEffect("StaleSelection", new SeedStateOutcome([])));
+                }
+                return inner.ExecuteAsync(command, context, token);
+            }
+        }
 
         public ValueTask DisposeAsync() => session.DisposeAsync();
     }
@@ -482,5 +502,15 @@ public static partial class Client110AdvancedAndNoblesseTests
         Check.Equal(missing ? 0 : 1, b.MailKeys.Count);
         Check.Equal(missing ? 0 : 1, b.AltMailCount);
         Check.Equal(missing, (await b.Read()).LastRunSucceeded);
+    }
+
+    private static async Task NoblesseDeliverySelection(bool stale)
+    {
+        await using var b = await BoardProbe.Open();
+        await b.Save(BoardProbe.Victory());
+        b.ChangedSelection = stale;
+        await b.Send(2004, BoardProbe.Divide(), !stale);
+        Check.Equal(stale ? 0 : 1, b.MailKeys.Count);
+        Check.Equal(stale, (await b.Read()).LastRunSucceeded);
     }
 }

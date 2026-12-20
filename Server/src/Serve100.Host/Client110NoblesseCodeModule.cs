@@ -792,8 +792,9 @@ public static partial class Client110NoblesseCodeModule
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)
         {
-            var character = ResolveCharacter(context);
-            if (character is null)
+            var atRequest = context.Session.Snapshot;
+            var owner = atRequest.Get<LocalAccountSnapshot>();
+            if (owner?.Selected is not { } character)
             {
                 if (packet.Opcode != Client110NoblesseCodePackets.SyncExpandOpcode)
                     await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110NoblesseCodePackets.AckFailure(3), token);
@@ -1556,7 +1557,9 @@ public static partial class Client110NoblesseCodeModule
                 case Client110NoblesseCodePackets.DivideRewardOpcode: // C2004
                 {
                     var req = Client110NoblesseCodePackets.ReadC2004(packet.Body);
-                    string? accountName = context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Account;
+                    var deliveryScope = new LocalCommerceOwnerScope(owner.Account, owner.OwnerGuid, owner.Epoch, character.Id,
+                        atRequest.Get<LocalChannelState>()?.SelectionGeneration ?? 0);
+                    string accountName = owner.Account;
                     List<(int MemberIdx, int CharacNo, uint ItemId, uint Count)> chosenLoots = [];
                     int deliverySeq;
                     int clearDiff;
@@ -1631,7 +1634,7 @@ public static partial class Client110NoblesseCodeModule
 
                     // 铁律：先确认全部收件角色（含同账号副角色）邮件落库成功，再清空 LootItems 并复位状态，彻底杜绝异常丢奖！
                     var (allDelivered, hadItemsToDeliver) = await TryDeliverLootMailByRecipientAsync(
-                        context, packet.Sequence, accountName, character.Id, now, deliverySeq, clearDiff, usedEnhanced,
+                        context, packet.Sequence, deliveryScope, now, deliverySeq, clearDiff, usedEnhanced,
                         chosenLoots, clearMaterials, runtime, token);
                     if (hadItemsToDeliver && !allDelivered)
                     {

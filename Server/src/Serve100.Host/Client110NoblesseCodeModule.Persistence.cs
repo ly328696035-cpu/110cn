@@ -359,8 +359,7 @@ public static partial class Client110NoblesseCodeModule
     private static async ValueTask<(bool AllDelivered, bool HadItemsToDeliver)> TryDeliverLootMailByRecipientAsync(
         RouteContext context,
         ushort sequence,
-        string? accountName,
-        uint currentCharacterId,
+        LocalCommerceOwnerScope deliveryScope,
         int nowUnix,
         int deliverySeq,
         int difficulty,
@@ -410,7 +409,16 @@ public static partial class Client110NoblesseCodeModule
         // 按收件角色 ID 分组：分配的战利品归各自目标角色，通关基础结算材料归主角色
         var groupedEquipments = new Dictionary<ushort, List<LocalAssetGrant>>();
         var groupedStackables = new Dictionary<ushort, Dictionary<uint, ulong>>();
+        string accountName = deliveryScope.Account;
+        ushort currentCharacterId = deliveryScope.CharacterId;
         var accountSnapshot = context.Session.Snapshot.Get<LocalAccountSnapshot>();
+        bool IsCurrentOwner()
+        {
+            var snapshot = context.Session.Snapshot;
+            return snapshot.Active && deliveryScope.Matches(snapshot.Get<LocalAccountSnapshot>(), snapshot.Get<LocalChannelState>());
+        }
+        if (!IsCurrentOwner())
+            return (false, true);
         bool IsAccountChar(int characNo)
             => characNo is > 0 and <= ushort.MaxValue
                && (characNo == currentCharacterId
@@ -516,13 +524,15 @@ public static partial class Client110NoblesseCodeModule
                     Gold: 0,
                     slice);
 
+                if (!IsCurrentOwner())
+                    return (false, true);
                 bool batchOk = false;
                 try
                 {
                     if (recipientId == currentCharacterId)
                     {
                         var effect = await context.Session.SubmitAsync(
-                            new LocalSystemMailCommand(deliveryKey, draft, createdUnix),
+                            new LocalSystemMailCommand(deliveryKey, draft, createdUnix) { ExpectedScope = deliveryScope },
                             token);
                         if (effect.Outcome is LocalCommerceOutcome { Result: LocalCommerceStatus.MailDelivered, Account: { Selected: not null } deliveredAccount })
                         {
@@ -533,7 +543,7 @@ public static partial class Client110NoblesseCodeModule
                     else
                     {
                         batchOk = await runtime.AdvancedStore!.DeliverSystemMailToAccountCharacterAsync(
-                            accountName!, recipientId, deliveryKey, draft, createdUnix, token);
+                            accountName, recipientId, deliveryKey, draft, createdUnix, token);
                     }
                 }
                 catch
@@ -546,6 +556,8 @@ public static partial class Client110NoblesseCodeModule
             }
         }
 
+        if (!IsCurrentOwner())
+            return (false, true);
         if (latestMainAccount is not null)
             await Client110AssetsSkillsModule.ProjectMailbox110Async(context, sequence, latestMainAccount, token);
         return (allSucceeded, true);
