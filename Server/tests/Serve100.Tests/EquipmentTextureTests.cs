@@ -16,6 +16,7 @@ internal static class EquipmentTextureTests
         public bool Mythology {get;set;}
         public bool IncompatibleMythology {get;set;}
         public bool IncompatibleOzmaVariants {get;set;}
+        public bool StaleFilmTable {get;init;}
         public bool UnsupportedAmalgamationGroup {get;set;}
         public LocalEquipmentTextureMythologyDefinition? FindTextureMythology(uint id)=>!Mythology||id is not (Source or Output)?null:
             new(Get(id)! with {MythologyHash=id==Source?Hash:new('B',64),MythologyOptions=4},
@@ -42,7 +43,7 @@ internal static class EquipmentTextureTests
         public LocalEquipmentTextureDefinition? FindTexture(uint id)=>id==Source||id is >=7121 and <=7124
             ?new(id,[Source,7121,7122,7123,7124],Hash)
             :id is >=SirocoFilm and <=SirocoFilm+4
-            ?new(id,[SirocoFilm,SirocoFilm+1,SirocoFilm+2,SirocoFilm+3,SirocoFilm+4],Hash)
+            ?new(id,[SirocoFilm,SirocoFilm+1,SirocoFilm+2,SirocoFilm+3,SirocoFilm+4],StaleFilmTable?new string('B',64):Hash)
             :id is >=OzmaFilm and <=OzmaFilm+4
             ?new(id,[OzmaFilm,OzmaFilm+1,OzmaFilm+2,OzmaFilm+3,OzmaFilm+4],Hash):null;
         public ImmutableArray<byte> OzmaFilmOptions(uint sourceTemplate)=>sourceTemplate is >=OzmaFilm and <=OzmaFilm+4
@@ -68,6 +69,8 @@ internal static class EquipmentTextureTests
     }
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN B661 machine revolution texture refuses a stale film table",()=>MachineFilm(true));
+        yield return ("110CN B661 machine revolution texture converts both matching families",()=>MachineFilm(false));
         yield return ("110CN B660 portable texture requires the converter user class",()=>PortableJob(true));
         yield return ("110CN B660 portable texture permits the matching class at minimum level",()=>PortableJob(false));
         yield return ("110CN B659 portable texture uses an account-bound traded converter",()=>PortableTrade(true));
@@ -484,6 +487,25 @@ internal static class EquipmentTextureTests
         var device=EquipmentCraftTests.CraftRow(template,65,2);
         if(wrongJob)Check.Throws<InvalidDataException>(()=>ConvertPortable(device));
         else EquipmentCraftTests.CheckSupply(device,ConvertPortable(device).Assets);
+        return Task.CompletedTask;
+    }
+
+    private static Task MachineFilm(bool changed)
+    {
+        var catalog=new Catalog(38){StaleFilmTable=changed};
+        var source=EquipmentCraftTests.CraftRow(catalog.Get(Source)!,9);
+        var armor=source with {Attributes=source.Attributes with {Amalgamation=new(SirocoFilm){Group=6}}};
+        var device=EquipmentCraftTests.CraftRow(catalog.Get(SecondVoucher)!,65);
+        var (account,bag)=EquipmentCraftTests.CraftBag(armor,device);
+        var request=Request(bag) with {PortableTemplateId=(int)SecondVoucher};
+        LocalEquipmentCraftPlan ConvertFilm()=>LocalEquipmentCraftRules.Plan(account,bag,request,catalog,catalog,0);
+        if(changed)Check.Throws<InvalidDataException>(()=>ConvertFilm());
+        else
+        {
+            var converted=Item(ConvertFilm().Assets,Output);
+            Check.Equal(SirocoFilm+1,converted.Attributes.Amalgamation!.SourceTemplateId);
+            Check.Equal(armor.InstanceId,converted.InstanceId);
+        }
         return Task.CompletedTask;
     }
 }

@@ -79,11 +79,13 @@ public static partial class LocalEquipmentCraftRules
                 // 110CN Group 6 (MachineRevolution/Bakal armor) declares [equipment texture ignore],
                 // yet each armor fusion film still has 5 texture template variants in PVF.
                 // When a 5-texture group exists for the film, convert it in lockstep so client armor mastery matches.
-                if(fusion.Group==6 && catalog.FindTexture(fusion.SourceTemplateId) is {Outputs.Length:5} filmGroup
-                    && filmGroup.TemplateId==fusion.SourceTemplateId)
+                if(fusion.Group==6 && catalog.FindTexture(fusion.SourceTemplateId) is {} filmGroup)
                 {
+                    if(filmGroup.TemplateId!=fusion.SourceTemplateId||filmGroup.ResourceHash!=group.ResourceHash
+                        ||filmGroup.Outputs.IsDefault||filmGroup.Outputs.Length!=5||filmGroup.Outputs[command.Selection]==0)
+                        throw new InvalidDataException("Machine Revolution film texture group is incomplete or stale");
                     uint convertedFilm=filmGroup.Outputs[command.Selection];
-                    if(convertedFilm!=0 && convertedFilm!=fusion.SourceTemplateId)
+                    if(convertedFilm!=fusion.SourceTemplateId)
                         nextFusionSource=convertedFilm;
                 }
             }
