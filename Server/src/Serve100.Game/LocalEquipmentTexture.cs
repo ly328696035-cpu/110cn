@@ -198,7 +198,7 @@ public static partial class LocalEquipmentCraftRules
         if(definition.TemplateId!=id||definition.Method!=LocalEquipmentCraftMethod.Texture||definition.ResourceHash!=prepared.ResourceHash
             ||definition.MinimumTargetLevel<1||definition.MaximumTargetLevel>110||definition.MinimumTargetLevel>definition.MaximumTargetLevel
             ||target.Template.MinimumLevel<definition.MinimumTargetLevel||target.Template.MinimumLevel>definition.MaximumTargetLevel
-            ||prepared.Kind!=LocalItemKind.Stackable||account.Selected!.Level<prepared.MinimumLevel
+            ||prepared.Kind!=LocalItemKind.Stackable||!CanUseCraftItem(account.Selected!,prepared)
             ||LocalFixedExpirationPolicy.EffectiveResourceExpiration(prepared) is {} end&&end<=now)
             throw new InvalidDataException("Portable texture source or target is ineligible");
         // Native C1538 identifies the template only. Choose one current eligible

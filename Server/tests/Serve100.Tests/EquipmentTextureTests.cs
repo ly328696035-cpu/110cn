@@ -68,6 +68,8 @@ internal static class EquipmentTextureTests
     }
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN B660 portable texture requires the converter user class",()=>PortableJob(true));
+        yield return ("110CN B660 portable texture permits the matching class at minimum level",()=>PortableJob(false));
         yield return ("110CN B659 portable texture uses an account-bound traded converter",()=>PortableTrade(true));
         yield return ("110CN B659 portable texture keeps the original trade allowance",()=>PortableTrade(false));
         yield return("Equipment texture portable native template ID consumes one voucher without gold materials or NPC",Portable);
@@ -473,6 +475,15 @@ internal static class EquipmentTextureTests
         EquipmentCraftTests.CheckSupply(device,plan.Assets);
         Check.Equal(Output,Item(plan.Assets,Output).Template.TemplateId);
         Check.Equal(10000L,plan.Assets.Gold);
+        return Task.CompletedTask;
+    }
+
+    private static Task PortableJob(bool wrongJob)
+    {
+        var template=new Catalog().Get(SecondVoucher)! with {MinimumLevel=100,UsableJobs=wrongJob?(ushort)2:(ushort)1};
+        var device=EquipmentCraftTests.CraftRow(template,65,2);
+        if(wrongJob)Check.Throws<InvalidDataException>(()=>ConvertPortable(device));
+        else EquipmentCraftTests.CheckSupply(device,ConvertPortable(device).Assets);
         return Task.CompletedTask;
     }
 }
