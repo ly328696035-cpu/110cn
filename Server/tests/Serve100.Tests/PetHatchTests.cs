@@ -6,6 +6,21 @@ namespace Serve100.Tests;
 
 internal static class PetHatchTests
 {
+    private static Task InterruptedPreparation(bool edge)
+    {
+        static IEnumerable<uint> Broken()
+        {
+            yield return 900;
+            throw new IOException("Interrupted local index read");
+        }
+        var c=HatchCatalog();
+        if(edge)Check.Throws<IOException>(()=>c.Prepare(Broken()));
+        else Check.Equal(1,c.Prepare([900,900]));
+        Check.Equal(1,c.Prepare([900]));
+        Check.Equal(901u,c.Get(900)!.Pet.TemplateId);
+        return Task.CompletedTask;
+    }
+
     private static LocalPetHatchCatalog HatchCatalog()
     {
         string egg="[name]\n`Egg`\n[equipment type]\n`[creature]` 0\n[sub type]\n1\n[output index]\n901\n[attach type]\n`[sealing trade]`\n";
@@ -24,6 +39,8 @@ internal static class PetHatchTests
 
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("110CN B564 pet hatch retries unpublished eggs after interrupted enumeration",()=>InterruptedPreparation(true));
+        yield return("110CN B564 pet hatch handles repeated complete preparation",()=>InterruptedPreparation(false));
         yield return("110CN B563 pet hatch ignores unknown roots before a valid egg",()=>HatchRoots(true));
         yield return("110CN B563 pet hatch accepts indexed roots",()=>HatchRoots(false));
         yield return("Pet hatch native captured request complete length and explicit resource output qualification",Contract);

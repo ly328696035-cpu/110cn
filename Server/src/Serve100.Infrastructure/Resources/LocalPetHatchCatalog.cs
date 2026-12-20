@@ -24,13 +24,14 @@ public sealed class LocalPetHatchCatalog : ILocalPetHatchCatalog
         lock(_gate)
         {
             var next=_definitions.ToBuilder();
+            var pending=new HashSet<uint>();
             foreach(uint id in roots.Distinct())
             {
                 if(_attempted.Contains(id)||next.ContainsKey(id))continue;
                 // Keep the original bound for attempted roots. A full probe cache must
                 // not deny a real equipment entry. Positive results are bounded by that index.
                 string? path=_resources.OptionalIndex("equipment").GetValueOrDefault((long)id);
-                if(_attempted.Count<32768)_attempted.Add(id);
+                if(_attempted.Count+pending.Count<32768)pending.Add(id);
                 else if(path is null)throw new InvalidDataException("Pet hatch roots exceed the explicit catalog budget");
                 if(path is null)continue;
                 try
@@ -48,7 +49,9 @@ public sealed class LocalPetHatchCatalog : ILocalPetHatchCatalog
                 }
                 catch(InvalidDataException){ /* Unsupported transformations remain unavailable without consuming the egg. */ }
             }
-            _definitions=next.ToImmutable();return _definitions.Count;
+            _definitions=next.ToImmutable();
+            _attempted.UnionWith(pending);
+            return _definitions.Count;
         }
     }
     public static LocalPetHatchDefinition Parse(uint id,string source,string sourceHash,uint output,string target,string targetHash)
