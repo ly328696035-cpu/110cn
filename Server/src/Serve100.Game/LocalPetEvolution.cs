@@ -146,9 +146,7 @@ public static class LocalPetEvolutionRules
             var outTemplate = catalog.GetEquipmentTemplate(chosenId)
                 ?? throw new InvalidDataException("Equipment converter output template is unavailable");
             uint qSeed = (uint)((seed / 97u) % 999999990u) + 1u;
-            var grant = outTemplate.Kind == LocalItemKind.Stackable
-                ? LocalGiftBoxRules.Grant(outTemplate, 1, DateTimeOffset.FromUnixTimeSeconds(now))
-                : new LocalAssetGrant(outTemplate, 1, new(qSeed, outTemplate.MaximumDurability));
+            var grant = LocalGiftBoxRules.Grant(outTemplate, 1, DateTimeOffset.FromUnixTimeSeconds(now), qSeed);
             var eqAssets = LocalAssetMutations.PlanChange(account, before,
                 [new(source.InstanceId, 1, source), new(equipTarget.InstanceId, 1, equipTarget)],
                 [grant], new());

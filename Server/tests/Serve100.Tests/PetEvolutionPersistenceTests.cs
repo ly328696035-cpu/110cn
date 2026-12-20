@@ -11,10 +11,29 @@ namespace Serve100.Tests;
 
 internal static partial class PetEvolutionPersistenceTests
 {
+    private static Task ConvertedGearFacts(bool edge)
+    {
+        var (a,b)=AvatarServiceTestSeed.Empty();
+        var source=StackConverter.Row(StackConverter.Voucher,65);
+        var target=new LocalItemAsset(Guid.NewGuid(),GearConverter.Gear,1,0,9,new(1234,50),new byte[119].ToImmutableArray(),[]);
+        b=b with {Items=[source,target]};
+        var request=new LocalPetEvolutionCommand(1,65,0,0,146,0,9){ExpectedTargetTemplate=target.Template.TemplateId};
+        var plan=LocalPetEvolutionRules.Plan(a,b,request,new GearConverter(edge),1900000000);
+        LocalPetEvolutionRules.ValidatePlan(a,b,plan);
+        var result=plan.Assets.Items.Single();
+        Check.Equal((ushort)50,result.Attributes.Durability);
+        Check.Equal(edge?(byte)1:(byte)0,result.Attributes.Binding);
+        Check.Equal(edge?1900000600:0,System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(result.Raw119.AsSpan(56,4)));
+        Check.Equal(edge,result.Attributes.TradeState is {Limit:2,Completed:0});
+        return Task.CompletedTask;
+    }
+
     private const uint Stone=490708637, Input=400990573, Output=400990575;
 
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("110CN B570 equipment converter creates sealed deadline and finite trade state",()=>ConvertedGearFacts(true));
+        yield return("110CN B570 equipment converter keeps plain output durability",()=>ConvertedGearFacts(false));
         yield return ("110CN B569 evolution preserves an earlier original resource cutoff",
             () => EvolveAt(7, 80, false, lifetime: 600, original: 1900000900, sourceEnd: 1900000030, expectedEnd: 1900000030));
         yield return ("110CN B569 evolution keeps an earlier saved instance cutoff",
@@ -498,7 +517,7 @@ internal static partial class PetEvolutionPersistenceTests
         }
     }
 
-    private sealed class GearConverter : ILocalPetEvolutionCatalog
+    private sealed class GearConverter(bool timed=false) : ILocalPetEvolutionCatalog
     {
         public static readonly LocalItemTemplate Gear = new(100050867, LocalItemKind.Equipment, 9, 64, 17, 1, 50, 100,
             ushort.MaxValue, new('D', 64)) { WornSlotIsNative = true };
@@ -506,7 +525,9 @@ internal static partial class PetEvolutionPersistenceTests
             ? new(StackConverter.Voucher, ImmutableDictionary<uint,uint>.Empty, true)
                 { EquipmentInputs = [Gear.TemplateId, 100050868], EquipmentOutputs = [(100050868, 1)] } : null;
         public LocalPetEvolutionTarget? GetTarget(uint id) => null;
-        public LocalItemTemplate? GetEquipmentTemplate(uint id) => id == 100050868 ? Gear with { TemplateId = id } : null;
+        public LocalItemTemplate? GetEquipmentTemplate(uint id) => id == 100050868
+            ? Gear with { TemplateId = id, PvfGiftItem = timed, RelativeLifetimeSeconds = timed ? 600u : 0u,
+                InitialSealed = timed, TradePolicy = timed ? new(2, false, Gear.ResourceHash) : null } : null;
     }
 
     private static Task EpicInput(bool film, bool selection)
