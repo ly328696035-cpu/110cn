@@ -23,11 +23,11 @@ internal static partial class LocalExpertJobStallTests
         internal RouteContext[] Peers;
         internal LocalExpertJobShopState? Shop=>Keeper.Session.Snapshot.Get<LocalExpertJobShopState>();
 
-        private TownStall(byte job)
+        private TownStall(byte job,TimeProvider? clock)
         {
             _kind=job==3?(byte)0:(byte)3;
             var resources=new Craft110Resources();
-            Module=new(_store,resources,resources,resources,resources);
+            Module=new(_store,resources,resources,resources,resources,clock);
             Peers=[];
             Keeper=Connect(Player110(32,new(job,1,0,300,ImmutableHashSet<uint>.Empty),10));
             Buyer=Connect(Player110(31,null,200,Item(Armor,9)));
@@ -47,9 +47,9 @@ internal static partial class LocalExpertJobStallTests
             };
         }
 
-        internal static async Task<TownStall> Start(bool open=true,byte job=3)
+        internal static async Task<TownStall> Start(bool open=true,byte job=3,TimeProvider? clock=null)
         {
-            var f=new TownStall(job);
+            var f=new TownStall(job,clock);
             foreach(var peer in f.Peers)await peer.Session.SubmitAsync(new ObserveFrameCommand("Boot110"));
             if(open)Check.Equal("LocalExpertJobShopOpened",(await f.Open()).Outcome);
             f.Frames.Clear();
@@ -223,5 +223,20 @@ internal static partial class LocalExpertJobStallTests
             else Check.Equal(lost?"LocalExpertJobShopRejected":"LocalExpertJobShopEntered",result.Outcome);
         });
         Check.True(f.Buyer.Session.Snapshot.Active);
+    }
+
+    private sealed class AttemptClock(bool expire):TimeProvider
+    {
+        private int _reads;
+        public override DateTimeOffset GetUtcNow()=>DateTimeOffset.FromUnixTimeSeconds(At+(++_reads>1&&expire?1:0));
+    }
+
+    private static async Task ExpiryDuringPrepare(bool expire)
+    {
+        await using var f=await TownStall.Start(clock:new AttemptClock(expire));
+        var armor=Item(Armor,9) with {Attributes=new(1,40,ExpiresAt:At+1)};
+        await Change(f.Buyer,s=>[s.Get<LocalAssetsSnapshot>()! with {Items=[armor]}]);
+        await f.Enter();
+        Settlement(f,!expire,await f.Serve());
     }
 }

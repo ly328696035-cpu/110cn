@@ -86,6 +86,7 @@ public sealed partial class LocalExpertJobShopModule
                 [peer.Session]=Effect("Income",seller.Account,seller.Assets!,nextShop)
             };
             Require(Live(peer,shop!)&&SamePlace(context,peer),"Profession service location changed before commit");
+            ((LocalExpertJobShopProof)planned.Transfer.Proof).RequireUnexpired(planned.Transfer,Now);
             var committed=owners.TryCommit(effects,()=>
             {
                 try {prepared.Commit();return true;}
