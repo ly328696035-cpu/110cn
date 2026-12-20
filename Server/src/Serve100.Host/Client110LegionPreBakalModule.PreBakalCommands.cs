@@ -34,11 +34,15 @@ public static partial class Client110LegionPreBakalModule
             var scope = ResolvePartyScope(runtime, context, account, character);
             var state = scope.AuthoritativeState;
             bool alreadyStarting;
+            bool inProgress;
             lock (state.SyncRoot)
+            {
                 alreadyStarting = state.PreBakalState == PreBakalStateStarting;
+                inProgress = state.PreBakalState == PreBakalStateInProgress;
+            }
 
             uint[] memberErrors = new uint[4];
-            if (!scope.IsSenderLeader || ResolveActiveChannelType(context) != runtime.Catalog.PreBakal.ChannelType)
+            if (inProgress || !scope.IsSenderLeader || ResolveActiveChannelType(context) != runtime.Catalog.PreBakal.ChannelType)
                 memberErrors[0] = LegionGateErrorCode;
             else if (!alreadyStarting)
                 CheckPreBakalEntryGates(scope, runtime, memberErrors);

@@ -59,4 +59,13 @@ public static partial class Client110LegionPreBakalTests
         Check.Equal(changed ? 23 : 1, Ack(frames, 2064).Length);
         Check.Equal(!changed, frames.Any(f => f.Opcode == 2290));
     }
+
+    private static async Task PreBakalSecondStart(bool changed)
+    {
+        await using var h = await CreateHarnessAsync(83, 161, Client110LegionBakalCatalog.Default, false);
+        if (changed) await h.SendAsync(2064, [], 1);
+        var frames = await h.SendAsync(2064, [], 2);
+        Check.Equal(changed ? (byte)0 : (byte)1, Ack(frames, 2064)[0]);
+        Check.Equal(!changed, frames.Any(f => f.Opcode == 2291));
+    }
 }
