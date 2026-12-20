@@ -62,7 +62,6 @@ public static partial class Client110LegionPreBakalModule
                         ? found
                         : runtime.Catalog.Ispins.OperationTiers[0];
                     state.IspinsDragonStates[clearedPhase] = 2;
-                    state.IspinsPhaseRewardUsed[clearedPhase] = 1;
                     allFourCleared = state.IspinsDragonStates.All(s => s >= 2);
                     if (allFourCleared)
                     {
@@ -175,7 +174,15 @@ public static partial class Client110LegionPreBakalModule
 
                     lock (member.OwnState.SyncRoot)
                     {
-                        member.OwnState.IspinsPhaseRewardUsed[clearedPhase] = 1;
+                        var usage = member.OwnState.IspinsPhaseRewardUsed;
+                        if (runtime.StrictGates && usage[clearedPhase] >= runtime.Catalog.Ispins.WeeklyPhaseRewardLimit)
+                        {
+                            noRewardFlags[slot] = 1;
+                            basicLists[slot] = additionalLists[slot] = null;
+                            goldCardFlags[slot] = false;
+                            continue;
+                        }
+                        usage[clearedPhase] = runtime.StrictGates ? checked((ushort)(usage[clearedPhase] + 1)) : (ushort)1;
                         member.OwnState.PendingRewards.Enqueue(new Client110LegionRewardGrant(
                             DeliveryKey: $"ispins:{weekKey}:{clearedPhase}:{ispinsRunToken}:{member.Account.Account}:{member.Character.Id}",
                             ContentCode: "ispins",
@@ -256,7 +263,6 @@ public static partial class Client110LegionPreBakalModule
                     tier = runtime.Catalog.DimensionCloister.TryGetOperationTier(state.CloisterSelectedOper, out var found)
                         ? found
                         : runtime.Catalog.DimensionCloister.OperationTiers[0];
-                    state.CloisterPhaseRewardUsed[clearedPhase] = 1;
                     allThreeCleared = state.AreAllCloisterBossesCleared();
                     if (allThreeCleared)
                     {
@@ -374,7 +380,15 @@ public static partial class Client110LegionPreBakalModule
 
                     lock (member.OwnState.SyncRoot)
                     {
-                        member.OwnState.CloisterPhaseRewardUsed[clearedPhase] = 1;
+                        var usage = member.OwnState.CloisterPhaseRewardUsed;
+                        if (runtime.StrictGates && usage[clearedPhase] >= runtime.Catalog.DimensionCloister.WeeklyPhaseRewardLimit)
+                        {
+                            noRewardFlags[slot] = 1;
+                            basicLists[slot] = operLists[slot] = null;
+                            goldCardFlags[slot] = false;
+                            continue;
+                        }
+                        usage[clearedPhase] = runtime.StrictGates ? checked((ushort)(usage[clearedPhase] + 1)) : (ushort)1;
                         member.OwnState.PendingRewards.Enqueue(new Client110LegionRewardGrant(
                             DeliveryKey: $"cloister:{weekKey}:{clearedPhase}:{cloisterRunToken}:{member.Account.Account}:{member.Character.Id}",
                             ContentCode: "dimension_cloister",
@@ -439,7 +453,6 @@ public static partial class Client110LegionPreBakalModule
                         ? found
                         : runtime.Catalog.DuskyIsland.OperationTiers[0];
                     state.DuskyBossStates[clearedPhase] = 2;
-                    state.DuskyPhaseRewardUsed[clearedPhase] = 1;
                     allThreeCleared = state.DuskyBossStates.All(s => s >= 2);
                     if (allThreeCleared)
                     {
@@ -565,7 +578,15 @@ public static partial class Client110LegionPreBakalModule
 
                     lock (member.OwnState.SyncRoot)
                     {
-                        member.OwnState.DuskyPhaseRewardUsed[clearedPhase] = 1;
+                        var usage = member.OwnState.DuskyPhaseRewardUsed;
+                        if (runtime.StrictGates && usage[clearedPhase] >= runtime.Catalog.DuskyIsland.WeeklyPhaseRewardLimit)
+                        {
+                            noRewardFlags[slot] = 1;
+                            basicLists[slot] = additionalLists[slot] = null;
+                            goldCardFlags[slot] = false;
+                            continue;
+                        }
+                        usage[clearedPhase] = runtime.StrictGates ? checked((ushort)(usage[clearedPhase] + 1)) : (ushort)1;
                         member.OwnState.PendingRewards.Enqueue(new Client110LegionRewardGrant(
                             DeliveryKey: $"dusky:{weekKey}:{clearedPhase}:{duskyRunToken}:{member.Account.Account}:{member.Character.Id}",
                             ContentCode: "dusky_island",

@@ -259,4 +259,26 @@ public static partial class Client110LegionPreBakalTests
         Check.Equal(!changed, Ack(frames, 2044)[0] == 1);
         Check.Equal(!changed, frames.Any(f => f.Opcode == 29));
     }
+
+    private static async Task LegionWeeklyGrant(bool changed)
+    {
+        var deliveries = new List<string>();
+        await using var h = await IspinsPhaseHarness(changed, (_, grant, _) =>
+        {
+            deliveries.Add(grant.DeliveryKey);
+            return ValueTask.FromResult(true);
+        });
+        await SetLegionFame(h);
+        for (ushort seq = 1; seq <= 10; seq += 9)
+        {
+            Check.Equal(0u, StartError(await h.SendAsync(2042, BuildC2042(101), seq)));
+            await h.SendAsync(2046, BuildC2046OrC2079(2, 8), (ushort)(seq + 1));
+            await h.SendAsync(2044, BuildC2044(101, 0), (ushort)(seq + 2));
+            await h.SendAsync(117, [0, 0], (ushort)(seq + 3));
+            await h.SendAsync(2045, BuildC2045(101, 1, 1), (ushort)(seq + 4));
+            await h.SendAsync(72, [1, 2, 1], (ushort)(seq + 5));
+            await h.SendAsync(2043, BuildC2043(1), (ushort)(seq + 6));
+            Check.Equal(changed || seq == 1 ? 1 : 2, deliveries.Count);
+        }
+    }
 }
