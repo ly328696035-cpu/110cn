@@ -393,4 +393,18 @@ public static partial class Client110AdvancedAndNoblesseTests
         Check.Equal(500000, b.NoticeInt(2186, area + 32));
         Check.Equal(700000, b.NoticeInt(2186, area + 36));
     }
+
+    private static async Task NoblesseMovieRestart(bool settled)
+    {
+        await using var b = await BoardProbe.Open();
+        if (settled)
+            await b.Save(BoardProbe.Victory() with { RoomState = 2, BoardInitialized = true });
+        else
+            await b.Send(1996, []);
+        await b.Send(2003, []);
+        b.Restart();
+        await b.Send(1997, []);
+        Check.Equal(settled ? 4 : 1, b.NoticeInt(2185));
+        Check.Equal(settled ? 2 : 0, (await b.Read()).LootItems.Length);
+    }
 }

@@ -60,6 +60,8 @@ public static partial class Client110AdvancedAndNoblesseTests
         yield return ("110CN B639 a living party still resumes on the board", () => NoblesseWipeRestart(false));
         yield return ("110CN B640 boss part hp survives a saved movement and restart", () => NoblessePartsRestart(true));
         yield return ("110CN B640 boss part hp survives movement in memory", () => NoblessePartsRestart(false));
+        yield return ("110CN B641 skipping the victory movie survives restart and preserves loot", () => NoblesseMovieRestart(true));
+        yield return ("110CN B641 skipping during gameplay keeps the active board", () => NoblesseMovieRestart(false));
         yield return ("110CN Meister native vehicle skip closes phase 1 before phase 2 without waiting for a dungeon run", MeisterNativeVehicleSkipSequence);
         yield return ("110CN Noblesse battle admission rejection never acknowledges success and permits retry", NoblesseBoardBattleAdmissionAck);
         yield return ("110CN advanced ordinary-channel party start retreat and restart synchronize both members", AdvancedSemiRaidPartyStartAndRetreat);

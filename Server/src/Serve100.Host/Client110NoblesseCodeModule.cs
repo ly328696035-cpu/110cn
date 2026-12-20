@@ -1491,9 +1491,11 @@ public static partial class Client110NoblesseCodeModule
                     byte[] n2185;
                     byte[]? n2184 = null;
                     bool reenterWaiting = false;
+                    bool changed;
                     int nextRoomState;
                     lock (state.SyncRoot)
                     {
+                        changed = state.RoomState is 0 or 2;
                         if (state.RoomState == 0)
                         {
                             state.RoomState = 1; // 开场动画 -> 棋盘进行
@@ -1511,6 +1513,8 @@ public static partial class Client110NoblesseCodeModule
                         nextRoomState = state.RoomState;
                         n2185 = state.BuildN2185();
                     }
+                    if (changed)
+                        await PersistNoblesseStateAsync(context, character.Id, state, runtime, token);
                     await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110NoblesseCodePackets.AckEmptySuccess(), token);
                     if (n2184 is not null)
                         await SendNoticeAsync(context, Client110NoblesseCodePackets.UserDataNoticeOpcode, packet.Sequence, n2184, token);
