@@ -7,6 +7,8 @@ internal static class LocalAuctionQuoteTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN B584 same price and stock do not authorize a substituted escrow instance after a partial sale",()=>Run(()=>OriginalEscrow(true)));
+        yield return ("110CN B584 same escrow instance with exact remaining quantity can be bought on the original page",()=>Run(()=>OriginalEscrow(false)));
         yield return ("110CN B329 auction quote invalidates an altered deadline in either direction",()=>Run(()=>QuoteDeadline(true)));
         yield return ("110CN B329 auction quote retains the original deadline after a partial fill",()=>Run(()=>QuoteDeadline(false)));
         yield return("Auction quotes consume one shown stock revision and replay without charging after unrelated changes",()=>Run(Replay));
@@ -123,5 +125,20 @@ internal static class LocalAuctionQuoteTests
             Check.Throws<InvalidDataException>(()=>Buy(1001));
         }
         else Check.Equal(2u,Buy(listing.ExpiresAt).Quantity);
+    }
+
+    private static void OriginalEscrow(bool replace)
+    {
+        var account=Account();
+        var lot=Listing() with {Item=LocalPlayerTradeTests.Item(10)};
+        var first=LocalAuctionQuoteRules.Resolve(LocalAuctionQuoteRules.Issue(account,[lot]),account,lot,2,200,110,0,200);
+        var rest=lot with {Revision=1,Quantity=8,Item=lot.Item! with {Count=8}};
+        LocalAuctionQuoteDecision Buy(LocalAuctionListing row)=>LocalAuctionQuoteRules.Resolve(first.Quotes,account,row,1,100,110,0,201,1);
+        if(replace)
+        {
+            Check.Throws<InvalidDataException>(()=>Buy(rest with {Item=rest.Item! with {InstanceId=Guid.NewGuid()}}));
+            Check.Throws<InvalidDataException>(()=>Buy(rest with {CreatedAt=101}));
+        }
+        else Check.Equal(1u,Buy(rest).Quantity);
     }
 }

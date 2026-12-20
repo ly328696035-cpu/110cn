@@ -5,6 +5,7 @@ namespace Serve100.Game;
 public sealed record LocalAuctionQuote(long ListingId,long Revision,uint ItemId,byte Subtype,uint Quantity,long UnitPrice,long ExpiresAt,
     bool Consumed=false,uint PurchasedQuantity=0,long PurchasedPrice=0)
 {
+    public LocalAuctionListing? Original {get;init;}
     public ImmutableArray<LocalAuctionQuoteReceipt> Receipts {get;init;}=[];
 }
 public sealed record LocalAuctionQuoteReceipt(ushort Sequence,uint RequestedQuantity,uint Quantity,long Price,long ListingRevision)
@@ -29,7 +30,7 @@ public static class LocalAuctionQuoteRules
             ||rows.Select(l=>l.Id).Distinct().Count()!=rows.Length)
             throw new InvalidDataException("Auction quote page is invalid");
         return new(account.OwnerGuid,account.Epoch,account.Selected.Id,Guid.NewGuid(),rows.ToImmutableDictionary(l=>l.Id,
-            l=>new LocalAuctionQuote(l.Id,l.Revision,l.ItemId,l.Subtype,l.Quantity,l.UnitPrice,l.ExpiresAt))){SearchSequence=searchSequence,SearchPosition=searchPosition};
+            l=>new LocalAuctionQuote(l.Id,l.Revision,l.ItemId,l.Subtype,l.Quantity,l.UnitPrice,l.ExpiresAt){Original=l})){SearchSequence=searchSequence,SearchPosition=searchPosition};
     }
     public static LocalAuctionQuoteDecision Resolve(LocalAuctionQuotes quotes,LocalAccountSnapshot account,LocalAuctionListing listing,
         uint requestedQuantity,long price,uint itemId,byte subtype,long now,ushort requestSequence=0,long? requestPosition=null,bool? isNew=null,
@@ -74,6 +75,11 @@ public static class LocalAuctionQuoteRules
         if(quote.ExpiresAt<=now||listing.ExpiresAt!=quote.ExpiresAt||listing.Revision!=quote.Revision
             ||listing.Quantity!=quote.Quantity||listing.UnitPrice!=quote.UnitPrice||listing.ItemId!=itemId||listing.Subtype!=subtype)
             throw new InvalidDataException("Auction stock changed after its quoted search; search again");
+        if(quote.Original is not {} original||original.Id!=listing.Id||original.CreatedAt!=listing.CreatedAt
+            ||listing.CreatedAt>now||original.GoldAmount!=listing.GoldAmount
+            ||(original.Item is null?listing.Item is not null:
+                listing.Item is null||!LocalItemRules.Same(original.Item with {Count=listing.Quantity},listing.Item)))
+            throw new InvalidDataException("Auction escrow differs from the shown quote; search again");
         var recent=quote.Receipts.Add(new(requestSequence,requestedQuantity,quantity,price,quote.Revision){NativeRequestPosition=requestPosition});
         if(recent.Length>64)recent=recent.RemoveAt(0);
         var consumed=quote with {Consumed=true,PurchasedQuantity=quantity,PurchasedPrice=price,Receipts=recent};
