@@ -56,7 +56,7 @@ public static partial class LocalEquipmentCraftRules
                 throw new InvalidDataException("Portable inheritance device or target is ineligible");
             var voucher=rows.Where(row=>row.Template.TemplateId==id&&row.Count>0&&row.InstanceId!=Guid.Empty
                 &&LocalItemQuickSlots.OpenInventory(row,before)&&LocalItemRules.SameBoxSourceTemplate(row.Template,template)
-                &&!row.Attributes.Locked&&!LocalFixedExpirationPolicy.IsExpired(row,now)&&LocalItemRules.OrdinaryNew(row))
+                &&!row.Attributes.Locked&&!LocalFixedExpirationPolicy.IsExpired(row,now)&&LocalItemRules.OrdinaryUsable(row))
                 .OrderBy(row=>row.Slot).FirstOrDefault()??throw new InvalidDataException("Portable inheritance device is missing expired locked or changed");
             debits.Add(new(voucher.InstanceId,1,voucher));
         }

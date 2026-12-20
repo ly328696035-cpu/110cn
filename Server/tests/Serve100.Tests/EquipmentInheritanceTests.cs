@@ -31,6 +31,8 @@ internal static partial class EquipmentInheritanceTests
     }
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN B663 portable inheritance uses a legally traded device",()=>InheritanceTrade(true));
+        yield return ("110CN B663 portable inheritance leaves unused trade charges intact",()=>InheritanceTrade(false));
         yield return ("110CN B662 portable inheritance rejects a device for a different class",()=>InheritanceJob(true));
         yield return ("110CN B662 portable inheritance accepts a qualifying level and class",()=>InheritanceJob(false));
         yield return ("Equipment inheritance native1722 has a service route",()=> {
@@ -150,6 +152,16 @@ internal static partial class EquipmentInheritanceTests
         var device=EquipmentCraftTests.CraftRow(template,65,2);
         if(restricted)Check.Throws<InvalidDataException>(()=>InheritWith(device));
         else Check.Equal((byte)8,Item(InheritWith(device).Assets,Target).Attributes.Reinforcement);
+        return Task.CompletedTask;
+    }
+
+    private static Task InheritanceTrade(bool traded)
+    {
+        var device=EquipmentCraftTests.TradableSupply(EquipmentCraftTests.CraftRow(new Catalog().Get(Voucher)!,65,2),traded);
+        var result=InheritWith(device);
+        EquipmentCraftTests.CheckSupply(device,result.Assets);
+        Check.Equal((byte)0,Item(result.Assets,Source).Attributes.Reinforcement);
+        Check.Equal((byte)8,Item(result.Assets,Target).Attributes.Reinforcement);
         return Task.CompletedTask;
     }
 }
