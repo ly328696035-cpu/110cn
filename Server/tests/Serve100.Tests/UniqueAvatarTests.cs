@@ -12,7 +12,25 @@ namespace Serve100.Tests;
 
 internal static class UniqueAvatarTests
 {
-    private sealed class Catalog(bool clone=false):ILocalUniqueAvatarCatalog
+    private static Task UpgradeOutputJob(bool edge)
+    {
+        var c=new Catalog(outputJobs:edge?(ushort)2:(ushort)1);
+        var (a,b)=AvatarServiceTestSeed.Materialized(c.Source,65);
+        var prior=a.Selected!;
+        var row=prior.Gameplay.SpecialAssets.Items.Single() with {Template=c.Inputs[100].Template};
+        var selected=prior with {Gameplay=prior.Gameplay with {SpecialAssets=prior.Gameplay.SpecialAssets with {Items=[row]}}};
+        a=a with {Selected=selected,Characters=[selected]};
+        LocalUniqueAvatarPlan Upgrade(int roll)=>LocalUniqueAvatarRules.Plan(a,b,Request(),c,1800000000,roll,0,1234569);
+        if(edge)
+        {
+            Check.Throws<InvalidDataException>(()=>Upgrade(0));
+            Check.Throws<InvalidDataException>(()=>Upgrade(9999));
+        }
+        else Check.True(Upgrade(0).Upgraded);
+        return Task.CompletedTask;
+    }
+
+    private sealed class Catalog(bool clone=false,ushort outputJobs=ushort.MaxValue):ILocalUniqueAvatarCatalog
     {
         public LocalItemTemplate Source=new(490706388,LocalItemKind.Stackable,65,120,ushort.MaxValue,1000,0,1,ushort.MaxValue,new('A',64)){PvfGiftItem=true};
         public LocalItemTemplate Reward=new(201,LocalItemKind.Stackable,65,120,ushort.MaxValue,1000,0,1,ushort.MaxValue,new('B',64)){PvfGiftItem=true};
@@ -20,13 +38,15 @@ internal static class UniqueAvatarTests
             SpecialAssetsTests.Template(LocalSpecialItemKind.Avatar,1,x),x is 100 or 103?(byte)3:(byte)2,true));
         public static LocalAvatarBoxProduct Product(LocalSpecialTemplate t)=>new(t,new byte[]{0,4,20}.ToImmutableDictionary(x=>x,_=>ushort.MaxValue)){Model=3};
         public LocalUniqueAvatarDefinition? Definition(byte job)=>new(Source,1,12,4,[5,10,5,10],[new(Reward,5,5000),new(Reward,10,5000)],
-            [new(Reward,3,100),new(Reward,6,50)],[new(1,Product(SpecialAssetsTests.Template(LocalSpecialItemKind.Avatar,1,300)),clone,[])]);
+            [new(Reward,3,100),new(Reward,6,50)],[new(1,Product(SpecialAssetsTests.Template(LocalSpecialItemKind.Avatar,1,300) with {UsableJobs=outputJobs}),clone,[])]);
         public LocalAvatarCompoundInput? Input(uint id)=>Inputs.GetValueOrDefault(id);
         public bool Clone(uint id)=>clone&&Inputs.GetValueOrDefault(id)?.Grade==3;
     }
     private static LocalUniqueAvatarCommand Request(int mode=0)=>new(1787,mode,mode==1?-1:65,mode==2?0:1,mode==2?3:2,0,300,4,1);
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("110CN B561 unique avatar refuses a foreign product even with a shared option",()=>UpgradeOutputJob(true));
+        yield return("110CN B561 unique avatar accepts both target and option job",()=>UpgradeOutputJob(false));
         yield return("Unique avatar native45B request10B result energy and opaque prefix vectors",Wire);
         yield return("Unique avatar upgrade inherits clone appearance sockets and dye without loosening ordinary creation",InheritedDetails);
     }

@@ -78,7 +78,9 @@ public static class LocalUniqueAvatarRules
         var product=d.Products.SingleOrDefault(x=>x.Season==r.Season&&x.Product.Template.TemplateId==r.Product)
             ??throw new InvalidDataException("Unique product is not in the selected PVF season");
         var rareInputs=r.Mode==2?state.Items.Where(x=>removed.Contains(x.InstanceId)).ToArray():[primary];
-        if(product.Product.Template.WornSlot!=primary.Template.WornSlot||product.IsClone!=rareInputs.Any(x=>catalog.Clone(x.Template.TemplateId))
+        if(product.Product.Template.WornSlot!=primary.Template.WornSlot
+            ||!LocalItemRules.PermitsJob(product.Product.Template.UsableJobs,c.Job)
+            ||product.IsClone!=rareInputs.Any(x=>catalog.Clone(x.Template.TemplateId))
             ||rareInputs.Any(x=>!product.Targets.IsEmpty&&!product.Targets.Contains(x.Template.TemplateId))
             ||!product.Product.Abilities.TryGetValue((byte)r.Ability,out ushort jobs)||!LocalItemRules.PermitsJob(jobs,c.Job))
             throw new InvalidDataException("Unique product part, clone type, season material or ability differs from PVF");
