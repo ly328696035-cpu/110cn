@@ -59,8 +59,12 @@ public static class Client110GuildSnapshotDocument
                     guild.TodayAttendedMembers is null || guild.CargoHistory is null || guild.MileageHistory is null ||
                     guild.ChatHistory is null ||
                     guild.Npcs.Any(row => row.Value is null || row.Key == 0 || row.Value.NpcId != row.Key) ||
+                    guild.CargoHistory.Contains(null!) || guild.MileageHistory.Contains(null!) ||
+                    guild.ChatHistory.Contains(null!) || guild.CommonBenefits.Contains(null!) ||
+                    guild.Hongbaos.Any(h => h is null || h.Takers is null || h.Takers.Contains(null!)) ||
                     guild.Members.Any(row => row.Key == 0 || row.Value is null || row.Value.CharacterId != row.Key ||
-                        row.Value.IndividualBenefits is null || row.Value.ClaimedSpecRewards is null))
+                        row.Value.IndividualBenefits is null || row.Value.IndividualBenefits.Contains(null!) ||
+                        row.Value.ClaimedSpecRewards is null))
                     throw new InvalidDataException("Invalid identity or missing collections in the 110CN guild snapshot.");
             }
     }

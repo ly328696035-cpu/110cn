@@ -26,6 +26,8 @@ internal static partial class LocalGuildTests
         yield return ("110CN B507 guild explicit changes advance the saved period", () => PreviewGuild(false));
         yield return ("110CN B508 guild a facility cannot carry the identity of a different station", () => SnapshotFacility(true));
         yield return ("110CN B508 guild matching persisted facility identity keeps its upgrade", () => SnapshotFacility(false));
+        yield return ("110CN B509 guild null gift history cannot disable all subsequent claims", () => SnapshotRows(true));
+        yield return ("110CN B509 guild empty legacy gift history survives opening", () => SnapshotRows(false));
     }
 
     private sealed class GuildFiles : IDisposable
@@ -183,6 +185,16 @@ internal static partial class LocalGuildTests
             Check.Throws<InvalidDataException>(() => Client110GuildSnapshotDocument.Write(snapshot));
         }
         else Check.Equal(npc.UpgradeEndsAt, Client110GuildSnapshotDocument.Read(bytes).Guilds[7].Npcs[400001060].UpgradeEndsAt);
+        return Task.CompletedTask;
+    }
+
+    private static Task SnapshotRows(bool missing)
+    {
+        string json = """{"Version":1,"Guilds":{"7":{"GuildId":7,"Hongbaos":[{"HongbaoId":5}]}}}""";
+        if (missing) json = json.Replace("5}", "5,\"Takers\":[null]}");
+        var bytes = Encoding.UTF8.GetBytes(json);
+        if (missing) Check.Throws<InvalidDataException>(() => Client110GuildSnapshotDocument.Read(bytes));
+        else Check.Equal(0, Client110GuildSnapshotDocument.Read(bytes).Guilds[7].Hongbaos.Single().Takers.Count);
         return Task.CompletedTask;
     }
 }
