@@ -1669,6 +1669,8 @@ public static class Client110AssetsSkillsModule
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)
         {
+            var owner = LocalMailSelection.Capture(context.Session.Snapshot);
+            context = MailReplies(context, owner);
             LocalMailRequest change;
             try
             {
@@ -1714,7 +1716,8 @@ public static class Client110AssetsSkillsModule
 
             await ReplyAsync(context, Client110SkillsMailPackets.MailStateChangeOpcode, packet.Sequence,
                 LocalCommercePackets.MailChanged(change.Ids, change.State), token);
-            await ProjectMailbox110Async(context, packet.Sequence, outcome.Account, token);
+            if (owner.Current(context.Session.Snapshot))
+                await ProjectMailbox110Async(context, packet.Sequence, outcome.Account, token);
             return new("Client110MailChange" + outcome.Result);
         }
     }

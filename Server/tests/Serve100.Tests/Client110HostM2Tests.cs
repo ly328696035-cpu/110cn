@@ -11,6 +11,8 @@ public static class Client110HostM2Tests
 {
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN B621 a saved letter cannot mark a new selection mailbox as seen", () => SaveAfterSelection(true));
+        yield return ("110CN B621 saving a letter still refreshes the originating selection", () => SaveAfterSelection(false));
         yield return ("110CN B620 a committed mail claim does not update a later selection or its alarm baseline", () => ClaimAfterSelection(true));
         yield return ("110CN B620 a committed mail claim refreshes its own wallet and mailbox", () => ClaimAfterSelection(false));
         yield return ("110CN B619 a second debit during ACK94 suppresses the superseded N14 delta", () => AfterSiblingAck(true));
@@ -2108,6 +2110,25 @@ public static class Client110HostM2Tests
         {
             Check.True(h.Sent.Any(p => p.Opcode == 95 && p.Body[0] == 1));
             Check.True(h.Sent.Any(p => p.Opcode == 14));
+            Check.True(h.Sent.Any(p => p.Opcode == 97));
+        }
+    }
+
+    private static async Task SaveAfterSelection(bool change)
+    {
+        await using var h = new HostHarness();
+        await SeedMailRoute(h);
+        var baseline = h.Session.Snapshot.Get<LocalMailAlarmState>();
+        await RouteMail(AfterMailOutcome(h, change), 134, new PacketWriter().U32(1).I64(700).U16(3).Bytes());
+        Check.True(h.Store.Account.Selected!.Gameplay.Mailbox.Mails.Single().Saved);
+        if (change)
+        {
+            Check.Equal(0, h.Sent.Count);
+            Check.True(ReferenceEquals(baseline, h.Session.Snapshot.Get<LocalMailAlarmState>()));
+        }
+        else
+        {
+            Check.Bytes(LocalCommercePackets.MailChanged([700], 3), h.Sent.Single(p => p.Opcode == 134).Body);
             Check.True(h.Sent.Any(p => p.Opcode == 97));
         }
     }
