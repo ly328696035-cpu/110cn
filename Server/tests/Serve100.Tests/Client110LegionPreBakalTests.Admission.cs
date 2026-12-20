@@ -122,4 +122,16 @@ public static partial class Client110LegionPreBakalTests
         Check.Equal(!changed, Ack(frames, 2079)[0] == 1);
         Check.Equal(!changed, frames.Any(f => f.Opcode == 2322));
     }
+
+    private static async Task CardDomain(bool changed)
+    {
+        foreach (var (channel, town, opcode, valid, invalid) in new[]
+            { (81, 146, 2046, 11, -1), (84, 160, 2079, 9, 10), (91, 178, 2142, 13, 14) })
+        {
+            await using var h = await CreateHarnessAsync(channel, (ushort)town, Client110LegionBakalCatalog.Default, false);
+            var frames = await h.SendAsync((ushort)opcode, BuildC2046OrC2079(2, (short)(changed ? invalid : valid)), 1);
+            Check.Equal(!changed, Ack(frames, (ushort)opcode)[0] == 1);
+            Check.Equal(!changed, frames.Any(f => f.Class == 0));
+        }
+    }
 }

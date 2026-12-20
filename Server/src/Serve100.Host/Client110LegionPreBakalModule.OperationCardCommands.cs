@@ -25,6 +25,7 @@ public static partial class Client110LegionPreBakalModule
         {
             var req = Client110LegionPreBakalPackets.ReadC2046(packet.Body);
             if (req.Action is not (1 or 2 or 4)
+                || (req.Action == 2 && req.OperIndex is < 0 or > 11)
                 || ResolveActiveChannelType(context) != runtime.Catalog.Ispins.ChannelType
                 || (scope.IsMultiMemberParty && !scope.IsSenderLeader))
             {
@@ -164,6 +165,7 @@ public static partial class Client110LegionPreBakalModule
         {
             var req = Client110LegionPreBakalPackets.ReadC2079(packet.Body);
             if (req.Action is not (1 or 2 or 4)
+                || (req.Action == 2 && req.OperIndex is < 0 or > 9)
                 || ResolveActiveChannelType(context) != runtime.Catalog.DimensionCloister.ChannelType
                 || (scope.IsMultiMemberParty && !scope.IsSenderLeader))
             {
@@ -300,6 +302,7 @@ public static partial class Client110LegionPreBakalModule
         {
             var req = Client110LegionPreBakalPackets.ReadC2142(packet.Body);
             if (req.Action is not (1 or 2 or 4)
+                || (req.Action == 2 && req.OperIndex is < 0 or > 30 or 14)
                 || ResolveActiveChannelType(context) != runtime.Catalog.DuskyIsland.ChannelType
                 || (scope.IsMultiMemberParty && !scope.IsSenderLeader))
             {
