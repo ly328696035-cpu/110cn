@@ -178,11 +178,12 @@ public sealed partial class LocalExpertJobShopModule(ILocalSocialTransferStore s
         }
         var applicant=Identify(context.Session.Snapshot);
         var peer=Peer(context,id);
+        var requestedShop=peer.Session.Snapshot.Get<LocalExpertJobShopState>()?.ShopId;
         await using var owners=await LocalSocialOwners.AcquireAsync([context,peer],token);
         Require(Identify(owners.Snapshot(context))==applicant,"Profession stall visitor changed while waiting");
         await ReadAsync(context,owners,token);var keeper=await ReadAsync(peer,owners,token);
         var shop=owners.Snapshot(peer).Get<LocalExpertJobShopState>();
-        Require(shop is not null&&Live(peer,shop)&&SamePlace(context,peer),"Profession stall has closed or moved");
+        Require(shop is not null&&shop.Character==id&&shop.ShopId==requestedShop&&Live(peer,shop)&&SamePlace(context,peer),"Profession stall has closed or moved");
         var expert=keeper.Account.Selected!.Gameplay.ExpertJob!;
         var visit=new LocalExpertJobShopVisit(context.Session.Id,Account(owners.Snapshot(context)).Epoch,
             Account(owners.Snapshot(context)).Selected!.Id,peer.Session.Id,shop!.ShopId,shop.Fee)
