@@ -8,6 +8,8 @@ internal static partial class Client110CollectionTests
 {
     public static IEnumerable<(string, Func<Task>)> DatabaseCases()
     {
+        yield return ("110CN B749 碎片道具按存储时钟与实际格位判定可用性", () => PieceDeadline(true));
+        yield return ("110CN B749 有效道具扣一份并记入碎片", () => PieceDeadline(false));
         yield return ("110CN B748 怪物图鉴写入绑定角色与账号资产版本", () => PieceRevision(true));
         yield return ("110CN B748 同版本碎片预写可撤销", () => PieceRevision(false));
         yield return ("110CN B747 区域奖满包转信时保留原封装", () => RegionMail(true));
@@ -279,5 +281,25 @@ internal static partial class Client110CollectionTests
                 Check.True(write.Success.Outcome is Client110MonsterCollectionOutcome { UpdatedCollectionNo: 1 });
             }
             Check.True(LocalItemRules.SameAssets(f.Assets, await f.Store.ReadAssetsAsync(f.Account, default)));
+        });
+
+    private static Task PieceDeadline(bool expired)
+        => WithSource(Timed(10329653), async f =>
+        {
+            f.Store.InitializeClient110MonsterCollection(Catalog());
+            f.Clock.Now += expired ? 60 : 59;
+            if (expired)
+            {
+                await Check.ThrowsAsync<LocalMonsterCollectionRefusal>(async () => { using var write = await UsePiece(f); });
+                Check.True(LocalItemRules.SameAssets(f.Assets, await f.Store.ReadAssetsAsync(f.Account, default)));
+                Check.True((await f.Store.ReadMonsterCollectionAsync(f.Account, default)).Monsters.IsEmpty);
+                return;
+            }
+            using var ok = await UsePiece(f);
+            var result = (Client110MonsterCollectionOutcome)ok.Success.Outcome!;
+            Check.True(ok.Commit() is null);
+            var bag = await f.Store.ReadAssetsAsync(result.Account!, default);
+            Check.Equal(1u, bag.Items.Single(x => x.InstanceId == f.Item.InstanceId).Count);
+            Check.Equal(1, (await f.Store.ReadMonsterCollectionAsync(result.Account!, default)).GetMonster(1).Pieces[1]);
         });
 }

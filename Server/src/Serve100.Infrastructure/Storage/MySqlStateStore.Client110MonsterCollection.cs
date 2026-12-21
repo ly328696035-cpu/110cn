@@ -181,6 +181,10 @@ internal sealed partial class MySqlStateStore : IClient110MonsterCollectionStore
             var before = await ReadAssets(write.Connection, write.Transaction, current, token);
             var item = before.Items.FirstOrDefault(row => row.Location == 0 && row.Slot == request.Slot && row.Count > 0)
                 ?? throw new LocalMonsterCollectionRefusal(0x72, $"Monster piece item not found in slot {request.Slot}");
+            var now = _clock.GetUtcNow();
+            if (!LocalItemQuickSlots.OpenInventory(item, before) || item.Attributes.Locked
+                || LocalFixedExpirationPolicy.IsExpired(item, now.ToUnixTimeSeconds()))
+                throw new LocalMonsterCollectionRefusal(3, "Monster piece item unavailable");
             if (!catalog.StackableToPieceNo.TryGetValue(item.Template.TemplateId, out int pieceNo))
                 throw new LocalMonsterCollectionRefusal(3, $"Item {item.Template.TemplateId} is not a monster collection piece");
 
@@ -191,7 +195,7 @@ internal sealed partial class MySqlStateStore : IClient110MonsterCollectionStore
                 throw new LocalMonsterCollectionRefusal(3, $"Monster piece {pieceNo} reached capacity");
 
             var consume = ImmutableArray.Create(new LocalAssetDebit(item.InstanceId, 1, item));
-            var proposed = LocalAssetMutations.PlanChange(current, before, consume, [], new());
+            var proposed = LocalAssetMutations.PlanChange(current, before, consume, [], new(), debitTime: now);
             assetsWrite = await PrepareGameplayChangeCore(current, before, current.Selected!, proposed, null, token, sharedWrite: write);
 
             await SaveReturnValueAsync(write, MonsterCollectionKey(current.Account), nextState, token);
