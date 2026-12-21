@@ -417,7 +417,7 @@ internal static partial class Client110BattlePassAndAttendanceTests
 
     private static Task RealPvfProbe()
     {
-        const string pvfPath = @"C:\Games\110CN\110CN\Script.pvf";
+        string pvfPath = Environment.GetEnvironmentVariable("DNF110_PVF_PATH") ?? @"C:\Games\110CN\110CN\Script.pvf";
         if (!File.Exists(pvfPath))
             return Task.CompletedTask;
 
@@ -426,7 +426,7 @@ internal static partial class Client110BattlePassAndAttendanceTests
             Path.Combine(AppContext.BaseDirectory, "Data", "Client110Profile.json"),
             @"E:\PC\DNF100\DNF100\CloudLauncher100\worktrees\bridge-110cn-20261123\Server\Data\Client110Profile.json"
         ];
-        string? profilePath = profileCandidates.FirstOrDefault(File.Exists);
+        string? profilePath = Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") ?? profileCandidates.FirstOrDefault(File.Exists);
         if (profilePath is null)
             return Task.CompletedTask;
 
@@ -548,7 +548,7 @@ internal static partial class Client110BattlePassAndAttendanceTests
 
     private static Task RealPvfActivityRewardsAllEightFixesProbe()
     {
-        const string pvfPath = @"C:\Games\110CN\110CN\Script.pvf";
+        string pvfPath = Environment.GetEnvironmentVariable("DNF110_PVF_PATH") ?? @"C:\Games\110CN\110CN\Script.pvf";
         if (!File.Exists(pvfPath))
             return Task.CompletedTask;
 
@@ -557,7 +557,7 @@ internal static partial class Client110BattlePassAndAttendanceTests
             Path.Combine(AppContext.BaseDirectory, "Data", "Client110Profile.json"),
             @"E:\PC\DNF100\DNF100\CloudLauncher100\worktrees\bridge-110cn-20261123\Server\Data\Client110Profile.json"
         ];
-        string? profilePath = profileCandidates.FirstOrDefault(File.Exists);
+        string? profilePath = Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") ?? profileCandidates.FirstOrDefault(File.Exists);
         if (profilePath is null)
             return Task.CompletedTask;
 

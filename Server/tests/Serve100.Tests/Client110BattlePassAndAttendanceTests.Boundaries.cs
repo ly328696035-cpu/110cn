@@ -73,6 +73,8 @@ internal static partial class Client110BattlePassAndAttendanceTests
         yield return ("110CN B798 whole second duration retained", () => TimerPrecision(false));
         yield return ("110CN B799 unrepresentable tier cannot alias first bit", () => TimerBits(true));
         yield return ("110CN B799 last representable tier remains claimable", () => TimerBits(false));
+        yield return ("110CN B800 conflicting grant cannot silently replace original", () => DailyConflict(true));
+        yield return ("110CN B800 identical day rows collapse", () => DailyConflict(false));
     }
 
     private sealed record Enter(LocalAccountSnapshot Account, LocalAssetsSnapshot Assets) : SessionCommand;
@@ -440,6 +442,14 @@ internal static partial class Client110BattlePassAndAttendanceTests
     {
         if (edge) Check.Throws<InvalidDataException>(() => ParseTimer(33, 1000));
         else Check.True(Rules.HasClaimableHoneyTime(new(DailyOnlineSeconds: 32, DailyClaimedMask: 0x7fffffffu), ParseTimer(32, 1000)));
+        return Task.CompletedTask;
+    }
+
+    private static Task DailyConflict(bool edge)
+    {
+        string text = "[daily attendance reward]\n1 490033665 1 0\n1 490033665 " + (edge ? "2" : "1") + " 0\n[/daily attendance reward]";
+        if (edge) Check.Throws<InvalidDataException>(() => Client110AttendanceEventCatalog.ParseDaily2370(text));
+        else Check.Equal(1u, Client110AttendanceEventCatalog.ParseDaily2370(text).DailyRewards.Single().Count);
         return Task.CompletedTask;
     }
 }

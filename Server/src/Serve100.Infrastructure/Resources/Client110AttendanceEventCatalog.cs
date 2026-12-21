@@ -108,7 +108,12 @@ public static class Client110AttendanceEventCatalog
             uint itemId = checked((uint)dailyNums[i + 1]);
             uint count = checked((uint)dailyNums[i + 2]);
             if (day >= 0 && itemId > 0 && count > 0)
-                byDay[day] = new Client110EventRewardGrant(itemId, count);
+            {
+                var grant = new Client110EventRewardGrant(itemId, count);
+                if (byDay.TryGetValue(day, out var previous) && previous != grant)
+                    throw new InvalidDataException($"Conflicting attendance rewards for day {day}");
+                byDay[day] = grant;
+            }
         }
 
         // [accumulate attendance reward]: requiredDays itemId count flag (4 numbers per tuple)
