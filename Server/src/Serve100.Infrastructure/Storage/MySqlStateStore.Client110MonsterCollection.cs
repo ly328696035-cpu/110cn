@@ -211,7 +211,7 @@ internal sealed partial class MySqlStateStore : IClient110MonsterCollectionStore
                     FailedPieceCount: overflow,
                     Account: assetsWrite.ProposedAccount,
                     BeforeAssets: before,
-                    Assets: assetsWrite.ProposedAssets));
+                    Assets: assetsWrite.ProposedAssets), _clock, LocalFixedExpirationPolicy.EffectiveExpiry(item));
         }
         catch (Exception error)
         {
@@ -313,12 +313,17 @@ internal sealed partial class MySqlStateStore : IClient110MonsterCollectionStore
     private sealed class PreparedMonsterCollectionWrite(
         MySqlWriteTransaction write,
         IPreparedLocalAssetsWrite? assets,
-        Client110MonsterCollectionOutcome outcome) : IPreparedCommandEffect
+        Client110MonsterCollectionOutcome outcome,
+        TimeProvider? clock = null,
+        long? deadline = null) : IPreparedCommandEffect
     {
         public CommandEffect Success { get; } = new("Client110MonsterCollection", outcome);
 
         public CommandEffect? Commit()
         {
+            if (deadline is { } end && end <= clock!.GetUtcNow().ToUnixTimeSeconds())
+                return new("Client110MonsterCollection", new Client110MonsterCollectionOutcome(
+                    3, Client110MonsterCollectionState.Empty, Reason: "Monster piece expired"));
             try
             {
                 if (assets is not null) assets.Commit();
