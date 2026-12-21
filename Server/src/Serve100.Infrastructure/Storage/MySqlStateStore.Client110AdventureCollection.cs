@@ -69,7 +69,7 @@ internal sealed partial class MySqlStateStore : IClient110AdventureCollectionSto
             };
 
             ushort slot = checked((ushort)request.Slot);
-            var item = before.Items.FirstOrDefault(row => row.Location == location && row.Slot == slot && row.Count > 0);
+            var item = LocalItemRules.All(before).FirstOrDefault(row => row.Location == location && row.Slot == slot && row.Count > 0);
             if (item is null)
                 throw new LocalAdventureCollectionRefusal(0x72, "Target item not found in slot");
 

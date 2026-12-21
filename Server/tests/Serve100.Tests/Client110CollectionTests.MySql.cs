@@ -1,0 +1,88 @@
+using System.Collections.Immutable;
+using Serve100.Game;
+using Serve100.Infrastructure.Storage;
+
+namespace Serve100.Tests;
+
+internal static partial class Client110CollectionTests
+{
+    public static IEnumerable<(string, Func<Task>)> DatabaseCases()
+    {
+        yield return ("110CN B739 武器也能登记到装备图鉴", () => RegisterEquipment(true));
+        yield return ("110CN B739 普通装备登记和扣除保持一致", () => RegisterEquipment(false));
+    }
+
+    private static LocalItemTemplate Material(uint id)
+        => new(id, LocalItemKind.Stackable, 121, 176, ushort.MaxValue, 10000, 0, 1, ushort.MaxValue, new('A', 64));
+
+    private sealed class CollectionClock : TimeProvider
+    {
+        internal long Now = 1900000000;
+        public override DateTimeOffset GetUtcNow() => DateTimeOffset.FromUnixTimeSeconds(Now);
+    }
+
+    private sealed record Fixture(MySqlStateStore Store, LocalAccountSnapshot Account, LocalAssetsSnapshot Assets,
+        LocalItemAsset Item, CollectionClock Clock)
+    {
+        public ValueTask<IPreparedCommandEffect> Register(LocalAccountSnapshot? expected = null)
+            => Store.PrepareAdventureCollectionRegisterAsync(expected ?? Account,
+                new(Item.Template.Kind == LocalItemKind.Stackable ? 0 : 1, Item.Location, Item.Slot), default);
+
+        public async Task VerifySource()
+        {
+            var read = await Store.ReadAssetsAsync(Account, default);
+            Check.True(LocalItemRules.SameAssets(Assets, read));
+            var state = await Store.ReadAdventureCollectionAsync(Account, default);
+            Check.True(state.EquipItems.IsEmpty && state.CardItems.IsEmpty && state.CardGroups.IsEmpty && state.EquipGroups.IsEmpty);
+        }
+    }
+
+    private static async Task WithSource(LocalItemTemplate source, Func<Fixture, Task> verify,
+        ImmutableArray<Client110AdventureCollectionReward> rewards = default, Func<uint, LocalItemTemplate?>? templates = null)
+    {
+        await using var db = await MySqlTestDatabase.CreateAsync();
+        await using var lease = await MySqlLocalEntryTests.Activate(db);
+        var clock = new CollectionClock();
+        var store = new MySqlStateStore(lease, clock);
+        var account = await MySqlLocalEntryTests.Roster(store, Guid.NewGuid());
+        var hero = new LocalEntryTests.SyntheticTemplates().Get(0)! with
+        {
+            Gameplay = LocalGameplayProfile.Empty with
+            {
+                Initialized = true, Progression = LocalProgressionState.Empty with { Hp = 1000 }
+            }
+        };
+        using (var create = await store.PrepareCreateAsync(account, "BookTest", hero, 1, default))
+        { create.Commit(); account = create.Proposed; }
+        using (var select = await store.PrepareSaveAsync(account,
+            account with { Phase = LocalEntryPhase.TownReady, Selected = account.Characters.Single() }, false, default))
+        { select.Commit(); account = select.Proposed; }
+        var before = await store.ReadAssetsAsync(account, default);
+        var grant = LocalGiftBoxRules.Grant(source, source.Kind == LocalItemKind.Stackable ? 2u : 1u, clock.GetUtcNow());
+        var proposed = LocalAssetMutations.PlanChange(account, before, [], [grant], new());
+        using (var seed = await store.PrepareGameplayChangeAsync(account, before, account.Selected!, proposed, default))
+        { seed.Commit(); account = seed.ProposedAccount; before = seed.ProposedAssets; }
+        var item = LocalItemRules.All(before).Single(x => x.Template.TemplateId == source.TemplateId);
+        var group = new Client110AdventureCollectionGroup(1, 1, [source.TemplateId], rewards.IsDefault ? [] : rewards);
+        bool card = source.Kind == LocalItemKind.Stackable;
+        var section = Client110AdventureCollectionSection.Empty(card ? 0 : 1);
+        section = section with { Groups = section.Groups.Add(1, group), ItemToGroups = section.ItemToGroups.Add(source.TemplateId, [1]) };
+        var catalog = Client110AdventureCollectionCatalog.Empty;
+        store.InitializeClient110AdventureCollection(card ? catalog with { Cards = section } : catalog with { Equips = section }, templates);
+        await verify(new(store, account, before, item, clock));
+    }
+
+    private static Task RegisterEquipment(bool weapon)
+        => WithSource(new LocalItemTemplate(weapon ? 30291u : 100050891u,
+            weapon ? LocalItemKind.Weapon : LocalItemKind.Equipment, 9, 64, weapon ? (ushort)12 : (ushort)21,
+            1, 35, 1, ushort.MaxValue, new('A', 64)) { WornSlotIsNative = !weapon }, async f =>
+        {
+            using var write = await f.Register();
+            var result = (Client110AdventureCollectionOutcome)write.Success.Outcome!;
+            Check.True(write.Commit() is null);
+            var after = await f.Store.ReadAssetsAsync(result.Account!, default);
+            Check.True(!LocalItemRules.All(after).Any(x => x.InstanceId == f.Item.InstanceId));
+            var state = await f.Store.ReadAdventureCollectionAsync(result.Account!, default);
+            Check.True(state.EquipItems.SetEquals([f.Item.Template.TemplateId]) && state.EquipGroups.SetEquals([1u]));
+        });
+}
