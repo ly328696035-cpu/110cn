@@ -307,30 +307,42 @@ internal sealed class Client110ItemDictionaryBookmarkModule : IFrameHandler
         if (effect.Outcome is not Client110ItemDictionaryBookmarkOutcome { Error: 0 } outcome)
             return new("Client110ItemDictionaryBookmarkRejected", (effect.Outcome as Client110ItemDictionaryBookmarkOutcome)?.Reason ?? "Rejected");
 
-        await SendListNoticeAsync(context, packet.Sequence, outcome.State, token);
+        await SendListNoticeAsync(context, packet.Sequence, outcome.State, selection, token);
         return new("Client110ItemDictionaryBookmarkUpdated", $"op={req.Operation}; cat={req.Category}; item={req.ItemId}");
     }
 
     public static async ValueTask ProjectTownAsync(RouteContext context, ushort sequence, CancellationToken token)
     {
-        if (context.Session.Snapshot.Get<LocalAccountSnapshot>() is not { Phase: LocalEntryPhase.TownReady, Selected: not null })
+        var snapshot = context.Session.Snapshot;
+        if (snapshot.Get<LocalAccountSnapshot>()?.Phase != LocalEntryPhase.TownReady || Capture(snapshot) is not { } selection)
             return;
         var effect = await context.Session.SubmitAsync(new Client110ItemDictionaryBookmarkSyncCommand(), token);
         if (effect.Outcome is Client110ItemDictionaryBookmarkOutcome { Error: 0 } outcome)
-            await SendListNoticeAsync(context, sequence, outcome.State, token);
+            await SendListNoticeAsync(context, sequence, outcome.State, selection, token);
     }
 
     private static ValueTask SendListNoticeAsync(
         RouteContext context,
         ushort sequence,
         Client110ItemDictionaryBookmarkState state,
+        LocalCommerceOwnerScope selection,
         CancellationToken token)
     {
         var rows = new List<(short Category, IReadOnlyList<uint> ItemIds)>(state.Categories.Count);
         foreach (var (cat, items) in state.Categories)
             if (!items.IsEmpty) rows.Add((cat, items));
-        return context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient, 0,
+        var frame = PacketCodec.EncodeGame(PacketDirection.ServerToClient, 0,
             Client110ItemDictionaryBookmarkPackets.ListNoticeOpcode, sequence,
-            Client110ItemDictionaryBookmarkPackets.ListNotice(rows)), token);
+            Client110ItemDictionaryBookmarkPackets.ListNotice(rows));
+        bool Current()
+        {
+            var snapshot = context.Session.Snapshot;
+            return snapshot.Active && selection.Matches(snapshot.Get<LocalAccountSnapshot>(), snapshot.Get<LocalChannelState>());
+        }
+        token.ThrowIfCancellationRequested();
+        if (!Current()) return ValueTask.CompletedTask;
+        if (context.TrySendBatch is not { } enqueue) return context.SendAsync(frame, token);
+        if (!enqueue([frame], Current)) throw new ProtocolException("Bookmark projection queue unavailable");
+        return ValueTask.CompletedTask;
     }
 }

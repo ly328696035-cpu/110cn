@@ -24,6 +24,10 @@ internal static partial class Client110CloudAuditBatch6Tests
         yield return ("110CN B753 新清空请求仍更新并回送空清单", () => BookmarkRepeat(false));
         yield return ("110CN B754 等待期间重选角色使旧收藏操作失效", () => BookmarkWait(true));
         yield return ("110CN B754 同次选角等待后可正常删除", () => BookmarkWait(false));
+        yield return ("110CN B755 清单出队时丢弃上次选角的通知", () => BookmarkDelivery(true, false));
+        yield return ("110CN B755 重选时丢弃延迟进城清单", () => BookmarkDelivery(true, true));
+        yield return ("110CN B755 同次进城清单可投递", () => BookmarkDelivery(false, true));
+        yield return ("110CN B755 查询清单在同次选角可投递", () => BookmarkDelivery(false, false));
         yield return ("110CN B151 security lock cannot be set on an inaccessible stack", () => SecuritySlot(false, 0));
         yield return ("110CN B151 security unlock cannot start from a closed slot", () => SecuritySlot(true, 0));
         yield return ("110CN B151 security unlock timer starts at an expanded slot", () => SecuritySlot(true, 8));

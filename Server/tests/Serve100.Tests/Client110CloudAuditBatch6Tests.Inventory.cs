@@ -98,4 +98,28 @@ internal static partial class Client110CloudAuditBatch6Tests
         Check.Equal(reselected ? 0 : 1, store.Writes);
         Check.Equal(reselected, store.State.Categories.ContainsKey(2));
     }
+
+    private static async Task BookmarkDelivery(bool reselected, bool entry)
+    {
+        var store = new BookmarkStore();
+        await using var session = new GameSession(8, new Client110ItemDictionaryBookmarkExecutor(store, new SeedOnlyExecutor()));
+        var channel = new LocalChannelState(LocalChannelKind.Town, true) { SelectionGeneration = 6 };
+        await session.SubmitAsync(new SeedOnlyCommand([InventoryOwner(session.Id), channel]));
+        var sent = new List<WirePacket>();
+        Func<bool>? deliver = null;
+        var ctx = InventoryRoute(session, sent) with
+        {
+            TrySendBatch = (batch, guard) =>
+            {
+                Check.Equal((ushort)2224, PacketCodec.Decode(batch.Single(), TransportKind.Game, PacketDirection.ServerToClient).Opcode);
+                deliver = guard;
+                return true;
+            }
+        };
+        if (entry) await Client110ItemDictionaryBookmarkModule.ProjectTownAsync(ctx, 3, default);
+        else await InventoryRequest(ctx, 2032, [3, 2, 0, 0, 0, 0, 0]);
+        if (reselected) await session.SubmitAsync(new SeedOnlyCommand([channel with { SelectionGeneration = 7 }]));
+        Check.Equal(!reselected, sent.Count > 0 || deliver?.Invoke() == true);
+        Check.Equal(1, store.Reads);
+    }
 }
