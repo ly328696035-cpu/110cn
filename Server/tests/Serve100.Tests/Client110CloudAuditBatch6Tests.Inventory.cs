@@ -286,4 +286,27 @@ internal static partial class Client110CloudAuditBatch6Tests
         else if (opcode is 705 or 706) Check.Equal(opcode == 705 ? (byte)1 : (byte)0, current.Raw119[96]);
         else Check.True(current.Attributes.Locked && (current.Attributes.UnlockAt is not null) == (opcode == 268));
     }
+
+    private static Task WornSortMarker(bool socket, bool worn)
+    {
+        if (socket)
+        {
+            var stone = RuneEquipmentTests.Stone(worn ? (ushort)320 : (ushort)80);
+            var actor = InventoryOwner(Guid.NewGuid(), new([stone]));
+            LocalCharacter Apply() => LocalInventorySortRules.PlanClient110SpecialBagSortLock(
+                actor, Inventory(actor), new(46, stone.Slot, true));
+            if (worn) Check.Throws<InvalidDataException>(() => Apply());
+            else Check.Equal((byte)1, Apply().Gameplay.SpecialAssets.Items.Single().Core153[96]);
+        }
+        else
+        {
+            var actor = InventoryOwner(Guid.NewGuid());
+            var jade = Jade(worn ? (ushort)200 : (ushort)3);
+            LocalAssetsSnapshot Apply() => LocalInventorySortRules.PlanClient110BagSortLock(
+                Inventory(actor, jade), new(47, jade.Slot, true));
+            if (worn) Check.Throws<InvalidDataException>(() => Apply());
+            else Check.Equal((byte)1, Apply().Items.Single().Raw119[96]);
+        }
+        return Task.CompletedTask;
+    }
 }

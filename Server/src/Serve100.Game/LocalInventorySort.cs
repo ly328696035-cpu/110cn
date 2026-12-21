@@ -86,7 +86,7 @@ public static class LocalInventorySortRules
 
         var rows = LocalItemRules.All(before);
         var item = rows.SingleOrDefault(row => row.Location == command.List && row.Slot == command.Slot);
-        if (item is null || item.Raw119.Length != 119
+        if (item is null || item.Raw119.Length != 119 || LocalWeiyangAssetRules.Worn(item)
             || command.List == 0 && !LocalItemQuickSlots.OpenInventory(item, before) && !LocalSharedMaterialRules.IsShared(item))
             throw new InvalidDataException("No current item in the requested bag slot");
 
@@ -110,7 +110,8 @@ public static class LocalInventorySortRules
         LocalSpecialAssetsRules.Validate(state);
 
         var item = state.Items.SingleOrDefault(row => row.Location == command.List && row.Slot == command.Slot);
-        if (item is null || item.Core153.Length != 153)
+        if (item is null || item.Core153.Length != 153
+            || command.List == 46 && !LocalRuneAssetsRules.NativeBagSlot(item.Template.Kind, item.Slot))
             throw new InvalidDataException("No current item in the requested special bag slot");
 
         byte value = command.Locked ? (byte)1 : (byte)0;
