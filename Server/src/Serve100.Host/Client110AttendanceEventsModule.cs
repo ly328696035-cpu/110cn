@@ -674,11 +674,13 @@ public static class Client110AttendanceEventsModule
             }
 
             var now = clock();
+            var activeSet = GetActiveEventSet(festival, battlePass, now);
+            if (req.Action == 2 && (req.Parameter is <= 0 or > ushort.MaxValue || !activeSet.Contains((ushort)req.Parameter)))
+                return new("Client110EventCenterRejected", "Inactive calendar entry");
             var effect = await context.Session.SubmitAsync(
                 new Client110AttendanceEventsCommand(packet.Sequence, Client110AttendanceOperation.EventCenterAction, req.Action, req.Parameter), token);
             if (effect.Outcome is Client110AttendanceEventsOutcome { Accepted: true, Account: { } acc } outcome)
             {
-                var activeSet = GetActiveEventSet(festival, battlePass, now);
                 await Client110FestivalItemsModule.SendNoticeAsync(
                     context,
                     Client110AttendanceEventPackets.EventCenterNoticeOpcode,

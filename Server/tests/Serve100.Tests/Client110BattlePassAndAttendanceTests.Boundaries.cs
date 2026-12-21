@@ -57,6 +57,8 @@ internal static partial class Client110BattlePassAndAttendanceTests
         yield return ("110CN B791 switch to last tab", () => TabValidity(false));
         yield return ("110CN B792 repeat dismissal is read only", () => DismissOnce(true));
         yield return ("110CN B792 new dismissal advances operation", () => DismissOnce(false));
+        yield return ("110CN B793 inactive event cannot consume read slot", () => ActiveDismissal(true));
+        yield return ("110CN B793 enabled event routed", () => ActiveDismissal(false));
     }
 
     private sealed record Enter(LocalAccountSnapshot Account, LocalAssetsSnapshot Assets) : SessionCommand;
@@ -294,4 +296,42 @@ internal static partial class Client110BattlePassAndAttendanceTests
         Check.Equal(edge ? 0L : 1L, plan.Next.OperationSequence);
         return Task.CompletedTask;
     }
+
+    private static readonly Client110FestivalCatalog Calendar = Client110FestivalCatalog.Parse(
+        """{"schemaVersion":1,"enabledEvents":[{"eventId":313,"code":"honey","name":"Honey","enabled":true}]}""");
+
+    private sealed class Recorder : ICommandExecutor
+    {
+        internal List<Request> Commands { get; } = [];
+        internal bool Reject;
+        public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command, CommandContext context, CancellationToken token)
+        {
+            var request = (Request)command;
+            Commands.Add(request);
+            var outcome = new Client110AttendanceEventsOutcome(!Reject, State.Empty, Reject ? "PersistenceFailure" : null,
+                Account: context.Snapshot.Get<LocalAccountSnapshot>());
+            return ValueTask.FromResult(new CommandEffect("Events", outcome));
+        }
+    }
+
+    private static async Task WithCalendar(Func<RouteContext, Recorder, Task> test)
+    {
+        var recorder = new Recorder();
+        await using var session = new GameSession(8, new Entry { Next = recorder });
+        var (account, assets, _) = BuildSampleActor(Noon);
+        await session.SubmitAsync(new Enter(account with { OwnerGuid = session.Id }, assets with { Owner = session.Id }), default);
+        var ctx = new RouteContext(session, (_, _) => ValueTask.CompletedTask, (_, _) => ValueTask.CompletedTask)
+            { Client110Bridge = true };
+        await test(ctx, recorder);
+    }
+
+    private static Task ActiveDismissal(bool edge) => WithCalendar(async (ctx, recorder) =>
+    {
+        var handler = View.CommandRoutes(Catalog.Empty, Calendar, null, () => Noon).Single(r => r.Key.Opcode == 2153).Value;
+        var bytes = new byte[21];
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(13), 2);
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(17), edge ? 9999 : 313);
+        await handler.HandleAsync(LocalGuildGrowthHostTests.Packet(2153, 11, bytes), ctx, default);
+        Check.Equal(edge ? 0 : 1, recorder.Commands.Count);
+    });
 }
