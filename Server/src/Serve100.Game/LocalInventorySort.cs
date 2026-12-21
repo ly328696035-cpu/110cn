@@ -274,7 +274,7 @@ public static class LocalInventorySortRules
     public static LocalAssetsSnapshot PlanClient110Permutation(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalClient110PermutationSortCommand command)
     {
         LocalAssetsRules.Validate(before,account);
-        if(command.List is not (0 or 2 or 12 or 47 or 0x31))
+        if(command.List is not (0 or 2 or 7 or 12 or 47 or 0x31))
             throw new InvalidDataException("Unsupported 110CN permutation sort container");
         var positions=command.Positions;
         if(positions.IsDefaultOrEmpty)return before;
@@ -303,7 +303,7 @@ public static class LocalInventorySortRules
             r=>r.InstanceId,
             r=>!r.Attributes.Locked&&(command.List!=0||r.Slot>=9&&LocalItemQuickSlots.OpenInventory(r,before))
                 &&(!IsBagSortLockContainer(command.List)||r.Raw119[Client110BagSortLockOffset]==0),
-            slot=>slot<count&&slot<maxSlotExclusive,
+            slot=>slot<count&&slot<maxSlotExclusive&&(command.List!=7||slot is >=216 and <=271),
             (item,targetSlot)=>command.List switch
             {
                 0=>targetSlot>=item.Template.FirstBagSlot&&targetSlot<=LocalItemRules.BagLastSlot(item,before),
@@ -345,7 +345,8 @@ public static class LocalInventorySortRules
             r=>r.Slot,
             r=>r.InstanceId,
             r=>!r.Attributes.Locked&&(r.Core153.Length!=153||r.Core153[Client110BagSortLockOffset]==0),
-            slot=>slot<count&&(command.List!=46||slot<=LocalRuneAssetsRules.LastRuneBagSlot),
+            slot=>slot<count&&(command.List!=46||slot<=LocalRuneAssetsRules.LastRuneBagSlot)
+                &&(command.List!=7||slot<216),
             (item,targetSlot)=>
             {
                 var bag=LocalSpecialAssetsRules.Bag(item.Template.Kind,state.AvatarExpansion);

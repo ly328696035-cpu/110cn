@@ -238,4 +238,26 @@ internal static partial class Client110CloudAuditBatch6Tests
         Check.True(LocalItemRules.Same(second with { Slot = 3 }, after.Items.Single(x => x.InstanceId == second.InstanceId)));
         return Task.CompletedTask;
     }
+
+    private static async Task PetSupplySort(bool locked)
+    {
+        var artifact = PetArtifactAsset(5000023, 162);
+        var actor = InventoryOwner(Guid.NewGuid(), new([artifact]));
+        var supply = StackableAsset(StackableTemplate(70090, 216, 271, petConsumable: true) with { PvfGiftItem = false },
+            7, 216, 4, locked);
+        var before = Inventory(actor, supply);
+        var store = new InventoryStore { Current = before };
+        var executor = new LocalAssetsExecutor(store, new SeedOnlyExecutor());
+        var context = ChannelTownFeatureTestStore.Context(actor, before, new(LocalChannelKind.Town, true));
+        var command = new LocalClient110PermutationSortCommand(7, 0, Permutation((162, 161), (216, 217)));
+        var effect = await executor.ExecuteAsync(command, context, default);
+        using var prepared = effect.Prepared;
+        Check.True(prepared is not null, effect.Outcome?.Status ?? "Missing pet bag write");
+        Check.True(prepared!.Commit() is null);
+        Check.Equal(1, store.Commits);
+        var owner = ((LocalAssetsOutcome)prepared.Success.Outcome!).Account;
+        Check.True(LocalSpecialAssetsRules.Same(artifact with { Slot = 161 },
+            owner.Selected!.Gameplay.SpecialAssets.Items.Single()));
+        Check.True(LocalItemRules.Same(supply with { Slot = locked ? (ushort)216 : (ushort)217 }, store.Current.Items.Single()));
+    }
 }

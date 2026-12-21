@@ -624,11 +624,13 @@ public sealed class LocalAssetsExecutor(ILocalAssetsStore store,ICommandExecutor
                 if(permSort.List is 1 or 7 or 46)
                 {
                     var character=LocalInventorySortRules.PlanClient110SpecialPermutation(account,before,permSort);
-                    if(ReferenceEquals(character,account.Selected))
+                    // Pet equipment and feed share list 7, but belong to different asset snapshots.
+                    var ordinary=permSort.List==7?LocalInventorySortRules.PlanClient110Permutation(account,before,permSort):before;
+                    if(ReferenceEquals(character,account.Selected)&&ReferenceEquals(ordinary,before))
                         return new("LocalAssets",new LocalAssetsOutcome(LocalAssetsStatus.Sorted,account,before,Apply:true));
-                    var specialWrite=townScene is null?await store.PrepareGameplayChangeAsync(account,before,character,before,token)
-                        :await store.PrepareTownSceneGameplayChangeAsync(account,before,character,before,townScene,token);
-                    try{return new("LocalAssets",Prepared:new ImportPrepared(specialWrite,account,before,character,before,LocalAssetsStatus.Sorted));}
+                    var specialWrite=townScene is null?await store.PrepareGameplayChangeAsync(account,before,character,ordinary,token)
+                        :await store.PrepareTownSceneGameplayChangeAsync(account,before,character,ordinary,townScene,token);
+                    try{return new("LocalAssets",Prepared:new ImportPrepared(specialWrite,account,before,character,ordinary,LocalAssetsStatus.Sorted));}
                     catch{specialWrite.Dispose();throw;}
                 }
                 var sorted=LocalInventorySortRules.PlanClient110Permutation(account,before,permSort);
