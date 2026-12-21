@@ -112,11 +112,10 @@ internal sealed partial class MySqlStateStore : IClient110AdventureCollectionSto
             var rewardTemplates = new List<(LocalItemTemplate Template, uint Count)>();
             foreach (var reward in newRewards)
             {
-                if (_client110AdventureCollectionItems?.Invoke(reward.ItemId) is { } template)
-                {
-                    grants.Add(LocalGiftBoxRules.Grant(template, reward.Count, now));
-                    rewardTemplates.Add((template, reward.Count));
-                }
+                if (_client110AdventureCollectionItems?.Invoke(reward.ItemId) is not { } template || template.TemplateId != reward.ItemId)
+                    throw new LocalAdventureCollectionRefusal(3, $"Missing adventure collection reward {reward.ItemId}");
+                grants.Add(LocalGiftBoxRules.Grant(template, reward.Count, now));
+                rewardTemplates.Add((template, reward.Count));
             }
 
             bool touchedOrdinaryBag = false;

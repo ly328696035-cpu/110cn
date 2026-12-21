@@ -8,6 +8,8 @@ internal static partial class Client110CollectionTests
 {
     public static IEnumerable<(string, Func<Task>)> DatabaseCases()
     {
+        yield return ("110CN B740 组奖励缺件时保留登记材料和资格", () => CompleteRewards(true));
+        yield return ("110CN B740 两件组奖励完整到账", () => CompleteRewards(false));
         yield return ("110CN B739 武器也能登记到装备图鉴", () => RegisterEquipment(true));
         yield return ("110CN B739 普通装备登记和扣除保持一致", () => RegisterEquipment(false));
     }
@@ -85,4 +87,22 @@ internal static partial class Client110CollectionTests
             var state = await f.Store.ReadAdventureCollectionAsync(result.Account!, default);
             Check.True(state.EquipItems.SetEquals([f.Item.Template.TemplateId]) && state.EquipGroups.SetEquals([1u]));
         });
+
+    private static Task CompleteRewards(bool missing)
+        => WithSource(Material(3601), async f =>
+        {
+            if (missing)
+            {
+                await Check.ThrowsAsync<LocalAdventureCollectionRefusal>(async () => { using var write = await f.Register(); });
+                await f.VerifySource();
+                return;
+            }
+            using var ok = await f.Register();
+            var result = (Client110AdventureCollectionOutcome)ok.Success.Outcome!;
+            Check.True(ok.Commit() is null);
+            var after = await f.Store.ReadAssetsAsync(result.Account!, default);
+            Check.Equal(2u, after.Items.Single(x => x.Template.TemplateId == 10333179).Count);
+            Check.Equal(1u, after.Items.Single(x => x.Template.TemplateId == 10332371).Count);
+            Check.Equal(1u, after.Items.Single(x => x.InstanceId == f.Item.InstanceId).Count);
+        }, [new(10333179, 2), new(10332371, 1)], id => missing && id == 10332371 ? null : Material(id));
 }
