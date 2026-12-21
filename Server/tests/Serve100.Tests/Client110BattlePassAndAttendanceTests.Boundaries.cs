@@ -51,6 +51,8 @@ internal static partial class Client110BattlePassAndAttendanceTests
         yield return ("110CN B788 third cumulative tier badge", () => DailyBadge(false));
         yield return ("110CN B789 old completed mission cannot light badge", () => MissionBadge(true));
         yield return ("110CN B789 live daily mission badge", () => MissionBadge(false));
+        yield return ("110CN B790 oversized history projects and refuses further growth", () => ReadLimit(true));
+        yield return ("110CN B790 last readable event ID", () => ReadLimit(false));
     }
 
     private sealed record Enter(LocalAccountSnapshot Account, LocalAssetsSnapshot Assets) : SessionCommand;
@@ -253,6 +255,17 @@ internal static partial class Client110BattlePassAndAttendanceTests
         account = account with { Premium = account.Premium with { BattlePass = progress } };
         var notice = View.ToEventCenterNotice(State.Empty, Catalog.Empty, pass, account, new HashSet<ushort> { 10014 }, Noon);
         Check.Equal(edge ? (byte)0 : (byte)1, notice[2]);
+        return Task.CompletedTask;
+    }
+
+    private static Task ReadLimit(bool edge)
+    {
+        var state = WeekState(0) with { EventCenter = new(0, Enumerable.Range(1, edge ? 256 : 254).Select(i => (uint)i).ToImmutableArray()) };
+        var notice = View.ToEventCenterNotice(state, Catalog.Empty, null, BuildSampleActor(Noon).Account, new HashSet<ushort> { 220 }, Noon);
+        Check.Equal((byte)(edge ? 1 : 254), notice[3]);
+        Client110AttendanceEventsPlan Dismiss() => MakePlan(new(1, Op.EventCenterAction, 2, 313), state: state);
+        if (edge) Check.Throws<InvalidDataException>(() => Dismiss());
+        else Check.Equal(255, Dismiss().Next.EventCenter.DismissedRedDots.Length);
         return Task.CompletedTask;
     }
 }

@@ -786,7 +786,11 @@ public static class Client110AttendanceEventsRules
                 {
                     uint eid = (uint)request.Arg1;
                     if (!ec.DismissedRedDots.Contains(eid))
+                    {
+                        if (ec.DismissedRedDots.Length >= byte.MaxValue)
+                            throw new InvalidDataException("Event center read list is full");
                         ec = ec with { DismissedRedDots = ec.DismissedRedDots.Add(eid) };
+                    }
                 }
                 nextState = current with { EventCenter = ec, OperationSequence = nextSeq };
                 break;

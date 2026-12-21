@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Serve100.Game;
@@ -849,6 +850,10 @@ public static class Client110AttendanceEventsModule
         DateTimeOffset now)
     {
         var dismissed = state.EventCenter.Normalize().DismissedRedDots;
+        // Existing oversized lists must still permit entry. Preserve the stored record.
+        if (dismissed.Length > byte.MaxValue)
+            dismissed = dismissed.Where(id => id <= ushort.MaxValue && activeEvents.Contains((ushort)id))
+                .Distinct().Take(byte.MaxValue).ToImmutableArray();
         var redDots = new List<Client110EventCenterRedDot>(4);
 
         if (activeEvents.Contains(Client110AttendanceEventPackets.DailyAttendanceEventId) && catalog.Daily2370 is { } dailyCfg)
