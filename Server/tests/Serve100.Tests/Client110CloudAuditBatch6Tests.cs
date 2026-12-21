@@ -17,6 +17,9 @@ internal static partial class Client110CloudAuditBatch6Tests
     {
         yield return ("110CN B751 未知收藏操作不再开写事务并报告成功", () => BookmarkInput(true ? (byte)9 : (byte)2, 7, true));
         yield return ("110CN B751 正常删除已有装备", () => BookmarkInput(false ? (byte)9 : (byte)2, 7, false));
+        yield return ("110CN B752 拒绝缺失物品编号的单件收藏变更", () => BookmarkInput(true ? (byte)1 : (byte)4, 0, true));
+        yield return ("110CN B752 空编号删除被拒绝", () => BookmarkInput(2, 0, true));
+        yield return ("110CN B752 分类清空不要求物品编号", () => BookmarkInput(false ? (byte)1 : (byte)4, 0, false));
         yield return ("110CN B151 security lock cannot be set on an inaccessible stack", () => SecuritySlot(false, 0));
         yield return ("110CN B151 security unlock cannot start from a closed slot", () => SecuritySlot(true, 0));
         yield return ("110CN B151 security unlock timer starts at an expanded slot", () => SecuritySlot(true, 8));
