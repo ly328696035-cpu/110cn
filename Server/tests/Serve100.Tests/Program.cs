@@ -112,6 +112,7 @@ internal static class Program
                 .Concat(Group(nameof(Client110OwlCargoTests),Client110OwlCargoTests.Cases()))
                 .Concat(Group(nameof(Client110DirectCloudTests),Client110DirectCloudTests.Cases()))
                 .Concat(Group(nameof(Client110BattlePassAndAttendanceTests),Client110BattlePassAndAttendanceTests.Cases()))
+                .Concat(suite=="full"?Group("Client110AttendanceMySql",Client110BattlePassAndAttendanceTests.AttendanceStorageCases()):[])
                 .Concat(Group(nameof(Client110Feedback20261209Tests),Client110Feedback20261209Tests.Cases()))
                 .Concat(Group(nameof(Client110GrowthSupportTests),Client110GrowthSupportTests.Cases()))
                 .Concat(Group(nameof(Client110DumplingHouseProtocolTests),Client110DumplingHouseProtocolTests.Cases()))

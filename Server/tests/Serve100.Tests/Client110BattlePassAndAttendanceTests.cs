@@ -7,12 +7,13 @@ using Serve100.Protocol;
 
 namespace Serve100.Tests;
 
-internal static class Client110BattlePassAndAttendanceTests
+internal static partial class Client110BattlePassAndAttendanceTests
 {
     private const string ValidHash = "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF";
 
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        foreach (var test in BoundaryCases()) yield return test;
         yield return ("110CN BattlePass permanent N108, Repeat arg=3, N1851 claimableCount/weeklyCap, ClaimAll, C1772 community and C507(243)", BattlePass110FullRulesAndWire);
         yield return ("110CN Daily Attendance 2370 (N1198/C1288), HoneyTime 313 (N1294/C680 45B/7B), Weekly 2208 (N1084/C1107/C681 45B/47B) and EventCenter (C2153/N2451)", AttendanceAndEventCenterRulesAndWire);
         yield return ("110CN Daily Attendance 2370 auto-send on town entry, Sunday double attend, N108 MMDD double days and N1198 highlight fields", DailyAttendance2370AutoSendAndSundayDouble);

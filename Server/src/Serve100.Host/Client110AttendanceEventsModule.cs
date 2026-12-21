@@ -89,7 +89,7 @@ public static class Client110AttendanceEventsModule
         var activeSet = GetActiveEventSet(festival, battlePass, now);
         bool autoAttend2370 = activeSet.Contains(Client110AttendanceEventPackets.DailyAttendanceEventId)
             && catalog.Daily2370 is { AutoSendDailyReward: true };
-        int addSec = ConsumeOnlineSeconds(context.Session, account, now);
+        int addSec = PendingOnlineSeconds(context.Session, account, now);
         Client110AttendanceEventsState state = Client110AttendanceEventsState.Empty;
         bool mailDelivered = false;
         LocalAccountSnapshot effectiveAccount = account;
@@ -104,6 +104,7 @@ public static class Client110AttendanceEventsModule
                 token);
             if (effect.Outcome is Client110AttendanceEventsOutcome outcome)
             {
+                if (outcome.Accepted) ConfirmOnlineSeconds(context.Session, account, addSec);
                 state = outcome.State;
                 mailDelivered = outcome.Accepted && outcome.MailDelivered;
                 if (outcome.Account is { } updatedAcc)
@@ -174,7 +175,7 @@ public static class Client110AttendanceEventsModule
             return new("Client110HoneyTimeRejected", "HoneyTime event 313 is inactive");
         }
 
-        int addSec = ConsumeOnlineSeconds(context.Session, account, now);
+        int addSec = PendingOnlineSeconds(context.Session, account, now);
         bool isSync = request.Parameter0 == 0;
         var cmd = isSync
             ? new Client110AttendanceEventsCommand(sequence, Client110AttendanceOperation.HoneyTime313Sync, AddOnlineSeconds: addSec)
@@ -186,6 +187,7 @@ public static class Client110AttendanceEventsModule
             ?? throw new ProtocolException("HoneyTime owner omitted its command outcome");
         if (outcome.Reason == "LeaseLost")
             throw new ProtocolException("HoneyTime account owner is retired");
+        if (outcome.Accepted) ConfirmOnlineSeconds(context.Session, account, addSec);
 
         var bodies = new List<(byte Class, ushort Opcode, byte[] Body)>();
         if (outcome.Accepted && outcome.AssetsChanged && outcome.Before is { } before && outcome.Assets is { } assets)
@@ -711,13 +713,15 @@ public static class Client110AttendanceEventsModule
         {
             if (context.Client110Bridge && context.Session.Snapshot.Get<LocalAccountSnapshot>() is { Selected: not null } account)
             {
-                int addSec = ConsumeOnlineSeconds(context.Session, account, clock());
+                int addSec = PendingOnlineSeconds(context.Session, account, clock());
                 if (addSec > 0)
                 {
                     try
                     {
-                        await context.Session.SubmitAsync(
+                        var result = await context.Session.SubmitAsync(
                             new Client110AttendanceEventsCommand(packet.Sequence, Client110AttendanceOperation.Sync, AddOnlineSeconds: addSec), token);
+                        if (result.Outcome is Client110AttendanceEventsOutcome { Accepted: true })
+                            ConfirmOnlineSeconds(context.Session, account, addSec);
                     }
                     catch (NotSupportedException) { }
                 }
@@ -899,7 +903,7 @@ public static class Client110AttendanceEventsModule
         return Client110AttendanceEventPackets.EventCenterNotice2451(state.EventCenter.LastTabType, redDots, dismissed);
     }
 
-    private static int ConsumeOnlineSeconds(GameSession session, LocalAccountSnapshot account, DateTimeOffset now)
+    private static int PendingOnlineSeconds(GameSession session, LocalAccountSnapshot account, DateTimeOffset now)
     {
         var tracker = OnlineTrackers.GetOrCreateValue(session);
         if (!tracker.Initialized || tracker.OwnerGuid != account.OwnerGuid || tracker.Epoch != account.Epoch)
@@ -914,8 +918,15 @@ public static class Client110AttendanceEventsModule
         if (elapsed < 1.0)
             return 0;
         int delta = (int)Math.Clamp(Math.Floor(elapsed), 0, 14400);
-        tracker.LastFlushUtc = tracker.LastFlushUtc.AddSeconds(delta);
         return delta;
+    }
+
+    // These calls run inside the session projection gate. Only committed time is consumed.
+    private static void ConfirmOnlineSeconds(GameSession session, LocalAccountSnapshot account, int seconds)
+    {
+        if (seconds > 0 && OnlineTrackers.TryGetValue(session, out var tracker)
+            && tracker.OwnerGuid == account.OwnerGuid && tracker.Epoch == account.Epoch)
+            tracker.LastFlushUtc = tracker.LastFlushUtc.AddSeconds(seconds);
     }
 
     private static HashSet<ushort> GetActiveEventSet(
