@@ -32,6 +32,8 @@ public static partial class Client110EquipmentBookTests
         yield return ("110CN B710 specificity permits first-tier selection at the first threshold", () => SpecificityTier(false));
         yield return ("110CN B711 invalid specificity tab cannot erase an existing build", () => SpecificityReset(true));
         yield return ("110CN B711 specificity reset accepts the active tab", () => SpecificityReset(false));
+        yield return ("110CN B712 level reroll cannot create option experience for ordinary armor", () => LevelReroll(true));
+        yield return ("110CN B712 level reroll updates a supported equipment item", () => LevelReroll(false));
         yield break;
     }
 
@@ -206,6 +208,36 @@ public static partial class Client110EquipmentBookTests
         var cmd = new LocalClient110EquipmentSpecificitySaveCommand(1, invalid ? byte.MaxValue : (byte)1, 0, 0, 0, 0, 0, 0, 0);
         if (invalid) Check.Throws<InvalidDataException>(() => BookPlan(account, before, cmd, new FakeGrowthCatalog()));
         else Check.True(BookPlan(account, before, cmd, new FakeGrowthCatalog()).Character.Gameplay.EquipmentSpecificity is null);
+        return Task.CompletedTask;
+    }
+
+
+    private static FakeGrowthCatalog CrystalCatalog(int mode = 0)
+    {
+        var catalog = new FakeGrowthCatalog { Options = [101, 102, 103, 104, 105] };
+        catalog.Stackables[10343544] = new(10343544, Client110GrowthItemKind.OptionLotteryCrystal, mode);
+        return catalog;
+    }
+
+    private static LocalAssetsSnapshot CrystalBag(LocalAccountSnapshot account)
+        => MakeAssets(account, 0,
+            MakeEquip(100051112, 0, 9, LocalItemKind.Equipment, 14, 105, epic110: new(120, 101, 102, 103, 104)),
+            MakeStack(10343544, 65, 2, 65, 120));
+
+    private static Task LevelReroll(bool ordinary)
+    {
+        var account = ReadyAccount();
+        var before = CrystalBag(account);
+        var catalog = CrystalCatalog();
+        catalog.Equipment[100051112] = new(!ordinary);
+        var cmd = new LocalClient110OptionLotteryCommand(1, 0, 9, 100051112, 0, IsLevelReroll: true);
+        if (ordinary) Check.Throws<InvalidDataException>(() => BookPlan(account, before, cmd, catalog));
+        else
+        {
+            var after = BookPlan(account, before, cmd, catalog).Assets;
+            Check.True(after.Items.Single(r => r.Slot == 9).Attributes.Epic110Options!.OptionExp > 120);
+            Check.Equal(1u, after.Items.Single(r => r.Slot == 65).Count);
+        }
         return Task.CompletedTask;
     }
 

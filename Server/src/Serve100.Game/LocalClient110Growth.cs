@@ -1027,6 +1027,8 @@ public static partial class LocalClient110GrowthRules
         if (target.Attributes.Locked || LocalFixedExpirationPolicy.IsExpired(target, now)
             || target.Location == 0 && !LocalItemQuickSlots.OpenInventory(target, before))
             throw new InvalidDataException("Option lottery target is locked, expired or inaccessible");
+        if (cmd.IsLevelReroll && catalog.InspectEquipment(target.Template.TemplateId) is { HasGrowthOptions: false })
+            throw new InvalidDataException("Level reroll requires equipment with growth options");
         if (!cmd.IsLevelReroll && !cmd.IsEquipmentLottery)
             RequireCustomOptionTemplate(target, catalog);
 
