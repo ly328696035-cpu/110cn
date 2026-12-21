@@ -875,10 +875,14 @@ public static class Client110AttendanceEventsModule
 
         if (battlePass is not null && activeEvents.Contains(Client110AttendanceEventPackets.BattlePassCalendarEventId))
         {
-            var ms = account.Premium.BattlePass.MissionState;
-            bool hasCompletedMission = ms.Daily.Any(r => !r.Claimed && battlePass.Missions.TryGetValue(r.Id, out var m) && r.Progress >= m.Target)
-                || ms.Weekly.Any(r => !r.Claimed && battlePass.Missions.TryGetValue(r.Id, out var m) && r.Progress >= m.Target)
-                || ms.Season.Any(r => !r.Claimed && battlePass.Missions.TryGetValue(r.Id, out var m) && r.Progress >= m.Target);
+            var pass = account.Premium.BattlePass;
+            var ms = pass.MissionState;
+            bool Completed(LocalBattlePassMissionProgress row) => !row.Claimed
+                && battlePass.Missions.TryGetValue(row.Id, out var mission) && row.Progress >= mission.Target;
+            bool hasCompletedMission = pass.Season == battlePass.ResourceHash
+                && ((ms.DailyPeriod == LocalBattlePassMissionRules.DailyPeriod(now) && ms.Daily.Any(Completed))
+                    || (ms.WeeklyPeriod == LocalBattlePassMissionRules.WeeklyPeriod(now) && ms.Weekly.Any(Completed))
+                    || ms.Season.Any(Completed));
             if (hasCompletedMission && !dismissed.Contains(Client110AttendanceEventPackets.BattlePassCalendarEventId))
                 redDots.Add(new(Client110AttendanceEventPackets.BattlePassCalendarEventId, 1));
         }

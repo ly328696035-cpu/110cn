@@ -49,6 +49,8 @@ internal static partial class Client110BattlePassAndAttendanceTests
         yield return ("110CN B787 padded weekly struct accepted", () => WeeklyShape(false));
         yield return ("110CN B788 fourth cumulative tier badge", () => DailyBadge(true));
         yield return ("110CN B788 third cumulative tier badge", () => DailyBadge(false));
+        yield return ("110CN B789 old completed mission cannot light badge", () => MissionBadge(true));
+        yield return ("110CN B789 live daily mission badge", () => MissionBadge(false));
     }
 
     private sealed record Enter(LocalAccountSnapshot Account, LocalAssetsSnapshot Assets) : SessionCommand;
@@ -238,6 +240,19 @@ internal static partial class Client110BattlePassAndAttendanceTests
         var state = State.Empty with { Daily2370 = new(Rules.DayPeriod(Noon), 4, edge ? 7u : 3u) };
         var notice = View.ToEventCenterNotice(state, cfg, null, BuildSampleActor(Noon).Account, new HashSet<ushort> { 2370 }, Noon);
         Check.Equal((byte)1, notice[2]);
+        return Task.CompletedTask;
+    }
+
+    private static Task MissionBadge(bool edge)
+    {
+        var pass = BuildSample110BattlePassDefinition();
+        var m = pass.Missions.Values.First();
+        var missions = new LocalBattlePassMissionState { DailyPeriod = Rules.DayPeriod(Noon) - (edge ? 86400 : 0), Daily = [new(m.Id, m.Target)] };
+        var account = BuildSampleActor(Noon).Account;
+        var progress = account.Premium.BattlePass with { Season = pass.ResourceHash, MissionState = missions };
+        account = account with { Premium = account.Premium with { BattlePass = progress } };
+        var notice = View.ToEventCenterNotice(State.Empty, Catalog.Empty, pass, account, new HashSet<ushort> { 10014 }, Noon);
+        Check.Equal(edge ? (byte)0 : (byte)1, notice[2]);
         return Task.CompletedTask;
     }
 }
