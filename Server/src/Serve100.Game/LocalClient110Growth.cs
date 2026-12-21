@@ -1781,6 +1781,15 @@ public sealed class LocalClient110GrowthExecutor(
             int seed = (seedGenerator ?? (() => RandomNumberGenerator.GetInt32(1, int.MaxValue)))();
             bool allowSpecialLobby = LocalSpecialChannelRules.CanProjectAssets(account, context.Snapshot.Get<LocalChannelState>());
             var plan = LocalClient110GrowthRules.Plan(account, before, command, catalog, now, seed, allowSpecialLobby);
+            if (command is LocalClient110BakalWeaponFlameApplyCommand && LocalItemRules.SameAssets(before, plan.Assets))
+            {
+                // Keep-current and accepting an already applied furnace result retire only the session candidate.
+                token.ThrowIfCancellationRequested();
+                return new("LocalClient110Growth", new LocalClient110GrowthOutcome(
+                    LocalClient110GrowthStatus.Succeeded, account, before, before, plan.Result,
+                    Apply: true, PendingBakalRoll: new(Guid.Empty, 0, 0, 0, 0)));
+            }
+
             var write = await store.PrepareClient110GrowthAsync(account, before, plan, token);
             try
             {

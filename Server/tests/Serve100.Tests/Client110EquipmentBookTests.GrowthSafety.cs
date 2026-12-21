@@ -53,6 +53,8 @@ public static partial class Client110EquipmentBookTests
         yield return ("110CN B719 remaining flame candidate obeys current and excluded options", () => FlamePool(false));
         yield return ("110CN B720 a replaced film with identical lanes cannot receive an old flame", () => FlameSnapshot(true));
         yield return ("110CN B720 unchanged original film accepts its own flame candidate", () => FlameSnapshot(false));
+        yield return ("110CN B721 keeping current flame clears the candidate without a save", () => FlameKeep(true));
+        yield return ("110CN B721 keep-current cannot clear a pending roll after an option change", () => FlameKeep(false));
         yield break;
     }
 
@@ -421,8 +423,14 @@ public static partial class Client110EquipmentBookTests
         var actual = await store.ReadAssetsAsync(account, default);
         var now = LocalItemRules.All(actual).Single(r => r.Slot == 9);
         Check.Equal(keep || changed ? (byte)120 : pending.CandidateOption2, now.Raw119[116]);
+        Check.Equal(keep || changed ? 1 : 2, store.GrowthWrites);
+        if (keep) Check.Equal(current.Revision, actual.Revision);
+        if (changed) Check.Equal(pending, session.Snapshot.Get<LocalBakalPendingRoll>()!);
         if (!changed)
             Check.True(session.Snapshot.Get<LocalBakalPendingRoll>()?.WeaponInstanceId == Guid.Empty);
     }
+
+
+    private static Task FlameKeep(bool sameFilm) => FlameSnapshot(!sameFilm, keep: true);
 
 }
