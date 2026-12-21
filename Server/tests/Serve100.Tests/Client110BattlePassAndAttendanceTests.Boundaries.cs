@@ -59,6 +59,10 @@ internal static partial class Client110BattlePassAndAttendanceTests
         yield return ("110CN B792 new dismissal advances operation", () => DismissOnce(false));
         yield return ("110CN B793 inactive event cannot consume read slot", () => ActiveDismissal(true));
         yield return ("110CN B793 enabled event routed", () => ActiveDismissal(false));
+        yield return ("110CN B794 long session cannot unlock the first tier twice", LongTimer);
+        yield return ("110CN B794 calendar visit preserves pending time across day reset", CalendarBeforeTimer);
+        yield return ("110CN B794 online interval spans reset at six", () => ResetTime(true));
+        yield return ("110CN B794 same day online seconds counted", () => ResetTime(false));
     }
 
     private sealed record Enter(LocalAccountSnapshot Account, LocalAssetsSnapshot Assets) : SessionCommand;
@@ -334,4 +338,47 @@ internal static partial class Client110BattlePassAndAttendanceTests
         await handler.HandleAsync(LocalGuildGrowthHostTests.Packet(2153, 11, bytes), ctx, default);
         Check.Equal(edge ? 0 : 1, recorder.Commands.Count);
     });
+
+    private static Task LongTimer() => WithCalendar(async (ctx, recorder) =>
+    {
+        var cfg = Catalog.Empty with { HoneyTime313 = new([new(900, new(490033728, 1))], []) };
+        var at = Noon.AddHours(-11);
+        ValueTask<RouteResult> Sync() => View.HandleHoneyTime680Async(new(313, 0), 1, ctx, cfg, Calendar, null, () => at, default);
+        await Sync();
+        var state = Rules.NormalizeForTime(null, cfg, null, at);
+        at = Noon.AddHours(-6).AddMinutes(10);
+        for (int i = 0; i < 2; ++i)
+        {
+            await Sync();
+            state = Rules.NormalizeForTime(state, cfg, null, at, recorder.Commands.Last().AddOnlineSeconds);
+            Check.Equal(600, state.HoneyTime313.DailyOnlineSeconds);
+            Check.True(!Rules.HasClaimableHoneyTime(state.HoneyTime313, cfg.HoneyTime313!));
+        }
+        Check.Equal(1, state.HoneyTime313.PeriodDays);
+    });
+
+    private static Task CalendarBeforeTimer()
+    {
+        var cfg = Catalog.Empty with { HoneyTime313 = new([new(3600, new(490033728, 1))], []) };
+        var prior = State.Empty with { HoneyTime313 = new(Rules.DayPeriod(Noon) - 86400, 3570) };
+        var (account, assets, templates) = BuildSampleActor(Noon);
+        var reset = Noon.AddHours(-6);
+        var tab = Rules.Plan(account, assets, prior, new(1, Op.EventCenterAction, 0, 1), cfg, null, templates, reset.AddSeconds(5));
+        var sync = Rules.Plan(account, assets, tab.Next, new(2, Op.HoneyTime313Sync, AddOnlineSeconds: 60), cfg, null, templates, reset.AddSeconds(30));
+        Check.Equal(30, sync.Next.HoneyTime313.DailyOnlineSeconds);
+        Check.Equal(1, sync.Next.HoneyTime313.PeriodDays);
+        return Task.CompletedTask;
+    }
+
+    private static Task ResetTime(bool edge)
+    {
+        var cfg = Catalog.Empty with { HoneyTime313 = new([new(900, new(490033728, 1))], []) };
+        long today = Rules.DayPeriod(Noon);
+        var state = State.Empty with { HoneyTime313 = new(edge ? today - 86400 : today, 870) };
+        var result = Rules.NormalizeForTime(state, cfg, null, edge ? Noon.AddHours(-6).AddSeconds(30) : Noon, 60).HoneyTime313;
+        Check.Equal(edge ? 30 : 930, result.DailyOnlineSeconds);
+        Check.Equal(1, result.PeriodDays);
+        Check.Equal(edge ? today - 86400 : today, result.LastPeriodCountDay);
+        return Task.CompletedTask;
+    }
 }

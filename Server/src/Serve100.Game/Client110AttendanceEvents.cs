@@ -274,25 +274,36 @@ public static class Client110AttendanceEventsRules
         var state = (raw ?? Client110AttendanceEventsState.Empty).Normalize();
         long today = DayPeriod(now);
         long thisWeek = ThursdayWeekPeriod(now);
-        int clampedAddSec = Math.Clamp(addOnlineSeconds, 0, 14400);
+        int elapsed = Math.Max(0, addOnlineSeconds);
 
         // 1. HoneyTime 313 跨日重置 & 在线秒数推进
         var honey = state.HoneyTime313;
+        int fullDailySeconds = ComputeFullHoneyDailySeconds(catalog.HoneyTime313);
+        int todaySeconds = (int)Math.Min(elapsed, now.ToUnixTimeSeconds() - today);
         if (honey.DayPeriod != today)
         {
-            honey = honey with
+            // Allocate each second to one period. Long sessions may span complete days.
+            int earlier = elapsed - todaySeconds;
+            if (earlier > 0 && honey.DayPeriod > 0 && honey.DayPeriod < today && fullDailySeconds is > 0 and <= 86400)
             {
-                DayPeriod = today,
-                DailyOnlineSeconds = 0,
-                DailyClaimedMask = 0
-            };
+                long first = Math.Max(honey.DayPeriod, today - ((earlier + 86399L) / 86400) * 86400);
+                long firstSeconds = earlier - (today - first - 86400);
+                long carried = first == honey.DayPeriod ? honey.DailyOnlineSeconds : 0;
+                long last = today - 86400;
+                long awardStart = carried + firstSeconds >= fullDailySeconds ? first : first + 86400;
+                if (honey.LastPeriodCountDay >= awardStart)
+                    awardStart = honey.LastPeriodCountDay + 86400;
+                if (awardStart <= last)
+                    honey = honey with
+                    {
+                        PeriodDays = Math.Min(365, honey.PeriodDays + (int)((last - awardStart) / 86400) + 1),
+                        LastPeriodCountDay = last
+                    };
+            }
+            honey = honey with { DayPeriod = today, DailyOnlineSeconds = 0, DailyClaimedMask = 0 };
         }
-        if (clampedAddSec > 0)
-        {
-            int nextSec = Math.Min(86400, checked(honey.DailyOnlineSeconds + clampedAddSec));
-            honey = honey with { DailyOnlineSeconds = nextSec };
-        }
-        int fullDailySeconds = ComputeFullHoneyDailySeconds(catalog.HoneyTime313);
+        if (todaySeconds > 0)
+            honey = honey with { DailyOnlineSeconds = (int)Math.Min(86400L, (long)honey.DailyOnlineSeconds + todaySeconds) };
         if (fullDailySeconds > 0 && honey.DailyOnlineSeconds >= fullDailySeconds && honey.LastPeriodCountDay != today)
         {
             honey = honey with
@@ -384,6 +395,11 @@ public static class Client110AttendanceEventsRules
         var previous = (previousRaw ?? Client110AttendanceEventsState.Empty).Normalize();
         var current = NormalizeForTime(previous, catalog, battlePass, now, request.AddOnlineSeconds);
         long today = DayPeriod(now);
+        // An unrelated action has no elapsed interval. Keep the previous period until the timer settles it.
+        if (request.Operation is not (Client110AttendanceOperation.Sync or Client110AttendanceOperation.HoneyTime313Sync
+                or Client110AttendanceOperation.HoneyTime313Claim) && request.AddOnlineSeconds == 0
+            && previous.HoneyTime313.DayPeriod > 0 && previous.HoneyTime313.DayPeriod < today)
+            current = current with { HoneyTime313 = previous.HoneyTime313 };
         long nowSec = now.ToUnixTimeSeconds();
         long nextSeq = checked(current.OperationSequence + 1);
 

@@ -868,7 +868,10 @@ public static class Client110AttendanceEventsModule
 
         if (activeEvents.Contains(Client110AttendanceEventPackets.HoneyTimeEventId) && catalog.HoneyTime313 is { } honeyCfg)
         {
-            bool claimable = Client110AttendanceEventsRules.HasClaimableHoneyTime(state.HoneyTime313, honeyCfg);
+            var honey = state.HoneyTime313;
+            if (honey.DayPeriod != Client110AttendanceEventsRules.DayPeriod(now))
+                honey = honey with { DailyOnlineSeconds = 0, DailyClaimedMask = 0 };
+            bool claimable = Client110AttendanceEventsRules.HasClaimableHoneyTime(honey, honeyCfg);
             if (claimable && !dismissed.Contains(Client110AttendanceEventPackets.HoneyTimeEventId))
                 redDots.Add(new(Client110AttendanceEventPackets.HoneyTimeEventId, 1));
         }
@@ -911,8 +914,8 @@ public static class Client110AttendanceEventsModule
         double elapsed = (now - tracker.LastFlushUtc).TotalSeconds;
         if (elapsed < 1.0)
             return 0;
-        int delta = (int)Math.Clamp(Math.Floor(elapsed), 0, 14400);
-        return delta;
+        // Submit one interval, so successive syncs cannot overlap the new day.
+        return (int)Math.Min(Math.Floor(elapsed), int.MaxValue);
     }
 
     // These calls run inside the session projection gate. Only committed time is consumed.
