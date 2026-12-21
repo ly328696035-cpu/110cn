@@ -823,17 +823,8 @@ public static partial class LocalClient110GrowthRules
                 && (excluded is null || !excluded.Contains(id)))
                 candidates.Add(id);
         }
-        if (candidates.Count == 0 && excluded is { Count: > 0 })
-        {
-            foreach (byte id in rules.UpgradeOptionPool)
-                if (id != 0 && id != ban0 && id != ban1 && id != currentOpt2) candidates.Add(id);
-        }
         if (candidates.Count == 0)
-        {
-            foreach (byte id in rules.UpgradeOptionPool)
-                if (id != 0 && id != ban0 && id != ban1) candidates.Add(id);
-        }
-        if (candidates.Count == 0) return rules.DefaultUpgradeOption;
+            throw new InvalidDataException("No compatible dragon flame option remains after exclusions");
         return candidates[(int)(seed % (uint)candidates.Count)];
     }
 

@@ -49,6 +49,8 @@ public static partial class Client110EquipmentBookTests
         yield return ("110CN B718 unknown gacha subtype cannot spend a dragon flame cube", () => FlameMode(true));
         yield return ("110CN B718 Bakal exclusion mode spends exactly one cube", () => FlameMode(false));
         yield return ("110CN B718 other gacha kind cannot start a flame roll", () => FlameMode(false, 3));
+        yield return ("110CN B719 exhausted exclusion pool cannot return a banned flame", () => FlamePool(true));
+        yield return ("110CN B719 remaining flame candidate obeys current and excluded options", () => FlamePool(false));
         yield break;
     }
 
@@ -375,6 +377,13 @@ public static partial class Client110EquipmentBookTests
     private static Task FlameMode(bool invalid, byte kind = 2)
     {
         RollDragon(invalid || kind != 2, invalid ? (byte)9 : (byte)1, kind, [110]);
+        return Task.CompletedTask;
+    }
+
+
+    private static Task FlamePool(bool exhausted)
+    {
+        RollDragon(exhausted, 1, 2, exhausted ? [110, 181] : [181]);
         return Task.CompletedTask;
     }
 
