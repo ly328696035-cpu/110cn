@@ -26,6 +26,9 @@ public sealed record LocalWeiyangInventoryUpdate(SessionCommand Request, LocalCh
             case LocalClient110BagSortLockCommand { List: 47 or 48 } marker:
                 planned = LocalInventorySortRules.PlanClient110BagSortLock(before, marker);
                 break;
+            case LocalClient110ItemLockCommand { List: 47 } security:
+                planned = LocalItemLockRules.PlanOrdinary(owner, before, security).Next;
+                break;
             default:
                 throw new InvalidDataException("Unsupported Weiyang inventory update");
         }

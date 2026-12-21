@@ -60,4 +60,20 @@ internal static partial class LocalGmWeiyangMailTests
         Check.True(LocalItemRules.Same(original, f.Assets.Items.Single(x => x.InstanceId == original.InstanceId)));
         await f.ColdUnchanged(f.Assets);
     }
+
+    private static async Task JadeSecurity(bool change)
+    {
+        await using var f = await LocalGmGameTests.NewMySql();
+        await SeedJade(f);
+        var original = f.Assets.Items.Single(x => x.Slot == 0);
+        long revision = f.Assets.Revision;
+        if (change) await ApplyInventory(f, new LocalClient110ItemLockCommand(47, 0, LocalItemLockOperation.Lock, 1800000000),
+            LocalAssetsStatus.Projected);
+        await ApplyInventory(f, new LocalClient110ItemLockCommand(47, 0, LocalItemLockOperation.Unlock, 1800000000),
+            change ? LocalAssetsStatus.Projected : LocalAssetsStatus.Rejected);
+        Check.Equal(revision + (change ? 2 : 0), f.Assets.Revision);
+        var expected = change ? original with { Attributes = original.Attributes with { Locked = true, UnlockAt = 1800000060L } } : original;
+        Check.True(LocalItemRules.Same(expected, f.Assets.Items.Single(x => x.InstanceId == original.InstanceId)));
+        await f.ColdUnchanged(f.Assets);
+    }
 }

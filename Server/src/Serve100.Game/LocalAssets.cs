@@ -557,7 +557,9 @@ public sealed class LocalAssetsExecutor(ILocalAssetsStore store,ICommandExecutor
                     catch{specialLockWrite.Dispose();throw;}
                 }
                 var (nextAssets,ordUnlockAt,ordImmediate)=LocalItemLockRules.PlanOrdinary(account,before,itemLock);
-                var lockWrite=townScene is null
+                var lockWrite=itemLock.List==47
+                    ?await store.PrepareWeiyangInventoryUpdateAsync(account,before,new(itemLock,account.Selected!,nextAssets,townScene),token)
+                    :townScene is null
                     ?await store.PrepareAssetsAsync(account,before,nextAssets,token)
                     :await store.PrepareTownSceneGameplayChangeAsync(account,before,account.Selected!,nextAssets,townScene,token);
                 try{return new("LocalAssets",Prepared:new Prepared(lockWrite,account,before,nextAssets,null,LocalAssetsStatus.Projected,ordUnlockAt,ordImmediate));}
