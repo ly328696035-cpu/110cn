@@ -81,6 +81,13 @@ internal sealed partial class MySqlStateStore : IClient110MonsterCollectionStore
                 FailedPieceCount: overflow), null);
         });
 
+    private static void CheckMonsterRevision(LocalAccountSnapshot expected, LocalAccountSnapshot current)
+    {
+        if (current.Selected is null || current.Selected.Revision != expected.Selected?.Revision
+            || current.AssetRevision != expected.AssetRevision)
+            throw new LocalMonsterCollectionRefusal(3, "Monster collection owner revision changed");
+    }
+
     public async ValueTask<IPreparedCommandEffect> PrepareMonsterCollectionGroupRewardAsync(
         LocalAccountSnapshot expected,
         Client110MonsterCollectionGroupRewardCommand request,
@@ -98,6 +105,7 @@ internal sealed partial class MySqlStateStore : IClient110MonsterCollectionStore
             if (current.OwnerGuid != expected.OwnerGuid || current.Epoch != expected.Epoch
                 || current.Phase != LocalEntryPhase.TownReady || current.Selected?.Id != expected.Selected?.Id)
                 throw new LocalEntryLeaseException();
+            CheckMonsterRevision(expected, current);
 
             var previous = await ReadReturnValueAsync<Client110MonsterCollectionState>(write.Connection, write.Transaction, MonsterCollectionKey(current.Account), token)
                 ?? Client110MonsterCollectionState.Empty;
@@ -168,6 +176,7 @@ internal sealed partial class MySqlStateStore : IClient110MonsterCollectionStore
             if (current.OwnerGuid != expected.OwnerGuid || current.Epoch != expected.Epoch
                 || current.Phase != LocalEntryPhase.TownReady || current.Selected?.Id != expected.Selected?.Id)
                 throw new LocalEntryLeaseException();
+            CheckMonsterRevision(expected, current);
 
             var before = await ReadAssets(write.Connection, write.Transaction, current, token);
             var item = before.Items.FirstOrDefault(row => row.Location == 0 && row.Slot == request.Slot && row.Count > 0)
@@ -228,6 +237,7 @@ internal sealed partial class MySqlStateStore : IClient110MonsterCollectionStore
                 || current.Selected?.Id != expected.Selected?.Id
                 || (requireTownReady && current.Phase != LocalEntryPhase.TownReady))
                 throw new LocalEntryLeaseException();
+            CheckMonsterRevision(expected, current);
 
             var previous = await ReadReturnValueAsync<Client110MonsterCollectionState>(write.Connection, write.Transaction, MonsterCollectionKey(current.Account), token)
                 ?? Client110MonsterCollectionState.Empty;
