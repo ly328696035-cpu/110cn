@@ -301,6 +301,9 @@ public static partial class LocalClient110GrowthRules
             25_000, 10312876u, 5,
             [(95, 95, 96, 100), (96, 100, 105, 105), (105, 105, 110, 110), (105, 110, 105, 110)],
             [3, 4, 6, 7], [3, 4, 6, 7]);
+        if (catalog.InspectEquipmentRarity(donor.Template.TemplateId) is { } donorRarity && !rule.SourceRarities.Contains(donorRarity)
+            || catalog.InspectEquipmentRarity(target.Template.TemplateId) is { } targetRarity && !rule.TargetRarities.Contains(targetRarity))
+            throw new InvalidDataException("Equipment rarity is ineligible for carving");
         bool levelOk = rule.LevelPairs.Any(p =>
             donor.Template.MinimumLevel >= p.SourceMin && donor.Template.MinimumLevel <= p.SourceMax
             && target.Template.MinimumLevel >= p.TargetMin && target.Template.MinimumLevel <= p.TargetMax);

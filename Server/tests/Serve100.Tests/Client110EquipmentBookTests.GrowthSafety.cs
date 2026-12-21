@@ -11,6 +11,9 @@ public static partial class Client110EquipmentBookTests
     {
         yield return ("110CN B701 Seon fees skip a stack carrying an unsupported core", () => SeonMaterial(true));
         yield return ("110CN B701 Seon fees consume the first ordinary material stack", () => SeonMaterial(false));
+        yield return ("110CN B702 carving rejects an ineligible donor rarity", () => CarveRarity(true));
+        yield return ("110CN B702 carving accepts asymmetric source and target rarity lists", () => CarveRarity(false));
+        yield return ("110CN B702 carving rejects an ineligible target rarity", () => CarveRarity(false, true));
         yield break;
     }
 
@@ -34,6 +37,27 @@ public static partial class Client110EquipmentBookTests
         var saved = LocalItemRules.All(plan.Assets).Single(r => r.Template.Kind == LocalItemKind.Stackable);
         Check.Equal(opaque ? (ushort)121 : (ushort)122, saved.Slot);
         Check.Equal(2u, saved.Count);
+        return Task.CompletedTask;
+    }
+
+
+    private static Task CarveRarity(bool invalidSource, bool invalidTarget = false)
+    {
+        var account = ReadyAccount();
+        var before = MakeAssets(account, 25_000,
+            MakeEquip(100050882, 0, 9, LocalItemKind.Equipment, 14, 100, reinforce: 11),
+            MakeEquip(100051198, 0, 10, LocalItemKind.Equipment, 14, 105));
+        var catalog = new FakeGrowthCatalog { CarvingRule = new(25_000, 0, 0, [(100, 100, 105, 105)], [3], [4]) };
+        catalog.Rarities[100050882] = invalidSource ? 4 : 3;
+        catalog.Rarities[100051198] = invalidTarget ? 3 : 4;
+        var cmd = new LocalClient110CarvingOrFusionUpgradeCommand(1, 0, 9, 100050882, 10, 100051198, 1, 0, 0, 0, 0, 0, -1);
+        if (invalidSource || invalidTarget) Check.Throws<InvalidDataException>(() => BookPlan(account, before, cmd, catalog));
+        else
+        {
+            var after = BookPlan(account, before, cmd, catalog).Assets;
+            Check.Equal(0L, after.Gold);
+            Check.Equal((byte)11, after.Items.Single(r => r.Slot == 10).Attributes.Reinforcement);
+        }
         return Task.CompletedTask;
     }
 

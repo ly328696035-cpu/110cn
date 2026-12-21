@@ -173,6 +173,8 @@ public static partial class Client110EquipmentBookTests
         public Dictionary<uint, Client110FusionExchangeRule> FusionExchanges { get; } = [];
         public Dictionary<uint, Client110FusionRecipe> FusionRecipes { get; } = [];
         public HashSet<uint> FusionSources { get; } = [];
+        public Dictionary<uint, int> Rarities { get; } = [];
+        public int? InspectEquipmentRarity(uint id) => Rarities.TryGetValue(id, out int value) ? value : null;
         public Client110CarvingRule? CarvingRule { get; set; }
         public Client110BakalWeaponRules? BakalRules { get; set; }
 
