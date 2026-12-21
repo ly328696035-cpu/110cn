@@ -363,6 +363,6 @@ public static class Client110AssetsPackets
         return new PacketWriter(7 + payload.Length).U8(0).U16(0).U32((uint)payload.Length).Raw(payload).Bytes();
     }
 
-    private static bool IsSupportedSortList(byte list)
+    public static bool IsSupportedSortList(byte list)
         => list is 0 or 1 or 2 or 7 or 12 or 46 or 47 or 0x31;
 }

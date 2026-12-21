@@ -1182,7 +1182,19 @@ public static class Client110AssetsSkillsModule
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)
         {
-            var req = Client110AssetsPackets.ReadSortRequest(packet.Body);
+            Client110SortRequest req;
+            try { req = Client110AssetsPackets.ReadSortRequest(packet.Body); }
+            catch (ProtocolException error) when (packet.Body.Length != 0 && Client110AssetsPackets.IsSupportedSortList(packet.Body[0]))
+            {
+                return await Reject(packet.Body[0], error.Message);
+            }
+
+            async ValueTask<RouteResult> Reject(byte list, string reason)
+            {
+                await ReplyAsync(context, packet.Opcode, packet.Sequence, Client110AssetsPackets.SortRejected(list), token);
+                return new("Client110InventorySortRejected", reason);
+            }
+
             var effect = await context.Session.SubmitAsync(
                 new LocalClient110PermutationSortCommand(req.List, req.Category, [.. req.NewPositions]), token);
 

@@ -170,4 +170,24 @@ internal static partial class Client110CloudAuditBatch6Tests
         Check.Equal((ushort)20, frames.Single().Opcode);
         Check.Bytes([0, 0, 0, 4, 0, 0, 0, 8, list, 16, 0], frames.Single().Body);
     }
+
+    private static async Task SortInput(bool malformed, bool stale)
+    {
+        var store = new InventoryStore();
+        await using var session = new GameSession(8, new LocalAssetsExecutor(store, new SeedOnlyExecutor()));
+        var actor = InventoryOwner(session.Id);
+        var stack = StackableAsset(StackableTemplate(70110), 2, 0, 3);
+        store.Current = Inventory(actor, stack);
+        await session.SubmitAsync(new SeedOnlyCommand([actor, store.Current]));
+        var frames = new List<WirePacket>();
+        var ctx = InventoryRoute(session, frames) with { NativeRequestIsNew = !stale };
+        var result = await InventoryRequest(ctx, 20, [2, 20, 2, 0, 1, 0, malformed ? (byte)1 : (byte)0, 0]);
+        bool rejected = stale || malformed;
+        Check.Equal(rejected ? "Client110InventorySortRejected" : "Client110InventorySortAccepted", result.Outcome);
+        Check.Equal(rejected ? 0 : 1, store.Commits);
+        Check.True(LocalItemRules.Same(stack with { Slot = rejected ? (ushort)0 : (ushort)1 }, store.Current.Items.Single()));
+        Check.Equal(rejected ? 1 : 2, frames.Count);
+        Check.Equal((ushort)20, frames[^1].Opcode);
+        Check.Equal(rejected ? (byte)0 : (byte)1, frames[^1].Body[0]);
+    }
 }
