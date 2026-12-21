@@ -139,7 +139,7 @@ public sealed record Client110MonsterCollectionState
     public int TotalGroupStars(Client110MonsterGroupDefinition group)
     {
         int total = 0;
-        foreach (int colNo in group.CollectionNos)
+        foreach (int colNo in group.CollectionNos.Distinct())
         {
             if (Monsters.TryGetValue(colNo, out var p))
                 total += Math.Max(0, p.Grade);

@@ -9,6 +9,8 @@ internal static partial class Client110CollectionTests
 {
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN B731 区域星数按不同怪物计入", () => Stars(true));
+        yield return ("110CN B731 不同怪物各自计星", () => Stars(false));
         yield return ("110CN B730 精炼表含未知结果时保留其概率边界", () => Booster(true));
         yield return ("110CN B730 完整奖池保留失败权重", () => Booster(false));
         yield return ("110CN B729 精炼奖池未载入时禁止默认成功", () => RefineWeights(true));
@@ -116,6 +118,19 @@ internal static partial class Client110CollectionTests
             Check.Equal(100, weights.Sum(row => row.Weight));
             Check.Equal(0, Rules.RollRefineDelta(catalog.Pieces[1], _ => 50));
         }
+        return Task.CompletedTask;
+    }
+
+    private static Task Stars(bool repeated)
+    {
+        var group = new Client110MonsterGroupDefinition(1, 1, repeated ? [1, 1] : [1, 2], [new(1, 2, 10333179, 4)]);
+        var catalog = Catalog() with { Groups = ImmutableDictionary<int, Client110MonsterGroupDefinition>.Empty.Add(1, group) };
+        var state = Stock(0, 0, 1);
+        state = state with { Monsters = state.Monsters.Add(2, state.GetMonster(1)) };
+        if (repeated)
+            Check.Throws<LocalMonsterCollectionRefusal>(() => Rules.ApplyGroupReward(catalog, state, 1, 1));
+        else
+            Check.Equal(4u, Rules.ApplyGroupReward(catalog, state, 1, 1).Step.Count);
         return Task.CompletedTask;
     }
 }
