@@ -1173,6 +1173,11 @@ public static class Client110AssetsSkillsModule
                 return new("Client110BagSortLockRejected", error.Message);
             }
 
+            if (context.NativeRequestIsNew == false)
+            {
+                await ReplyAsync(context, packet.Opcode, packet.Sequence, Client110AssetsPackets.BagSortLockReply(list, slot, false), token);
+                return new("Client110BagSortLockRejected", "Stale sorting marker request");
+            }
             var effect = await context.Session.SubmitAsync(
                 new LocalClient110BagSortLockCommand(list, slot, packet.Opcode == Client110AssetsPackets.BagSortLockOpcode), token);
             var outcome = effect.Outcome as LocalAssetsOutcome
