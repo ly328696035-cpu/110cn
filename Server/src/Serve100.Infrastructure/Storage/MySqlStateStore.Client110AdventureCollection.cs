@@ -116,13 +116,11 @@ internal sealed partial class MySqlStateStore : IClient110AdventureCollectionSto
                 ? ImmutableArray.Create(new LocalAssetDebit(item.InstanceId, 1, item))
                 : ImmutableArray<LocalAssetDebit>.Empty;
             var grants = ImmutableArray.CreateBuilder<LocalAssetGrant>();
-            var rewardTemplates = new List<(LocalItemTemplate Template, uint Count)>();
             foreach (var reward in newRewards)
             {
                 if (_client110AdventureCollectionItems?.Invoke(reward.ItemId) is not { } template || template.TemplateId != reward.ItemId)
                     throw new LocalAdventureCollectionRefusal(3, $"Missing adventure collection reward {reward.ItemId}");
                 grants.Add(LocalGiftBoxRules.Grant(template, reward.Count, now));
-                rewardTemplates.Add((template, reward.Count));
             }
 
             bool touchedOrdinaryBag = false;
@@ -146,10 +144,10 @@ internal sealed partial class MySqlStateStore : IClient110AdventureCollectionSto
                     var targetChar = current.Selected!;
                     var mailbox = targetChar.Gameplay.Mailbox;
                     int idx = 0;
-                    foreach (var (tpl, cnt) in rewardTemplates)
+                    foreach (var grant in grants)
                     {
                         string mailKey = $"adv-collection-reward:{current.Account}:{request.CollectionType}:{canonicalId}:{idx++}";
-                        var draft = new LocalSystemMailDraft("冒险图鉴", "冒险图鉴收集奖励", "背包已满，冒险图鉴奖励已通过邮件发放。", 0, [new(tpl, cnt, new(0, 0))]);
+                        var draft = new LocalSystemMailDraft("冒险图鉴", "冒险图鉴收集奖励", "背包已满，冒险图鉴奖励已通过邮件发放。", 0, [grant]);
                         var delivery = LocalMailboxRules.Deliver(targetChar.Id, mailbox, mailKey, draft, checked((uint)now.ToUnixTimeSeconds()));
                         mailbox = delivery.Next;
                     }

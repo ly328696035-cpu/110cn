@@ -8,6 +8,8 @@ internal static partial class Client110CollectionTests
 {
     public static IEnumerable<(string, Func<Task>)> DatabaseCases()
     {
+        yield return ("110CN B743 满包转邮件保留图鉴奖励的完整属性", () => AdventureMail(true));
+        yield return ("110CN B743 普通无期限奖励可转寄", () => AdventureMail(false));
         yield return ("110CN B742 登记材料按事务时钟和开放格复核", () => RegisterDeadline(true));
         yield return ("110CN B742 到期前一秒能登记", () => RegisterDeadline(false));
         yield return ("110CN B741 登记前确认账号仓库和角色版本", () => RegisterRevision(true));
@@ -153,4 +155,20 @@ internal static partial class Client110CollectionTests
                 Check.True((await f.Store.ReadAdventureCollectionAsync(result.Account!, default)).CardItems.Contains(3601u));
             }
         });
+
+    private static LocalItemTemplate SingleSlotReward(uint id) => Material(id) with { LastBagSlot = 121 };
+
+    private static Task AdventureMail(bool timed)
+        => WithSource(Material(3601), async f =>
+        {
+            using var write = await f.Register();
+            var result = (Client110AdventureCollectionOutcome)write.Success.Outcome!;
+            Check.True(write.Commit() is null && result.SentRewardsByMail);
+            var mail = result.Account!.Selected!.Gameplay.Mailbox.Mails.Single();
+            var reward = mail.Attachments.Single().Asset;
+            Check.Equal(10347774u, reward.Template.TemplateId);
+            Check.True(reward.InstanceId != Guid.Empty);
+            Check.Equal(timed ? f.Clock.Now + 2592000 : (long?)null, reward.Attributes.ExpiresAt);
+            Check.Equal(timed ? 1902592000 : 0, BitConverter.ToInt32(reward.Raw119.AsSpan(56, 4)));
+        }, [new(10347774, 1)], id => SingleSlotReward(id) with { PvfGiftItem = true, RelativeLifetimeSeconds = timed ? 2592000u : 0u });
 }
