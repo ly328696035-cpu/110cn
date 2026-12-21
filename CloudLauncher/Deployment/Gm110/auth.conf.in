@@ -1,0 +1,118 @@
+user www-data;
+worker_processes 2;
+pid /run/dnf110-gm-public/nginx.pid;
+error_log stderr crit;
+events { worker_connections 256; }
+http {
+    server_tokens off;
+    access_log off;
+    types { text/html html; text/css css; application/javascript js; }
+    client_body_temp_path /run/dnf110-gm-public/body;
+    proxy_temp_path /run/dnf110-gm-public/proxy;
+    fastcgi_temp_path /run/dnf110-gm-public/fcgi;
+    uwsgi_temp_path /run/dnf110-gm-public/uwsgi;
+    scgi_temp_path /run/dnf110-gm-public/scgi;
+    limit_req_zone $binary_remote_addr zone=gmreq:1m rate=10r/s;
+    limit_conn_zone $binary_remote_addr zone=gmconn:1m;
+    map $http_origin $up_origin {
+        default "deny";
+        "" "";
+        "https://@@PUBLIC_IP@@" "http://127.0.0.1:17871";
+    }
+    server {
+        listen 443 ssl default_server;
+        server_name @@PUBLIC_IP@@;
+        ssl_certificate /etc/dnf110-gm-public/server.crt;
+        ssl_certificate_key /etc/dnf110-gm-public/server.key;
+        ssl_protocols TLSv1.2 TLSv1.3;
+        ssl_session_cache shared:gm_tls:1m;
+        ssl_session_timeout 10m;
+        ssl_session_tickets off;
+        if ($http_host !~ "^@@IP_REGEX@@(:443)?$") { return 403; }
+        if ($up_origin = deny) { return 403; }
+        if ($request_method !~ ^(GET|HEAD|POST)$) { return 405; }
+        if ($uri !~ "^/(gm110(/.*)?|_device|activate/(start[.]js|index[.]html|register)?|api/s9a1/(status|online|characters|characters/[0-9]+/inspect|items|items/resolve|grant|maintenance|credit|quest-chapter|quest-chapters))?$") { return 404; }
+        auth_request /_device;
+        location = /_device {
+            internal;
+            auth_request off;
+            proxy_pass http://unix:/run/dnf110-gm-gate/auth.sock:/check;
+            proxy_method GET;
+            proxy_pass_request_body off;
+            proxy_pass_request_headers off;
+            proxy_set_header Content-Length "";
+            proxy_set_header Cookie $http_cookie;
+            proxy_set_header Authorization $http_authorization;
+            proxy_read_timeout 5s;
+        }
+        location = /activate/ { rewrite ^ /activate/index.html last; }
+        location = /activate/index.html {
+            internal;
+            auth_request off;
+            alias /etc/dnf110-gm-public/activate.html;
+            default_type text/html;
+        }
+        location = /activate/start.js {
+            auth_request off;
+            alias /etc/dnf110-gm-public/activate.js;
+        }
+        location = /activate/register {
+            auth_request off;
+            if ($request_method != POST) { return 405; }
+            client_max_body_size 200;
+            proxy_pass http://unix:/run/dnf110-gm-gate/auth.sock:/register;
+            proxy_pass_request_headers off;
+            proxy_set_header Content-Type $content_type;
+            proxy_set_header Origin $http_origin;
+            proxy_read_timeout 5s;
+        }
+        client_max_body_size 256k;
+        client_body_timeout 10s;
+        client_header_timeout 10s;
+        keepalive_timeout 15s;
+        send_timeout 15s;
+        limit_req zone=gmreq burst=32 nodelay;
+        limit_req_status 429;
+        limit_conn gmconn 12;
+        limit_conn_status 429;
+        add_header Cache-Control "no-store" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header X-Frame-Options "DENY" always;
+        add_header Referrer-Policy "no-referrer" always;
+        add_header Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'" always;
+        location = / { rewrite ^ /gm110/ last; }
+        location = /gm110 { rewrite ^ /gm110/ last; }
+        location = /gm110/plus.js { alias /etc/dnf110-gm-public/plus.js; }
+        location = /gm110/plus.css { alias /etc/dnf110-gm-public/plus.css; }
+        location / {
+            error_page 403 /activate/index.html;
+            set $gm_label "云服连接 · 等待空服启用角色管理";
+            set $gm_write $request_method;
+            if (-f /etc/dnf110-gm-public/active) {
+                set $gm_label "云服连接 · HTTPS";
+                set $gm_write "";
+            }
+            if ($gm_write = POST) { return 503; }
+            sub_filter '110CN · 本机连接' '110CN · $gm_label';
+            sub_filter '</body>' '<link rel="stylesheet" href="plus.css"><script src="plus.js"></script></body>';
+            proxy_set_header Accept-Encoding "";
+            proxy_pass http://127.0.0.1:17871;
+            proxy_http_version 1.1;
+            proxy_set_header Host "127.0.0.1:17871";
+            proxy_set_header Origin $up_origin;
+            proxy_set_header Authorization "";
+            proxy_set_header Connection "";
+            proxy_set_header Forwarded "";
+            proxy_set_header X-Forwarded-Host "";
+            proxy_set_header X-Forwarded-Proto "";
+            proxy_set_header X-Forwarded-For "";
+            proxy_set_header Cookie "";
+            proxy_connect_timeout 3s;
+            proxy_read_timeout 140s;
+            proxy_send_timeout 15s;
+            proxy_buffering off;
+            proxy_hide_header Cache-Control;
+            proxy_hide_header X-Content-Type-Options;
+        }
+    }
+}

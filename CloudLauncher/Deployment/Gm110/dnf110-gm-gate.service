@@ -1,0 +1,31 @@
+[Unit]
+Description=110CN GM device and login verification
+Before=dnf110-gm-public.service
+[Service]
+Type=simple
+DynamicUser=yes
+User=dnf110gmcheck
+Group=www-data
+WorkingDirectory=/etc/dnf110-gm-gate
+ExecStart=/usr/bin/python3 -IB /etc/dnf110-gm-gate/gate.py
+LoadCredential=key:/etc/dnf110-gm-gate/key
+LoadCredential=verifiers:/etc/dnf110-gm-gate/verifiers
+RuntimeDirectory=dnf110-gm-gate
+RuntimeDirectoryMode=0750
+Restart=on-failure
+RestartSec=4
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectProc=invisible
+RestrictAddressFamilies=AF_UNIX
+RestrictSUIDSGID=true
+CapabilityBoundingSet=
+LockPersonality=true
+MemoryMax=100M
+LimitCORE=0
+UMask=0007
+[Install]
+WantedBy=multi-user.target

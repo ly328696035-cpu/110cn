@@ -1,0 +1,8 @@
+.gm110-matches { display:none; align-items:center; flex-wrap:wrap; gap:6px; margin-top:10px }
+.gm110-matches:has(button) { display:flex }
+.gm110-matches small { margin-right:2px }
+.gm110-matches button { font-size:13px; padding:4px 9px; color:var(--blue); background:var(--pale) }
+.gm110-matches button b { margin-left:3px; font-variant-numeric:tabular-nums }
+@media (max-width:680px) {
+  .gm110-matches button { min-height:40px }
+}

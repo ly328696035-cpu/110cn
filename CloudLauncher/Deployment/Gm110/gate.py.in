@@ -1,0 +1,54 @@
+import os,socketserver,secrets,hashlib,hmac,time,base64,json,struct
+from http.server import BaseHTTPRequestHandler
+from http.cookies import SimpleCookie
+from pathlib import Path
+cfg=Path(os.environ['CREDENTIALS_DIRECTORY'])
+salt,verifier,keyhash=[bytes.fromhex(s) for s in (cfg/'verifiers').read_text('ascii').splitlines()]
+sign=(cfg/'key').read_bytes()
+assert len(sign)==32 and len(verifier)==32 and len(keyhash)==32 and len(salt)==16
+cookie='__Host-GMDevice'
+duration=2592000
+def create():
+ m=struct.pack('>Q',int(time.time())+duration)+os.urandom(20)
+ return (m+hmac.digest(sign,m,'sha256')).hex()
+def valid(value):
+ try:
+  p=SimpleCookie(value)[cookie].value
+  if len(p)!=120:return False
+  b=bytes.fromhex(p)
+  return len(b)==60 and time.time()<struct.unpack('>Q',b[:8])[0] and hmac.compare_digest(b[28:],hmac.digest(sign,b[:28],'sha256'))
+ except Exception:return False
+def login(value):
+ if len(value)>256 or not value.startswith('Basic '):return False
+ try: raw=base64.b64decode(value[6:],validate=True)
+ except Exception:return False
+ return hmac.compare_digest(hashlib.scrypt(raw,salt=salt,n=16384,r=8,p=1,dklen=32),verifier)
+class Handler(BaseHTTPRequestHandler):
+ def log_message(self,*a):pass
+ def address_string(self):return 'private'
+ def reply(self,code,fresh=False):
+  self.send_response_only(code)
+  self.send_header('Content-Length','0')
+  if code==401:self.send_header('WWW-Authenticate','Basic realm="110CN GM", charset="UTF-8"')
+  if fresh:self.send_header('Set-Cookie',cookie+'='+create()+'; Path=/; Max-Age=2592000; Secure; HttpOnly; SameSite=Strict')
+  self.end_headers()
+ def do_GET(self):
+  if self.path!='/check' or not valid(self.headers.get('Cookie','')):return self.reply(403)
+  self.reply(204 if login(self.headers.get('Authorization','')) else 401)
+ def do_POST(self):
+  try:
+   if self.path!='/register' or self.headers.get('Origin')!='https://@@PUBLIC_IP@@' or self.headers.get('Content-Type')!='application/json':return self.reply(403)
+   n=int(self.headers.get('Content-Length','0'))
+   if not 0<n<=200:return self.reply(403)
+   value=json.loads(self.rfile.read(n))['key'].encode('ascii')
+   if len(value)!=43 or not hmac.compare_digest(hashlib.sha256(value).digest(),keyhash):return self.reply(403)
+  except Exception:return self.reply(403)
+  self.reply(204,True)
+class UnixGate(socketserver.UnixStreamServer):
+ request_queue_size=64
+ def handle_error(self,request,address):pass
+path='/run/dnf110-gm-gate/auth.sock'
+Path(path).unlink(missing_ok=True)
+with UnixGate(path,Handler) as srv:
+ os.chmod(path,0o660)
+ srv.serve_forever()

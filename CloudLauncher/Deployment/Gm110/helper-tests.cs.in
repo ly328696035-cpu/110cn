@@ -1,0 +1,85 @@
+using System;
+using System.IO;
+using System.Net.Security;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+
+internal static class OfflineTests
+{
+    private static int passed;
+    private static void Check(bool ok)
+    {
+        if (!ok) throw new Exception("Offline test failed: " + (passed + 1));
+        passed++;
+    }
+
+    private static bool Rejected(byte[] candidate)
+    {
+        try { TemporaryCopy.UnicodeAscii(candidate); return false; }
+        catch (InvalidDataException) { return true; }
+    }
+
+    private static bool InvalidDevice(byte[] bytes)
+    {
+        try { TemporaryCopy.Wipe(Portal.MakeLink(bytes)); return false; }
+        catch (InvalidDataException) { return true; }
+    }
+
+    private static int Main()
+    {
+        DateTime now = new DateTime(2026, 12, 21, 0, 0, 0, DateTimeKind.Utc);
+        DateTime start = now.AddDays(-1), end = now.AddDays(1);
+        const SslPolicyErrors self = SslPolicyErrors.RemoteCertificateChainErrors;
+        const X509ChainStatusFlags root = X509ChainStatusFlags.UntrustedRoot;
+        const string pin = "@@LEAF_SHA256@@";
+        Check(Portal.Address == "https://@@PUBLIC_IP@@/gm110/");
+        Check(Portal.ActivationPrefix == "https://@@PUBLIC_IP@@/activate/#");
+        Check(InvalidDevice(null));
+        Check(InvalidDevice(System.Text.Encoding.ASCII.GetBytes(new string('A', 42))));
+        Check(InvalidDevice(System.Text.Encoding.ASCII.GetBytes(new string('A', 44))));
+        byte[] mock = System.Text.Encoding.ASCII.GetBytes(new string('A', 38) + "a9_-Q");
+        byte[] link = Portal.MakeLink(mock);
+        byte[] prefix = System.Text.Encoding.ASCII.GetBytes(Portal.ActivationPrefix);
+        Check(link.Length == prefix.Length + 43);
+        bool same = true;
+        for (int i = 0; i < link.Length; i++)
+            same &= link[i] == (i < prefix.Length ? prefix[i] : mock[i - prefix.Length]);
+        Check(same);
+        TemporaryCopy.Wipe(link);
+        Check(Array.TrueForAll(link, value => value == 0));
+        foreach (byte bad in new byte[] { 0, 10, 32, 35, 37, 43, 47, 61, 63, 127, 255 })
+        {
+            mock[3] = bad;
+            Check(InvalidDevice(mock));
+        }
+        TemporaryCopy.Wipe(mock);
+        Check(Portal.Accept(pin.ToUpperInvariant(), now, start, end, self, root));
+        Check(Portal.Accept(pin, now, start, end, SslPolicyErrors.None, 0));
+        Check(!Portal.Accept(new string('0', 64), now, start, end, self, root));
+        Check(!Portal.Accept(pin, now, start, end, self | SslPolicyErrors.RemoteCertificateNameMismatch, root));
+        Check(!Portal.Accept(pin, now, start, end, SslPolicyErrors.RemoteCertificateNotAvailable, 0));
+        Check(!Portal.Accept(pin, now, start, end, self, root | X509ChainStatusFlags.Revoked));
+        Check(!Portal.Accept(pin, now, start, end, self, X509ChainStatusFlags.PartialChain));
+        Check(!Portal.Accept(pin, now, start, end, self, X509ChainStatusFlags.NotValidForUsage));
+        Check(!Portal.Accept(pin, end.AddSeconds(1), start, end, self, root));
+        Check(!Portal.Accept(pin, start.AddSeconds(-1), start, end, self, root));
+        Check(Rejected(null) && Rejected(new byte[0]));
+        Check(Rejected(new byte[] { 65, 0, 66 }));
+        Check(Rejected(new byte[] { 10 }));
+        Check(Rejected(new byte[] { 255 }));
+        Check(TemporaryCopy.Seconds == 45);
+        byte[] demo = TemporaryCopy.UnicodeAscii(new byte[] { 65, 35, 66 });
+        Check(demo.Length == 8 && demo[0] == 65 && demo[1] == 0 && demo[2] == 35 &&
+              demo[4] == 66 && demo[6] == 0 && demo[7] == 0);
+        byte[] digest;
+        using (SHA256 sha = SHA256.Create()) digest = sha.ComputeHash(demo);
+        Check(TemporaryCopy.Matches(demo, digest));
+        demo[2] = 90;
+        Check(!TemporaryCopy.Matches(demo, digest));
+        Check(!TemporaryCopy.Matches(null, digest) && !TemporaryCopy.Matches(demo, null));
+        TemporaryCopy.Wipe(demo);
+        Check(Array.TrueForAll(demo, b => b == 0));
+        Console.WriteLine("Offline checks passed: " + passed);
+        return 0;
+    }
+}

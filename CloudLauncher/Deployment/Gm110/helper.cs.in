@@ -1,0 +1,461 @@
+using System;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Net;
+using System.Net.Security;
+using System.Net.Sockets;
+using System.Runtime.InteropServices;
+using System.Security.Authentication;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+
+internal static class Portal
+{
+    internal const string Host = "@@PUBLIC_IP@@";
+    internal const string Address = "https://" + Host + "/gm110/";
+    internal const string ActivationPrefix = "https://" + Host + "/activate/#";
+    internal const string Pin = "@@LEAF_SHA256@@";
+    private const string Secret = @"@@DEVICE_FILE@@";
+
+    internal static bool Accept(string digest, DateTime now, DateTime start, DateTime end,
+        SslPolicyErrors policy, X509ChainStatusFlags chainErrors)
+    {
+        if (!String.Equals(digest, Pin, StringComparison.OrdinalIgnoreCase) || now < start || now > end)
+            return false;
+        if ((policy & ~SslPolicyErrors.RemoteCertificateChainErrors) != 0) return false;
+        // Only this pinned self-signed leaf may have an untrusted root.
+        if (policy == SslPolicyErrors.None) return chainErrors == X509ChainStatusFlags.NoError;
+        return chainErrors == X509ChainStatusFlags.UntrustedRoot;
+    }
+
+    private static bool Validate(object sender, X509Certificate leaf, X509Chain chain, SslPolicyErrors policy)
+    {
+        if (leaf == null || chain == null) return false;
+        using (X509Certificate2 cert = new X509Certificate2(leaf))
+        using (SHA256 hash = SHA256.Create())
+        {
+            string actual = BitConverter.ToString(hash.ComputeHash(cert.RawData)).Replace("-", "");
+            X509ChainStatusFlags errors = X509ChainStatusFlags.NoError;
+            foreach (X509ChainStatus status in chain.ChainStatus) errors |= status.Status;
+            return Accept(actual, DateTime.UtcNow, cert.NotBefore.ToUniversalTime(),
+                cert.NotAfter.ToUniversalTime(), policy, errors);
+        }
+    }
+
+    // No HTTP request, client certificate, credentials, redirect or system-wide validation changes.
+    internal static bool ConfirmServer()
+    {
+        try
+        {
+            using (TcpClient client = new TcpClient(AddressFamily.InterNetwork))
+            {
+                client.ReceiveTimeout = 5000;
+                client.SendTimeout = 5000;
+                IAsyncResult attempt = client.BeginConnect(IPAddress.Parse(Host), 443, null, null);
+                using (var wait = attempt.AsyncWaitHandle)
+                {
+                    if (!wait.WaitOne(4000)) return false;
+                    client.EndConnect(attempt);
+                }
+                bool matched = false;
+                RemoteCertificateValidationCallback check = delegate(object sender, X509Certificate certificate,
+                    X509Chain chain, SslPolicyErrors policy)
+                {
+                    matched = Validate(sender, certificate, chain, policy);
+                    return matched;
+                };
+                using (SslStream tls = new SslStream(client.GetStream(), false, check))
+                {
+                    tls.AuthenticateAsClient(Host, new X509CertificateCollection(), SslProtocols.Tls12, false);
+                    return matched && tls.IsAuthenticated && tls.IsEncrypted;
+                }
+            }
+        }
+        catch (Exception) { return false; }
+    }
+
+    internal static byte[] MakeLink(byte[] token)
+    {
+        if (token == null || token.Length != 43) throw new InvalidDataException();
+        foreach (byte c in token)
+        {
+            if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+                || c == '-' || c == '_')) throw new InvalidDataException();
+        }
+        byte[] prefix = System.Text.Encoding.ASCII.GetBytes(ActivationPrefix);
+        byte[] link = new byte[prefix.Length + token.Length];
+        Buffer.BlockCopy(prefix, 0, link, 0, prefix.Length);
+        Buffer.BlockCopy(token, 0, link, prefix.Length, token.Length);
+        return link;
+    }
+
+    [DllImport("shell32.dll", EntryPoint = "ShellExecuteW", ExactSpelling = true, CharSet = CharSet.Unicode)]
+    private static extern IntPtr ShellExecute(IntPtr owner, string verb, IntPtr target,
+        IntPtr args, IntPtr directory, int show);
+
+    private static void Launch(IntPtr owner, byte[] link)
+    {
+        byte[] wide = TemporaryCopy.UnicodeAscii(link);
+        GCHandle pinned = default(GCHandle);
+        try
+        {
+            pinned = GCHandle.Alloc(wide, GCHandleType.Pinned);
+            long result = ShellExecute(owner, "open", pinned.AddrOfPinnedObject(),
+                IntPtr.Zero, IntPtr.Zero, 1).ToInt64();
+            if (result <= 32) throw new InvalidOperationException();
+        }
+        finally
+        {
+            TemporaryCopy.Wipe(wide);
+            if (pinned.IsAllocated) pinned.Free();
+        }
+    }
+
+    internal static void AuthorizeDevice(TemporaryCopy copy, IntPtr owner, bool toClipboard)
+    {
+        byte[] encrypted = null, clear = null, link = null;
+        try
+        {
+            using (FileStream file = new FileStream(Secret, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                if (file.Length == 0 || file.Length > 65536) throw new InvalidDataException();
+                encrypted = new byte[(int)file.Length];
+                for (int n = 0; n < encrypted.Length; )
+                {
+                    int step = file.Read(encrypted, n, encrypted.Length - n);
+                    if (step == 0) throw new EndOfStreamException();
+                    n += step;
+                }
+            }
+            clear = ProtectedData.Unprotect(encrypted, null, DataProtectionScope.CurrentUser);
+            link = MakeLink(clear);
+            if (toClipboard) copy.Set(owner, link);
+            else Launch(owner, link);
+        }
+        finally
+        {
+            TemporaryCopy.Wipe(link);
+            TemporaryCopy.Wipe(clear);
+            TemporaryCopy.Wipe(encrypted);
+        }
+    }
+}
+
+// Transfer a single CF_UNICODETEXT object. Never construct a managed string containing the device link.
+internal sealed class TemporaryCopy
+{
+    private const uint Text = 13;
+    private const uint MovableZeroed = 0x42;
+    [DllImport("user32.dll")] private static extern bool OpenClipboard(IntPtr owner);
+    [DllImport("user32.dll")] private static extern bool CloseClipboard();
+    [DllImport("user32.dll")] private static extern bool EmptyClipboard();
+    [DllImport("user32.dll")] private static extern IntPtr GetClipboardOwner();
+    [DllImport("user32.dll")] private static extern IntPtr SetClipboardData(uint format, IntPtr data);
+    [DllImport("user32.dll")] private static extern IntPtr GetClipboardData(uint format);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern uint RegisterClipboardFormat(string name);
+    [DllImport("kernel32.dll")] private static extern IntPtr GlobalAlloc(uint options, UIntPtr size);
+    [DllImport("kernel32.dll")] private static extern IntPtr GlobalLock(IntPtr data);
+    [DllImport("kernel32.dll")] private static extern bool GlobalUnlock(IntPtr data);
+    [DllImport("kernel32.dll")] private static extern IntPtr GlobalFree(IntPtr data);
+    [DllImport("kernel32.dll")] private static extern UIntPtr GlobalSize(IntPtr data);
+
+    internal const int Seconds = 45;
+    private readonly Stopwatch elapsed = new Stopwatch();
+    private byte[] expected;
+    private int length;
+    private IntPtr owner;
+    internal bool Active { get { return expected != null; } }
+    internal int Remaining { get { return Math.Max(0, Seconds - (int)elapsed.Elapsed.TotalSeconds); } }
+
+    internal static void Wipe(byte[] bytes)
+    {
+        if (bytes != null) Array.Clear(bytes, 0, bytes.Length);
+    }
+
+    internal static byte[] UnicodeAscii(byte[] ascii)
+    {
+        if (ascii == null || ascii.Length == 0 || ascii.Length > 1024) throw new InvalidDataException();
+        foreach (byte value in ascii)
+            if (value < 32 || value > 126) throw new InvalidDataException();
+        byte[] wide = new byte[(ascii.Length + 1) * 2];
+        for (int i = 0; i < ascii.Length; i++) wide[i * 2] = ascii[i];
+        return wide;
+    }
+
+    private static void Send(uint format, byte[] value)
+    {
+        if (format == 0) throw new Win32Exception();
+        IntPtr handle = GlobalAlloc(MovableZeroed, (UIntPtr)value.Length);
+        if (handle == IntPtr.Zero) throw new Win32Exception();
+        try
+        {
+            IntPtr ptr = GlobalLock(handle);
+            if (ptr == IntPtr.Zero) throw new Win32Exception();
+            try { Marshal.Copy(value, 0, ptr, value.Length); }
+            finally { GlobalUnlock(handle); }
+            if (SetClipboardData(format, handle) == IntPtr.Zero) throw new Win32Exception();
+            handle = IntPtr.Zero; // Windows now owns this memory.
+        }
+        finally
+        {
+            if (handle != IntPtr.Zero)
+            {
+                IntPtr ptr = GlobalLock(handle);
+                if (ptr != IntPtr.Zero)
+                {
+                    for (int i = 0; i < value.Length; i++) Marshal.WriteByte(ptr, i, 0);
+                    GlobalUnlock(handle);
+                }
+                GlobalFree(handle);
+            }
+        }
+    }
+
+    internal void Set(IntPtr window, byte[] ascii)
+    {
+        byte[] wide = UnicodeAscii(ascii), hash = null;
+        try
+        {
+            using (SHA256 sha = SHA256.Create()) hash = sha.ComputeHash(wide);
+            if (window == IntPtr.Zero || !OpenClipboard(window)) throw new Win32Exception();
+            try
+            {
+                if (!EmptyClipboard()) throw new Win32Exception();
+                Forget();
+                // Publish the three opt-outs before the text, or abort the copy.
+                Send(RegisterClipboardFormat("ExcludeClipboardContentFromMonitorProcessing"), BitConverter.GetBytes(1));
+                Send(RegisterClipboardFormat("CanIncludeInClipboardHistory"), BitConverter.GetBytes(0));
+                Send(RegisterClipboardFormat("CanUploadToCloudClipboard"), BitConverter.GetBytes(0));
+                Send(Text, wide);
+                owner = window;
+                length = wide.Length;
+                expected = hash;
+                hash = null;
+                elapsed.Restart();
+            }
+            finally { CloseClipboard(); }
+        }
+        finally { Wipe(hash); Wipe(wide); }
+    }
+
+    private void Forget()
+    {
+        Wipe(expected);
+        expected = null;
+        owner = IntPtr.Zero;
+        length = 0;
+        elapsed.Reset();
+    }
+
+    internal static bool Matches(byte[] content, byte[] digest)
+    {
+        if (content == null || digest == null || digest.Length != 32) return false;
+        byte[] actual;
+        using (SHA256 sha = SHA256.Create()) actual = sha.ComputeHash(content);
+        int bits = 0;
+        for (int i = 0; i < actual.Length; i++) bits |= actual[i] ^ digest[i];
+        Wipe(actual);
+        return bits == 0;
+    }
+
+    internal enum Result { Cleared, Replaced, Busy }
+    internal Result Clear()
+    {
+        if (!Active) return Result.Replaced;
+        if (!OpenClipboard(owner)) return Result.Busy;
+        byte[] content = null;
+        try
+        {
+            // Avoid inspecting clipboard data supplied by another app, even if the text would be identical.
+            if (GetClipboardOwner() != owner) { Forget(); return Result.Replaced; }
+            IntPtr handle = GetClipboardData(Text);
+            if (handle == IntPtr.Zero || GlobalSize(handle).ToUInt64() < (ulong)length) return Result.Busy;
+            IntPtr ptr = GlobalLock(handle);
+            if (ptr == IntPtr.Zero) return Result.Busy;
+            try
+            {
+                content = new byte[length];
+                Marshal.Copy(ptr, content, 0, length);
+            }
+            finally { GlobalUnlock(handle); }
+            if (!Matches(content, expected)) { Forget(); return Result.Replaced; }
+            if (!EmptyClipboard()) return Result.Busy;
+            Forget();
+            return Result.Cleared;
+        }
+        catch (Exception) { return Result.Busy; }
+        finally { Wipe(content); CloseClipboard(); }
+    }
+}
+
+internal sealed class MainWindow : Form
+{
+    private readonly Color ink = Color.FromArgb(24, 43, 63);
+    private readonly Color mute = Color.FromArgb(77, 97, 116);
+    private readonly Color accent = Color.FromArgb(18, 96, 166);
+    private readonly Color danger = Color.FromArgb(153, 61, 16);
+    private readonly Color paper = Color.FromArgb(242, 246, 250);
+    private readonly TemporaryCopy copy = new TemporaryCopy();
+    private readonly Timer timer = new Timer();
+    private Button open, copyLink;
+    private Label status;
+    private bool closing, checking;
+    private string message;
+
+    internal MainWindow()
+    {
+        SuspendLayout();
+        Text = "110CN  ·  GM 设备授权";
+        Icon = SystemIcons.Shield;
+        Font = new Font("Microsoft YaHei UI", 10f);
+        AutoScaleMode = AutoScaleMode.Dpi;
+        AutoScaleDimensions = new SizeF(96, 96);
+        StartPosition = FormStartPosition.CenterScreen;
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        MaximizeBox = false;
+        BackColor = Color.White;
+        ClientSize = new Size(652, 518);
+
+        Caption("110CN  管理后台  ·  设备授权", 28, 20, 590, 42, 18, ink, true);
+        Caption("日常登录   " + Portal.Address + "     ·     授权保留 30 天", 30, 65, 592, 28, 10, mute, false);
+        open = Action("授权并打开 GM 后台", 32, 105, 588, true);
+        copyLink = Action("复制授权链接", 32, 165, 199, false);
+        Caption("仅用于授权本人的另一台设备。", 243, 162, 382, 25, 9.5f, mute, false);
+        Caption("授权链接是敏感信息，请勿分享。", 243, 186, 382, 26, 10, danger, true);
+        open.Click += Authorize;
+        copyLink.Click += Authorize;
+
+        Panel panel = new Panel { BackColor = paper, Bounds = new Rectangle(32, 231, 588, 132) };
+        Controls.Add(panel);
+        Label title = Caption("首次登录请核对浏览器中的证书 SHA-256 指纹", 16, 10, 556, 26, 10, ink, true);
+        panel.Controls.Add(title);
+        string pin = Portal.Pin.ToUpperInvariant();
+        Label fingerprint = Caption(FormatPin(pin.Substring(0, 32)) + Environment.NewLine +
+            FormatPin(pin.Substring(32)), 16, 42, 556, 47, 11, accent, false);
+        fingerprint.Font = new Font("Consolas", 11f, FontStyle.Bold);
+        panel.Controls.Add(fingerprint);
+        panel.Controls.Add(Caption("如地址或指纹不一致，请关闭网页，勿输入账号或密码。", 16, 92, 556, 27, 10, mute, false));
+
+        Caption("在浏览器中输入您自行设置的用户名和密码。", 30, 375, 594, 31, 10, ink, false);
+        status = Caption("", 30, 412, 595, 34, 10, accent, true);
+        Caption("45 秒后或关闭助手时清除本次复制的链接。请勿在共享设备上使用。", 30, 460, 600, 28, 9, mute, false);
+        Report("首次使用请先授权。授权前助手将核验服务器证书。", false);
+        timer.Interval = 250;
+        timer.Tick += TickCopy;
+        FormClosing += OnClosing;
+        FormClosed += delegate { timer.Dispose(); };
+        timer.Start();
+        AcceptButton = open;
+        ResumeLayout(false);
+    }
+
+    private static string FormatPin(string line)
+    {
+        string[] chunks = new string[16];
+        for (int i = 0; i < chunks.Length; i++) chunks[i] = line.Substring(i * 2, 2);
+        return String.Join(" ", chunks);
+    }
+
+    private Label Caption(string text, int x, int y, int width, int height, float size, Color color, bool bold)
+    {
+        Label label = new Label {
+            Text = text, Bounds = new Rectangle(x, y, width, height), AutoSize = false,
+            Font = new Font("Microsoft YaHei UI", size, bold ? FontStyle.Bold : FontStyle.Regular),
+            ForeColor = color, TextAlign = ContentAlignment.MiddleLeft, UseMnemonic = false
+        };
+        Controls.Add(label);
+        return label;
+    }
+
+    private Button Action(string text, int x, int y, int width, bool primary)
+    {
+        Button b = new Button {
+            Text = text, Bounds = new Rectangle(x, y, width, 46), FlatStyle = FlatStyle.Flat,
+            BackColor = primary ? accent : Color.White, ForeColor = primary ? Color.White : accent,
+            Cursor = Cursors.Hand, Font = new Font("Microsoft YaHei UI", 10.5f, FontStyle.Bold)
+        };
+        b.FlatAppearance.BorderColor = primary ? accent : Color.FromArgb(148, 177, 204);
+        b.FlatAppearance.MouseOverBackColor = primary ? Color.FromArgb(14, 77, 135) : paper;
+        Controls.Add(b);
+        return b;
+    }
+
+    private void Report(string text, bool error)
+    {
+        message = text;
+        status.ForeColor = error ? danger : accent;
+        RenderStatus();
+    }
+
+    private void RenderStatus()
+    {
+        status.Text = message + (copy.Active && copy.Remaining > 0 ?
+            "   ·   " + copy.Remaining + " 秒后清除" : "");
+    }
+
+    private async void Authorize(object sender, EventArgs e)
+    {
+        if (checking || closing) return;
+        bool toClipboard = Object.ReferenceEquals(sender, copyLink);
+        if (!toClipboard && !Object.ReferenceEquals(sender, open)) return;
+        checking = true;
+        copyLink.Enabled = open.Enabled = false;
+        Report("正在核验服务器证书…", false);
+        try
+        {
+            bool trusted = await Task.Run(new Func<bool>(Portal.ConfirmServer));
+            if (closing || IsDisposed || !IsHandleCreated) return;
+            if (!trusted)
+            {
+                Report("连接失败或证书不匹配，未读取授权信息。", true);
+                return;
+            }
+            Portal.AuthorizeDevice(copy, Handle, toClipboard);
+            Report(toClipboard ? "授权链接已复制，请勿分享。" : "已请求打开浏览器，请在网页中确认授权结果。", false);
+        }
+        catch (Win32Exception) { Report("无法写入剪贴板，请稍后重试。", true); }
+        catch (InvalidOperationException) { Report("无法打开浏览器，请检查默认浏览器设置。", true); }
+        catch (Exception) { Report("无法读取设备授权，请使用原 Windows 账户并检查授权文件。", true); }
+        finally
+        {
+            checking = false;
+            if (!closing && !IsDisposed) copyLink.Enabled = open.Enabled = true;
+        }
+    }
+
+    private void TickCopy(object sender, EventArgs e)
+    {
+        if (!copy.Active) return;
+        if (copy.Remaining > 0 && !closing) { RenderStatus(); return; }
+        TemporaryCopy.Result result = copy.Clear();
+        if (result == TemporaryCopy.Result.Busy) { Report("剪贴板正被占用，正在重试清除…", true); return; }
+        if (closing) { Close(); return; }
+        if (!checking) Report(result == TemporaryCopy.Result.Cleared ?
+            "已清除本次复制的授权链接。" : "剪贴板内容已更换，保留了新内容。", false);
+    }
+
+    private void OnClosing(object sender, FormClosingEventArgs e)
+    {
+        closing = true;
+        if (copy.Clear() != TemporaryCopy.Result.Busy || e.CloseReason != CloseReason.UserClosing) return;
+        e.Cancel = true;
+        copyLink.Enabled = open.Enabled = false;
+        Report("剪贴板正被占用，清除本次链接后自动关闭。", true);
+    }
+}
+
+internal static class App
+{
+    [STAThread]
+    private static void Main()
+    {
+        Application.EnableVisualStyles();
+        Application.SetCompatibleTextRenderingDefault(false);
+        Application.Run(new MainWindow());
+    }
+}

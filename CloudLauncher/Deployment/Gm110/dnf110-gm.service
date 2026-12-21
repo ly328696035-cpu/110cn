@@ -1,0 +1,32 @@
+[Unit]
+Description=110CN GM management service (loopback)
+After=dnf110.service
+Requires=dnf110.service
+PartOf=dnf110.service
+JoinsNamespaceOf=dnf110.service
+StartLimitIntervalSec=300
+StartLimitBurst=4
+[Service]
+Type=simple
+User=dnf110
+Group=dnf110
+WorkingDirectory=/opt/dnf110-cloud
+Environment=SERVE100_NEXT_Gameplay__OperatorGmEnabled=true
+Environment=DOTNET_gcServer=0
+Environment=DOTNET_PROCESSOR_COUNT=2
+Environment=DOTNET_GCConserveMemory=8
+Environment=SERVE100_NEXT_Logging__LogLevel__Default=Warning
+Environment=Logging__LogLevel__Default=Warning
+Environment=ASPNETCORE_ENVIRONMENT=Production
+UMask=0027
+ExecStart=/etc/dnf110-gm/start serve
+Restart=on-failure
+RestartSec=10
+MemoryMax=1250M
+CPUQuota=150%
+NoNewPrivileges=true
+PrivateTmp=yes
+ProtectHome=true
+ProtectSystem=full
+[Install]
+WantedBy=multi-user.target
