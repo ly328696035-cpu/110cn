@@ -209,4 +209,20 @@ internal static partial class Client110CloudAuditBatch6Tests
             result.Gameplay.SpecialAssets.Items.Single(x => x.InstanceId == stone.InstanceId)));
         return Task.CompletedTask;
     }
+
+    private static LocalItemAsset Jade(ushort slot)
+    {
+        var grant = WeiyangMailTests.TwoOddDraft().Attachments[0];
+        return new(Guid.NewGuid(), grant.Template, 1, 47, slot, grant.Attributes, grant.Raw119, []);
+    }
+
+    private static Task JadeSort(bool worn)
+    {
+        var row = Jade(worn ? (ushort)200 : (ushort)0);
+        var actor = InventoryOwner(Guid.NewGuid());
+        var after = LocalInventorySortRules.PlanClient110Permutation(actor, Inventory(actor, row),
+            new(47, 0, Permutation((row.Slot, 1))));
+        Check.True(LocalItemRules.Same(row with { Slot = worn ? (ushort)200 : (ushort)1 }, after.Items.Single()));
+        return Task.CompletedTask;
+    }
 }

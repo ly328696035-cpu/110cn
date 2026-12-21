@@ -286,6 +286,7 @@ public static class LocalInventorySortRules
             2=>before.PersonalCargoCapacity,
             LocalItemRules.ExtendedPersonalCargoLocation=>before.ExtendedPersonalCargoCapacity,
             12=>before.AccountCargoCapacity,
+            LocalWeiyangAssetRules.OddInventory=>LocalWeiyangAssetRules.RealWear,
             _=>checked((ushort)count)
         };
         if(command.List is 2 or 12 && maxSlotExclusive==0)
