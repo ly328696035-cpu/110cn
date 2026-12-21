@@ -21,6 +21,8 @@ internal static partial class Client110BattlePassAndAttendanceTests
     {
         yield return ("110CN B776 MySQL early claim does not consume online time", () => OnlineRetry(true));
         yield return ("110CN B776 MySQL successful timer counted once", () => OnlineRetry(false));
+        yield return ("110CN B777 MySQL daily contract persists after cold read", () => ContractStorage(true));
+        yield return ("110CN B777 MySQL ordinary daily item persists", () => ContractStorage(false));
     }
 
     private static IEnumerable<(string, Func<Task>)> BoundaryCases()
@@ -64,5 +66,23 @@ internal static partial class Client110BattlePassAndAttendanceTests
         Check.Equal(900, saved!.HoneyTime313.DailyOnlineSeconds);
         Check.Equal(1, saved.HoneyTime313.PeriodDays);
         Check.Equal(f.Assets.Revision, session.Snapshot.Get<LocalAssetsSnapshot>()!.Revision);
+    }
+
+    private static async Task ContractStorage(bool edge)
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var token = deadline.Token;
+        await using var f = await LocalGuildGrowthMySqlTests.Fixture.Create(token);
+        uint id = edge ? 480070777u : 480070778u;
+        if (edge) LocalContractRegistry.Register(id, new(LocalPremiumRules.Growth, 1));
+        var catalog = Catalog.Empty with { Daily2370 = new(false, [new(id, 1)], []) };
+        var plan = Rules.Plan(f.Account, f.Assets, null, new(1, Op.Daily2370Claim), catalog, null, new StubItemTemplates(), Noon);
+        using var write = await f.Store.PrepareClient110AttendanceEventsAsync(f.Account, f.Assets, plan, token);
+        write.Commit();
+        await f.Database.Factory.ClearPoolAsync();
+        var restored = await f.Store.ReadAssetsAsync(write.ProposedAccount, token);
+        Check.Equal(edge ? Noon.ToUnixTimeSeconds() + 86400 : 0L, restored.Premium.GrowthExpiresAt);
+        Check.Equal(!edge, restored.Items.Any(row => row.Template.TemplateId == id));
+        Check.Equal(1, (await f.Store.ReadClient110AttendanceEventsAsync(f.Account, token))!.Daily2370.AccumulatedDays);
     }
 }

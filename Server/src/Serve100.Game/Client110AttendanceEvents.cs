@@ -186,7 +186,10 @@ public sealed record Client110AttendanceEventsPlan(
     bool AssetsChanged,
     bool MailDelivered,
     bool BattlePassChanged,
-    bool AccountCargoUpgraded = false);
+    bool AccountCargoUpgraded = false)
+{
+    public LocalContractGrantProof? ContractGrant { get; init; }
+}
 
 public sealed record Client110AttendanceEventsOutcome(
     bool Accepted,
@@ -387,6 +390,7 @@ public static class Client110AttendanceEventsRules
         var nextState = current;
         var nextCharacter = character;
         var nextAssets = before;
+        LocalContractGrantProof? contractGrant = null;
         bool assetsChanged = false;
         bool mailDelivered = false;
         bool battlePassChanged = false;
@@ -863,7 +867,7 @@ public static class Client110AttendanceEventsRules
                 try
                 {
                     nextAssets = LocalAssetMutations.PlanGrant(account, nextAssets, grants.ToArray());
-                    (nextAssets, _) = LocalContractActivation.ActivateNewInventoryContracts(before, nextAssets, now);
+                    (nextAssets, contractGrant) = LocalContractActivation.ActivateNewInventoryContracts(before, nextAssets, now);
                     assetsChanged = true;
                     deliveredToBag = true;
                 }
@@ -915,7 +919,7 @@ public static class Client110AttendanceEventsRules
             assetsChanged,
             mailDelivered,
             battlePassChanged,
-            accountCargoUpgraded);
+            accountCargoUpgraded) { ContractGrant = contractGrant };
     }
 
     public static bool SameState(Client110AttendanceEventsState a, Client110AttendanceEventsState b)

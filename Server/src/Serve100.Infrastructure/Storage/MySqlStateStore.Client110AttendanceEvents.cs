@@ -48,6 +48,7 @@ internal sealed partial class MySqlStateStore : IClient110AttendanceEventsStore
                 sharedWrite: write,
                 deathScope: DeathReadScope.Full,
                 allowAccountCargoUpgrade: plan.AccountCargoUpgraded,
+                contractGrant: plan.ContractGrant,
                 allowBattlePassUpdate: plan.BattlePassChanged);
             await SaveAttendanceEventsValueAsync(write, key, plan.Next, token);
             return prepared;
