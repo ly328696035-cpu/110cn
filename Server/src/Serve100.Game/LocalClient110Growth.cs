@@ -1177,7 +1177,7 @@ public static partial class LocalClient110GrowthRules
             {
                 // C507 Action=344 指定更改单条词条魔方
                 var validPool = catalog.ValidCustomOptions(target.Template.TemplateId, target.Template.WornSlot);
-                if (!validPool.IsDefaultOrEmpty && !validPool.Contains(cmd.SingleChangeOptionId))
+                if (validPool.IsDefaultOrEmpty || !validPool.Contains(cmd.SingleChangeOptionId))
                     throw new InvalidDataException("Selected option ID is not valid for target equipment");
                 for (int i = 0; i < 4; i++)
                 {

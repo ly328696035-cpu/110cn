@@ -34,6 +34,8 @@ public static partial class Client110EquipmentBookTests
         yield return ("110CN B711 specificity reset accepts the active tab", () => SpecificityReset(false));
         yield return ("110CN B712 level reroll cannot create option experience for ordinary armor", () => LevelReroll(true));
         yield return ("110CN B712 level reroll updates a supported equipment item", () => LevelReroll(false));
+        yield return ("110CN B713 single change cannot write an arbitrary option when the pool is missing", () => SinglePool(true));
+        yield return ("110CN B713 single change uses an available option and consumes one cube", () => SinglePool(false));
         yield break;
     }
 
@@ -236,6 +238,24 @@ public static partial class Client110EquipmentBookTests
         {
             var after = BookPlan(account, before, cmd, catalog).Assets;
             Check.True(after.Items.Single(r => r.Slot == 9).Attributes.Epic110Options!.OptionExp > 120);
+            Check.Equal(1u, after.Items.Single(r => r.Slot == 65).Count);
+        }
+        return Task.CompletedTask;
+    }
+
+
+    private static Task SinglePool(bool missing)
+    {
+        var account = ReadyAccount();
+        var before = CrystalBag(account);
+        var catalog = new FakeGrowthCatalog { Options = missing ? [] : [101, 102, 103, 104, 105] };
+        catalog.Stackables[10343544] = new(10343544, Client110GrowthItemKind.OptionLotteryCrystal);
+        var cmd = new LocalClient110OptionLotteryCommand(1, 0, 9, 100051112, 0, 65, SingleChangeSlot: 0, SingleChangeOptionId: 105);
+        if (missing) Check.Throws<InvalidDataException>(() => BookPlan(account, before, cmd, catalog));
+        else
+        {
+            var after = BookPlan(account, before, cmd, catalog).Assets;
+            Check.True(after.Items.Single(r => r.Slot == 9).Attributes.Epic110Options is { Option0: 105, Option1: 102 });
             Check.Equal(1u, after.Items.Single(r => r.Slot == 65).Count);
         }
         return Task.CompletedTask;
