@@ -30,6 +30,8 @@ public static partial class Client110EquipmentBookTests
         yield return ("110CN B709 MistGear changes with a different final option", () => MistRepeat(false));
         yield return ("110CN B710 specificity rejects locked tier five even with one selected point", () => SpecificityTier(true));
         yield return ("110CN B710 specificity permits first-tier selection at the first threshold", () => SpecificityTier(false));
+        yield return ("110CN B711 invalid specificity tab cannot erase an existing build", () => SpecificityReset(true));
+        yield return ("110CN B711 specificity reset accepts the active tab", () => SpecificityReset(false));
         yield break;
     }
 
@@ -190,6 +192,20 @@ public static partial class Client110EquipmentBookTests
         var cmd = new LocalClient110EquipmentSpecificitySaveCommand(1, 1, 1, lockedTier ? 0u : 1u, 0, 0, 0, lockedTier ? 9u : 0u, 0);
         if (lockedTier) Check.Throws<InvalidDataException>(() => BookPlan(account, before, cmd, new FakeGrowthCatalog()));
         else Check.Equal(1u, BookPlan(account, before, cmd, new FakeGrowthCatalog()).Character.Gameplay.EquipmentSpecificity!.Slot0);
+        return Task.CompletedTask;
+    }
+
+
+    private static Task SpecificityReset(bool invalid)
+    {
+        var account = ReadyAccount();
+        var hero = account.Selected!;
+        hero = hero with { Gameplay = hero.Gameplay with { EquipmentSpecificity = new(1, 1, 0, 0, 0, 0) } };
+        account = account with { Selected = hero, Characters = [hero] };
+        var before = MakeAssets(account, 0);
+        var cmd = new LocalClient110EquipmentSpecificitySaveCommand(1, invalid ? byte.MaxValue : (byte)1, 0, 0, 0, 0, 0, 0, 0);
+        if (invalid) Check.Throws<InvalidDataException>(() => BookPlan(account, before, cmd, new FakeGrowthCatalog()));
+        else Check.True(BookPlan(account, before, cmd, new FakeGrowthCatalog()).Character.Gameplay.EquipmentSpecificity is null);
         return Task.CompletedTask;
     }
 

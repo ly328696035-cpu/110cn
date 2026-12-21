@@ -254,10 +254,13 @@ public static class LocalEquipmentSpecificityRules
             throw new InvalidDataException($"Equipment specificity selected count mismatch: header={requestedSelectedCount}, actual={actualCount}");
 
         // 全 0 槽位视为合法清空/重置（即使客户端仍携带当前页签 category）
-        if (actualCount == 0)
-            return LocalEquipmentSpecificitySelection.Empty;
-
         var rules = table ?? Client110EquipmentSpecificityTable.Default;
+        if (actualCount == 0)
+        {
+            if (category != 0 && !rules.TierNodesByCategory.ContainsKey(category))
+                throw new InvalidDataException("Unknown equipment specificity reset category");
+            return LocalEquipmentSpecificitySelection.Empty;
+        }
         if (!rules.TierNodesByCategory.TryGetValue(category, out var tiers) || tiers.IsDefaultOrEmpty)
             throw new InvalidDataException($"Unsupported equipment specificity category {category}");
 
