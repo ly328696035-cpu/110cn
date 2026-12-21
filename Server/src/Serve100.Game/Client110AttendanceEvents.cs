@@ -779,10 +779,11 @@ public static class Client110AttendanceEventsRules
                 var ec = current.EventCenter.Normalize();
                 if (request.Arg0 == 0)
                 {
-                    ushort tab = request.Arg1 is >= 0 and < 4 ? (ushort)request.Arg1 : (ushort)0;
-                    ec = ec with { LastTabType = tab };
+                    if (request.Arg1 is < 0 or >= 4)
+                        throw new InvalidDataException("Invalid event center tab");
+                    ec = ec with { LastTabType = (ushort)request.Arg1 };
                 }
-                else if (request.Arg0 == 2 && request.Arg1 > 0)
+                else if (request.Arg0 == 2 && request.Arg1 is > 0 and <= ushort.MaxValue)
                 {
                     uint eid = (uint)request.Arg1;
                     if (!ec.DismissedRedDots.Contains(eid))
@@ -792,6 +793,8 @@ public static class Client110AttendanceEventsRules
                         ec = ec with { DismissedRedDots = ec.DismissedRedDots.Add(eid) };
                     }
                 }
+                else
+                    throw new InvalidDataException("Invalid event center request");
                 nextState = current with { EventCenter = ec, OperationSequence = nextSeq };
                 break;
             }

@@ -53,6 +53,8 @@ internal static partial class Client110BattlePassAndAttendanceTests
         yield return ("110CN B789 live daily mission badge", () => MissionBadge(false));
         yield return ("110CN B790 oversized history projects and refuses further growth", () => ReadLimit(true));
         yield return ("110CN B790 last readable event ID", () => ReadLimit(false));
+        yield return ("110CN B791 unknown action and invalid tab preserve preferences", () => TabValidity(true));
+        yield return ("110CN B791 switch to last tab", () => TabValidity(false));
     }
 
     private sealed record Enter(LocalAccountSnapshot Account, LocalAssetsSnapshot Assets) : SessionCommand;
@@ -266,6 +268,19 @@ internal static partial class Client110BattlePassAndAttendanceTests
         Client110AttendanceEventsPlan Dismiss() => MakePlan(new(1, Op.EventCenterAction, 2, 313), state: state);
         if (edge) Check.Throws<InvalidDataException>(() => Dismiss());
         else Check.Equal(255, Dismiss().Next.EventCenter.DismissedRedDots.Length);
+        return Task.CompletedTask;
+    }
+
+    private static Task TabValidity(bool edge)
+    {
+        var state = WeekState(0) with { EventCenter = new(2, []) };
+        if (edge)
+        {
+            Check.Throws<InvalidDataException>(() => MakePlan(new(1, Op.EventCenterAction, 0, 4), state: state));
+            Check.Throws<InvalidDataException>(() => MakePlan(new(1, Op.EventCenterAction, 9), state: state));
+            Check.Throws<InvalidDataException>(() => MakePlan(new(1, Op.EventCenterAction, 2, 65536), state: state));
+        }
+        else Check.Equal((ushort)3, MakePlan(new(1, Op.EventCenterAction, 0, 3), state: state).Next.EventCenter.LastTabType);
         return Task.CompletedTask;
     }
 }
