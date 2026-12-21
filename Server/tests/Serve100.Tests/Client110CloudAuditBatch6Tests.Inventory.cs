@@ -122,4 +122,52 @@ internal static partial class Client110CloudAuditBatch6Tests
         Check.Equal(!reselected, sent.Count > 0 || deliver?.Invoke() == true);
         Check.Equal(1, store.Reads);
     }
+
+    private sealed class InventoryStore : ILocalAssetsStore
+    {
+        public LocalAssetsSnapshot Current = null!;
+        public int Commits;
+        public Task<LocalAssetsSnapshot> ReadAssetsAsync(LocalAccountSnapshot expected, CancellationToken token)
+            => Task.FromResult(Current);
+
+        public ValueTask<IPreparedLocalAssetsWrite> PrepareAssetsAsync(LocalAccountSnapshot expected,
+            LocalAssetsSnapshot before, LocalAssetsSnapshot next, CancellationToken token)
+            => PrepareGameplayChangeAsync(expected, before, expected.Selected!, next, token);
+
+        public ValueTask<IPreparedLocalAssetsWrite> PrepareGameplayChangeAsync(LocalAccountSnapshot expected,
+            LocalAssetsSnapshot before, LocalCharacter character, LocalAssetsSnapshot next, CancellationToken token)
+        {
+            LocalAssetsRules.ValidateGameplayPlan(expected, before, character, next);
+            var rows = next with { Revision = before.Revision + 1 };
+            var proposed = LocalAssetsRules.ProposedGameplayAccount(expected, before, character, rows);
+            return ValueTask.FromResult<IPreparedLocalAssetsWrite>(new Write(this, proposed, rows));
+        }
+
+        private sealed class Write(InventoryStore store, LocalAccountSnapshot actor,
+            LocalAssetsSnapshot assets) : IPreparedLocalAssetsWrite
+        {
+            public LocalAccountSnapshot ProposedAccount => actor;
+            public LocalAssetsSnapshot ProposedAssets => assets;
+            public void Commit()
+            {
+                store.Current = assets;
+                store.Commits++;
+            }
+            public void Dispose() { }
+        }
+    }
+
+    private static async Task SortDenial(byte list)
+    {
+        var store = new InventoryStore();
+        await using var session = new GameSession(8, new LocalAssetsExecutor(store, new SeedOnlyExecutor()));
+        var actor = InventoryOwner(session.Id) with { Phase = LocalEntryPhase.TownLoading };
+        store.Current = Inventory(actor);
+        await session.SubmitAsync(new SeedOnlyCommand([actor, store.Current]));
+        var frames = new List<WirePacket>();
+        await InventoryRequest(InventoryRoute(session, frames), 20, [list, 0, 2, 0, 1, 0, 0, 0]);
+        Check.Equal(0, store.Commits);
+        Check.Equal((ushort)20, frames.Single().Opcode);
+        Check.Bytes([0, 0, 0, 4, 0, 0, 0, 8, list, 16, 0], frames.Single().Body);
+    }
 }

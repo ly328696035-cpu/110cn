@@ -1199,7 +1199,7 @@ public static class Client110AssetsSkillsModule
                 if (outcome.Result is LocalAssetsStatus.Rejected or LocalAssetsStatus.PersistenceFailure)
                 {
                     await ReplyAsync(context, Client110AssetsPackets.SortCommandOpcode, packet.Sequence,
-                        LocalInventorySortPackets.Rejected(req.List is 0 or 1 or 2 or 7 or 12 or 46 or 47 ? req.List : 2u), token);
+                        Client110AssetsPackets.SortRejected(req.List), token);
                     await context.RecordResultAsync("Client110InventorySort" + outcome.Result, JsonSerializer.Serialize(new
                     {
                         req.List,

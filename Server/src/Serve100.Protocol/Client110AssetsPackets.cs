@@ -355,6 +355,14 @@ public static class Client110AssetsPackets
         return new PacketWriter(5 + payload.Length).U8(1).U32((uint)payload.Length).Raw(payload).Bytes();
     }
 
+    public static byte[] SortRejected(byte list)
+    {
+        // The 110CN client also sends C20 for the jade bag. Keep 100CN list validation separate.
+        if (list != 47) return LocalInventorySortPackets.Rejected(list == 0x31 ? 2u : list);
+        byte[] payload = new LocalGameplayProto().UInt(1, list).UInt(2, 0).Bytes();
+        return new PacketWriter(7 + payload.Length).U8(0).U16(0).U32((uint)payload.Length).Raw(payload).Bytes();
+    }
+
     private static bool IsSupportedSortList(byte list)
         => list is 0 or 1 or 2 or 7 or 12 or 46 or 47 or 0x31;
 }
