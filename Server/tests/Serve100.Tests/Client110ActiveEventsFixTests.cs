@@ -11,6 +11,8 @@ internal static partial class Client110ActiveEventsFixTests
 {
     internal static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN B736 称号列表按当前期限策略展示", () => TitleDeadline(true));
+        yield return ("110CN B736 保留有效的原始期限字段", () => TitleDeadline(false));
         yield return ("110CN B735 称号穿脱后同步城镇外观", () => TitleAppearance(true));
         yield return ("110CN B735 背包与称号簿往返不多发外观", () => TitleAppearance(false));
         yield return ("110CN B286 last title animation copy expires before commit", () => BookCommit(true, true));

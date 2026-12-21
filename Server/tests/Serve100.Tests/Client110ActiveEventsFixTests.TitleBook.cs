@@ -40,4 +40,19 @@ internal static partial class Client110ActiveEventsFixTests
             }
         }
     }
+
+    private static Task TitleDeadline(bool suppressed)
+    {
+        var item = BookTitle();
+        item = item with { Attributes = item.Attributes with { ExpiresAt = 1700000000 } };
+        bool before = LocalFixedExpirationPolicy.DisableAllItemExpirations;
+        try
+        {
+            LocalFixedExpirationPolicy.DisableAllItemExpirations = suppressed;
+            var row = Client110TitleBookModule.ToWireItem(new(1, 4, item));
+            Check.Equal(suppressed ? uint.MaxValue : 1700000000u, row.ExpireTime);
+        }
+        finally { LocalFixedExpirationPolicy.DisableAllItemExpirations = before; }
+        return Task.CompletedTask;
+    }
 }

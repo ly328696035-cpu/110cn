@@ -59,7 +59,7 @@ public sealed class Client110TitleBookModule
         byte sealFlag = attr.Binding == 1 ? (byte)1 : (byte)0;
         ushort tableId = attr.TitleEnchant?.TableId ?? 0;
         ushort optionId = attr.TitleEnchant?.OptionId ?? 0;
-        uint expireTime = attr.ExpiresAt is { } exp && exp > 0
+        uint expireTime = LocalFixedExpirationPolicy.EffectiveExpiry(item) is > 0 and var exp
             ? (uint)Math.Min(exp, uint.MaxValue)
             : uint.MaxValue;
         return new Client110TitleBookWireItem(
