@@ -823,8 +823,6 @@ public static class Client110AttendanceEventsRules
                     || !LocalItemQuickSlots.OpenInventory(source, before))
                     throw new InvalidDataException("刷图点数道具状态无效或已锁定");
                 uint points = catalog.GetFatigueMileageAmount(source.Template.TemplateId);
-                if (points == 0 && request.Arg1 > 0)
-                    points = (uint)request.Arg1;
                 if (points == 0)
                     throw new InvalidDataException($"道具 {source.Template.TemplateId} 不是刷图点数道具");
                 if (character.Level < source.Template.MinimumLevel)

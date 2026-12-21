@@ -31,6 +31,8 @@ internal static partial class Client110BattlePassAndAttendanceTests
         yield return ("110CN B778 ordinary contract converted once", () => ContractFallback(false));
         yield return ("110CN B779 stale upgrade hint cannot consume material", () => CargoHint(true));
         yield return ("110CN B779 catalog voucher upgrades cargo", () => CargoHint(false));
+        yield return ("110CN B780 stale points cannot convert unrelated item", () => MileageHint(true));
+        yield return ("110CN B780 known points use catalog", () => MileageHint(false));
     }
 
     private sealed record Enter(LocalAccountSnapshot Account, LocalAssetsSnapshot Assets) : SessionCommand;
@@ -124,6 +126,13 @@ internal static partial class Client110BattlePassAndAttendanceTests
     {
         if (edge) Check.Throws<InvalidDataException>(() => UseItem(Op.AccountCargoVoucherUpgrade, 490033665, 1));
         else Check.True(UseItem(Op.AccountCargoVoucherUpgrade, 490714210, 1).AccountCargoUpgraded);
+        return Task.CompletedTask;
+    }
+
+    private static Task MileageHint(bool edge)
+    {
+        if (edge) Check.Throws<InvalidDataException>(() => UseItem(Op.AddFatigueMileage, 490033665, 30));
+        else Check.Equal(30u, UseItem(Op.AddFatigueMileage, 490031252, 30).Next.GetCharacterFatigueMileage(1));
         return Task.CompletedTask;
     }
 }

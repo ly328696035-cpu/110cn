@@ -421,19 +421,11 @@ public static class Client110AttendanceEventsModule
             return new("Client110FatigueMileageRejected", "Fatigue mileage item must be in ordinary bag");
         }
 
-        int resolvedPoints = 0;
-        if (attendanceCatalog is not null
-            && context.Session.Snapshot.Get<LocalAssetsSnapshot>() is { } snapAssets
-            && LocalItemRules.All(snapAssets).SingleOrDefault(r => r.Location == 0 && r.Slot == dto.Slot) is { } row)
-        {
-            resolvedPoints = checked((int)attendanceCatalog.GetFatigueMileageAmount(row.Template.TemplateId));
-        }
-
         SessionResult effect;
         try
         {
             effect = await context.Session.SubmitAsync(
-                new Client110AttendanceEventsCommand(sequence, Client110AttendanceOperation.AddFatigueMileage, dto.Slot, resolvedPoints), token);
+                new Client110AttendanceEventsCommand(sequence, Client110AttendanceOperation.AddFatigueMileage, dto.Slot), token);
         }
         catch (NotSupportedException)
         {
