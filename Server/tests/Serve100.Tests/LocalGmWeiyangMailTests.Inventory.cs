@@ -1,0 +1,46 @@
+using Serve100.Game;
+
+namespace Serve100.Tests;
+
+internal static partial class LocalGmWeiyangMailTests
+{
+    private sealed class OddItems(LocalSystemMailDraft draft) : ILocalItemTemplates
+    {
+        public LocalItemTemplate? Get(uint id) => draft.Attachments.FirstOrDefault(x => x.Template.TemplateId == id)?.Template;
+    }
+
+    private static async Task SeedJade(LocalGmGameTests.Fixture f)
+    {
+        var draft = WeiyangMailTests.TwoOddDraft();
+        var commerce = new LocalCommerceExecutor(f.AssetsStore, CommerceTests.FixtureCatalog(equipment: true),
+            new OddItems(draft), new FoundationExecutor());
+        async Task Run(LocalCommerceCommand command, LocalCommerceStatus expected)
+        {
+            var result = (LocalCommerceOutcome)f.Apply(await commerce.ExecuteAsync(command, f.Context, default)).Outcome!;
+            Check.True(result.Result == expected, result.Result + " " + result.Reason);
+        }
+        await Run(new LocalSystemMailCommand("inventory-odd", draft, 10), LocalCommerceStatus.MailDelivered);
+        var mail = f.Account.Selected!.Gameplay.Mailbox.Mails.Single();
+        await Run(new LocalMailClaimCommand(1, [.. mail.Attachments.Select(x => x.ClaimId)]), LocalCommerceStatus.MailClaimed);
+        Check.Equal(2, f.Assets.Items.Length);
+    }
+
+    private static async Task ApplyInventory(LocalGmGameTests.Fixture f, SessionCommand command, LocalAssetsStatus expected)
+    {
+        var executor = new LocalAssetsExecutor(f.AssetsStore, new FoundationExecutor());
+        var result = (LocalAssetsOutcome)f.Apply(await executor.ExecuteAsync(command, f.Context, default)).Outcome!;
+        Check.True(result.Result == expected, result.Result + " " + result.Reason);
+    }
+
+    private static async Task JadePermutation(bool move)
+    {
+        await using var f = await LocalGmGameTests.NewMySql();
+        await SeedJade(f);
+        var jade = f.Assets.Items.Single(x => x.Slot == 0);
+        var revision = f.Assets.Revision;
+        await ApplyInventory(f, new LocalClient110PermutationSortCommand(47, 0, move ? [1, 0] : [0, 1]), LocalAssetsStatus.Sorted);
+        Check.Equal(revision + (move ? 1 : 0), f.Assets.Revision);
+        Check.True(LocalItemRules.Same(jade with { Slot = move ? (ushort)1 : (ushort)0 }, f.Assets.Items.Single(x => x.InstanceId == jade.InstanceId)));
+        await f.ColdUnchanged(f.Assets);
+    }
+}

@@ -636,7 +636,9 @@ public sealed class LocalAssetsExecutor(ILocalAssetsStore store,ICommandExecutor
                 var sorted=LocalInventorySortRules.PlanClient110Permutation(account,before,permSort);
                 if(ReferenceEquals(sorted,before))
                     return new("LocalAssets",new LocalAssetsOutcome(LocalAssetsStatus.Sorted,account,before,Apply:true));
-                var sorting=townScene is null?await store.PrepareAssetsAsync(account,before,sorted,token)
+                var sorting=permSort.List==47
+                    ?await store.PrepareWeiyangInventoryUpdateAsync(account,before,new(permSort,account.Selected!,sorted,townScene),token)
+                    :townScene is null?await store.PrepareAssetsAsync(account,before,sorted,token)
                     :await store.PrepareInventoryChangeAsync(account,before,account.Selected!,sorted,LocalInventoryAction.Sort,townScene,token);
                 try{return new("LocalAssets",Prepared:new Prepared(sorting,account,before,sorted,null,LocalAssetsStatus.Sorted));}
                 catch{sorting.Dispose();throw;}

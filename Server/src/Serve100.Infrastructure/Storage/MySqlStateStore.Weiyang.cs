@@ -8,6 +8,11 @@ internal sealed partial class MySqlStateStore
         LocalAssetsSnapshot before,LocalCharacter character,LocalAssetsSnapshot next,LocalChannelTownScene scene,CancellationToken token)
         =>PrepareGameplayChangeCore(expected,before,character,next,null,token,townScene:scene);
 
+    public ValueTask<IPreparedLocalAssetsWrite> PrepareWeiyangInventoryUpdateAsync(LocalAccountSnapshot expected,
+        LocalAssetsSnapshot before, LocalWeiyangInventoryUpdate plan, CancellationToken token)
+        => PrepareGameplayChangeCore(expected, before, plan.Character, plan.Assets, null, token,
+            townScene: plan.Scene, weiyangProof: plan.Validate);
+
     public ValueTask<IPreparedLocalAssetsWrite> PrepareWeiyangMoveAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
         LocalWeiyangMovePlan plan,CancellationToken token)
     {
