@@ -181,13 +181,11 @@ public static class Client110MonsterCollectionRules
 {
     public static int RollRefineDelta(Client110MonsterPieceDefinition piece, Func<int, int>? roll = null)
     {
-        if (piece.RefineWeights.IsDefaultOrEmpty)
-            return 1;
-        int total = 0;
-        foreach (var w in piece.RefineWeights)
-            if (w.Weight > 0) total += w.Weight;
-        if (total <= 0)
-            return 1;
+        long sum = piece.RefineWeights.IsDefaultOrEmpty ? 0
+            : piece.RefineWeights.Sum(w => Math.Max(0L, w.Weight));
+        if (sum is <= 0 or > int.MaxValue)
+            throw new LocalMonsterCollectionRefusal(3, $"Invalid refine weights for piece {piece.No}");
+        int total = (int)sum;
         int pick = roll is not null ? Math.Clamp(roll(total), 0, total - 1) : RandomNumberGenerator.GetInt32(total);
         int acc = 0;
         foreach (var w in piece.RefineWeights)

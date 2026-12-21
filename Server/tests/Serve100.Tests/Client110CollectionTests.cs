@@ -9,6 +9,8 @@ internal static partial class Client110CollectionTests
 {
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN B729 精炼奖池未载入时禁止默认成功", () => RefineWeights(true));
+        yield return ("110CN B729 有效失败权重按比例返还", () => RefineWeights(false));
         yield return ("110CN B728 精炼命中缺失的高阶碎片时不降档交付", () => RefineTarget(true));
         yield return ("110CN B728 普通精炼命中已定义的二阶碎片", () => RefineTarget(false));
         yield return ("110CN B727 精炼前预留全部可能产出的容量", () => RefineCapacity(true));
@@ -80,6 +82,18 @@ internal static partial class Client110CollectionTests
             Check.Throws<LocalMonsterCollectionRefusal>(() => Rules.ApplyConversion(catalog, Stock(2, 0), 1, 1, 1, 1, _ => 0));
         else
             Check.Equal(2, Rules.ApplyConversion(catalog, Stock(2, 0), 1, 1, 1, 1, _ => 90).Deltas.Single().PieceNo);
+        return Task.CompletedTask;
+    }
+
+    private static Task RefineWeights(bool unavailable)
+    {
+        var catalog = Catalog();
+        var source = catalog.Pieces[1] with { RefineWeights = unavailable ? [] : [new(0, 100)] };
+        catalog = catalog with { Pieces = catalog.Pieces.SetItem(1, source) };
+        if (unavailable)
+            Check.Throws<LocalMonsterCollectionRefusal>(() => Rules.ApplyConversion(catalog, Stock(2, 0), 1, 1, 1, 1));
+        else
+            Check.Equal(1, Rules.ApplyConversion(catalog, Stock(2, 0), 1, 1, 1, 1).ReturnedCount);
         return Task.CompletedTask;
     }
 }
