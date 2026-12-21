@@ -28,6 +28,8 @@ public static partial class Client110EquipmentBookTests
         yield return ("110CN B708 worn MistGear keeps an eligible replacement equipped", () => MistWearer(false));
         yield return ("110CN B709 identical MistGear selection preserves all collection entries", () => MistRepeat(true));
         yield return ("110CN B709 MistGear changes with a different final option", () => MistRepeat(false));
+        yield return ("110CN B710 specificity rejects locked tier five even with one selected point", () => SpecificityTier(true));
+        yield return ("110CN B710 specificity permits first-tier selection at the first threshold", () => SpecificityTier(false));
         yield break;
     }
 
@@ -176,6 +178,18 @@ public static partial class Client110EquipmentBookTests
     private static Task MistRepeat(bool unchanged)
     {
         MistChange(unchanged, unchanged: unchanged);
+        return Task.CompletedTask;
+    }
+
+
+    private static Task SpecificityTier(bool lockedTier)
+    {
+        var item = MakeEquip(100051204, 3, 14, LocalItemKind.Equipment, 14, 110, epic110: new(2_808_799));
+        var account = ReadyAccount(item);
+        var before = MakeAssets(account, 0, item);
+        var cmd = new LocalClient110EquipmentSpecificitySaveCommand(1, 1, 1, lockedTier ? 0u : 1u, 0, 0, 0, lockedTier ? 9u : 0u, 0);
+        if (lockedTier) Check.Throws<InvalidDataException>(() => BookPlan(account, before, cmd, new FakeGrowthCatalog()));
+        else Check.Equal(1u, BookPlan(account, before, cmd, new FakeGrowthCatalog()).Character.Gameplay.EquipmentSpecificity!.Slot0);
         return Task.CompletedTask;
     }
 

@@ -271,7 +271,7 @@ public static class LocalEquipmentSpecificityRules
             if (nodeId == 0)
                 continue;
 
-            if (i >= tiers.Length || !tiers[i].Contains(nodeId))
+            if (i >= unlocked || i >= tiers.Length || !tiers[i].Contains(nodeId))
                 throw new InvalidDataException($"Invalid equipment specificity node {nodeId} for category={category}, tier={i + 1}");
         }
 
