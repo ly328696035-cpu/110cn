@@ -354,4 +354,29 @@ internal static partial class Client110CloudAuditBatch6Tests
         Check.True(LocalItemRules.Same(current with { Count = accepted ? 3u : 4u }, store.Current.Items.Single()), outcome.Detail ?? outcome.Outcome);
         Check.Equal(accepted ? (byte)1 : (byte)0, frames.Single(x => x.Opcode == opcode).Body[0]);
     }
+
+    private static async Task SocketReplay(bool stale, bool retry = false)
+    {
+        var store = new InventoryStore();
+        await using var session = new GameSession(8, new LocalSpecialAssetsExecutor(store, new SeedOnlyExecutor()));
+        var stone = RuneEquipmentTests.Stone(320);
+        var worn = RuneEquipmentTests.Item() with { Location = 3, Slot = 34 };
+        var actor = InventoryOwner(session.Id, new([worn, stone]));
+        store.Current = Inventory(actor);
+        await session.SubmitAsync(new SeedOnlyCommand([actor, store.Current]));
+        var frames = new List<WirePacket>();
+        var ctx = InventoryRoute(session, frames);
+        if (retry)
+        {
+            await InventoryRequest(ctx, 1652, [64, 1]);
+            Check.Equal(1, store.Commits);
+            frames.Clear();
+        }
+        await InventoryRequest(ctx with { NativeRequestIsNew = !stale }, 1652, [64, 1]);
+        bool reject = stale && !retry;
+        Check.Equal(reject ? 0 : 1, store.Commits);
+        var row = session.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay.SpecialAssets.Items.Single(x => x.InstanceId == stone.InstanceId);
+        Check.Equal(reject ? (ushort)320 : (ushort)80, row.Slot);
+        Check.Bytes(reject ? [0, 0, 0] : [1, 64, 1], frames.Single(x => x.Opcode == 1652).Body);
+    }
 }

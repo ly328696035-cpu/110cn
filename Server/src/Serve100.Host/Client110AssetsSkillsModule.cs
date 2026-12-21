@@ -710,7 +710,7 @@ public static class Client110AssetsSkillsModule
                 return new("Client110RuneSocketRejected", ex.Message);
             }
 
-            var effect = await context.Session.SubmitAsync(command, token);
+            var effect = await context.Session.SubmitAsync(command with { ReplayOnly = context.NativeRequestIsNew == false }, token);
             var outcome = effect.Outcome as LocalSpecialAssetsOutcome
                 ?? throw new ProtocolException("Rune socket owner omitted its result");
             await context.RecordResultAsync("Client110RuneSocket" + outcome.Result, JsonSerializer.Serialize(new

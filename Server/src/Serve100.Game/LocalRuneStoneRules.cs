@@ -2,7 +2,10 @@ using System.Collections.Immutable;
 
 namespace Serve100.Game;
 
-public abstract record LocalRuneSocketCommand(ushort Sequence,ushort Socket):SessionCommand;
+public abstract record LocalRuneSocketCommand(ushort Sequence,ushort Socket):SessionCommand
+{
+    public bool ReplayOnly { get; init; }
+}
 public sealed record LocalRuneEquipCommand(ushort Sequence,ushort Socket,ushort SourceSlot,uint TemplateId):LocalRuneSocketCommand(Sequence,Socket);
 public sealed record LocalRuneUnequipCommand(ushort Sequence,ushort Socket):LocalRuneSocketCommand(Sequence,Socket);
 

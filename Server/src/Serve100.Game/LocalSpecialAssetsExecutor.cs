@@ -56,8 +56,10 @@ public sealed class LocalSpecialAssetsExecutor(ILocalAssetsStore store,ICommandE
             if(context.Snapshot.Get<LocalSpecialMoveReplay>() is {} replay && replay.Revision==before.Revision && replay.AccountRevision==before.AccountRevision
                 &&replay.Owner==account.OwnerGuid&&replay.Epoch==account.Epoch&&replay.CharacterId==account.Selected.Id
                 &&replay.Scene==townScene?.TownIdentity
-                &&(native is not null?replay.RuneRequest==native:replay.RuneRequest is null&&replay.Request.MatchesRequest(((LocalSpecialAssetsMoveCommand)command).Move)))
+                &&(native is not null?replay.RuneRequest==(native with {ReplayOnly=false}):replay.RuneRequest is null&&replay.Request.MatchesRequest(((LocalSpecialAssetsMoveCommand)command).Move)))
                 return new("LocalSpecialAssets",new LocalSpecialAssetsOutcome(LocalSpecialAssetsStatus.Replayed,account,before,replay.Result,true,replay));
+            if (native is { ReplayOnly: true })
+                return Failure(LocalSpecialAssetsStatus.Rejected, "Rune socket request no longer matches its receipt");
             var request=native is not null?LocalRuneStoneRules.Request(account.Selected.Gameplay,native):((LocalSpecialAssetsMoveCommand)command).Move;
             bool allowPremium=!LocalSkillBuilds.IsDuel(context.Snapshot.Get<LocalChannelState>());
             var clonePlan=clones is null||native is not null?null:LocalAvatarCloneMoveRules.Plan(account,request,clones,allowPremium,townScene);
