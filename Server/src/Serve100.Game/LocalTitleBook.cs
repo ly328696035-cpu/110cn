@@ -327,6 +327,15 @@ public sealed class LocalTitleBookExecutor(
                     var title = nextAssets.Worn.Single(r => r.Slot == LocalTitleBookRules.TitleWearSlot);
                     stillValid = at => !LocalFixedExpirationPolicy.IsExpired(title, at);
                 }
+                if (nextCharacter.Gameplay.CloneTitleId is > 0 and var kept
+                    && nextCharacter.Gameplay.TitleBook is { } remaining
+                    && !remaining.Entries.Any(entry => entry.Item.Template.TemplateId == kept
+                        && LocalFixedExpirationPolicy.EffectiveExpiry(entry.Item) is null))
+                {
+                    var wearable = stillValid;
+                    stillValid = at => (wearable?.Invoke(at) ?? true)
+                        && LocalTitleBookRules.OwnsAppearance(nextCharacter, kept, at);
+                }
                 bagChanged = get.DstContainerType == 0u || swappedBagSlot != ushort.MaxValue;
             }
 

@@ -76,4 +76,27 @@ internal static partial class Client110ActiveEventsFixTests
         else
             Check.True(prepared is not null && prepared.Commit() is null);
     }
+
+    private static async Task LastCloneExpiry(bool expires)
+    {
+        long now = 1900000000;
+        var (account, assets) = InBook(BookTitle());
+        var copy = BookTitle();
+        copy = copy with { Attributes = copy.Attributes with { ExpiresAt = now + (expires ? 1 : 2) } };
+        var hero = account.Selected!;
+        var book = new LocalTitleBookState(hero.Gameplay.TitleBook!.Entries.Add(new(1, 2, copy)));
+        hero = hero with { Gameplay = hero.Gameplay with { TitleBook = book, CloneTitleId = 490001 } };
+        account = account with { Selected = hero, Characters = [hero] };
+        var store = new Client110BakalRaidTests.InMemoryBakalMailStore();
+        store.Seed(account, assets);
+        var executor = new LocalTitleBookExecutor(store, new FoundationExecutor(), () => DateTimeOffset.FromUnixTimeSeconds(now));
+        var context = new CommandContext(account.OwnerGuid, new(true, 0, null,
+            new IModuleState[] { account, assets }.ToImmutableDictionary(s => s.GetType())));
+        var effect = await executor.ExecuteAsync(EquipTitle, context, default);
+        using var prepared = effect.Prepared ?? throw new InvalidOperationException("Missing title write");
+        ++now;
+        Check.Equal(expires, prepared.Commit() is not null);
+        Check.Equal(expires ? 2 : 1, store.Account.Selected!.Gameplay.TitleBook!.Entries.Length);
+        Check.Equal(490001u, LocalTitleBookRules.Display(store.Account.Selected!, now));
+    }
 }
