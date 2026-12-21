@@ -33,6 +33,8 @@ internal static partial class Client110BattlePassAndAttendanceTests
         yield return ("110CN B779 catalog voucher upgrades cargo", () => CargoHint(false));
         yield return ("110CN B780 stale points cannot convert unrelated item", () => MileageHint(true));
         yield return ("110CN B780 known points use catalog", () => MileageHint(false));
+        yield return ("110CN B781 partial points debit refused", () => MileageRoom(true));
+        yield return ("110CN B781 exact points capacity accepted", () => MileageRoom(false));
     }
 
     private sealed record Enter(LocalAccountSnapshot Account, LocalAssetsSnapshot Assets) : SessionCommand;
@@ -133,6 +135,13 @@ internal static partial class Client110BattlePassAndAttendanceTests
     {
         if (edge) Check.Throws<InvalidDataException>(() => UseItem(Op.AddFatigueMileage, 490033665, 30));
         else Check.Equal(30u, UseItem(Op.AddFatigueMileage, 490031252, 30).Next.GetCharacterFatigueMileage(1));
+        return Task.CompletedTask;
+    }
+
+    private static Task MileageRoom(bool edge)
+    {
+        if (edge) Check.Throws<InvalidDataException>(() => UseItem(Op.AddFatigueMileage, 490031252, 0, uint.MaxValue - 29));
+        else Check.Equal(uint.MaxValue, UseItem(Op.AddFatigueMileage, 490031252, 0, uint.MaxValue - 30).Next.GetCharacterFatigueMileage(1));
         return Task.CompletedTask;
     }
 }

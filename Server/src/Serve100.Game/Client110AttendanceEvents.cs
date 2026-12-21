@@ -831,7 +831,9 @@ public static class Client110AttendanceEventsRules
                 string charKey = character.Id.ToString(CultureInfo.InvariantCulture);
                 var map = current.CharacterFatigueMileage ?? ImmutableDictionary<string, uint>.Empty;
                 uint beforeMileage = map.GetValueOrDefault(charKey);
-                uint afterMileage = beforeMileage > uint.MaxValue - points ? uint.MaxValue : beforeMileage + points;
+                if (beforeMileage > uint.MaxValue - points)
+                    throw new InvalidDataException("刷图点数余额空间不足，未消耗道具");
+                uint afterMileage = beforeMileage + points;
                 nextAssets = LocalAssetMutations.PlanChange(account, before, [new(source.InstanceId, 1, source)], [], new());
                 assetsChanged = true;
                 nextState = current with
