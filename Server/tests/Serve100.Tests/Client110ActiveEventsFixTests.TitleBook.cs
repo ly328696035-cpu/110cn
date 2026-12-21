@@ -1,0 +1,43 @@
+using System.Collections.Immutable;
+using Serve100.Game;
+using Serve100.Host;
+using Serve100.Protocol;
+
+namespace Serve100.Tests;
+
+internal static partial class Client110ActiveEventsFixTests
+{
+
+    private static async Task TitleAppearance(bool worn)
+    {
+        var store = new Client110BakalRaidTests.InMemoryBakalMailStore();
+        await using var session = new GameSession(8, new LocalTitleBookExecutor(store, new SeedStateExecutor()));
+        var title = worn ? BookTitle() with { Location = 3, Slot = 13 } : BookTitle();
+        var (account, assets) = MakeTownAccountAndAssets(session.Id, "cloud:9103", 103, "TitleHero", "TitleAdv", [title]);
+        store.Seed(account, assets);
+        await session.SubmitAsync(new SeedStateCommand(account, assets));
+        var frames = new List<WirePacket>();
+        var context = new RouteContext(session, (frame, _) =>
+        {
+            frames.Add(PacketCodec.Decode(frame, TransportKind.Game, PacketDirection.ServerToClient));
+            return ValueTask.CompletedTask;
+        }, (_, _) => ValueTask.CompletedTask) { Client110Bridge = true };
+        var routes = new Client110TitleBookModule().Routes().ToDictionary(pair => pair.Key.Opcode, pair => pair.Value);
+        foreach (ushort opcode in new ushort[] { 404, 405 })
+        {
+            frames.Clear();
+            var body = new PacketWriter(20).U32(title.Location).U32(title.Slot).U32(490001).U32(0).U32(2).Bytes();
+            await routes[opcode].HandleAsync(new(TransportKind.Game, PacketDirection.ClientToServer, 1, opcode, 3, false, body, []),
+                context, default);
+            Check.Equal(opcode, frames[0].Opcode);
+            Check.Equal((byte)1, frames[0].Body[0]);
+            Check.Equal(worn ? 2 : 1, frames.Count);
+            if (worn)
+            {
+                Check.Equal((ushort)2, frames[1].Opcode);
+                Check.Equal((byte)0, frames[1].Body[0]);
+                Check.Equal(opcode == 405, store.Account.Selected!.Worn.Any(i => i.InstanceId == title.InstanceId));
+            }
+        }
+    }
+}

@@ -13,7 +13,7 @@ public sealed class Client110TitleBookModule
     internal IEnumerable<KeyValuePair<RouteKey, IFrameHandler>> Routes(Client110SocialModule.TownAudience audience)
     {
         yield return Route(Client110TitleBookPackets.CloneOpcode, new CloneHandler(audience));
-        yield return Route(Client110TitleBookPackets.PutOpcode, new PutHandler());
+        yield return Route(Client110TitleBookPackets.PutOpcode, new PutHandler(audience));
         yield return Route(Client110TitleBookPackets.GetOpcode, new GetHandler(audience));
         yield return Route(Client110TitleBookPackets.OtherUserListOpcode, new OtherUserListHandler());
     }
@@ -106,7 +106,7 @@ public sealed class Client110TitleBookModule
         }
     }
 
-    private sealed class PutHandler : IFrameHandler
+    private sealed class PutHandler(Client110SocialModule.TownAudience audience) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)
         {
@@ -131,6 +131,9 @@ public sealed class Client110TitleBookModule
                 await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient, 1,
                     Client110TitleBookPackets.PutOpcode, packet.Sequence,
                     Client110TitleBookPackets.PutAccepted(req.InvenType, req.InvenSlot, req.TitleBookCategory, req.TitleBookSlot)), token);
+                if (outcome.WornChanged && context.Client110Bridge)
+                    await Client110SkinStorageModule.BroadcastAppearanceNowAsync(
+                        context, packet.Sequence, context.Session.Snapshot, audience, token);
                 string ok = $"inven={req.InvenType}; slot={req.InvenSlot}; cat={req.TitleBookCategory}; bookSlot={req.TitleBookSlot}";
                 await context.RecordResultAsync("Client110TitleBookPutApplied", ok);
                 return new("Client110TitleBookPutApplied", ok);
@@ -181,7 +184,8 @@ public sealed class Client110TitleBookModule
                             Client110AssetsPackets.OrdinaryBagDelta(0, [LocalAssetsModule.ItemView(displaced)])), token);
                     }
                 }
-                if (previousClone != 0 && outcome.Account.Selected?.Gameplay.CloneTitleId == 0 && context.Client110Bridge)
+                if (context.Client110Bridge && (outcome.WornChanged
+                    || previousClone != 0 && outcome.Account.Selected?.Gameplay.CloneTitleId == 0))
                     await Client110SkinStorageModule.BroadcastAppearanceNowAsync(
                         context, packet.Sequence, context.Session.Snapshot, audience, token);
                 string ok = $"dst={req.DstContainerType}; dstSlot={req.DstSlot}; cat={req.TitleBookCategory}; bookSlot={req.TitleBookSlot}";
