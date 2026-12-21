@@ -303,12 +303,12 @@ public static class Client110MonsterCollectionRules
             if (owned < totalCost)
                 throw new LocalMonsterCollectionRefusal(0x72, $"Insufficient piece {pieceNo}: have {owned}, need {totalCost}");
 
-            int gainQty = Math.Max(1, count * piece.DecomposeReturnRate / 100);
+            long gainQty = Math.Max(1L, (long)count * piece.DecomposeReturnRate / 100);
             var pieces = progress.Pieces.SetItem(pieceNo, owned - totalCost);
             int curLower = pieces.TryGetValue(lowerPiece.No, out int lv) ? lv : 0;
-            int actualAdd = Math.Min(gainQty, Client110MonsterCollectionCatalog.MaxPieceQuantity - curLower);
-            if (actualAdd <= 0)
+            if (gainQty > Client110MonsterCollectionCatalog.MaxPieceQuantity - curLower)
                 throw new LocalMonsterCollectionRefusal(3, $"Lower piece {lowerPiece.No} reached capacity");
+            int actualAdd = (int)gainQty;
             pieces = pieces.SetItem(lowerPiece.No, curLower + actualAdd);
 
             var nextProgress = progress with { Pieces = pieces };

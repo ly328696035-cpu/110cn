@@ -1,0 +1,50 @@
+using System.Collections.Immutable;
+using Serve100.Game;
+using Serve100.Infrastructure.Resources;
+using Rules = Serve100.Game.Client110MonsterCollectionRules;
+
+namespace Serve100.Tests;
+
+internal static partial class Client110CollectionTests
+{
+    public static IEnumerable<(string, Func<Task>)> Cases()
+    {
+        yield return ("110CN B726 批量分解不再扣全额却只给部分碎片", () => Decompose(true));
+        yield return ("110CN B726 两份分解恰好装满", () => Decompose(false));
+    }
+
+    private const int Limit = Client110MonsterCollectionCatalog.MaxPieceQuantity;
+
+    private static Client110MonsterCollectionCatalog Catalog()
+    {
+        var one = new Client110MonsterDefinition(1, 1, 0, [new(0, 1, 10), new(1, 2, 10), new(2, 0, 0)], [], []);
+        var basic = new Client110MonsterPieceDefinition(1, 1, 1, [10329653], 10330664, 31, 32, 33, 34, 50, 2, 0, 0, [new(1, 100)]);
+        var higher = basic with { No = 2, Grade = 2, DecomposeCost = 1, DecomposeReturnRate = 100 };
+        return Client110MonsterCollectionCatalog.Empty with
+        {
+            Monsters = ImmutableDictionary<int, Client110MonsterDefinition>.Empty.Add(1, one),
+            Pieces = new[] { basic, higher }.ToImmutableDictionary(p => p.No),
+            PiecesByCollection = ImmutableDictionary<int, ImmutableArray<Client110MonsterPieceDefinition>>.Empty.Add(1, [basic, higher]),
+            StackableToPieceNo = ImmutableDictionary<uint, int>.Empty.Add(10329653, 1)
+        };
+    }
+
+    private static Client110MonsterCollectionState Stock(int low, int high, int grade = 0)
+        => new() { Monsters = ImmutableSortedDictionary<int, Client110MonsterCollectionProgress>.Empty.Add(1,
+            new(grade, ImmutableSortedDictionary<int, int>.Empty.Add(1, low).Add(2, high))) };
+
+    private static Task Decompose(bool shortByOne)
+    {
+        var state = Stock(Limit - (shortByOne ? 1 : 2), 2);
+        if (shortByOne)
+            Check.Throws<LocalMonsterCollectionRefusal>(() => Rules.ApplyConversion(Catalog(), state, 2, 1, 2, 2));
+        else
+        {
+            var result = Rules.ApplyConversion(Catalog(), state, 2, 1, 2, 2);
+            Check.Equal(0, result.Next.GetMonster(1).Pieces[2]);
+            Check.Equal(Limit, result.Next.GetMonster(1).Pieces[1]);
+            Check.Equal(2, result.Deltas.Single().DeltaCount);
+        }
+        return Task.CompletedTask;
+    }
+}
