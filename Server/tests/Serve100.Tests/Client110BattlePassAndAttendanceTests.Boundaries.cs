@@ -45,6 +45,8 @@ internal static partial class Client110BattlePassAndAttendanceTests
         yield return ("110CN B785 eight clears enable bonus", () => BonusThreshold(false));
         yield return ("110CN B786 capped clears avoid revision churn", () => CappedClears(true));
         yield return ("110CN B786 last recorded clear", () => CappedClears(false));
+        yield return ("110CN B787 missing weekly struct rejected", () => WeeklyShape(true));
+        yield return ("110CN B787 padded weekly struct accepted", () => WeeklyShape(false));
     }
 
     private sealed record Enter(LocalAccountSnapshot Account, LocalAssetsSnapshot Assets) : SessionCommand;
@@ -213,6 +215,17 @@ internal static partial class Client110BattlePassAndAttendanceTests
         var plan = MakePlan(new(1, Op.Weekly2208DungeonClear), Catalog.Empty with { Weekly2208 = WeekConfig }, WeekState(edge ? 999 : 998));
         Check.Equal(999, plan.Next.Weekly2208.DungeonClearCount);
         Check.Equal(edge ? 0L : 1L, plan.Next.OperationSequence);
+        return Task.CompletedTask;
+    }
+
+    private static Task WeeklyShape(bool edge)
+    {
+        if (edge) Check.Throws<ProtocolException>(() => Client110AttendanceEventPackets.ReadWeeklyAttendance1107([]));
+        else
+        {
+            Client110AttendanceEventPackets.ReadWeeklyAttendance1107(new byte[13]);
+            Client110AttendanceEventPackets.ReadWeeklyAttendance1107(new byte[16]);
+        }
         return Task.CompletedTask;
     }
 }

@@ -150,7 +150,7 @@ public static class Client110AttendanceEventPackets
     public static void ReadWeeklyAttendance1107(ReadOnlySpan<byte> body)
     {
         var trimmed = Client110MallGiftPackets.TrimFixedC2SPadding(WeeklyAttendanceCommandOpcode, body, WeeklyAttendanceRequestBytes);
-        if (trimmed.Length != WeeklyAttendanceRequestBytes && body.Length != 0)
+        if (trimmed.Length != WeeklyAttendanceRequestBytes)
             throw new ProtocolException("110CN C1107 weekly attendance request must be 13 bytes");
     }
 
