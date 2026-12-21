@@ -55,4 +55,25 @@ internal static partial class Client110ActiveEventsFixTests
         finally { LocalFixedExpirationPolicy.DisableAllItemExpirations = before; }
         return Task.CompletedTask;
     }
+
+    private static async Task TitlePlacement(bool pending)
+    {
+        var (account, assets) = InBook(BookTitle());
+        var store = new Client110BakalRaidTests.InMemoryBakalMailStore();
+        store.Seed(account, assets);
+        var executor = new LocalTitleBookExecutor(store, new FoundationExecutor());
+        var channel = pending ? new LocalChannelState(LocalChannelKind.Oculus) { PendingPlacement = true }
+            : new LocalChannelState(LocalChannelKind.Town, true);
+        var context = new CommandContext(account.OwnerGuid, new(true, 0, null,
+            new IModuleState[] { account, assets, channel }.ToImmutableDictionary(s => s.GetType())));
+        var effect = await executor.ExecuteAsync(EquipTitle, context, default);
+        using var prepared = effect.Prepared;
+        if (pending)
+        {
+            Check.True(prepared is null);
+            Check.True(effect.Outcome is LocalTitleBookOutcome { Result: LocalTitleBookStatus.Rejected });
+        }
+        else
+            Check.True(prepared is not null && prepared.Commit() is null);
+    }
 }

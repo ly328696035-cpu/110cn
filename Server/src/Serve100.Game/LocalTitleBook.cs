@@ -279,7 +279,8 @@ public sealed class LocalTitleBookExecutor(
         var dungeon = context.Snapshot.Get<LocalDungeonState>();
         var recovery = context.Snapshot.Get<LocalTownRecovery>();
         var townScene = LocalChannelTownScene.CaptureTown(context, account);
-        if (!LocalAssetsRules.CanMove(account, dungeon, recovery, townScene))
+        if ((LocalChannelTownScene.RequiresScene(context) && townScene is null)
+            || !LocalAssetsRules.CanMove(account, dungeon, recovery, townScene))
             return Reject(LocalTitleBookStatus.Rejected, 2, "Title book requires a ready town");
 
         try

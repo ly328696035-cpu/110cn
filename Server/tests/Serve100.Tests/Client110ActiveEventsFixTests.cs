@@ -11,6 +11,8 @@ internal static partial class Client110ActiveEventsFixTests
 {
     internal static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN B737 频道未落位时不允许借用城镇快照换称号", () => TitlePlacement(true));
+        yield return ("110CN B737 普通城镇允许佩戴", () => TitlePlacement(false));
         yield return ("110CN B736 称号列表按当前期限策略展示", () => TitleDeadline(true));
         yield return ("110CN B736 保留有效的原始期限字段", () => TitleDeadline(false));
         yield return ("110CN B735 称号穿脱后同步城镇外观", () => TitleAppearance(true));
