@@ -569,7 +569,9 @@ public static class Client110AttendanceEventsRules
                         request, previous, previous, character, before, nowSec, false, false, false);
                 }
                 var w = current.Weekly2208.Normalize();
-                int nextClears = Math.Min(999, w.DungeonClearCount + 1);
+                if (w.DungeonClearCount >= 999 && SameState(previous, current))
+                    return new(request, previous, previous, character, before, nowSec, false, false, false);
+                int nextClears = w.DungeonClearCount >= 999 ? 999 : w.DungeonClearCount + 1;
                 nextState = current with
                 {
                     Weekly2208 = w with { DungeonClearCount = nextClears },

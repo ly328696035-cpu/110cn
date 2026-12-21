@@ -43,6 +43,8 @@ internal static partial class Client110BattlePassAndAttendanceTests
         yield return ("110CN B784 full weekly catalog still offers", () => WeekLimit(false));
         yield return ("110CN B785 changed large clear limit cannot wrap", () => BonusThreshold(true));
         yield return ("110CN B785 eight clears enable bonus", () => BonusThreshold(false));
+        yield return ("110CN B786 capped clears avoid revision churn", () => CappedClears(true));
+        yield return ("110CN B786 last recorded clear", () => CappedClears(false));
     }
 
     private sealed record Enter(LocalAccountSnapshot Account, LocalAssetsSnapshot Assets) : SessionCommand;
@@ -203,6 +205,14 @@ internal static partial class Client110BattlePassAndAttendanceTests
         if (edge) Check.Throws<InvalidDataException>(() => Bonus());
         else Check.Equal(2, Bonus().Next.Weekly2208.TotalAttendedWeeks);
         Check.Equal(!edge, View.ToWeekly2208Notice(state, cfg, Noon).CanAttend);
+        return Task.CompletedTask;
+    }
+
+    private static Task CappedClears(bool edge)
+    {
+        var plan = MakePlan(new(1, Op.Weekly2208DungeonClear), Catalog.Empty with { Weekly2208 = WeekConfig }, WeekState(edge ? 999 : 998));
+        Check.Equal(999, plan.Next.Weekly2208.DungeonClearCount);
+        Check.Equal(edge ? 0L : 1L, plan.Next.OperationSequence);
         return Task.CompletedTask;
     }
 }
