@@ -65,6 +65,8 @@ internal static partial class Client110BattlePassAndAttendanceTests
         yield return ("110CN B794 same day online seconds counted", () => ResetTime(false));
         yield return ("110CN B795 backward clock cannot reset claimed mask", () => ClockRollback(true));
         yield return ("110CN B795 normal next day resets mask", () => ClockRollback(false));
+        yield return ("110CN B796 missing schedule cannot mint eligible days", () => AbsentTimer(true));
+        yield return ("110CN B796 configured one-hour timer counts", () => AbsentTimer(false));
     }
 
     private sealed record Enter(LocalAccountSnapshot Account, LocalAssetsSnapshot Assets) : SessionCommand;
@@ -393,6 +395,14 @@ internal static partial class Client110BattlePassAndAttendanceTests
             Check.Equal(1u, Rules.NormalizeForTime(saved, Catalog.Empty, null, Noon).HoneyTime313.DailyClaimedMask);
         }
         else Check.Equal(0u, MakePlan(new(1, Op.Sync), state: saved).Next.HoneyTime313.DailyClaimedMask);
+        return Task.CompletedTask;
+    }
+
+    private static Task AbsentTimer(bool edge)
+    {
+        var cfg = edge ? Catalog.Empty : Catalog.Empty with { HoneyTime313 = new([new(3600, new(490033728, 1))], []) };
+        var state = Rules.NormalizeForTime(null, cfg, null, Noon, 3600);
+        Check.Equal(edge ? 0 : 1, state.HoneyTime313.PeriodDays);
         return Task.CompletedTask;
     }
 }

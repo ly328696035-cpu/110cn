@@ -990,7 +990,7 @@ public static class Client110AttendanceEventsRules
     private static int ComputeFullHoneyDailySeconds(Client110HoneyTimeConfig? config)
     {
         if (config is null || config.DailyTiers.IsDefaultOrEmpty)
-            return 3600;
+            return 0;
         int total = 0;
         for (int i = 0; i < config.DailyTiers.Length; i++)
             total += config.DailyTiers[i].DurationSeconds;
