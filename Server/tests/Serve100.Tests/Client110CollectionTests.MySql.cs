@@ -8,6 +8,8 @@ internal static partial class Client110CollectionTests
 {
     public static IEnumerable<(string, Func<Task>)> DatabaseCases()
     {
+        yield return ("110CN B747 区域奖满包转信时保留原封装", () => RegionMail(true));
+        yield return ("110CN B747 未封装区域奖正常转信", () => RegionMail(false));
         yield return ("110CN B746 区域奖励模板缺失时不写已领取记录", () => RegionReward(true));
         yield return ("110CN B746 升星后领取区域奖励", () => RegionReward(false));
         yield return ("110CN B745 转寄数量超过一堆时按模板上限拆分附件", () => MailStacks(true));
@@ -237,6 +239,20 @@ internal static partial class Client110CollectionTests
             Check.True(ok.Commit() is null);
             var bag = await f.Store.ReadAssetsAsync(outcome.Account!, default);
             Check.Equal(4u, bag.Items.Single(x => x.Template.TemplateId == 10333179).Count);
+            Check.True((await f.Store.ReadMonsterCollectionAsync(outcome.Account!, default)).GetClaimedSteps(1).Contains(1));
+        });
+
+    private static Task RegionMail(bool sealedReward)
+        => WithSource(Material(10329653), async f =>
+        {
+            await PrepareRegion(f, SingleSlotReward(10333179) with { PvfGiftItem = true, InitialSealed = sealedReward });
+            using var write = await f.Store.PrepareMonsterCollectionGroupRewardAsync(f.Account, new(1, 1), default);
+            var outcome = (Client110MonsterCollectionOutcome)write.Success.Outcome!;
+            Check.True(write.Commit() is null && outcome.SentByMail);
+            var reward = outcome.Account!.Selected!.Gameplay.Mailbox.Mails.Single().Attachments.Single().Asset;
+            Check.Equal(4u, reward.Count);
+            Check.Equal((byte)(sealedReward ? 1 : 0), reward.Attributes.Binding);
+            Check.Equal(reward.Attributes.Binding, reward.Raw119[13]);
             Check.True((await f.Store.ReadMonsterCollectionAsync(outcome.Account!, default)).GetClaimedSteps(1).Contains(1));
         });
 }

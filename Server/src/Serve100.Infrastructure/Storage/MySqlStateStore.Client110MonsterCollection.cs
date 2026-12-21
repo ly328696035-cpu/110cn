@@ -117,11 +117,11 @@ internal sealed partial class MySqlStateStore : IClient110MonsterCollectionStore
                 var proposed = LocalAssetMutations.PlanChange(current, before, [], [grant], new());
                 assetsWrite = await PrepareGameplayChangeCore(current, before, targetCharacter, proposed, null, token, sharedWrite: write);
             }
-            catch (InvalidDataException)
+            catch (InvalidDataException error) when (error.Data[typeof(LocalAssetDestinationCapacity)] is LocalAssetDestinationCapacity)
             {
                 // Bag full fallback: deliver atomically via system mail
                 string mailKey = $"monster-collection-reward:{current.Account}:{request.GroupNo}:{step.Step}";
-                var draft = new LocalSystemMailDraft("怪物图鉴", "怪物图鉴区域奖励", "背包已满，怪物图鉴奖励已通过邮件发放。", 0, [new(template, step.Count, new(0, 0))]);
+                var draft = new LocalSystemMailDraft("怪物图鉴", "怪物图鉴区域奖励", "背包已满，怪物图鉴奖励已通过邮件发放。", 0, CollectionAttachments(grant));
                 var delivery = LocalMailboxRules.Deliver(targetCharacter.Id, targetCharacter.Gameplay.Mailbox, mailKey, draft, checked((uint)now.ToUnixTimeSeconds()));
                 var updatedChar = targetCharacter with { Gameplay = targetCharacter.Gameplay with { Mailbox = delivery.Next } };
                 assetsWrite = await PrepareGameplayChangeCore(current, before, updatedChar, before, null, token, sharedWrite: write);
