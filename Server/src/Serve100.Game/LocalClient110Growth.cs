@@ -1740,19 +1740,14 @@ public sealed class LocalClient110GrowthExecutor(
         if (!LocalEntryRules.Owns(account, context.SessionId))
             return Reject(LocalClient110GrowthStatus.LeaseLost, "Account lease lost");
 
-        if (command is LocalClient110BakalWeaponEffectCommand
-            && context.Snapshot.Get<LocalTownRecovery>() is { } recovery && recovery.Current(account))
-        {
-            return Reject(LocalClient110GrowthStatus.Rejected, "Weapon effect registration is unavailable during town recovery");
-        }
-
-        if (command is LocalClient110EquipmentSpecificitySaveCommand or LocalClient110BakalWeaponEffectCommand
-            && context.Snapshot.Get<LocalDungeonState>() is { } activeRun
-            && activeRun.Current(account)
+        if (context.Snapshot.Get<LocalTownRecovery>()?.Current(account) == true)
+            return Reject(LocalClient110GrowthStatus.Rejected, "Equipment growth is unavailable during town recovery");
+        if (context.Snapshot.Get<LocalDungeonState>() is { } activeRun && activeRun.Current(account)
             && activeRun.Phase is LocalDungeonPhase.Loading or LocalDungeonPhase.Ready)
-        {
-            return Reject(LocalClient110GrowthStatus.Rejected, "Equipment registration cannot be changed inside a dungeon", err: 1);
-        }
+            return Reject(LocalClient110GrowthStatus.Rejected, "Equipment growth is unavailable inside a dungeon", err: 1);
+        if (context.Snapshot.Get<LocalChannelState>() is { PendingPlacement: true }
+            || LocalChannelTownScene.RequiresScene(context) && LocalChannelTownScene.CaptureTown(context, account) is null)
+            return Reject(LocalClient110GrowthStatus.Rejected, "Equipment growth requires a confirmed town scene");
 
         try
         {

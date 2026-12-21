@@ -60,6 +60,10 @@ public static partial class Client110EquipmentBookTests
         yield return ("110CN B722 fusion target with unidentified amplification must be purified first", () => FusionSeal(false, true));
         yield return ("110CN B723 changed recipe cannot replace saved armor film with a MistGear refund", () => SeparationRecipe(true));
         yield return ("110CN B723 matching fusion recipe returns the saved armor film", () => SeparationRecipe(false));
+        yield return ("110CN B724 a current dungeon blocks weapon option changes before debit", () => GrowthScene(true));
+        yield return ("110CN B724 a retired dungeon does not block the current town owner", () => GrowthScene(false));
+        yield return ("110CN B724 town recovery prevents a new weapon charge", () => GrowthScene(false, recovery: true));
+        yield return ("110CN B724 pending channel placement prevents spending materials", () => GrowthScene(false, placing: true));
         yield break;
     }
 
@@ -487,6 +491,35 @@ public static partial class Client110EquipmentBookTests
             Check.True(after.Assets.Items.Single(r => r.InstanceId == item.InstanceId).Attributes.Amalgamation is null);
         }
         return Task.CompletedTask;
+    }
+
+
+    private static async Task GrowthScene(bool active, bool recovery = false, bool placing = false)
+    {
+        var store = new InMemoryCommerceStore();
+        var executor = new LocalClient110GrowthExecutor(store, DragonCatalog(), new SeedOnlyExecutor(), () => 1_700_000_000, () => 7);
+        await using var session = new GameSession(8, executor);
+        var account = ReadyAccount() with { OwnerGuid = session.Id };
+        var before = MakeAssets(account, 0, DragonWeapon(), MakeStack(10327283, 121, 50));
+        store.Seed(session.Id, before);
+        var run = new LocalDungeonState(session.Id, active ? account.Epoch : account.Epoch - 1,
+            1, LocalDungeonPhase.Ready, 1, []);
+        var channel = new LocalChannelState(LocalChannelKind.Town, true) { PendingPlacement = placing };
+        var returning = recovery ? new LocalTownRecovery(session.Id, account.Epoch, 1, Guid.NewGuid()) : LocalTownRecovery.Empty;
+        await session.SubmitAsync(new MistSeedCommand([account, before, run, channel, returning]));
+        var cmd = new LocalClient110BakalWeaponOptionChangeCommand(1, 9, 101001067, 0, 0, 20);
+        var result = (LocalClient110GrowthOutcome)(await session.SubmitAsync(cmd)).Outcome!;
+        if (active || recovery || placing)
+        {
+            Check.Equal(LocalClient110GrowthStatus.Rejected, result.StatusKind);
+            Check.Equal(0, store.GrowthWrites);
+            Check.True(LocalItemRules.SameAssets(before, await store.ReadAssetsAsync(account, default)));
+        }
+        else
+        {
+            Check.Equal(1, store.GrowthWrites);
+            Check.Equal((byte)20, LocalItemRules.All(result.Assets!).Single().Raw119[114]);
+        }
     }
 
 }
