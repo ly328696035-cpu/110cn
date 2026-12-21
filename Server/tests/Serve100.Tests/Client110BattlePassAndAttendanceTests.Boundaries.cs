@@ -27,7 +27,8 @@ internal static partial class Client110BattlePassAndAttendanceTests
 
     private static IEnumerable<(string, Func<Task>)> BoundaryCases()
     {
-        yield break;
+        yield return ("110CN B778 mail fallback does not leak staged inventory", () => ContractFallback(true));
+        yield return ("110CN B778 ordinary contract converted once", () => ContractFallback(false));
     }
 
     private sealed record Enter(LocalAccountSnapshot Account, LocalAssetsSnapshot Assets) : SessionCommand;
@@ -84,5 +85,23 @@ internal static partial class Client110BattlePassAndAttendanceTests
         Check.Equal(edge ? Noon.ToUnixTimeSeconds() + 86400 : 0L, restored.Premium.GrowthExpiresAt);
         Check.Equal(!edge, restored.Items.Any(row => row.Template.TemplateId == id));
         Check.Equal(1, (await f.Store.ReadClient110AttendanceEventsAsync(f.Account, token))!.Daily2370.AccumulatedDays);
+    }
+
+    private static Client110AttendanceEventsPlan MakePlan(Request request, Catalog? catalog = null, State? state = null)
+    {
+        var (account, assets, templates) = BuildSampleActor(Noon);
+        return Rules.Plan(account, assets, state, request, catalog ?? Catalog.Empty, null, templates, Noon);
+    }
+
+    private static Task ContractFallback(bool edge)
+    {
+        const uint id = 480070779;
+        LocalContractRegistry.Register(id, new(LocalPremiumRules.Growth, 365));
+        var catalog = Catalog.Empty with { Daily2370 = new(false, [new(id, edge ? 100u : 1u)], []) };
+        var plan = MakePlan(new(1, Op.Daily2370Claim), catalog);
+        Check.Equal(edge, plan.MailDelivered);
+        Check.True(!plan.Assets.Items.Any(row => row.Template.TemplateId == id));
+        Check.Equal(!edge, plan.Assets.Premium.GrowthExpiresAt > 0);
+        return Task.CompletedTask;
     }
 }

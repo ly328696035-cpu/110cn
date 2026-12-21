@@ -866,8 +866,8 @@ public static class Client110AttendanceEventsRules
             {
                 try
                 {
-                    nextAssets = LocalAssetMutations.PlanGrant(account, nextAssets, grants.ToArray());
-                    (nextAssets, contractGrant) = LocalContractActivation.ActivateNewInventoryContracts(before, nextAssets, now);
+                    var candidate = LocalAssetMutations.PlanGrant(account, nextAssets, grants.ToArray());
+                    (nextAssets, contractGrant) = LocalContractActivation.ActivateNewInventoryContracts(before, candidate, now);
                     assetsChanged = true;
                     deliveredToBag = true;
                 }
