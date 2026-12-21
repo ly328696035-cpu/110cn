@@ -650,7 +650,9 @@ public static partial class Client110GrowthModule
         if (Client110AssetsSkillsModule.BuildCargoChangePacket110(before, assets, LocalItemRules.ExtendedPersonalCargoLocation) is { } extCargoBody)
             bodies.Add((0, Client110EntryPackets.CargoNoticeOpcode, extCargoBody));
 
-        if (targetList == 3 && character is not null)
+        bool wornChanged = before.Worn.Length != assets.Worn.Length
+            || before.Worn.Any(old => !assets.Worn.Any(row => LocalItemRules.Same(old, row)));
+        if ((targetList == 3 || wornChanged) && character is not null)
         {
             bodies.Add((0, 2, LocalActorProjection.Mode1(context, LocalEntryModule.View(character), true, assets)));
             foreach (var (wornOpcode, wornBody) in Client110AssetsSkillsModule.BuildWornRestoreAfterMode1(character, assets))

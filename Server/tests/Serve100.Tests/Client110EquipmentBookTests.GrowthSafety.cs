@@ -64,6 +64,8 @@ public static partial class Client110EquipmentBookTests
         yield return ("110CN B724 a retired dungeon does not block the current town owner", () => GrowthScene(false));
         yield return ("110CN B724 town recovery prevents a new weapon charge", () => GrowthScene(false, recovery: true));
         yield return ("110CN B724 pending channel placement prevents spending materials", () => GrowthScene(false, placing: true));
+        yield return ("110CN B725 carving from a worn donor refreshes fame and specificity before ACK", () => CarveProjection(true));
+        yield return ("110CN B725 bag-only carving does not refresh the equipped character", () => CarveProjection(false));
         yield break;
     }
 
@@ -520,6 +522,46 @@ public static partial class Client110EquipmentBookTests
             Check.Equal(1, store.GrowthWrites);
             Check.Equal((byte)20, LocalItemRules.All(result.Assets!).Single().Raw119[114]);
         }
+    }
+
+
+    private static RouteContext GrowthContext(GameSession session, List<WirePacket> sent)
+        => new(session, (raw, _) =>
+        {
+            sent.Add(PacketCodec.Decode(raw, TransportKind.Game, PacketDirection.ServerToClient));
+            return ValueTask.CompletedTask;
+        }, (_, _) => ValueTask.CompletedTask) { Client110Bridge = true };
+
+    private static async Task CarveProjection(bool worn)
+    {
+        var store = new InMemoryCommerceStore();
+        var executor = new LocalClient110GrowthExecutor(store, new FakeGrowthCatalog(), new SeedOnlyExecutor(), () => 1_700_000_000, () => 7);
+        await using var session = new GameSession(8, executor);
+        var donor = MakeEquip(100050882, worn ? (byte)3 : (byte)0, worn ? (ushort)14 : (ushort)9,
+            LocalItemKind.Equipment, 14, 100, reinforce: 11);
+        var account = (worn ? ReadyAccount(donor) : ReadyAccount()) with { OwnerGuid = session.Id };
+        var stats = new LocalCharacterStats(new Dictionary<string, long>
+        {
+            ["hp_max"] = 50000, ["mp_max"] = 50000, ["strength"] = 500, ["vitality"] = 400, ["intelligence"] = 350, ["spirit"] = 300,
+            ["fire_resistance"] = 0, ["water_resistance"] = 0, ["dark_resistance"] = 0, ["light_resistance"] = 0,
+            ["inventory_limit"] = 50000, ["hp_regen_speed"] = 10, ["mp_regen_speed"] = 10,
+            ["move_speed"] = 1000, ["attack_speed"] = 1000, ["cast_speed"] = 1000, ["hit_recovery"] = 500, ["jump_power"] = 100, ["weight"] = 1000
+        }.ToImmutableDictionary());
+        var hero = account.Selected! with { Stats = stats };
+        account = account with { Selected = hero, Characters = [hero] };
+        var before = MakeAssets(account, 25_000, donor, MakeEquip(100051198, 0, 10, LocalItemKind.Equipment, 14, 105));
+        store.Seed(session.Id, before);
+        await session.SubmitAsync(new MistSeedCommand([account, before]));
+        var sent = new List<WirePacket>();
+        var body = new PacketWriter(26).U8(0).U16(donor.Slot).U32(100050882).U16(10).U32(100051198)
+            .U8(1).U8(0).U8(0).I32(0).U8(donor.Location).U8(0).I32(-1).Bytes();
+        await Client110GrowthModule.BuildCommandHandlers()[1721].HandleAsync(
+            new WirePacket(TransportKind.Game, PacketDirection.ClientToServer, 1, 1721, 1, false, body, body),
+            GrowthContext(session, sent), default);
+        Check.Equal(1, store.GrowthWrites);
+        Check.True(sent.Last() is { Class: 1, Opcode: 1721, Body.Length: 9 });
+        foreach (ushort notice in new ushort[] { 2, 2265, 2432 })
+            Check.Equal(worn ? 1 : 0, sent.Count(p => p.Class == 0 && p.Opcode == notice));
     }
 
 }

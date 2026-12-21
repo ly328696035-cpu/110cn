@@ -105,17 +105,11 @@ public static partial class Client110GrowthModule
             ushort primarySlot = (ushort)applied.ResultSlot;
             var bodies = BuildEquipmentGrowthProjection(context, outcome.Account.Selected, before, assets, primaryList, primarySlot);
             // 铭刻若源槽也在穿戴栏（且不同于结果槽），额外下发源穿戴槽刷新
-            if (req.CarvingType != 2 && req.SourceList == 3 && (primaryList != 3 || req.SourceSlot != primarySlot) && outcome.Account.Selected is { } ch)
+            if (req.CarvingType != 2 && req.SourceList == 3 && (primaryList != 3 || req.SourceSlot != primarySlot))
             {
                 var wornSrc = assets.Worn.SingleOrDefault(r => r.Slot == req.SourceSlot);
                 bodies.Add((0, 14, Client110FestivalItemsPackets.OrdinaryWornSlotDelta188(
                     req.SourceSlot, wornSrc is null ? null : LocalAssetsModule.ItemView(wornSrc))));
-                if (primaryList != 3)
-                {
-                    bodies.Add((0, 2, LocalActorProjection.Mode1(context, LocalEntryModule.View(ch), true, assets)));
-                    foreach (var (wornOpcode, wornBody) in Client110AssetsSkillsModule.BuildWornRestoreAfterMode1(ch, assets))
-                        bodies.Add((0, wornOpcode, wornBody));
-                }
             }
             bodies.Add((1, Client110EquipmentBookPackets.CarvingOpcode,
                 Client110EquipmentBookPackets.CarvingAccepted9(req.CarvingType, primarySlot, applied.ResultItemId, primaryList)));
