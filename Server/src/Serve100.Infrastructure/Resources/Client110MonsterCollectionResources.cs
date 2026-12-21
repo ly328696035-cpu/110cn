@@ -248,9 +248,7 @@ public static class Client110MonsterCollectionResources
                     if (c > 0) colNos.Add(c);
             }
             int rewardKey = rewardNo > 0 ? rewardNo : groupNo;
-            var steps = rewardsByGroup.TryGetValue(rewardKey, out var foundSteps)
-                ? foundSteps
-                : rewardsByGroup.TryGetValue(groupNo, out var fallbackSteps) ? fallbackSteps : ImmutableArray<Client110MonsterGroupRewardStep>.Empty;
+            var steps = rewardsByGroup.GetValueOrDefault(rewardKey, ImmutableArray<Client110MonsterGroupRewardStep>.Empty);
             groups[groupNo] = new Client110MonsterGroupDefinition(groupNo, rewardKey, colNos.ToImmutable(), steps);
         }
 

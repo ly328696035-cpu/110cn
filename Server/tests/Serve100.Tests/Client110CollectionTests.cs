@@ -9,6 +9,8 @@ internal static partial class Client110CollectionTests
 {
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN B734 区域指定的奖励表缺失时不借用其他奖励", () => RewardTable(true));
+        yield return ("110CN B734 未指定奖励编号沿用区域表", () => RewardTable(false));
         yield return ("110CN B733 升星复核旧库存碎片的当前归属", () => Upgrade(true));
         yield return ("110CN B733 本怪物足量碎片正常升星", () => Upgrade(false));
         yield return ("110CN B732 掉落和道具不向缺失的怪物条目记账", () => Grant(true));
@@ -169,6 +171,18 @@ internal static partial class Client110CollectionTests
             Check.Equal(1, progress.Grade);
             Check.Equal(0, progress.Pieces[1]);
         }
+        return Task.CompletedTask;
+    }
+
+    private static Task RewardTable(bool missing)
+    {
+        string group = $"[group][no] 1 [collection no] 1 [/collection no] {(missing ? "[reward no] 20" : "")} [/group]";
+        var catalog = Client110MonsterCollectionResources.Parse("", "", group,
+            "[reward][group no] 1 [values] 2 10333179 4 [/values][/reward]", "");
+        if (missing)
+            Check.True(catalog.Groups[1].Rewards.IsEmpty);
+        else
+            Check.Equal(10333179u, catalog.Groups[1].Rewards.Single().ItemId);
         return Task.CompletedTask;
     }
 }
