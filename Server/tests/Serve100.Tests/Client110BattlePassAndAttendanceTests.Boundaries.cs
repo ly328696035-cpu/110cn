@@ -69,6 +69,8 @@ internal static partial class Client110BattlePassAndAttendanceTests
         yield return ("110CN B796 configured one-hour timer counts", () => AbsentTimer(false));
         yield return ("110CN B797 failed timer persistence cannot report sync success", () => TimerStatus(true));
         yield return ("110CN B797 successful sync classification", () => TimerStatus(false));
+        yield return ("110CN B798 partial second cannot unlock early", () => TimerPrecision(true));
+        yield return ("110CN B798 whole second duration retained", () => TimerPrecision(false));
     }
 
     private sealed record Enter(LocalAccountSnapshot Account, LocalAssetsSnapshot Assets) : SessionCommand;
@@ -416,4 +418,19 @@ internal static partial class Client110BattlePassAndAttendanceTests
         Check.Equal(edge ? "Client110HoneyTimeRejected" : "Client110HoneyTimeSynced", result.Outcome);
         Check.Equal(edge ? "PersistenceFailure" : null, result.Detail);
     });
+
+    private static Client110HoneyTimeConfig ParseTimer(int count, int ms)
+    {
+        var rows = Enumerable.Range(1, count).Select(i => $"{i} 490033728 1 {ms} `true` `true`");
+        return Client110AttendanceEventCatalog.ParseHoneyTime313(
+            "[daily reward items]\n" + string.Join("\n", rows) + "\n[/daily reward items]");
+    }
+
+    private static Task TimerPrecision(bool edge)
+    {
+        var cfg = ParseTimer(1, edge ? 1500 : 1000);
+        Check.Equal(!edge, Rules.HasClaimableHoneyTime(new(DailyOnlineSeconds: 1), cfg));
+        Check.True(Rules.HasClaimableHoneyTime(new(DailyOnlineSeconds: 2), cfg));
+        return Task.CompletedTask;
+    }
 }

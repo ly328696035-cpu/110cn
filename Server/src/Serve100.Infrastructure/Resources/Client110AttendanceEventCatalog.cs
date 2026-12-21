@@ -143,7 +143,7 @@ public static class Client110AttendanceEventCatalog
             uint count = uint.Parse(m.Groups[3].Value, CultureInfo.InvariantCulture);
             long ms = long.Parse(m.Groups[4].Value, CultureInfo.InvariantCulture);
             if (itemId > 0 && count > 0 && ms > 0)
-                dailyTiers.Add(new Client110HoneyTimeDailyTier(checked((int)Math.Max(1, ms / 1000L)), new(itemId, count)));
+                dailyTiers.Add(new Client110HoneyTimeDailyTier(checked((int)(1 + (ms - 1) / 1000L)), new(itemId, count)));
         }
 
         // [period reward item]: idx itemId count requiredDays `true`
