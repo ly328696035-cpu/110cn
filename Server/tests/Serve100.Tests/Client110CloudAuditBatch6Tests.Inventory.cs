@@ -225,4 +225,17 @@ internal static partial class Client110CloudAuditBatch6Tests
         Check.True(LocalItemRules.Same(row with { Slot = worn ? (ushort)200 : (ushort)1 }, after.Items.Single()));
         return Task.CompletedTask;
     }
+
+    private static Task JadePages(bool crossed)
+    {
+        var first = Jade(0);
+        var second = Jade(2);
+        var actor = InventoryOwner(Guid.NewGuid());
+        var after = LocalInventorySortRules.PlanClient110Permutation(actor, Inventory(actor, first, second),
+            new(47, 0, Permutation((0, crossed ? 100 : 99), (2, 3))));
+        Check.True(LocalItemRules.Same(first with { Slot = crossed ? (ushort)0 : (ushort)99 },
+            after.Items.Single(x => x.InstanceId == first.InstanceId)));
+        Check.True(LocalItemRules.Same(second with { Slot = 3 }, after.Items.Single(x => x.InstanceId == second.InstanceId)));
+        return Task.CompletedTask;
+    }
 }
