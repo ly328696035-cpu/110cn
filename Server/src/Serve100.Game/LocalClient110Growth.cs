@@ -479,6 +479,13 @@ public static partial class LocalClient110GrowthRules
             LocalClient110EquipmentSpecificitySaveCommand specificity => PlanEquipmentSpecificitySave(account, before, character, specificity, catalog, now, seed),
             _ => throw new InvalidDataException("Unsupported 110CN growth command")
         };
+        foreach (var item in plan.Assets.Worn)
+        {
+            var previous = before.Worn.FirstOrDefault(row => row.InstanceId == item.InstanceId);
+            if (previous is not null && previous.Template.TemplateId != item.Template.TemplateId)
+                RequireWearer(account, character, item.Template, item.Attributes, now);
+        }
+
         // Template replacements and equipment exchanges can add bag weight after the initial debit plan.
         LocalAssetCarryingRules.ValidateTransition(account, before, plan.Assets);
         return allowSpecialLobby ? plan with { AllowSpecialLobby = true } : plan;
@@ -846,13 +853,7 @@ public static partial class LocalClient110GrowthRules
                     with { Location = 0, Slot = (ushort)bagSlot });
             }
             // Swapping across Seon tiers can replace the incoming template.
-            var template = toWear.Template;
-            if (toWear.Attributes.HasUnidentifiedAmplification || !LocalItemRules.PermitsJob(template, character.Job)
-                || !LocalPremiumRules.AllowsLevel(account, template.MinimumLevel, LocalPremiumRules.Eligible(template),
-                    DateTimeOffset.FromUnixTimeSeconds(now))
-                || template.Kind == LocalItemKind.Weapon && !template.WeaponQualification.Allows(character.Job, character.Gameplay.Skills)
-                || !LocalQuestRewardWeapons.CanEquip(template.TemplateId, character))
-                throw new InvalidDataException("One-click equipment change requires an eligible wearer");
+            RequireWearer(account, character, toWear.Template, toWear.Attributes, now);
             mutable.Add(LocalItemTradeRules.BindByWear(toWear, 3, catalog.WearTemplates) with { Location = 3, Slot = wornSlot });
             changedParts++;
         }
@@ -863,6 +864,17 @@ public static partial class LocalClient110GrowthRules
         next = LocalItemRules.WithItems(next, mutable);
         ValidatePlannedAssets(account, character, next);
         return new LocalClient110GrowthPlan(cmd, now, seed, character, next, new LocalClient110GrowthResult(), catalog);
+    }
+
+    private static void RequireWearer(LocalAccountSnapshot account, LocalCharacter character, LocalItemTemplate template,
+        LocalItemAttributes attributes, long now)
+    {
+        if (attributes.HasUnidentifiedAmplification || !LocalItemRules.PermitsJob(template, character.Job)
+            || !LocalPremiumRules.AllowsLevel(account, template.MinimumLevel, LocalPremiumRules.Eligible(template),
+                DateTimeOffset.FromUnixTimeSeconds(now))
+            || template.Kind == LocalItemKind.Weapon && !template.WeaponQualification.Allows(character.Job, character.Gameplay.Skills)
+            || !LocalQuestRewardWeapons.CanEquip(template.TemplateId, character))
+            throw new InvalidDataException("Equipment change requires an eligible wearer");
     }
 
     private static (LocalItemAsset NewEquip, LocalItemAsset OldWorn) SwapCraftAndOptionExp(
