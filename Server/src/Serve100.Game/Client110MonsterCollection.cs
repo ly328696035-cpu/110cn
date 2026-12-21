@@ -340,6 +340,8 @@ public static class Client110MonsterCollectionRules
         if (req is null || req.PieceNo <= 0 || req.RequiredCount <= 0)
             throw new LocalMonsterCollectionRefusal(3, $"Monster collection {collectionNo} is already at max grade {progress.Grade}");
 
+        if (!catalog.Pieces.TryGetValue(req.PieceNo, out var material) || material.CollectionNo != collectionNo)
+            throw new LocalMonsterCollectionRefusal(3, $"Invalid upgrade material {req.PieceNo} for collection {collectionNo}");
         int owned = progress.Pieces.TryGetValue(req.PieceNo, out int cur) ? cur : 0;
         if (owned < req.RequiredCount)
             throw new LocalMonsterCollectionRefusal(0x72, $"Insufficient piece {req.PieceNo}: have {owned}, need {req.RequiredCount}");

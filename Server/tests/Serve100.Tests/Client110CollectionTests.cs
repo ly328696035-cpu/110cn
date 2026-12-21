@@ -9,6 +9,8 @@ internal static partial class Client110CollectionTests
 {
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN B733 升星复核旧库存碎片的当前归属", () => Upgrade(true));
+        yield return ("110CN B733 本怪物足量碎片正常升星", () => Upgrade(false));
         yield return ("110CN B732 掉落和道具不向缺失的怪物条目记账", () => Grant(true));
         yield return ("110CN B732 正常掉落按容量记录溢出", () => Grant(false));
         yield return ("110CN B731 区域星数按不同怪物计入", () => Stars(true));
@@ -147,6 +149,25 @@ internal static partial class Client110CollectionTests
             var grant = Rules.ApplyGrantPiece(catalog, Stock(Limit - 1, 0), 1, 3);
             Check.Equal(1, grant.Added);
             Check.Equal(2, grant.Overflow);
+        }
+        return Task.CompletedTask;
+    }
+
+    private static Task Upgrade(bool moved)
+    {
+        var catalog = Catalog();
+        var state = Stock(10, 0);
+        if (moved)
+        {
+            var other = catalog.Pieces[1] with { CollectionNo = 2 };
+            Check.Throws<LocalMonsterCollectionRefusal>(() =>
+                Rules.ApplyUpgrade(catalog with { Pieces = catalog.Pieces.SetItem(1, other) }, state, 1));
+        }
+        else
+        {
+            var progress = Rules.ApplyUpgrade(catalog, state, 1).GetMonster(1);
+            Check.Equal(1, progress.Grade);
+            Check.Equal(0, progress.Pieces[1]);
         }
         return Task.CompletedTask;
     }
