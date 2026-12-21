@@ -44,6 +44,8 @@ public static partial class Client110EquipmentBookTests
         yield return ("110CN B715 mutated crystal resets crafting on an unrestricted item", () => MutatedRestrictions(false));
         yield return ("110CN B716 level reroll grants the honor glow at level eighty", () => LevelGlow(true));
         yield return ("110CN B716 level reroll below the cap preserves unrelated extra flags", () => LevelGlow(false));
+        yield return ("110CN B717 transferred film retains the transport restriction on its new host", () => TransferFilm(true));
+        yield return ("110CN B717 a transfer without fusion does not invent a transport restriction", () => TransferFilm(false));
         yield break;
     }
 
@@ -329,6 +331,23 @@ public static partial class Client110EquipmentBookTests
         var options = plan.Assets.Items.Single(r => r.Slot == 9).Attributes.Epic110Options!;
         Check.Equal(reachCap ? 2_808_799UL : 1_964_195UL, options.OptionExp);
         Check.Equal(reachCap ? (byte)5 : (byte)4, options.ExtraFlags);
+        return Task.CompletedTask;
+    }
+
+
+    private static Task TransferFilm(bool fused)
+    {
+        var account = ReadyAccount();
+        var target = MakeEquip(100051112, 0, 9, LocalItemKind.Equipment, 14, 105, epic110: new(100));
+        var donor = MakeEquip(100051198, 0, 10, LocalItemKind.Equipment, 14, 105,
+            fusion: fused ? new LocalAmalgamationState(100230903) { Group = 6 } : null, epic110: new(10_000));
+        donor = donor with { Attributes = donor.Attributes with { BanTransportStone = fused } };
+        var before = MakeAssets(account, 50_000, target, donor);
+        var cmd = new LocalClient110OptionGrowthCommand(1, 0, 9, 100051112, 10, 100051198, 2, 0, 1);
+        var after = BookPlan(account, before, cmd, new FakeGrowthCatalog()).Assets;
+        var host = after.Items.Single(row => row.Slot == 9);
+        Check.True(host.Attributes.Amalgamation == donor.Attributes.Amalgamation && host.Attributes.BanTransportStone == fused);
+        Check.Equal(fused, after.Items.Single(row => row.Slot == 10).Attributes.BanTransportStone);
         return Task.CompletedTask;
     }
 

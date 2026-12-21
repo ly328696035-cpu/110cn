@@ -962,6 +962,7 @@ public static partial class LocalClient110GrowthRules
             InitialAmplification = aMat.InitialAmplification,
             Enchantment = aMat.Enchantment,
             EnchantUpgradeCount = aMat.EnchantUpgradeCount,
+            BanTransportStone = aTarget.BanTransportStone || aMat.Amalgamation is not null,
             Amalgamation = aMat.Amalgamation,
             Inherited = aMat.Inherited || aMat.Reinforcement > 0 || aMat.Forge > 0 || aMat.AmplificationType > 0 || aMat.Enchantment > 0,
             Epic110Options = nextTargetOpt.IsDefault ? null : nextTargetOpt
@@ -975,6 +976,7 @@ public static partial class LocalClient110GrowthRules
             InitialAmplification = aTarget.InitialAmplification,
             Enchantment = aTarget.Enchantment,
             EnchantUpgradeCount = aTarget.EnchantUpgradeCount,
+            BanTransportStone = aMat.BanTransportStone || aTarget.Amalgamation is not null,
             Amalgamation = aTarget.Amalgamation,
             Inherited = aTarget.Inherited,
             Epic110Options = nextMaterialOpt.IsDefault ? null : nextMaterialOpt
