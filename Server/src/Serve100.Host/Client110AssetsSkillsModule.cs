@@ -1195,6 +1195,9 @@ public static class Client110AssetsSkillsModule
                 return new("Client110InventorySortRejected", reason);
             }
 
+            if (context.NativeRequestIsNew == false)
+                return await Reject(req.List, "Stale inventory permutation");
+
             var effect = await context.Session.SubmitAsync(
                 new LocalClient110PermutationSortCommand(req.List, req.Category, [.. req.NewPositions]), token);
 
