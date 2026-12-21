@@ -1081,8 +1081,8 @@ public static partial class LocalClient110GrowthRules
             // 变换为除放入装备之外的另一件同级定制史诗，重随全部 4 条可传送词条，保留属性等级与装备品级。
             if (cmd.TargetList != 0)
                 throw new InvalidDataException("Equipment lottery requires an inventory equipment");
-        if (target.Attributes.Amalgamation is not null)
-            throw new InvalidDataException("Separate fusion before transforming equipment");
+            if (target.Attributes.Amalgamation is not null)
+                throw new InvalidDataException("Separate fusion before transforming equipment");
             if (currentOpt.IsMistGear)
                 throw new InvalidDataException("MistGear cannot be transformed by mutated dimensional crystal");
 
@@ -1143,11 +1143,20 @@ public static partial class LocalClient110GrowthRules
                 || newTemplate.WornSlot != target.Template.WornSlot;
             if (resetUpgrades)
             {
-                var attrs = new LocalItemAttributes(target.Attributes.QualitySeed, newTemplate.MaximumDurability)
+                var original = target.Attributes;
+                var attrs = new LocalItemAttributes(original.QualitySeed, newTemplate.MaximumDurability)
                 {
-                    Epic110Options = nextOpt
+                    Epic110Options = nextOpt,
+                    BanTransportStone = original.BanTransportStone,
+                    DisjointRestricted = original.DisjointRestricted,
+                    Binding = original.Binding,
+                    TradeState = original.TradeState,
+                    ExpiresAt = original.ExpiresAt
                 };
                 var raw = new byte[119];
+                raw[13] = attrs.Binding;
+                target.Raw119.AsSpan(56, 4).CopyTo(raw.AsSpan(56));
+                raw[LocalInventorySortRules.Client110BagSortLockOffset] = target.Raw119[LocalInventorySortRules.Client110BagSortLockOffset];
                 BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(2), newTemplate.TemplateId);
                 BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(6), target.Attributes.QualitySeed);
                 BinaryPrimitives.WriteUInt16LittleEndian(raw.AsSpan(11), newTemplate.MaximumDurability);

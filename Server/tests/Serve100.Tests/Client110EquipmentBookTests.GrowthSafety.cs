@@ -40,6 +40,8 @@ public static partial class Client110EquipmentBookTests
         yield return ("110CN B714 one-lock crystal protects exactly the requested lane", () => CrystalLimit(false));
         yield return ("110CN B714 automatic crystal selection cannot spend an insufficient lock tier", () => CrystalLimit(true, automatic: true));
         yield return ("110CN B714 one-lock crystal cannot act as a single option change cube", () => CrystalLimit(false, single: true));
+        yield return ("110CN B715 mutated crystal retains expiration and instance restrictions", () => MutatedRestrictions(true));
+        yield return ("110CN B715 mutated crystal resets crafting on an unrestricted item", () => MutatedRestrictions(false));
         yield break;
     }
 
@@ -281,6 +283,35 @@ public static partial class Client110EquipmentBookTests
             Check.Equal((ushort)101, after.Items.Single(r => r.Slot == 9).Attributes.Epic110Options!.Option0);
             Check.Equal(1u, after.Items.Single(r => r.Slot == 65).Count);
         }
+        return Task.CompletedTask;
+    }
+
+
+    private static Task MutatedRestrictions(bool restricted)
+    {
+        var account = ReadyAccount();
+        var item = MakeEquip(100051112, 0, 9, LocalItemKind.Equipment, 14, 105, reinforce: 10, epic110: new(1000, 101, 102, 103, 104));
+        if (restricted)
+        {
+            var raw = item.Raw119.ToArray();
+            System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(raw.AsSpan(56), 1_700_000_100);
+            raw[96] = 1;
+            item = item with
+            {
+                Attributes = item.Attributes with { BanTransportStone = true, DisjointRestricted = true, ExpiresAt = 1_700_000_100 },
+                Raw119 = [..raw]
+            };
+        }
+        var before = MakeAssets(account, 0, item, MakeStack(10343547, 65, 2, 65, 120));
+        var catalog = new FakeGrowthCatalog { LotteryPool = [100051112, 100051198] };
+        catalog.Templates[100051198] = item.Template with { TemplateId = 100051198 };
+        catalog.Stackables[10343547] = new(10343547, Client110GrowthItemKind.EquipmentLotteryCrystal);
+        var cmd = new LocalClient110OptionLotteryCommand(1, 0, 9, 100051112, 0, 65, IsEquipmentLottery: true);
+        var after = BookPlan(account, before, cmd, catalog).Assets.Items.Single(r => r.Slot == 9);
+        Check.True(after.InstanceId == item.InstanceId && after.Template.TemplateId == 100051198 && after.Attributes.Reinforcement == 0);
+        Check.True(after.Attributes.BanTransportStone == restricted && after.Attributes.DisjointRestricted == restricted);
+        Check.True(after.Attributes.ExpiresAt == item.Attributes.ExpiresAt && after.Raw119[96] == item.Raw119[96]);
+        Check.Bytes(item.Raw119.AsSpan(56, 4).ToArray(), after.Raw119.AsSpan(56, 4).ToArray());
         return Task.CompletedTask;
     }
 

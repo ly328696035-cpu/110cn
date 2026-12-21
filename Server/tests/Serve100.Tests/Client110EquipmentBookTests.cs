@@ -183,6 +183,8 @@ public static partial class Client110EquipmentBookTests
             => isSeon110 ? Client110GrowthCatalog.DefaultSeon110Exp[Math.Clamp(level, 1, 40)] : Client110GrowthCatalog.DefaultLevel105Exp[Math.Clamp(level, 1, 80)];
         public int LevelForExp(ulong exp, bool isSeon110 = false) => Client110GrowthCatalog.Default.LevelForExp(exp, isSeon110);
         public ulong MaxExp(bool isSeon110 = false) => isSeon110 ? Client110GrowthCatalog.DefaultSeon110Exp[^1] : Client110GrowthCatalog.DefaultLevel105Exp[^1];
+        public ImmutableArray<uint> LotteryPool { get; init; } = [];
+        public ImmutableArray<uint> CustomEquipmentLotteryCandidates(bool isSeon110 = false) => LotteryPool;
         public ImmutableArray<ushort> Options { get; init; } = [101, 102, 103, 104];
         public ImmutableArray<ushort> ValidCustomOptions(uint templateId, ushort wornSlot) => Options;
         public Dictionary<uint, Client110GrowthItemMeta> Stackables { get; } = [];
