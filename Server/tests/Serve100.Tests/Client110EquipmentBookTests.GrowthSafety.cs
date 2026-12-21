@@ -42,6 +42,8 @@ public static partial class Client110EquipmentBookTests
         yield return ("110CN B714 one-lock crystal cannot act as a single option change cube", () => CrystalLimit(false, single: true));
         yield return ("110CN B715 mutated crystal retains expiration and instance restrictions", () => MutatedRestrictions(true));
         yield return ("110CN B715 mutated crystal resets crafting on an unrestricted item", () => MutatedRestrictions(false));
+        yield return ("110CN B716 level reroll grants the honor glow at level eighty", () => LevelGlow(true));
+        yield return ("110CN B716 level reroll below the cap preserves unrelated extra flags", () => LevelGlow(false));
         yield break;
     }
 
@@ -312,6 +314,21 @@ public static partial class Client110EquipmentBookTests
         Check.True(after.Attributes.BanTransportStone == restricted && after.Attributes.DisjointRestricted == restricted);
         Check.True(after.Attributes.ExpiresAt == item.Attributes.ExpiresAt && after.Raw119[96] == item.Raw119[96]);
         Check.Bytes(item.Raw119.AsSpan(56, 4).ToArray(), after.Raw119.AsSpan(56, 4).ToArray());
+        return Task.CompletedTask;
+    }
+
+
+    private static Task LevelGlow(bool reachCap)
+    {
+        var account = ReadyAccount();
+        var item = MakeEquip(100051112, 0, 9, LocalItemKind.Equipment, 14, 105,
+            epic110: new(reachCap ? 1_964_195UL : 1_546_610UL, 101, 102, 103, 104, ExtraFlags: 4));
+        var before = MakeAssets(account, 0, item, MakeStack(10343544, 65, 2, 65, 120));
+        var cmd = new LocalClient110OptionLotteryCommand(1, 0, 9, 100051112, 0, IsLevelReroll: true);
+        var plan = LocalClient110GrowthRules.Plan(account, before, cmd, CrystalCatalog(), 1_700_000_000, 0);
+        var options = plan.Assets.Items.Single(r => r.Slot == 9).Attributes.Epic110Options!;
+        Check.Equal(reachCap ? 2_808_799UL : 1_964_195UL, options.OptionExp);
+        Check.Equal(reachCap ? (byte)5 : (byte)4, options.ExtraFlags);
         return Task.CompletedTask;
     }
 

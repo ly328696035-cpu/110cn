@@ -1194,7 +1194,13 @@ public static partial class LocalClient110GrowthRules
                 int minLv = currentLv >= 75 ? currentLv + 1 : Math.Max(50, currentLv);
                 int rolledLv = minLv + (int)((uint)seed % (uint)(80 - minLv + 1));
                 ulong rolledExp = Math.Max(currentOpt.OptionExp, catalog.ExpForLevel(rolledLv));
-                nextOpt = currentOpt with { OptionExp = rolledExp };
+                nextOpt = currentOpt with
+                {
+                    OptionExp = rolledExp,
+                    ExtraFlags = rolledExp >= catalog.MaxExp()
+                        ? (byte)(currentOpt.ExtraFlags | 0x01)
+                        : currentOpt.ExtraFlags
+                };
             }
             else if (single)
             {
