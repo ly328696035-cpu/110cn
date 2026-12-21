@@ -58,6 +58,8 @@ public static partial class Client110EquipmentBookTests
         yield return ("110CN B722 fusion cannot attach a still sealed piece of armor", () => FusionSeal(true));
         yield return ("110CN B722 fusion accepts a previously sealed item after unsealing", () => FusionSeal(false));
         yield return ("110CN B722 fusion target with unidentified amplification must be purified first", () => FusionSeal(false, true));
+        yield return ("110CN B723 changed recipe cannot replace saved armor film with a MistGear refund", () => SeparationRecipe(true));
+        yield return ("110CN B723 matching fusion recipe returns the saved armor film", () => SeparationRecipe(false));
         yield break;
     }
 
@@ -460,6 +462,29 @@ public static partial class Client110EquipmentBookTests
             var after = BookPlan(account, before, cmd, catalog).Assets;
             Check.Equal(0L, after.Gold);
             Check.True(after.Items.Single().Attributes.Amalgamation is { Group: 6, SourceTemplateId: 100230903 });
+        }
+        return Task.CompletedTask;
+    }
+
+
+    private static Task SeparationRecipe(bool changed)
+    {
+        var account = ReadyAccount();
+        var item = MakeEquip(100051198, 0, 9, LocalItemKind.Equipment, 14, 105,
+            fusion: new LocalAmalgamationState(100230903) { Group = 6 });
+        var before = MakeAssets(account, 0, item);
+        var catalog = new FakeGrowthCatalog();
+        catalog.FusionRecipes[100230903] = new(changed ? (byte)19 : (byte)6,
+            100230903, 105, 110, [4], true, false, changed, 0, [], 0, [], 10344903);
+        catalog.Templates[10344903] = StackTemplate(10344903);
+        catalog.Templates[100230903] = EquipTemplate(100230903, LocalItemKind.Equipment, 14, 105);
+        var cmd = new LocalClient110SeparationCommand(1, 9, 100051198, 0, 0);
+        if (changed) Check.Throws<InvalidDataException>(() => BookPlan(account, before, cmd, catalog));
+        else
+        {
+            var after = BookPlan(account, before, cmd, catalog);
+            Check.Equal(100230903u, after.Result.ReturnItemId);
+            Check.True(after.Assets.Items.Single(r => r.InstanceId == item.InstanceId).Attributes.Amalgamation is null);
         }
         return Task.CompletedTask;
     }

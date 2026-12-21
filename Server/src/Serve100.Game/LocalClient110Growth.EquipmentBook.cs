@@ -650,6 +650,10 @@ public static partial class LocalClient110GrowthRules
             ?? throw new InvalidDataException("Target equipment has no fusion to separate");
 
         var recipe = catalog.FindFusionRecipe(fusion.SourceTemplateId);
+        if (recipe is not null && (recipe.DonorTemplateId != fusion.SourceTemplateId
+            || fusion.Group != 0 && recipe.Group != fusion.Group
+            || recipe.IsMistGearPart != LocalMistGearRules.IsHazyMistGearFusion(target)))
+            throw new InvalidDataException("The separation recipe disagrees with the saved fusion");
         bool isMistGear = LocalMistGearRules.IsHazyMistGearFusion(target) || recipe is { IsMistGearPart: true };
         if (cmd.IsMistGearFlag > 1 || cmd.IsMistGearFlag != 0 && !isMistGear)
             throw new InvalidDataException("The attached fusion is not a MistGear part");
