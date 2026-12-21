@@ -46,6 +46,9 @@ public static partial class Client110EquipmentBookTests
         yield return ("110CN B716 level reroll below the cap preserves unrelated extra flags", () => LevelGlow(false));
         yield return ("110CN B717 transferred film retains the transport restriction on its new host", () => TransferFilm(true));
         yield return ("110CN B717 a transfer without fusion does not invent a transport restriction", () => TransferFilm(false));
+        yield return ("110CN B718 unknown gacha subtype cannot spend a dragon flame cube", () => FlameMode(true));
+        yield return ("110CN B718 Bakal exclusion mode spends exactly one cube", () => FlameMode(false));
+        yield return ("110CN B718 other gacha kind cannot start a flame roll", () => FlameMode(false, 3));
         yield break;
     }
 
@@ -348,6 +351,30 @@ public static partial class Client110EquipmentBookTests
         var host = after.Items.Single(row => row.Slot == 9);
         Check.True(host.Attributes.Amalgamation == donor.Attributes.Amalgamation && host.Attributes.BanTransportStone == fused);
         Check.Equal(fused, after.Items.Single(row => row.Slot == 10).Attributes.BanTransportStone);
+        return Task.CompletedTask;
+    }
+
+
+    private static LocalItemAsset DragonWeapon()
+        => MakeEquip(101001067, 0, 9, LocalItemKind.Weapon, 12, 105, bakalOpt0: 1, bakalOpt1: 2, bakalOpt2: 120);
+
+    private static void RollDragon(bool rejected, byte subType, byte kind, ImmutableArray<uint> exclusions)
+    {
+        var account = ReadyAccount();
+        var before = MakeAssets(account, 0, DragonWeapon(), MakeStack(10340761, 121, 2));
+        var cmd = new LocalClient110BakalWeaponAutoRollCommand(1, subType, kind, 9, 0, 121, exclusions);
+        if (rejected) Check.Throws<InvalidDataException>(() => BookPlan(account, before, cmd, DragonCatalog()));
+        else
+        {
+            var plan = BookPlan(account, before, cmd, DragonCatalog());
+            Check.True(!exclusions.Contains((uint)plan.Result.CandidateOption2) && plan.Result.CandidateOption2 != 120);
+            Check.Equal(1u, LocalItemRules.All(plan.Assets).Single(r => r.Slot == 121).Count);
+        }
+    }
+
+    private static Task FlameMode(bool invalid, byte kind = 2)
+    {
+        RollDragon(invalid || kind != 2, invalid ? (byte)9 : (byte)1, kind, [110]);
         return Task.CompletedTask;
     }
 

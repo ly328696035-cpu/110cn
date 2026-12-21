@@ -1109,6 +1109,8 @@ public static partial class LocalClient110GrowthRules
     {
         var rules = catalog.GetBakalWeaponRules()
             ?? throw new InvalidDataException("Bakal weapon auto-roll rules are unavailable");
+        if (cmd.SubType != 1 || cmd.Kind != 2)
+            throw new InvalidDataException("Unsupported Bakal flame exclusion mode");
         if (cmd.WeaponList is not (0 or 3))
             throw new InvalidDataException("Invalid Bakal auto-roll weapon list");
 
