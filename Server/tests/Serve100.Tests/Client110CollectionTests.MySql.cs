@@ -8,6 +8,8 @@ internal static partial class Client110CollectionTests
 {
     public static IEnumerable<(string, Func<Task>)> DatabaseCases()
     {
+        yield return ("110CN B744 提交前材料到期时回滚登记", () => RegisterCommit(true));
+        yield return ("110CN B744 提交时仍有效的登记一次提交", () => RegisterCommit(false));
         yield return ("110CN B743 满包转邮件保留图鉴奖励的完整属性", () => AdventureMail(true));
         yield return ("110CN B743 普通无期限奖励可转寄", () => AdventureMail(false));
         yield return ("110CN B742 登记材料按事务时钟和开放格复核", () => RegisterDeadline(true));
@@ -171,4 +173,19 @@ internal static partial class Client110CollectionTests
             Check.Equal(timed ? f.Clock.Now + 2592000 : (long?)null, reward.Attributes.ExpiresAt);
             Check.Equal(timed ? 1902592000 : 0, BitConverter.ToInt32(reward.Raw119.AsSpan(56, 4)));
         }, [new(10347774, 1)], id => SingleSlotReward(id) with { PvfGiftItem = true, RelativeLifetimeSeconds = timed ? 2592000u : 0u });
+
+    private static Task RegisterCommit(bool expired)
+        => WithSource(Timed(3601), async f =>
+        {
+            using (var write = await f.Register())
+            {
+                f.Clock.Now += expired ? 60 : 59;
+                var rejected = write.Commit();
+                if (expired)
+                    Check.True(rejected?.Outcome is Client110AdventureCollectionOutcome { Error: 3, StateChanges.IsEmpty: true });
+                else
+                    Check.True(rejected is null);
+            }
+            if (expired) await f.VerifySource();
+        });
 }

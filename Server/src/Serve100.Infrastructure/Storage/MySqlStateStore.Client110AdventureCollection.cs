@@ -173,7 +173,7 @@ internal sealed partial class MySqlStateStore : IClient110AdventureCollectionSto
                     assetsWrite?.ProposedAssets ?? before,
                     touchedOrdinaryBag,
                     touchedAccountCargo,
-                    sentRewardsByMail));
+                    sentRewardsByMail), _clock, LocalFixedExpirationPolicy.EffectiveExpiry(item));
         }
         catch (Exception error)
         {
@@ -188,12 +188,17 @@ internal sealed partial class MySqlStateStore : IClient110AdventureCollectionSto
     private sealed class PreparedAdventureCollectionWrite(
         MySqlWriteTransaction write,
         IPreparedLocalAssetsWrite? assets,
-        Client110AdventureCollectionOutcome outcome) : IPreparedCommandEffect
+        Client110AdventureCollectionOutcome outcome,
+        TimeProvider clock,
+        long? deadline) : IPreparedCommandEffect
     {
         public CommandEffect Success { get; } = new("Client110AdventureCollection", outcome);
 
         public CommandEffect? Commit()
         {
+            if (deadline <= clock.GetUtcNow().ToUnixTimeSeconds())
+                return new("Client110AdventureCollection", new Client110AdventureCollectionOutcome(
+                    3, Client110AdventureCollectionState.Empty, outcome.CollectionType, Reason: "Registration item expired"));
             try
             {
                 if (assets is not null) assets.Commit();
