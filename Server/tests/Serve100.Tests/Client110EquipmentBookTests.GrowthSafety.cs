@@ -22,6 +22,8 @@ public static partial class Client110EquipmentBookTests
         yield return ("110CN B705 MistGear accepts the existing form-change mode zero", () => MistMode(false));
         yield return ("110CN B706 MistGear form change cannot promote a level 105 item", () => MistTier(true));
         yield return ("110CN B706 MistGear level 105 group keeps the source tier", () => MistTier(false));
+        yield return ("110CN B707 MistGear cannot carry a coat film onto a shoulder", () => MistFilm(true));
+        yield return ("110CN B707 MistGear with a coat film can change within its part", () => MistFilm(false));
         yield break;
     }
 
@@ -149,6 +151,13 @@ public static partial class Client110EquipmentBookTests
     private static Task MistTier(bool promote)
     {
         MistChange(promote, group: promote ? 13u : 10u, targetLevel: promote ? (byte)110 : (byte)105);
+        return Task.CompletedTask;
+    }
+
+
+    private static Task MistFilm(bool changePart)
+    {
+        MistChange(changePart, fused: true, part: changePart ? (ushort)15 : (ushort)14);
         return Task.CompletedTask;
     }
 
