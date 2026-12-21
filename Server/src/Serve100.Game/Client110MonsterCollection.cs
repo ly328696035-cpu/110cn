@@ -359,6 +359,8 @@ public static class Client110MonsterCollectionRules
             throw new LocalMonsterCollectionRefusal(3, "Invalid piece grant count");
         if (!catalog.Pieces.TryGetValue(pieceNo, out var piece))
             throw new LocalMonsterCollectionRefusal(3, $"Unknown monster piece {pieceNo}");
+        if (!catalog.Monsters.ContainsKey(piece.CollectionNo))
+            throw new LocalMonsterCollectionRefusal(3, $"Missing monster collection for piece {pieceNo}");
         var progress = state.GetMonster(piece.CollectionNo);
         int owned = progress.Pieces.TryGetValue(pieceNo, out int cur) ? cur : 0;
         int space = Math.Max(0, Client110MonsterCollectionCatalog.MaxPieceQuantity - owned);

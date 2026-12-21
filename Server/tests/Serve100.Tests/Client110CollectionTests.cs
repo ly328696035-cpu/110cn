@@ -9,6 +9,8 @@ internal static partial class Client110CollectionTests
 {
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN B732 掉落和道具不向缺失的怪物条目记账", () => Grant(true));
+        yield return ("110CN B732 正常掉落按容量记录溢出", () => Grant(false));
         yield return ("110CN B731 区域星数按不同怪物计入", () => Stars(true));
         yield return ("110CN B731 不同怪物各自计星", () => Stars(false));
         yield return ("110CN B730 精炼表含未知结果时保留其概率边界", () => Booster(true));
@@ -131,6 +133,21 @@ internal static partial class Client110CollectionTests
             Check.Throws<LocalMonsterCollectionRefusal>(() => Rules.ApplyGroupReward(catalog, state, 1, 1));
         else
             Check.Equal(4u, Rules.ApplyGroupReward(catalog, state, 1, 1).Step.Count);
+        return Task.CompletedTask;
+    }
+
+    private static Task Grant(bool orphan)
+    {
+        var catalog = Catalog();
+        if (orphan)
+            Check.Throws<LocalMonsterCollectionRefusal>(() =>
+                Rules.ApplyGrantPiece(catalog with { Monsters = catalog.Monsters.Clear() }, Stock(0, 0), 1, 1));
+        else
+        {
+            var grant = Rules.ApplyGrantPiece(catalog, Stock(Limit - 1, 0), 1, 3);
+            Check.Equal(1, grant.Added);
+            Check.Equal(2, grant.Overflow);
+        }
         return Task.CompletedTask;
     }
 }
