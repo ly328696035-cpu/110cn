@@ -734,6 +734,9 @@ public static class Client110AttendanceEventsRules
                     ?? throw new InvalidDataException("Battle Pass activation voucher slot is empty");
                 if (source.Attributes.Locked || LocalFixedExpirationPolicy.IsExpired(source, nowSec))
                     throw new InvalidDataException("Battle Pass activation voucher is locked or expired");
+                if (source.Template.Kind != LocalItemKind.Stackable || !LocalItemQuickSlots.OpenInventory(source, before)
+                    || character.Level < source.Template.MinimumLevel)
+                    throw new InvalidDataException("战令激活道具不满足使用条件");
                 bool isDeluxe = source.Template.TemplateId == def.Package;
                 bool isCert = def.MatchesCertificate(source.Template.TemplateId);
                 if (!isDeluxe && !isCert)

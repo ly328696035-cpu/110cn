@@ -35,6 +35,8 @@ internal static partial class Client110BattlePassAndAttendanceTests
         yield return ("110CN B780 known points use catalog", () => MileageHint(false));
         yield return ("110CN B781 partial points debit refused", () => MileageRoom(true));
         yield return ("110CN B781 exact points capacity accepted", () => MileageRoom(false));
+        yield return ("110CN B782 underlevel certificate preserved", () => TicketLevel(true));
+        yield return ("110CN B782 qualified certificate activates", () => TicketLevel(false));
     }
 
     private sealed record Enter(LocalAccountSnapshot Account, LocalAssetsSnapshot Assets) : SessionCommand;
@@ -142,6 +144,13 @@ internal static partial class Client110BattlePassAndAttendanceTests
     {
         if (edge) Check.Throws<InvalidDataException>(() => UseItem(Op.AddFatigueMileage, 490031252, 0, uint.MaxValue - 29));
         else Check.Equal(uint.MaxValue, UseItem(Op.AddFatigueMileage, 490031252, 0, uint.MaxValue - 30).Next.GetCharacterFatigueMileage(1));
+        return Task.CompletedTask;
+    }
+
+    private static Task TicketLevel(bool edge)
+    {
+        if (edge) Check.Throws<InvalidDataException>(() => UseItem(Op.BattlePassTicketActivate, 490714125, 243, minimum: 111));
+        else Check.True(UseItem(Op.BattlePassTicketActivate, 490714125, 243, minimum: 110).Assets.Premium.BattlePass.Advanced);
         return Task.CompletedTask;
     }
 }
