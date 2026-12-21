@@ -75,4 +75,27 @@ internal static partial class Client110CloudAuditBatch6Tests
         Check.Equal((ushort)2224, frames.Single().Opcode);
         Check.Bytes(stale ? [1, 0, 0, 0, 2, 0, 1, 0, 7, 0, 0, 0] : [0, 0, 0, 0], frames.Single().Body);
     }
+
+    private static async Task BookmarkWait(bool reselected)
+    {
+        var store = new BookmarkStore();
+        await using var session = new GameSession(8, new Client110ItemDictionaryBookmarkExecutor(store, new SeedOnlyExecutor()));
+        var channel = new LocalChannelState(LocalChannelKind.Town, true) { SelectionGeneration = 4 };
+        await session.SubmitAsync(new SeedOnlyCommand([InventoryOwner(session.Id), channel]));
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var gate = LocalSessionProjectionGate.For(session);
+        await gate.WaitAsync(limit.Token);
+        Task<RouteResult> request;
+        try
+        {
+            request = InventoryRequest(InventoryRoute(session, []), 2032, [2, 2, 7, 0, 0, 0, 0], limit.Token);
+            Check.False(request.IsCompleted);
+            if (reselected)
+                await session.SubmitAsync(new SeedOnlyCommand([channel with { SelectionGeneration = 5 }]), limit.Token);
+        }
+        finally { gate.Release(); }
+        await request.WaitAsync(limit.Token);
+        Check.Equal(reselected ? 0 : 1, store.Writes);
+        Check.Equal(reselected, store.State.Categories.ContainsKey(2));
+    }
 }

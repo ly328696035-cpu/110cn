@@ -37,7 +37,10 @@ public sealed record Client110ItemDictionaryBookmarkState
 }
 
 public sealed record Client110ItemDictionaryBookmarkSyncCommand() : SessionCommand;
-public sealed record Client110ItemDictionaryBookmarkCommand(byte Operation, byte Category, uint ItemId, byte Flag) : SessionCommand;
+public sealed record Client110ItemDictionaryBookmarkCommand(byte Operation, byte Category, uint ItemId, byte Flag) : SessionCommand
+{
+    public LocalCommerceOwnerScope? ExpectedSelection { get; init; }
+}
 
 public sealed record Client110ItemDictionaryBookmarkOutcome(
     ushort Error,
@@ -68,6 +71,11 @@ public sealed class Client110ItemDictionaryBookmarkExecutor(
             throw new LocalEntryLeaseException();
         if (account.Selected is null)
             return new("Client110ItemDictionaryBookmark", new Client110ItemDictionaryBookmarkOutcome(3, Client110ItemDictionaryBookmarkState.Empty, "No character selected"));
+
+        if (command is Client110ItemDictionaryBookmarkCommand { ExpectedSelection: { } expected }
+            && !expected.Matches(account, context.Snapshot.Get<LocalChannelState>()))
+            return new("Client110ItemDictionaryBookmark", new Client110ItemDictionaryBookmarkOutcome(3,
+                Client110ItemDictionaryBookmarkState.Empty, "Selection changed before bookmark execution"));
 
         if (command is Client110ItemDictionaryBookmarkCommand { Operation: not (1 or 2 or 3 or 4) }
             or Client110ItemDictionaryBookmarkCommand { Operation: 1 or 2, ItemId: 0 })

@@ -274,10 +274,26 @@ internal sealed class Client110ItemDictionaryBookmarkModule : IFrameHandler
     {
         yield return new(
             new RouteKey(TransportKind.Game, PacketDirection.ClientToServer, 1, Client110ItemDictionaryBookmarkPackets.RequestOpcode),
-            LocalSessionProjectionGate.Serialize(new Client110ItemDictionaryBookmarkModule()));
+            new Client110ItemDictionaryBookmarkModule());
     }
 
-    public async ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)
+    private static LocalCommerceOwnerScope? Capture(SessionSnapshot snapshot)
+    {
+        if (snapshot.Get<LocalAccountSnapshot>() is not { Selected: { } character } owner) return null;
+        return new(owner.Account, owner.OwnerGuid, owner.Epoch, character.Id,
+            snapshot.Get<LocalChannelState>()?.SelectionGeneration ?? 0);
+    }
+
+    public ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)
+    {
+        var selection = Capture(context.Session.Snapshot);
+        return selection is null
+            ? ValueTask.FromResult(new RouteResult("Client110ItemDictionaryBookmarkRejected", "No character selected"))
+            : LocalSessionProjectionGate.RunAsync(context, token, () => ExecuteAsync(packet, context, selection, token));
+    }
+
+    private static async ValueTask<RouteResult> ExecuteAsync(WirePacket packet, RouteContext context,
+        LocalCommerceOwnerScope selection, CancellationToken token)
     {
         Client110ItemDictionaryBookmarkRequest req;
         try { req = Client110ItemDictionaryBookmarkPackets.ReadRequest(packet.Body); }
@@ -286,7 +302,7 @@ internal sealed class Client110ItemDictionaryBookmarkModule : IFrameHandler
         // A replayed clear must never erase bookmarks collected after the original request.
         bool replay = context.NativeRequestIsNew == false && req.Operation is 1 or 2 or 4;
         var command = new Client110ItemDictionaryBookmarkCommand(
-            replay ? Client110ItemDictionaryBookmarkPackets.OpQuery : req.Operation, req.Category, req.ItemId, req.Flag);
+            replay ? Client110ItemDictionaryBookmarkPackets.OpQuery : req.Operation, req.Category, req.ItemId, req.Flag) { ExpectedSelection = selection };
         var effect = await context.Session.SubmitAsync(command, token);
         if (effect.Outcome is not Client110ItemDictionaryBookmarkOutcome { Error: 0 } outcome)
             return new("Client110ItemDictionaryBookmarkRejected", (effect.Outcome as Client110ItemDictionaryBookmarkOutcome)?.Reason ?? "Rejected");
