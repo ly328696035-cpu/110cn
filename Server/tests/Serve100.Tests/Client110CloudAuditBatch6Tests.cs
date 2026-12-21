@@ -34,6 +34,8 @@ internal static partial class Client110CloudAuditBatch6Tests
         yield return ("110CN B757 有效仓库交换下发刷新及成功应答", () => SortInput(false, false));
         yield return ("110CN B758 旧置换表不再反向交换最新库存", () => SortInput(false, true));
         yield return ("110CN B758 新置换移动同一库存实例", () => SortInput(false, false));
+        yield return ("110CN B759 排序不能代替卸下已镶嵌的符文", () => RuneSort(true));
+        yield return ("110CN B759 背包内符文按目标换位", () => RuneSort(false));
         yield return ("110CN B151 security lock cannot be set on an inaccessible stack", () => SecuritySlot(false, 0));
         yield return ("110CN B151 security unlock cannot start from a closed slot", () => SecuritySlot(true, 0));
         yield return ("110CN B151 security unlock timer starts at an expanded slot", () => SecuritySlot(true, 8));

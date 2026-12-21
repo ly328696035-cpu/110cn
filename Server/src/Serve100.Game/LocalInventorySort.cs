@@ -338,7 +338,7 @@ public static class LocalInventorySortRules
             r=>r.Slot,
             r=>r.InstanceId,
             r=>!r.Attributes.Locked&&(r.Core153.Length!=153||r.Core153[Client110BagSortLockOffset]==0),
-            slot=>slot<count,
+            slot=>slot<count&&(command.List!=46||slot<=LocalRuneAssetsRules.LastRuneBagSlot),
             (item,targetSlot)=>
             {
                 var bag=LocalSpecialAssetsRules.Bag(item.Template.Kind,state.AvatarExpansion);

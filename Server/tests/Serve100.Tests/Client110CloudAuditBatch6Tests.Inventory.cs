@@ -190,4 +190,23 @@ internal static partial class Client110CloudAuditBatch6Tests
         Check.Equal((ushort)20, frames[^1].Opcode);
         Check.Equal(rejected ? (byte)0 : (byte)1, frames[^1].Body[0]);
     }
+
+    private static ImmutableArray<ushort> Permutation(params (int Left, int Right)[] swaps)
+    {
+        var order = Enumerable.Range(0, swaps.Max(x => Math.Max(x.Left, x.Right)) + 1).Select(n => (ushort)n).ToArray();
+        foreach (var (a, b) in swaps) (order[a], order[b]) = (order[b], order[a]);
+        return [.. order];
+    }
+
+    private static Task RuneSort(bool socket)
+    {
+        var stone = RuneEquipmentTests.Stone(socket ? (ushort)320 : (ushort)80);
+        var worn = RuneEquipmentTests.Item() with { Location = 3, Slot = 34 };
+        var actor = InventoryOwner(Guid.NewGuid(), new([worn, stone]));
+        var result = LocalInventorySortRules.PlanClient110SpecialPermutation(actor, Inventory(actor),
+            new(46, 18, Permutation((stone.Slot, 81))));
+        Check.True(LocalSpecialAssetsRules.Same(stone with { Slot = socket ? (ushort)320 : (ushort)81 },
+            result.Gameplay.SpecialAssets.Items.Single(x => x.InstanceId == stone.InstanceId)));
+        return Task.CompletedTask;
+    }
 }
