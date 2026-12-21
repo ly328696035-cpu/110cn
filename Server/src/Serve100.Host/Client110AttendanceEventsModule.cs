@@ -802,7 +802,7 @@ public static class Client110AttendanceEventsModule
         DateTimeOffset now)
     {
         var w = state.Weekly2208.Normalize();
-        int duration = Math.Clamp(config?.DurationWeeks ?? 7, 1, 7);
+        int duration = config is null ? 7 : Math.Min(Math.Clamp(config.DurationWeeks, 1, 7), config.WeeklyRewards.Length);
         int reqClears = Math.Max(1, config?.RequiredDungeonClears ?? 4);
         int maxBonus = Math.Max(0, config?.MaxBonusCount ?? 3);
         int currentWeek = Client110AttendanceEventsRules.CurrentWeekly2208Week(w, config, now);

@@ -39,6 +39,8 @@ internal static partial class Client110BattlePassAndAttendanceTests
         yield return ("110CN B782 qualified certificate activates", () => TicketLevel(false));
         yield return ("110CN B783 second week after first week bonus", () => AdvanceWeek(true));
         yield return ("110CN B783 second week after ordinary first", () => AdvanceWeek(false));
+        yield return ("110CN B784 short weekly catalog cannot offer phantom tier", () => WeekLimit(true));
+        yield return ("110CN B784 full weekly catalog still offers", () => WeekLimit(false));
     }
 
     private sealed record Enter(LocalAccountSnapshot Account, LocalAssetsSnapshot Assets) : SessionCommand;
@@ -177,6 +179,15 @@ internal static partial class Client110BattlePassAndAttendanceTests
         var result = MakePlan(new(1, Op.Weekly2208Attend), Catalog.Empty with { Weekly2208 = WeekConfig }, state).Next.Weekly2208;
         Check.Equal(edge ? 14u : 6u, result.WeeklyClaimedMask);
         Check.Equal(result.TotalAttendedWeeks, result.AttendedWeekIndices.Distinct().Count());
+        return Task.CompletedTask;
+    }
+
+    private static Task WeekLimit(bool edge)
+    {
+        var state = WeekState(4);
+        var cfg = edge ? WeekConfig with { WeeklyRewards = [WeekConfig.WeeklyRewards[0]] } : WeekConfig;
+        var w = state.Weekly2208 with { TotalAttendedWeeks = 1, WeeklyClaimedMask = 2, AttendedWeekIndices = [1] };
+        Check.Equal(!edge, View.ToWeekly2208Notice(state with { Weekly2208 = w }, cfg, Noon).CanAttend);
         return Task.CompletedTask;
     }
 }

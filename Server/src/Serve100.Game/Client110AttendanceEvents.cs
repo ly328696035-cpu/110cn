@@ -584,7 +584,7 @@ public static class Client110AttendanceEventsRules
                 if (character.Level < cfg.MinLevel)
                     throw new InvalidDataException($"Weekly attendance requires level {cfg.MinLevel}");
                 var w = current.Weekly2208.Normalize();
-                int duration = Math.Clamp(cfg.DurationWeeks, 1, cfg.WeeklyRewards.Length);
+                int duration = Math.Min(Math.Clamp(cfg.DurationWeeks, 1, 7), cfg.WeeklyRewards.Length);
                 if (w.TotalAttendedWeeks >= duration)
                     throw new InvalidDataException("Weekly attendance has already completed all weeks");
                 int reqClears = Math.Max(1, cfg.RequiredDungeonClears);
