@@ -808,7 +808,7 @@ public static class Client110AttendanceEventsModule
         int currentWeek = Client110AttendanceEventsRules.CurrentWeekly2208Week(w, config, now);
 
         bool canNormalAttend = !w.AttendedThisWeek && w.TotalAttendedWeeks < duration && w.DungeonClearCount >= reqClears;
-        int nextBonusThreshold = reqClears * (2 + w.BonusUsedCount);
+        long nextBonusThreshold = reqClears * (2L + w.BonusUsedCount);
         bool canBonusAttend = w.AttendedThisWeek && w.BonusUsedCount < maxBonus && w.TotalAttendedWeeks < duration;
         bool canBonusClick = canBonusAttend && w.DungeonClearCount >= nextBonusThreshold;
         bool canSpecial = config?.SpecialReward is not null && !w.SpecialRewardClaimed && w.TotalAttendedWeeks >= 1;

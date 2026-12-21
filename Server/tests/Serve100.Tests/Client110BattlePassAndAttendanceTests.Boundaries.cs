@@ -41,6 +41,8 @@ internal static partial class Client110BattlePassAndAttendanceTests
         yield return ("110CN B783 second week after ordinary first", () => AdvanceWeek(false));
         yield return ("110CN B784 short weekly catalog cannot offer phantom tier", () => WeekLimit(true));
         yield return ("110CN B784 full weekly catalog still offers", () => WeekLimit(false));
+        yield return ("110CN B785 changed large clear limit cannot wrap", () => BonusThreshold(true));
+        yield return ("110CN B785 eight clears enable bonus", () => BonusThreshold(false));
     }
 
     private sealed record Enter(LocalAccountSnapshot Account, LocalAssetsSnapshot Assets) : SessionCommand;
@@ -188,6 +190,19 @@ internal static partial class Client110BattlePassAndAttendanceTests
         var cfg = edge ? WeekConfig with { WeeklyRewards = [WeekConfig.WeeklyRewards[0]] } : WeekConfig;
         var w = state.Weekly2208 with { TotalAttendedWeeks = 1, WeeklyClaimedMask = 2, AttendedWeekIndices = [1] };
         Check.Equal(!edge, View.ToWeekly2208Notice(state with { Weekly2208 = w }, cfg, Noon).CanAttend);
+        return Task.CompletedTask;
+    }
+
+    private static Task BonusThreshold(bool edge)
+    {
+        var cfg = WeekConfig with { RequiredDungeonClears = edge ? 1_200_000_000 : 4 };
+        var state = WeekState(8);
+        state = state with { Weekly2208 = state.Weekly2208 with
+            { TotalAttendedWeeks = 1, AttendedThisWeek = true, WeeklyClaimedMask = 2, AttendedWeekIndices = [1] } };
+        Client110AttendanceEventsPlan Bonus() => MakePlan(new(1, Op.Weekly2208Attend), Catalog.Empty with { Weekly2208 = cfg }, state);
+        if (edge) Check.Throws<InvalidDataException>(() => Bonus());
+        else Check.Equal(2, Bonus().Next.Weekly2208.TotalAttendedWeeks);
+        Check.Equal(!edge, View.ToWeekly2208Notice(state, cfg, Noon).CanAttend);
         return Task.CompletedTask;
     }
 }

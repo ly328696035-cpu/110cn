@@ -599,7 +599,7 @@ public static class Client110AttendanceEventsRules
                 {
                     if (w.BonusUsedCount >= cfg.MaxBonusCount)
                         throw new InvalidDataException("Weekly bonus attendance limit reached");
-                    int needed = reqClears * (2 + w.BonusUsedCount);
+                    long needed = reqClears * (2L + w.BonusUsedCount);
                     if (w.DungeonClearCount < needed)
                         throw new InvalidDataException("Weekly bonus dungeon clear count is insufficient");
                 }
