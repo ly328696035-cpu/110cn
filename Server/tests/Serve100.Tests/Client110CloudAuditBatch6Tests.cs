@@ -58,6 +58,9 @@ internal static partial class Client110CloudAuditBatch6Tests
         yield return ("110CN B770 新解锁指令生成倒计时", () => MarkRequest(268, stale: false));
         yield return ("110CN B771 解锁时刻已到不再允许取消倒计时", () => CancelAtDeadline(true));
         yield return ("110CN B771 到期前一秒仍可撤销解锁", () => CancelAtDeadline(false));
+        yield return ("110CN B772 提交前核实原格物品实例", () => MarkRequest(267, replaced: true));
+        yield return ("110CN B772 换件后禁止误解锁", () => MarkRequest(268, replaced: true));
+        yield return ("110CN B772 相同实例正常加锁", () => MarkRequest(267, replaced: false));
         yield return ("110CN B151 security lock cannot be set on an inaccessible stack", () => SecuritySlot(false, 0));
         yield return ("110CN B151 security unlock cannot start from a closed slot", () => SecuritySlot(true, 0));
         yield return ("110CN B151 security unlock timer starts at an expanded slot", () => SecuritySlot(true, 8));

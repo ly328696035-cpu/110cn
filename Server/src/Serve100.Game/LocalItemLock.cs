@@ -4,7 +4,10 @@ namespace Serve100.Game;
 
 public enum LocalItemLockOperation { Lock, Unlock, CancelUnlock }
 
-public sealed record LocalClient110ItemLockCommand(byte List, ushort Slot, LocalItemLockOperation Operation, long NowUnix) : SessionCommand;
+public sealed record LocalClient110ItemLockCommand(byte List, ushort Slot, LocalItemLockOperation Operation, long NowUnix) : SessionCommand
+{
+    public Guid? ExpectedInstance { get; init; }
+}
 public sealed record LocalClient110ItemLockExpireCommand(long NowUnix) : SessionCommand;
 
 public static class LocalItemLockRules
@@ -97,6 +100,8 @@ public static class LocalItemLockRules
         if (command.List == 0 && !LocalItemQuickSlots.OpenInventory(target, before) && !LocalSharedMaterialRules.IsShared(target))
             throw new InvalidDataException("Item lock target slot is not open");
 
+        if (command.ExpectedInstance is { } expected && target.InstanceId != expected)
+            throw new InvalidDataException("Item lock target changed");
         var (nextLocked, nextUnlockAt) = ApplyOperation(target.Attributes.Locked, target.Attributes.UnlockAt, command.Operation, command.NowUnix);
         var updated = target with { Attributes = target.Attributes with { Locked = nextLocked, UnlockAt = nextUnlockAt } };
         var next = LocalItemRules.WithItems(before, all.Select(row => row.InstanceId == target.InstanceId ? updated : row))
@@ -115,6 +120,8 @@ public static class LocalItemLockRules
         var target = items.SingleOrDefault(item => item.Location == command.List && item.Slot == command.Slot)
             ?? throw new InvalidDataException("Special item lock target is absent");
 
+        if (command.ExpectedInstance is { } expected && target.InstanceId != expected)
+            throw new InvalidDataException("Item lock target changed");
         var (nextLocked, nextUnlockAt) = ApplyOperation(target.Attributes.Locked, target.Attributes.UnlockAt, command.Operation, command.NowUnix);
         var updated = target with { Attributes = target.Attributes with { Locked = nextLocked, UnlockAt = nextUnlockAt } };
         var nextSpecial = character.Gameplay.SpecialAssets with

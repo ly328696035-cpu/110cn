@@ -981,9 +981,15 @@ public static class Client110AssetsSkillsModule
                 return new("Client110ItemLockRejected", "Stale security lock request");
             }
 
+            var snapshot = context.Session.Snapshot;
+            var target = snapshot.Get<LocalAccountSnapshot>()?.Selected?.Gameplay.SpecialAssets.Items
+                .SingleOrDefault(row => row.Location == req.List && row.Slot == req.Slot)?.InstanceId;
+            if (target is null && snapshot.Get<LocalAssetsSnapshot>() is { } published)
+                target = LocalItemRules.All(published)
+                    .SingleOrDefault(row => row.Location == req.List && row.Slot == req.Slot)?.InstanceId ?? Guid.Empty;
             long nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             var effect = await context.Session.SubmitAsync(
-                new LocalClient110ItemLockCommand(req.List, req.Slot, op, nowUnix), token);
+                new LocalClient110ItemLockCommand(req.List, req.Slot, op, nowUnix) { ExpectedInstance = target }, token);
             var outcome = effect.Outcome as LocalAssetsOutcome
                 ?? throw new ProtocolException("Item lock owner omitted its outcome");
             if (outcome.Result == LocalAssetsStatus.LeaseLost)
