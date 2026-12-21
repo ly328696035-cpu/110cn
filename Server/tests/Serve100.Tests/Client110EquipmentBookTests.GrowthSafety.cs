@@ -16,6 +16,8 @@ public static partial class Client110EquipmentBookTests
         yield return ("110CN B702 carving rejects an ineligible target rarity", () => CarveRarity(false, true));
         yield return ("110CN B703 Seon upgrade refuses a stale cross-part replacement", () => SeonMapping(true));
         yield return ("110CN B703 Seon upgrade retains the instance and reinforcement", () => SeonMapping(false));
+        yield return ("110CN B704 fusion exchange cannot overburden the bag after template replacement", () => ExchangeWeight(true));
+        yield return ("110CN B704 fusion exchange permits exact final weight", () => ExchangeWeight(false));
         yield break;
     }
 
@@ -80,6 +82,27 @@ public static partial class Client110EquipmentBookTests
             var saved = BookPlan(account, before, cmd, catalog).Assets.Items.Single();
             Check.True(saved.InstanceId == item.InstanceId && saved.Attributes.Reinforcement == 10 && saved.Template.MinimumLevel == 110);
         }
+        return Task.CompletedTask;
+    }
+
+
+    private sealed class ExchangeWeights : ILocalAssetCarryPolicy
+    {
+        public long GoldCarryLimit(byte level) => int.MaxValue;
+        public long ItemWeight(uint id) => id == 100301599 ? 20 : 10;
+    }
+
+    private static Task ExchangeWeight(bool overweight)
+    {
+        var account = ReadyAccount();
+        var item = MakeEquip(100301597, 0, 9, LocalItemKind.Equipment, 19, 105);
+        var before = MakeAssets(account, 10, item) with { CarryLimits = new(new ExchangeWeights(), overweight ? 19 : 20) };
+        var catalog = new FakeGrowthCatalog();
+        catalog.FusionExchanges[6] = new(6, [100301597, 100301599], 10, []);
+        catalog.Templates[100301599] = item.Template with { TemplateId = 100301599 };
+        var cmd = new LocalClient110MistGearExchangeCommand(1, 9, 100301597, 0, 100301599, 6, 0, 0, 0, 0, 0);
+        if (overweight) Check.Throws<InvalidDataException>(() => BookPlan(account, before, cmd, catalog));
+        else Check.Equal(20L, LocalAssetCarryingRules.Weight(BookPlan(account, before, cmd, catalog).Assets));
         return Task.CompletedTask;
     }
 

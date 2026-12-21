@@ -479,6 +479,8 @@ public static partial class LocalClient110GrowthRules
             LocalClient110EquipmentSpecificitySaveCommand specificity => PlanEquipmentSpecificitySave(account, before, character, specificity, catalog, now, seed),
             _ => throw new InvalidDataException("Unsupported 110CN growth command")
         };
+        // Template replacements and equipment exchanges can add bag weight after the initial debit plan.
+        LocalAssetCarryingRules.ValidateTransition(account, before, plan.Assets);
         return allowSpecialLobby ? plan with { AllowSpecialLobby = true } : plan;
     }
 
