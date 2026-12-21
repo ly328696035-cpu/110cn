@@ -61,6 +61,10 @@ internal static partial class Client110CloudAuditBatch6Tests
         yield return ("110CN B772 提交前核实原格物品实例", () => MarkRequest(267, replaced: true));
         yield return ("110CN B772 换件后禁止误解锁", () => MarkRequest(268, replaced: true));
         yield return ("110CN B772 相同实例正常加锁", () => MarkRequest(267, replaced: false));
+        yield return ("110CN B773 旧丢弃指令仅可重放原回执", () => DiscardIdentity(true, true, false));
+        yield return ("110CN B773 旧批量丢弃不能再次扣除", () => DiscardIdentity(false, true, false));
+        yield return ("110CN B773 精确回执仍可重放", () => DiscardIdentity(true, true, false, retry: true));
+        yield return ("110CN B773 新拖出请求扣除一件", () => DiscardIdentity(true, false, false));
         yield return ("110CN B151 security lock cannot be set on an inaccessible stack", () => SecuritySlot(false, 0));
         yield return ("110CN B151 security unlock cannot start from a closed slot", () => SecuritySlot(true, 0));
         yield return ("110CN B151 security unlock timer starts at an expanded slot", () => SecuritySlot(true, 8));

@@ -464,6 +464,8 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
             if(commerce is not (LocalSystemMailCommand or LocalGoldDebitCommand or LocalEndgameAdmissionCommand or LocalMailReadCommand) && context.Snapshot.Get<LocalCommerceReplay>() is {} replay
                 && replay.Scene==scene && replay.Request==request && replay.Revision==before.Revision && replay.AccountRevision==before.AccountRevision)
                 return new("LocalCommerce",replay.Result with {Result=LocalCommerceStatus.Replayed,Account=account,Assets=before,Apply=true,Replay=replay});
+            if (commerce is LocalInventoryDiscardCommand { ReplayOnly: true })
+                return Failure(LocalCommerceStatus.Rejected, "Discard no longer matches the original transaction");
             var character=account.Selected!;var nextCharacter=character;LocalAssetsSnapshot next=before;
             Client110RepurchaseLedger? repurchase=null;
             Client110RepurchaseEntry? returnedItem=null;

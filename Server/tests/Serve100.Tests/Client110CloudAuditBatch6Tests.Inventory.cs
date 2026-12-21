@@ -325,4 +325,33 @@ internal static partial class Client110CloudAuditBatch6Tests
         else Check.True(Cancel().Attributes is { Locked: true, UnlockAt: null });
         return Task.CompletedTask;
     }
+
+    private static async Task DiscardIdentity(bool drop, bool stale, bool changed, bool retry = false)
+    {
+        var store = new InventoryStore();
+        var templates = new InventoryDiscardTests.Items();
+        var commerce = new LocalCommerceExecutor(store, CommerceTests.FixtureCatalog(), templates, new SeedOnlyExecutor());
+        await using var session = new GameSession(8, commerce);
+        var actor = InventoryOwner(session.Id);
+        var stack = StackableAsset(templates.Get(10)!, 0, 65, 4);
+        var current = changed ? stack with { InstanceId = Guid.NewGuid() } : stack;
+        store.Current = Inventory(actor, current);
+        await session.SubmitAsync(new SeedOnlyCommand([actor, Inventory(actor, stack)]));
+        var frames = new List<WirePacket>();
+        var ctx = InventoryRoute(session, frames);
+        byte[] body = drop ? [0, 0, 0, 0, 0, 65, 0, 1, 0, 0, 0]
+            : [14, 0, 0, 0, 16, 0, 26, 8, 8, 1, 16, 65, 24, 10, 32, 1, 32, 0, 0];
+        ushort opcode = drop ? (ushort)47 : (ushort)18;
+        if (retry)
+        {
+            await InventoryRequest(ctx, opcode, body);
+            Check.Equal(1, store.Commits);
+            frames.Clear();
+        }
+        var outcome = await InventoryRequest(ctx with { NativeRequestIsNew = !stale }, opcode, body);
+        bool accepted = retry || !stale && !changed;
+        Check.Equal(accepted ? 1 : 0, store.Commits);
+        Check.True(LocalItemRules.Same(current with { Count = accepted ? 3u : 4u }, store.Current.Items.Single()), outcome.Detail ?? outcome.Outcome);
+        Check.Equal(accepted ? (byte)1 : (byte)0, frames.Single(x => x.Opcode == opcode).Body[0]);
+    }
 }

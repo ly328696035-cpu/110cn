@@ -775,7 +775,8 @@ public static class Client110AssetsSkillsModule
                 else if (rows.All(r => r.Action == 1))
                     command = new LocalInventoryDiscardCommand(packet.Sequence, discard.List, discard.Context, discard.State, rows)
                     {
-                        AllowClient110Lists = true
+                        AllowClient110Lists = true,
+                        ReplayOnly = context.NativeRequestIsNew == false
                     };
                 else
                     throw new ProtocolException("Unsupported 110CN inventory discard/material operation");
@@ -1099,7 +1100,8 @@ public static class Client110AssetsSkillsModule
             var command = new LocalInventoryDiscardCommand(
                 packet.Sequence, req.List, 0, 0, [new LocalInventoryDiscardLine(1, req.Slot, templateId, req.Count)])
             {
-                AllowClient110Lists = true
+                AllowClient110Lists = true,
+                ReplayOnly = context.NativeRequestIsNew == false
             };
             var result = await context.Session.SubmitAsync(command, token);
             var outcome = result.Outcome as LocalCommerceOutcome

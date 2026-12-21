@@ -7,6 +7,8 @@ public sealed record LocalInventoryDiscardCommand(ushort Seq,uint List,uint Cont
     ImmutableArray<LocalInventoryDiscardLine> Rows) : LocalCommerceCommand(Seq)
 {
     public bool AllowClient110Lists {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool ReplayOnly {get;init;}
 }
 public sealed record LocalInventoryDiscardDefinition(uint Template,string ResourceHash)
 {
