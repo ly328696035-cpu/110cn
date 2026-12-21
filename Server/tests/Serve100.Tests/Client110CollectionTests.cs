@@ -9,6 +9,8 @@ internal static partial class Client110CollectionTests
 {
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN B728 精炼命中缺失的高阶碎片时不降档交付", () => RefineTarget(true));
+        yield return ("110CN B728 普通精炼命中已定义的二阶碎片", () => RefineTarget(false));
         yield return ("110CN B727 精炼前预留全部可能产出的容量", () => RefineCapacity(true));
         yield return ("110CN B727 两次精炼完整到账", () => RefineCapacity(false));
         yield return ("110CN B726 批量分解不再扣全额却只给部分碎片", () => Decompose(true));
@@ -66,6 +68,18 @@ internal static partial class Client110CollectionTests
             Check.Equal(Limit, result.Next.GetMonster(1).Pieces[2]);
             Check.Equal(2, result.Deltas.Single().DeltaCount);
         }
+        return Task.CompletedTask;
+    }
+
+    private static Task RefineTarget(bool missing)
+    {
+        var catalog = Catalog();
+        var source = catalog.Pieces[1] with { RefineWeights = [new(2, 80), new(1, 20)] };
+        catalog = catalog with { Pieces = catalog.Pieces.SetItem(1, source) };
+        if (missing)
+            Check.Throws<LocalMonsterCollectionRefusal>(() => Rules.ApplyConversion(catalog, Stock(2, 0), 1, 1, 1, 1, _ => 0));
+        else
+            Check.Equal(2, Rules.ApplyConversion(catalog, Stock(2, 0), 1, 1, 1, 1, _ => 90).Deltas.Single().PieceNo);
         return Task.CompletedTask;
     }
 }

@@ -276,8 +276,7 @@ public static class Client110MonsterCollectionRules
                 {
                     int targetGrade = Math.Min(5, piece.Grade + deltaGrade);
                     var targetPiece = catalog.FindPieceByGrade(collectionNo, targetGrade)
-                        ?? catalog.FindPieceByGrade(collectionNo, piece.Grade + 1)
-                        ?? piece;
+                        ?? throw new LocalMonsterCollectionRefusal(3, $"Missing grade {targetGrade} for collection {collectionNo}");
                     gainedByPiece[targetPiece.No] = gainedByPiece.TryGetValue(targetPiece.No, out int g) ? g + 1 : 1;
                     byte flag = (byte)(deltaGrade >= 3 ? 4 : deltaGrade == 2 ? 3 : 2);
                     if (flag > bestFlag) bestFlag = flag;
