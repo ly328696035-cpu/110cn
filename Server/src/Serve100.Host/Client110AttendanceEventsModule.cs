@@ -214,7 +214,8 @@ public static class Client110AttendanceEventsModule
         if (outcome.Accepted && outcome.MailDelivered)
             await TrySendMailAlarmAsync(context, sequence, token);
 
-        string tag = isSync ? "Client110HoneyTimeSynced" : (outcome.Accepted ? "Client110HoneyTimeClaimed" : "Client110HoneyTimeRejected");
+        string tag = !outcome.Accepted ? "Client110HoneyTimeRejected"
+            : isSync ? "Client110HoneyTimeSynced" : "Client110HoneyTimeClaimed";
         await context.RecordResultAsync(tag, JsonSerializer.Serialize(new
         {
             request.EventId,

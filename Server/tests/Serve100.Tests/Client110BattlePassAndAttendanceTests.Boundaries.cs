@@ -67,6 +67,8 @@ internal static partial class Client110BattlePassAndAttendanceTests
         yield return ("110CN B795 normal next day resets mask", () => ClockRollback(false));
         yield return ("110CN B796 missing schedule cannot mint eligible days", () => AbsentTimer(true));
         yield return ("110CN B796 configured one-hour timer counts", () => AbsentTimer(false));
+        yield return ("110CN B797 failed timer persistence cannot report sync success", () => TimerStatus(true));
+        yield return ("110CN B797 successful sync classification", () => TimerStatus(false));
     }
 
     private sealed record Enter(LocalAccountSnapshot Account, LocalAssetsSnapshot Assets) : SessionCommand;
@@ -405,4 +407,13 @@ internal static partial class Client110BattlePassAndAttendanceTests
         Check.Equal(edge ? 0 : 1, state.HoneyTime313.PeriodDays);
         return Task.CompletedTask;
     }
+
+    private static Task TimerStatus(bool edge) => WithCalendar(async (ctx, recorder) =>
+    {
+        recorder.Reject = edge;
+        var cfg = Catalog.Empty with { HoneyTime313 = new([new(900, new(490033728, 1))], []) };
+        var result = await View.HandleHoneyTime680Async(new(313, 0), 2, ctx, cfg, Calendar, null, () => Noon, default);
+        Check.Equal(edge ? "Client110HoneyTimeRejected" : "Client110HoneyTimeSynced", result.Outcome);
+        Check.Equal(edge ? "PersistenceFailure" : null, result.Detail);
+    });
 }
