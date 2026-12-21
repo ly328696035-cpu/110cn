@@ -135,7 +135,7 @@ internal sealed partial class MySqlStateStore : IClient110AdventureCollectionSto
                     touchedOrdinaryBag = location == 0 || grants.Count > 0;
                     touchedAccountCargo = location == 12;
                 }
-                catch (InvalidDataException) when (grants.Count > 0)
+                catch (InvalidDataException error) when (grants.Count > 0 && error.Data[typeof(LocalAssetDestinationCapacity)] is LocalAssetDestinationCapacity)
                 {
                     // Bag full fallback: consume source item and deliver group rewards atomically via system mail.
                     var proposedAfterConsume = consume.IsEmpty
@@ -147,7 +147,7 @@ internal sealed partial class MySqlStateStore : IClient110AdventureCollectionSto
                     foreach (var grant in grants)
                     {
                         string mailKey = $"adv-collection-reward:{current.Account}:{request.CollectionType}:{canonicalId}:{idx++}";
-                        var draft = new LocalSystemMailDraft("冒险图鉴", "冒险图鉴收集奖励", "背包已满，冒险图鉴奖励已通过邮件发放。", 0, [grant]);
+                        var draft = new LocalSystemMailDraft("冒险图鉴", "冒险图鉴收集奖励", "背包已满，冒险图鉴奖励已通过邮件发放。", 0, CollectionAttachments(grant));
                         var delivery = LocalMailboxRules.Deliver(targetChar.Id, mailbox, mailKey, draft, checked((uint)now.ToUnixTimeSeconds()));
                         mailbox = delivery.Next;
                     }
@@ -183,6 +183,22 @@ internal sealed partial class MySqlStateStore : IClient110AdventureCollectionSto
                 throw new LocalEntryPersistenceException("Client110AdventureCollectionWrite", error);
             throw;
         }
+    }
+
+    private static ImmutableArray<LocalAssetGrant> CollectionAttachments(LocalAssetGrant grant)
+    {
+        uint limit = LocalItemRules.StackCapacity(grant.Template);
+        if (limit == 0 || grant.Count == 0 || ((long)grant.Count + limit - 1) / limit > 100)
+            throw new InvalidDataException("Collection reward exceeds mail capacity");
+        var attachments = ImmutableArray.CreateBuilder<LocalAssetGrant>();
+        uint left = grant.Count;
+        while (left > 0)
+        {
+            uint size = Math.Min(limit, left);
+            attachments.Add(grant with { Count = size });
+            left -= size;
+        }
+        return attachments.ToImmutable();
     }
 
     private sealed class PreparedAdventureCollectionWrite(

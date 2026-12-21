@@ -8,6 +8,8 @@ internal static partial class Client110CollectionTests
 {
     public static IEnumerable<(string, Func<Task>)> DatabaseCases()
     {
+        yield return ("110CN B745 转寄数量超过一堆时按模板上限拆分附件", () => MailStacks(true));
+        yield return ("110CN B745 一堆可装下时只生成一份附件", () => MailStacks(false));
         yield return ("110CN B744 提交前材料到期时回滚登记", () => RegisterCommit(true));
         yield return ("110CN B744 提交时仍有效的登记一次提交", () => RegisterCommit(false));
         yield return ("110CN B743 满包转邮件保留图鉴奖励的完整属性", () => AdventureMail(true));
@@ -188,4 +190,17 @@ internal static partial class Client110CollectionTests
             }
             if (expired) await f.VerifySource();
         });
+
+    private static Task MailStacks(bool split)
+        => WithSource(Material(3601), async f =>
+        {
+            using var write = await f.Register();
+            var result = (Client110AdventureCollectionOutcome)write.Success.Outcome!;
+            Check.True(write.Commit() is null && result.SentRewardsByMail);
+            var parts = result.Account!.Selected!.Gameplay.Mailbox.Mails.Single().Attachments;
+            Check.Equal(split ? 2 : 1, parts.Length);
+            Check.Equal(parts.Length, parts.Select(x => x.Asset.InstanceId).Distinct().Count());
+            Check.Equal(4L, parts.Sum(x => (long)x.Asset.Count));
+            Check.True(parts.All(x => x.Asset.Count <= x.Asset.Template.StackLimit && x.Asset.InstanceId != Guid.Empty));
+        }, [new(10333179, 4)], id => SingleSlotReward(id) with { NativeStackLimit = split ? 3u : 4u });
 }
