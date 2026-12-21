@@ -168,6 +168,11 @@ public static partial class LocalClient110GrowthRules
         var targetTemplate = catalog.PrepareEquipmentTemplate(rule.TargetTemplateId)
             ?? throw new InvalidDataException("Seon 110 target equipment template is unavailable");
 
+        if (rule.SourceTemplateId != source.Template.TemplateId || targetTemplate.TemplateId != rule.TargetTemplateId
+            || targetTemplate.Kind != source.Template.Kind || targetTemplate.WornSlot != source.Template.WornSlot
+            || source.Template.MinimumLevel >= 110 || targetTemplate.MinimumLevel < 110)
+            throw new InvalidDataException("Seon upgrade requires a matching higher-tier template");
+
         var effOpt = ResolveEffectiveOptions(source, catalog) ?? new LocalEpic110OptionState();
         if (effOpt.OptionExp < rule.RequiredOptionExp)
             throw new InvalidDataException($"Seon upgrade requires option exp >= {rule.RequiredOptionExp} (current {effOpt.OptionExp})");

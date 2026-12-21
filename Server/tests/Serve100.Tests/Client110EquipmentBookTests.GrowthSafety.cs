@@ -14,6 +14,8 @@ public static partial class Client110EquipmentBookTests
         yield return ("110CN B702 carving rejects an ineligible donor rarity", () => CarveRarity(true));
         yield return ("110CN B702 carving accepts asymmetric source and target rarity lists", () => CarveRarity(false));
         yield return ("110CN B702 carving rejects an ineligible target rarity", () => CarveRarity(false, true));
+        yield return ("110CN B703 Seon upgrade refuses a stale cross-part replacement", () => SeonMapping(true));
+        yield return ("110CN B703 Seon upgrade retains the instance and reinforcement", () => SeonMapping(false));
         yield break;
     }
 
@@ -57,6 +59,26 @@ public static partial class Client110EquipmentBookTests
             var after = BookPlan(account, before, cmd, catalog).Assets;
             Check.Equal(0L, after.Gold);
             Check.Equal((byte)11, after.Items.Single(r => r.Slot == 10).Attributes.Reinforcement);
+        }
+        return Task.CompletedTask;
+    }
+
+
+    private static Task SeonMapping(bool stale)
+    {
+        var account = ReadyAccount();
+        var item = MakeEquip(100051198, 0, 9, LocalItemKind.Equipment, stale ? (ushort)15 : (ushort)14, 105,
+            reinforce: 10, epic110: new(2_808_799));
+        var before = MakeAssets(account, 20, item);
+        var catalog = new FakeGrowthCatalog();
+        catalog.SeonUpgrades[100051198] = new(100051198, 100051204, 2_808_798, 20, []);
+        catalog.Templates[100051204] = EquipTemplate(100051204, LocalItemKind.Equipment, 14, 110);
+        var cmd = new LocalClient110SeonUpgradeCommand(1, 0, 9);
+        if (stale) Check.Throws<InvalidDataException>(() => BookPlan(account, before, cmd, catalog));
+        else
+        {
+            var saved = BookPlan(account, before, cmd, catalog).Assets.Items.Single();
+            Check.True(saved.InstanceId == item.InstanceId && saved.Attributes.Reinforcement == 10 && saved.Template.MinimumLevel == 110);
         }
         return Task.CompletedTask;
     }
