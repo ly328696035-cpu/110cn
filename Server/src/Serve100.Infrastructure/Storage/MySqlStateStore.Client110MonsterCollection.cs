@@ -108,24 +108,24 @@ internal sealed partial class MySqlStateStore : IClient110MonsterCollectionStore
             bool sentByMail = false;
             var targetCharacter = current.Selected!;
 
-            if (_client110MonsterCollectionItems?.Invoke(step.ItemId) is { } template)
+            if (_client110MonsterCollectionItems?.Invoke(step.ItemId) is not { } template || template.TemplateId != step.ItemId)
+                throw new LocalMonsterCollectionRefusal(3, $"Missing monster collection reward {step.ItemId}");
+
+            var grant = LocalGiftBoxRules.Grant(template, step.Count, now);
+            try
             {
-                var grant = LocalGiftBoxRules.Grant(template, step.Count, now);
-                try
-                {
-                    var proposed = LocalAssetMutations.PlanChange(current, before, [], [grant], new());
-                    assetsWrite = await PrepareGameplayChangeCore(current, before, targetCharacter, proposed, null, token, sharedWrite: write);
-                }
-                catch (InvalidDataException)
-                {
-                    // Bag full fallback: deliver atomically via system mail
-                    string mailKey = $"monster-collection-reward:{current.Account}:{request.GroupNo}:{step.Step}";
-                    var draft = new LocalSystemMailDraft("怪物图鉴", "怪物图鉴区域奖励", "背包已满，怪物图鉴奖励已通过邮件发放。", 0, [new(template, step.Count, new(0, 0))]);
-                    var delivery = LocalMailboxRules.Deliver(targetCharacter.Id, targetCharacter.Gameplay.Mailbox, mailKey, draft, checked((uint)now.ToUnixTimeSeconds()));
-                    var updatedChar = targetCharacter with { Gameplay = targetCharacter.Gameplay with { Mailbox = delivery.Next } };
-                    assetsWrite = await PrepareGameplayChangeCore(current, before, updatedChar, before, null, token, sharedWrite: write);
-                    sentByMail = true;
-                }
+                var proposed = LocalAssetMutations.PlanChange(current, before, [], [grant], new());
+                assetsWrite = await PrepareGameplayChangeCore(current, before, targetCharacter, proposed, null, token, sharedWrite: write);
+            }
+            catch (InvalidDataException)
+            {
+                // Bag full fallback: deliver atomically via system mail
+                string mailKey = $"monster-collection-reward:{current.Account}:{request.GroupNo}:{step.Step}";
+                var draft = new LocalSystemMailDraft("怪物图鉴", "怪物图鉴区域奖励", "背包已满，怪物图鉴奖励已通过邮件发放。", 0, [new(template, step.Count, new(0, 0))]);
+                var delivery = LocalMailboxRules.Deliver(targetCharacter.Id, targetCharacter.Gameplay.Mailbox, mailKey, draft, checked((uint)now.ToUnixTimeSeconds()));
+                var updatedChar = targetCharacter with { Gameplay = targetCharacter.Gameplay with { Mailbox = delivery.Next } };
+                assetsWrite = await PrepareGameplayChangeCore(current, before, updatedChar, before, null, token, sharedWrite: write);
+                sentByMail = true;
             }
 
             await SaveReturnValueAsync(write, MonsterCollectionKey(current.Account), nextState, token);

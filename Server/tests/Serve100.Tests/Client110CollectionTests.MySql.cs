@@ -8,6 +8,8 @@ internal static partial class Client110CollectionTests
 {
     public static IEnumerable<(string, Func<Task>)> DatabaseCases()
     {
+        yield return ("110CN B746 区域奖励模板缺失时不写已领取记录", () => RegionReward(true));
+        yield return ("110CN B746 升星后领取区域奖励", () => RegionReward(false));
         yield return ("110CN B745 转寄数量超过一堆时按模板上限拆分附件", () => MailStacks(true));
         yield return ("110CN B745 一堆可装下时只生成一份附件", () => MailStacks(false));
         yield return ("110CN B744 提交前材料到期时回滚登记", () => RegisterCommit(true));
@@ -203,4 +205,38 @@ internal static partial class Client110CollectionTests
             Check.Equal(4L, parts.Sum(x => (long)x.Asset.Count));
             Check.True(parts.All(x => x.Asset.Count <= x.Asset.Template.StackLimit && x.Asset.InstanceId != Guid.Empty));
         }, [new(10333179, 4)], id => SingleSlotReward(id) with { NativeStackLimit = split ? 3u : 4u });
+
+    private static async Task PrepareRegion(Fixture f, LocalItemTemplate? template)
+    {
+        var catalog = Catalog();
+        var group = new Client110MonsterGroupDefinition(1, 1, [1], [new(1, 1, 10333179, 4)]);
+        f.Store.InitializeClient110MonsterCollection(catalog with { Groups = catalog.Groups.Add(1, group) }, _ => template);
+        using (var grant = await f.Store.PrepareMonsterPieceGrantAsync(f.Account, new(1, 10), default))
+            Check.True(grant.Commit() is null);
+        using (var upgrade = await f.Store.PrepareMonsterCollectionUpgradeAsync(f.Account, new(1), default))
+            Check.True(upgrade.Commit() is null);
+    }
+
+    private static Task RegionReward(bool missing)
+        => WithSource(Material(10329653), async f =>
+        {
+            await PrepareRegion(f, missing ? null : Material(10333179));
+            if (missing)
+            {
+                await Check.ThrowsAsync<LocalMonsterCollectionRefusal>(async () =>
+                {
+                    using var write = await f.Store.PrepareMonsterCollectionGroupRewardAsync(f.Account, new(1, 1), default);
+                });
+                var state = await f.Store.ReadMonsterCollectionAsync(f.Account, default);
+                Check.True(state.GetClaimedSteps(1).IsEmpty);
+                Check.Equal(1, state.GetMonster(1).Grade);
+                return;
+            }
+            using var ok = await f.Store.PrepareMonsterCollectionGroupRewardAsync(f.Account, new(1, 1), default);
+            var outcome = (Client110MonsterCollectionOutcome)ok.Success.Outcome!;
+            Check.True(ok.Commit() is null);
+            var bag = await f.Store.ReadAssetsAsync(outcome.Account!, default);
+            Check.Equal(4u, bag.Items.Single(x => x.Template.TemplateId == 10333179).Count);
+            Check.True((await f.Store.ReadMonsterCollectionAsync(outcome.Account!, default)).GetClaimedSteps(1).Contains(1));
+        });
 }
