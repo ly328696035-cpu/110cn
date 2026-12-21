@@ -36,6 +36,10 @@ public static partial class Client110EquipmentBookTests
         yield return ("110CN B712 level reroll updates a supported equipment item", () => LevelReroll(false));
         yield return ("110CN B713 single change cannot write an arbitrary option when the pool is missing", () => SinglePool(true));
         yield return ("110CN B713 single change uses an available option and consumes one cube", () => SinglePool(false));
+        yield return ("110CN B714 one-lock crystal cannot protect two options", () => CrystalLimit(true));
+        yield return ("110CN B714 one-lock crystal protects exactly the requested lane", () => CrystalLimit(false));
+        yield return ("110CN B714 automatic crystal selection cannot spend an insufficient lock tier", () => CrystalLimit(true, automatic: true));
+        yield return ("110CN B714 one-lock crystal cannot act as a single option change cube", () => CrystalLimit(false, single: true));
         yield break;
     }
 
@@ -256,6 +260,25 @@ public static partial class Client110EquipmentBookTests
         {
             var after = BookPlan(account, before, cmd, catalog).Assets;
             Check.True(after.Items.Single(r => r.Slot == 9).Attributes.Epic110Options is { Option0: 105, Option1: 102 });
+            Check.Equal(1u, after.Items.Single(r => r.Slot == 65).Count);
+        }
+        return Task.CompletedTask;
+    }
+
+
+    private static Task CrystalLimit(bool excess, bool single = false, bool automatic = false)
+    {
+        var account = ReadyAccount();
+        var before = CrystalBag(account);
+        var catalog = CrystalCatalog(1);
+        var cmd = single
+            ? new LocalClient110OptionLotteryCommand(1, 0, 9, 100051112, 0, 65, SingleChangeSlot: 0, SingleChangeOptionId: 105)
+            : new LocalClient110OptionLotteryCommand(1, 0, 9, 100051112, excess ? (byte)3 : (byte)1, automatic ? ushort.MaxValue : (ushort)65);
+        if (excess || single) Check.Throws<InvalidDataException>(() => BookPlan(account, before, cmd, catalog));
+        else
+        {
+            var after = BookPlan(account, before, cmd, catalog).Assets;
+            Check.Equal((ushort)101, after.Items.Single(r => r.Slot == 9).Attributes.Epic110Options!.Option0);
             Check.Equal(1u, after.Items.Single(r => r.Slot == 65).Count);
         }
         return Task.CompletedTask;

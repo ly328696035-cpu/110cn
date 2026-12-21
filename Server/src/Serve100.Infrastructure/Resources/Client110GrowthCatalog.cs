@@ -569,7 +569,18 @@ public sealed partial class Client110GrowthCatalog : ILocalClient110GrowthCatalo
                     => new Client110GrowthItemMeta(
                         templateId,
                         Client110GrowthItemKind.OptionLotteryCrystal,
-                        args.Length > 1 ? (int)args[1] : 0),
+                        args.Length > 1 ? (int)args[1] : 0)
+                    {
+                        SingleOptionCrystal = tag == "new random option change cube",
+                        CrystalLockLimit = tag switch
+                        {
+                            "new random option lottery 1lock" => 1,
+                            "new random option lottery 2lock" => 2,
+                            "new random option lottery 3lock" => 3,
+                            "new random option lottery" => args.Length > 1 ? (int)args[1] : 0,
+                            _ => null
+                        }
+                    },
                 "new random option equipment lottery"
                     => new Client110GrowthItemMeta(templateId, Client110GrowthItemKind.EquipmentLotteryCrystal, args.Length > 0 ? (int)args[0] : 0),
                 "mistgear ticket" => new Client110GrowthItemMeta(templateId, Client110GrowthItemKind.MistGearTicket),

@@ -26,7 +26,12 @@ public sealed record Client110GrowthItemMeta(
     Client110GrowthItemKind Kind,
     int SubMode = 0,
     int MaxOptionLevel = 0,
-    int TargetEquipmentLevel = 0);
+    int TargetEquipmentLevel = 0)
+{
+    // Absent for older catalogs that report only the broad crystal family.
+    public int? CrystalLockLimit { get; init; }
+    public bool? SingleOptionCrystal { get; init; }
+}
 
 public sealed record Client110WeaponCloneTarget(uint TemplateId, string ResourceHash);
 
@@ -1036,6 +1041,16 @@ public static partial class LocalClient110GrowthRules
         var requiredKind = cmd.IsEquipmentLottery
             ? Client110GrowthItemKind.EquipmentLotteryCrystal
             : Client110GrowthItemKind.OptionLotteryCrystal;
+        int lockCount = System.Numerics.BitOperations.PopCount(cmd.LockedOptionMask);
+        bool EligibleCrystal(Client110GrowthItemMeta? meta)
+        {
+            if (meta?.Kind != requiredKind) return false;
+            if (cmd.IsEquipmentLottery) return true;
+            if (meta.SingleOptionCrystal is { } change && change != single) return false;
+            int? limit = meta.CrystalLockLimit ?? (meta.SubMode is >= 1 and <= 3 ? meta.SubMode : null);
+            return limit is null || !single && lockCount <= limit;
+        }
+
         LocalItemAsset crystal;
         if (cmd.CrystalSlot != ushort.MaxValue)
         {
@@ -1043,14 +1058,13 @@ public static partial class LocalClient110GrowthRules
                 ?? throw new InvalidDataException("Option lottery crystal slot is empty");
             RequireUsableTicket(crystal, before, now);
             var meta = catalog.InspectStackable(crystal.Template.TemplateId);
-            if (meta is null || meta.Kind != requiredKind)
+            if (!EligibleCrystal(meta))
                 throw new InvalidDataException("Slot item is not a valid dimensional crystal");
         }
         else
         {
-            int lockCount = System.Numerics.BitOperations.PopCount(cmd.LockedOptionMask);
             crystal = rows.Where(r => UsableTicket(r, before, now)
-                    && catalog.InspectStackable(r.Template.TemplateId) is { } m && m.Kind == requiredKind)
+                    && EligibleCrystal(catalog.InspectStackable(r.Template.TemplateId)))
                 .OrderBy(r => catalog.InspectStackable(r.Template.TemplateId)?.SubMode == lockCount ? 0 : 1)
                 .ThenBy(r => r.Slot)
                 .FirstOrDefault()
