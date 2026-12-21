@@ -20,6 +20,8 @@ public static partial class Client110EquipmentBookTests
         yield return ("110CN B704 fusion exchange permits exact final weight", () => ExchangeWeight(false));
         yield return ("110CN B705 unregistered exchange group cannot spend MistGear options", () => MistMode(true));
         yield return ("110CN B705 MistGear accepts the existing form-change mode zero", () => MistMode(false));
+        yield return ("110CN B706 MistGear form change cannot promote a level 105 item", () => MistTier(true));
+        yield return ("110CN B706 MistGear level 105 group keeps the source tier", () => MistTier(false));
         yield break;
     }
 
@@ -140,6 +142,13 @@ public static partial class Client110EquipmentBookTests
     private static Task MistMode(bool unknown)
     {
         MistChange(unknown, group: unknown ? 999u : 0u);
+        return Task.CompletedTask;
+    }
+
+
+    private static Task MistTier(bool promote)
+    {
+        MistChange(promote, group: promote ? 13u : 10u, targetLevel: promote ? (byte)110 : (byte)105);
         return Task.CompletedTask;
     }
 

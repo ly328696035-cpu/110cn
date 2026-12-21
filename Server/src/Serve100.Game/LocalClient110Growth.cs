@@ -1264,6 +1264,11 @@ public static partial class LocalClient110GrowthRules
             ?? throw new InvalidDataException("MistGear target equipment template is unavailable");
         if (targetTemplate.Kind is not (LocalItemKind.Weapon or LocalItemKind.Equipment))
             throw new InvalidDataException("MistGear target must be equipment");
+        if (cmd.ExchangeType is 10 or 11 && targetTemplate.MinimumLevel != 105
+            || cmd.ExchangeType is 13 or 14 && targetTemplate.MinimumLevel != 110
+            || source.Template.Kind != LocalItemKind.Stackable && source.Template.MinimumLevel != targetTemplate.MinimumLevel)
+            throw new InvalidDataException("MistGear form changes must preserve the equipment tier");
+
         if (catalog.HasCollectionCatalog && !catalog.IsCustomEpic(targetTemplate.TemplateId)
             || catalog.InspectEquipment(targetTemplate.TemplateId) is { OnlyGrowthMaterial: true } or { HasFixedOptions: true })
             throw new InvalidDataException("MistGear exchange requires a custom epic target");
