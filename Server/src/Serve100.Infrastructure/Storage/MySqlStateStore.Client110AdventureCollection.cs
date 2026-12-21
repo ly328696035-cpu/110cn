@@ -59,6 +59,8 @@ internal sealed partial class MySqlStateStore : IClient110AdventureCollectionSto
             if (current.OwnerGuid != expected.OwnerGuid || current.Epoch != expected.Epoch
                 || current.Phase != LocalEntryPhase.TownReady || current.Selected?.Id != expected.Selected?.Id)
                 throw new LocalEntryLeaseException();
+            if (current.Selected!.Revision != expected.Selected!.Revision || current.AssetRevision != expected.AssetRevision)
+                throw new LocalAdventureCollectionRefusal(3, "Adventure collection source changed");
 
             var before = await ReadAssets(write.Connection, write.Transaction, current, token);
             byte location = request.InventoryLocation switch

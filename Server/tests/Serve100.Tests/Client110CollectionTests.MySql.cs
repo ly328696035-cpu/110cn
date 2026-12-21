@@ -8,6 +8,8 @@ internal static partial class Client110CollectionTests
 {
     public static IEnumerable<(string, Func<Task>)> DatabaseCases()
     {
+        yield return ("110CN B741 登记前确认账号仓库和角色版本", () => RegisterRevision(true));
+        yield return ("110CN B741 当前版本可准备并回滚登记", () => RegisterRevision(false));
         yield return ("110CN B740 组奖励缺件时保留登记材料和资格", () => CompleteRewards(true));
         yield return ("110CN B740 两件组奖励完整到账", () => CompleteRewards(false));
         yield return ("110CN B739 武器也能登记到装备图鉴", () => RegisterEquipment(true));
@@ -105,4 +107,28 @@ internal static partial class Client110CollectionTests
             Check.Equal(1u, after.Items.Single(x => x.Template.TemplateId == 10332371).Count);
             Check.Equal(1u, after.Items.Single(x => x.InstanceId == f.Item.InstanceId).Count);
         }, [new(10333179, 2), new(10332371, 1)], id => missing && id == 10332371 ? null : Material(id));
+
+    private static LocalAccountSnapshot PreviousRevision(LocalAccountSnapshot account)
+    {
+        var old = account.Selected! with { Revision = account.Selected!.Revision - 1 };
+        return account with { Selected = old, Characters = [old] };
+    }
+
+    private static Task RegisterRevision(bool stale)
+        => WithSource(Material(3601), async f =>
+        {
+            if (stale)
+            {
+                await Check.ThrowsAsync<LocalAdventureCollectionRefusal>(async () =>
+                {
+                    using var write = await f.Register(PreviousRevision(f.Account));
+                });
+            }
+            else
+            {
+                using var write = await f.Register();
+                Check.True(write.Success.Outcome is Client110AdventureCollectionOutcome { RegisteredItemId: 3601 });
+            }
+            await f.VerifySource();
+        });
 }
