@@ -161,6 +161,8 @@ public static class Client110AttendanceEventCatalog
         if (dailyTiers.Count == 0)
             throw new InvalidDataException("HoneyTime event 313 contains no daily reward tiers");
 
+        if (dailyTiers.Count > 32 || periodTiers.Count > 32)
+            throw new InvalidDataException("HoneyTime rewards exceed the 32-bit claim bitmap");
         return new Client110HoneyTimeConfig(dailyTiers.ToImmutable(), periodTiers.ToImmutable());
     }
 

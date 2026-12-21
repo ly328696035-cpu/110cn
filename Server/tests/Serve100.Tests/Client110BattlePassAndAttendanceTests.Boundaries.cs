@@ -71,6 +71,8 @@ internal static partial class Client110BattlePassAndAttendanceTests
         yield return ("110CN B797 successful sync classification", () => TimerStatus(false));
         yield return ("110CN B798 partial second cannot unlock early", () => TimerPrecision(true));
         yield return ("110CN B798 whole second duration retained", () => TimerPrecision(false));
+        yield return ("110CN B799 unrepresentable tier cannot alias first bit", () => TimerBits(true));
+        yield return ("110CN B799 last representable tier remains claimable", () => TimerBits(false));
     }
 
     private sealed record Enter(LocalAccountSnapshot Account, LocalAssetsSnapshot Assets) : SessionCommand;
@@ -431,6 +433,13 @@ internal static partial class Client110BattlePassAndAttendanceTests
         var cfg = ParseTimer(1, edge ? 1500 : 1000);
         Check.Equal(!edge, Rules.HasClaimableHoneyTime(new(DailyOnlineSeconds: 1), cfg));
         Check.True(Rules.HasClaimableHoneyTime(new(DailyOnlineSeconds: 2), cfg));
+        return Task.CompletedTask;
+    }
+
+    private static Task TimerBits(bool edge)
+    {
+        if (edge) Check.Throws<InvalidDataException>(() => ParseTimer(33, 1000));
+        else Check.True(Rules.HasClaimableHoneyTime(new(DailyOnlineSeconds: 32, DailyClaimedMask: 0x7fffffffu), ParseTimer(32, 1000)));
         return Task.CompletedTask;
     }
 }
