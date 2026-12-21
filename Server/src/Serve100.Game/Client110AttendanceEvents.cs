@@ -274,6 +274,8 @@ public static class Client110AttendanceEventsRules
         var state = (raw ?? Client110AttendanceEventsState.Empty).Normalize();
         long today = DayPeriod(now);
         long thisWeek = ThursdayWeekPeriod(now);
+        if (state.HoneyTime313.DayPeriod > today)
+            return state;
         int elapsed = Math.Max(0, addOnlineSeconds);
 
         // 1. HoneyTime 313 跨日重置 & 在线秒数推进
@@ -400,6 +402,9 @@ public static class Client110AttendanceEventsRules
                 or Client110AttendanceOperation.HoneyTime313Claim) && request.AddOnlineSeconds == 0
             && previous.HoneyTime313.DayPeriod > 0 && previous.HoneyTime313.DayPeriod < today)
             current = current with { HoneyTime313 = previous.HoneyTime313 };
+        if (previous.HoneyTime313.DayPeriod > today || previous.Daily2370.LastAttendDay > today
+            || previous.Weekly2208.CurrentWeekPeriod > ThursdayWeekPeriod(now))
+            throw new InvalidDataException("Activity clock precedes saved progress");
         long nowSec = now.ToUnixTimeSeconds();
         long nextSeq = checked(current.OperationSequence + 1);
 

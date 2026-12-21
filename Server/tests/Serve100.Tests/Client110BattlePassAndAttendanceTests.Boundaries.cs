@@ -63,6 +63,8 @@ internal static partial class Client110BattlePassAndAttendanceTests
         yield return ("110CN B794 calendar visit preserves pending time across day reset", CalendarBeforeTimer);
         yield return ("110CN B794 online interval spans reset at six", () => ResetTime(true));
         yield return ("110CN B794 same day online seconds counted", () => ResetTime(false));
+        yield return ("110CN B795 backward clock cannot reset claimed mask", () => ClockRollback(true));
+        yield return ("110CN B795 normal next day resets mask", () => ClockRollback(false));
     }
 
     private sealed record Enter(LocalAccountSnapshot Account, LocalAssetsSnapshot Assets) : SessionCommand;
@@ -379,6 +381,18 @@ internal static partial class Client110BattlePassAndAttendanceTests
         Check.Equal(edge ? 30 : 930, result.DailyOnlineSeconds);
         Check.Equal(1, result.PeriodDays);
         Check.Equal(edge ? today - 86400 : today, result.LastPeriodCountDay);
+        return Task.CompletedTask;
+    }
+
+    private static Task ClockRollback(bool edge)
+    {
+        var saved = State.Empty with { HoneyTime313 = new(Rules.DayPeriod(Noon) + (edge ? 86400 : -86400), 900, 1) };
+        if (edge)
+        {
+            Check.Throws<InvalidDataException>(() => MakePlan(new(1, Op.HoneyTime313Sync), state: saved));
+            Check.Equal(1u, Rules.NormalizeForTime(saved, Catalog.Empty, null, Noon).HoneyTime313.DailyClaimedMask);
+        }
+        else Check.Equal(0u, MakePlan(new(1, Op.Sync), state: saved).Next.HoneyTime313.DailyClaimedMask);
         return Task.CompletedTask;
     }
 }
