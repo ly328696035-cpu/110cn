@@ -21,6 +21,8 @@ internal static partial class LocalGmWeiyangMailTests
     {
         yield return ("110CN B763 验证整页置换后持久化玉栏排序", () => JadePermutation(true));
         yield return ("110CN B763 原位置换不产生数据库版本变化", () => JadePermutation(false));
+        yield return ("110CN B764 允许持久化玉栏和司南栏整理标记", () => JadeSortLock(true));
+        yield return ("110CN B764 本就无标记无需提交", () => JadeSortLock(false));
         yield return ("GM custom Weiyang MySQL online mail preserves options independent UIDs and exact replay", Online);
         yield return ("GM custom Weiyang MySQL offline 100 attachments rollback cold read busy and replay", Offline);
         yield return ("GM custom Weiyang MySQL unknown commit preserves original exception and recovers one mail", UnknownCommit);

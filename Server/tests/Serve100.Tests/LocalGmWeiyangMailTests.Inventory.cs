@@ -43,4 +43,21 @@ internal static partial class LocalGmWeiyangMailTests
         Check.True(LocalItemRules.Same(jade with { Slot = move ? (ushort)1 : (ushort)0 }, f.Assets.Items.Single(x => x.InstanceId == jade.InstanceId)));
         await f.ColdUnchanged(f.Assets);
     }
+
+    private static async Task JadeSortLock(bool change)
+    {
+        await using var f = await LocalGmGameTests.NewMySql();
+        await SeedJade(f);
+        var original = f.Assets.Items.Single(x => x.Slot == 100);
+        var revision = f.Assets.Revision;
+        await ApplyInventory(f, new LocalClient110BagSortLockCommand(47, 100, change), LocalAssetsStatus.Projected);
+        Check.Equal(revision + (change ? 1 : 0), f.Assets.Revision);
+        Check.True(LocalItemRules.Same(original with { Raw119 = original.Raw119.SetItem(96, change ? (byte)1 : (byte)0) },
+            f.Assets.Items.Single(x => x.InstanceId == original.InstanceId)));
+        await f.ColdUnchanged(f.Assets);
+        if (!change) return;
+        await ApplyInventory(f, new LocalClient110BagSortLockCommand(47, 100, false), LocalAssetsStatus.Projected);
+        Check.True(LocalItemRules.Same(original, f.Assets.Items.Single(x => x.InstanceId == original.InstanceId)));
+        await f.ColdUnchanged(f.Assets);
+    }
 }

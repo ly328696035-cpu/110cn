@@ -537,7 +537,9 @@ public sealed class LocalAssetsExecutor(ILocalAssetsStore store,ICommandExecutor
                 var planned=LocalInventorySortRules.PlanClient110BagSortLock(before,sortLock);
                 if(ReferenceEquals(planned,before))
                     return new("LocalAssets",new LocalAssetsOutcome(LocalAssetsStatus.Projected,account,before,Apply:true));
-                var sortLockWrite=townScene is null
+                var sortLockWrite=sortLock.List is 47 or 48
+                    ?await store.PrepareWeiyangInventoryUpdateAsync(account,before,new(sortLock,account.Selected!,planned,townScene),token)
+                    :townScene is null
                     ?await store.PrepareAssetsAsync(account,before,planned,token)
                     :await store.PrepareTownSceneGameplayChangeAsync(account,before,account.Selected!,planned,townScene,token);
                 try{return new("LocalAssets",Prepared:new Prepared(sortLockWrite,account,before,planned,null,LocalAssetsStatus.Projected));}
