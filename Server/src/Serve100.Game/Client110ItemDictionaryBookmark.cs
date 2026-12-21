@@ -69,6 +69,10 @@ public sealed class Client110ItemDictionaryBookmarkExecutor(
         if (account.Selected is null)
             return new("Client110ItemDictionaryBookmark", new Client110ItemDictionaryBookmarkOutcome(3, Client110ItemDictionaryBookmarkState.Empty, "No character selected"));
 
+        if (command is Client110ItemDictionaryBookmarkCommand { Operation: not (1 or 2 or 3 or 4) })
+            return new("Client110ItemDictionaryBookmark", new Client110ItemDictionaryBookmarkOutcome(3,
+                Client110ItemDictionaryBookmarkState.Empty, "Unsupported bookmark operation"));
+
         try
         {
             var state = command switch

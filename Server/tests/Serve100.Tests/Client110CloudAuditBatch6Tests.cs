@@ -7,7 +7,7 @@ using Serve100.Protocol;
 
 namespace Serve100.Tests;
 
-internal static class Client110CloudAuditBatch6Tests
+internal static partial class Client110CloudAuditBatch6Tests
 {
     private static readonly string SampleHash = new('A', 64);
     private const string Client110PvfPath = @"C:\Games\110CN\110CN\Script.pvf";
@@ -15,6 +15,8 @@ internal static class Client110CloudAuditBatch6Tests
 
     internal static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN B751 未知收藏操作不再开写事务并报告成功", () => BookmarkInput(true ? (byte)9 : (byte)2, 7, true));
+        yield return ("110CN B751 正常删除已有装备", () => BookmarkInput(false ? (byte)9 : (byte)2, 7, false));
         yield return ("110CN B151 security lock cannot be set on an inaccessible stack", () => SecuritySlot(false, 0));
         yield return ("110CN B151 security unlock cannot start from a closed slot", () => SecuritySlot(true, 0));
         yield return ("110CN B151 security unlock timer starts at an expanded slot", () => SecuritySlot(true, 8));
