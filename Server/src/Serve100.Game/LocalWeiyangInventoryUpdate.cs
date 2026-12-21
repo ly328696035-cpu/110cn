@@ -29,6 +29,13 @@ public sealed record LocalWeiyangInventoryUpdate(SessionCommand Request, LocalCh
             case LocalClient110ItemLockCommand { List: 47 } security:
                 planned = LocalItemLockRules.PlanOrdinary(owner, before, security).Next;
                 break;
+            case LocalClient110ItemLockExpireCommand expire:
+                var expiry = LocalItemLockRules.PlanExpire(owner, before, expire.NowUnix);
+                if (!expiry.Unlocked.Any(slot => slot.List == 47))
+                    throw new InvalidDataException("No Weiyang item is due for unlock");
+                character = expiry.Character;
+                planned = expiry.Assets;
+                break;
             default:
                 throw new InvalidDataException("Unsupported Weiyang inventory update");
         }

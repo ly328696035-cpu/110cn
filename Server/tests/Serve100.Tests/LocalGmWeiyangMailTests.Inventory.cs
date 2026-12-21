@@ -76,4 +76,28 @@ internal static partial class LocalGmWeiyangMailTests
         Check.True(LocalItemRules.Same(expected, f.Assets.Items.Single(x => x.InstanceId == original.InstanceId)));
         await f.ColdUnchanged(f.Assets);
     }
+
+    private static async Task JadeExpiration(bool expire)
+    {
+        await using var f = await LocalGmGameTests.NewMySql();
+        await SeedJade(f);
+        var original = f.Assets.Items.Single(x => x.Slot == 0);
+        if (expire)
+        {
+            // Seed an already pending unlock independently of the commands under test.
+            await LocalGmGameTests.ExecuteMySql(f, """
+                UPDATE local_item_assets
+                SET attributes_json=json_set(CONVERT(attributes_json USING utf8mb4),
+                    '$.Locked', CAST('true' AS JSON), '$.UnlockAt', 1800000060)
+                WHERE location=47 AND slot=0
+                """);
+            f.Assets = await f.ReadColdAssets(f.Account);
+            Check.Equal(1800000060L, f.Assets.Items.Single(x => x.Slot == 0).Attributes.UnlockAt);
+        }
+        var revision = f.Assets.Revision;
+        await ApplyInventory(f, new LocalClient110ItemLockExpireCommand(1800000060L), LocalAssetsStatus.Projected);
+        Check.Equal(revision + (expire ? 1 : 0), f.Assets.Revision);
+        Check.True(LocalItemRules.Same(original, f.Assets.Items.Single(x => x.Slot == 0)));
+        await f.ColdUnchanged(f.Assets);
+    }
 }

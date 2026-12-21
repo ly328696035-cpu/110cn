@@ -570,7 +570,9 @@ public sealed class LocalAssetsExecutor(ILocalAssetsStore store,ICommandExecutor
                 var (nextChar,nextAssets,unlockedSlots)=LocalItemLockRules.PlanExpire(account,before,itemLockExpire.NowUnix);
                 if(unlockedSlots.IsDefaultOrEmpty)
                     return new("LocalAssets",new LocalAssetsOutcome(LocalAssetsStatus.Projected,account,before,Apply:true));
-                var expireWrite=townScene is null
+                var expireWrite=unlockedSlots.Any(slot=>slot.List==47)
+                    ?await store.PrepareWeiyangInventoryUpdateAsync(account,before,new(itemLockExpire,nextChar,nextAssets,townScene),token)
+                    :townScene is null
                     ?await store.PrepareGameplayChangeAsync(account,before,nextChar,nextAssets,token)
                     :await store.PrepareTownSceneGameplayChangeAsync(account,before,nextChar,nextAssets,townScene,token);
                 try{return new("LocalAssets",Prepared:new ImportPrepared(expireWrite,account,before,nextChar,nextAssets,LocalAssetsStatus.Projected,unlockedItemSlots:unlockedSlots));}
