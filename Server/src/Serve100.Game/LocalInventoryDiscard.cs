@@ -9,6 +9,22 @@ public sealed record LocalInventoryDiscardCommand(ushort Seq,uint List,uint Cont
     public bool AllowClient110Lists {get;init;}
     [System.Text.Json.Serialization.JsonIgnore]
     public bool ReplayOnly {get;init;}
+
+    // Observed instance IDs are admission checks, not part of the original wire replay key.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public ImmutableArray<Guid> ExpectedInstances {get;init;}
+
+    public LocalInventoryDiscardCommand BindSources(SessionSnapshot snapshot)
+    {
+        var character = snapshot.Get<LocalAccountSnapshot>()?.Selected;
+        var assets = snapshot.Get<LocalAssetsSnapshot>();
+        var ordinary = assets is null ? [] : LocalItemRules.All(assets);
+        var special = character?.Gameplay.SpecialAssets.Items ?? [];
+        var ids = Rows.Select(line => List == 0 || List == 7 && line.Slot is >= 216 and <= 271
+            ? ordinary.SingleOrDefault(x => x.Location == List && x.Slot == line.Slot)?.InstanceId ?? Guid.Empty
+            : special.SingleOrDefault(x => x.Location == List && x.Slot == line.Slot)?.InstanceId ?? Guid.Empty);
+        return this with { ExpectedInstances = [.. ids] };
+    }
 }
 public sealed record LocalInventoryDiscardDefinition(uint Template,string ResourceHash)
 {
@@ -61,13 +77,18 @@ public static class LocalInventoryDiscardRules
         var debits=ImmutableArray.CreateBuilder<LocalAssetDebit>();
         var specialItems=nextCharacter.Gameplay.SpecialAssets.Items;
         bool specialChanged=false;
-        foreach(var line in request.Rows)
+        if (!request.ExpectedInstances.IsDefault && request.ExpectedInstances.Length != request.Rows.Length)
+            throw new InvalidDataException("Discard instance count mismatch");
+        for (int i = 0; i < request.Rows.Length; i++)
         {
+            var line = request.Rows[i];
             if(request.List==0 || (request.List==7 && line.Slot is >=216 and <=271))
             {
                 byte loc=(byte)request.List;
                 var row=LocalItemRules.All(before).SingleOrDefault(r=>r.Location==loc && r.Slot==line.Slot)
                     ??throw new InvalidDataException("Inventory discard source is absent");
+                if (!request.ExpectedInstances.IsDefault && request.ExpectedInstances[i] != row.InstanceId)
+                    throw new InvalidDataException("Inventory discard source instance changed");
                 if(row.Template.TemplateId!=line.Template)
                     throw new InvalidDataException("Inventory discard source template changed");
                 if(line.Count>row.Count || row.Template.Kind!=LocalItemKind.Stackable && line.Count!=1)
@@ -110,6 +131,8 @@ public static class LocalInventoryDiscardRules
                     ??throw new InvalidDataException("Inventory discard source is absent");
                 if(loc==46&&!LocalRuneAssetsRules.NativeBagSlot(special.Template.Kind,line.Slot))
                     throw new InvalidDataException("Only runes and talismans in their bag pages may be discarded");
+                if (!request.ExpectedInstances.IsDefault && request.ExpectedInstances[i] != special.InstanceId)
+                    throw new InvalidDataException("Inventory discard source instance changed");
                 if(special.Template.TemplateId!=line.Template)
                     throw new InvalidDataException("Inventory discard source template changed");
                 if(line.Count!=1)

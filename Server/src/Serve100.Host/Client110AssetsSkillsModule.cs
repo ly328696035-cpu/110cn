@@ -777,7 +777,7 @@ public static class Client110AssetsSkillsModule
                     {
                         AllowClient110Lists = true,
                         ReplayOnly = context.NativeRequestIsNew == false
-                    };
+                    }.BindSources(context.Session.Snapshot);
                 else
                     throw new ProtocolException("Unsupported 110CN inventory discard/material operation");
             }
@@ -878,7 +878,7 @@ public static class Client110AssetsSkillsModule
                 ? "物品保存失败，请稍后重试。"
                 : outcome.Reason switch
                 {
-                    "Inventory discard source template changed" => "该栏位的物品已变化，请重新选择。",
+                    "Inventory discard source template changed" or "Inventory discard source instance changed" => "该栏位的物品已变化，请重新选择。",
                     "Inventory discard quantity exceeds source" => "丢弃数量超过当前持有数量。",
                     "Inventory discard slot is not open" => "该背包栏位尚未开放。",
                     "Inventory discard item type is unsupported" => "该类型物品暂不支持丢弃。",
@@ -1068,8 +1068,9 @@ public static class Client110AssetsSkillsModule
                 return new("Client110DropItemRejected", ex.Message);
             }
 
-            var beforeAssets = context.Session.Snapshot.Get<LocalAssetsSnapshot>();
-            var beforeAccount = context.Session.Snapshot.Get<LocalAccountSnapshot>();
+            var snapshot = context.Session.Snapshot;
+            var beforeAssets = snapshot.Get<LocalAssetsSnapshot>();
+            var beforeAccount = snapshot.Get<LocalAccountSnapshot>();
             uint templateId = 0;
             if (req.List == 0 || (req.List == 7 && req.Slot is >= 216 and <= 271))
             {
@@ -1102,7 +1103,7 @@ public static class Client110AssetsSkillsModule
             {
                 AllowClient110Lists = true,
                 ReplayOnly = context.NativeRequestIsNew == false
-            };
+            }.BindSources(snapshot);
             var result = await context.Session.SubmitAsync(command, token);
             var outcome = result.Outcome as LocalCommerceOutcome
                 ?? throw new ProtocolException("Commerce owner omitted its drop result");
