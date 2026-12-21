@@ -260,4 +260,30 @@ internal static partial class Client110CloudAuditBatch6Tests
             owner.Selected!.Gameplay.SpecialAssets.Items.Single()));
         Check.True(LocalItemRules.Same(supply with { Slot = locked ? (ushort)216 : (ushort)217 }, store.Current.Items.Single()));
     }
+
+    private static async Task MarkRequest(ushort opcode, bool malformed = false, bool stale = false, bool replaced = false)
+    {
+        var store = new InventoryStore();
+        await using var session = new GameSession(8, new LocalAssetsExecutor(store, new SeedOnlyExecutor()));
+        var actor = InventoryOwner(session.Id);
+        var row = StackableAsset(StackableTemplate(70310), 0, 65, 3, locked: opcode is 268 or 269,
+            unlockAt: opcode == 269 ? 2100000000L : null);
+        if (opcode == 706) row = row with { Raw119 = row.Raw119.SetItem(96, 1) };
+        var after = replaced ? row with { InstanceId = Guid.NewGuid() } : row;
+        store.Current = Inventory(actor, after);
+        await session.SubmitAsync(new SeedOnlyCommand([actor, Inventory(actor, row)]));
+        var frames = new List<WirePacket>();
+        var ctx = InventoryRoute(session, frames) with { NativeRequestIsNew = !stale };
+        await InventoryRequest(ctx, opcode, malformed ? [0, 65] : [0, 65, 0]);
+        bool denied = malformed || stale || replaced;
+        var reply = frames.Single();
+        Check.Equal(opcode, reply.Opcode);
+        Check.Equal(denied ? (byte)0 : (byte)1, reply.Body[0]);
+        Check.Equal(opcode switch { 268 => denied ? 7 : 8, 705 or 706 => 4, _ => denied ? 3 : 4 }, reply.Body.Length);
+        Check.Equal(denied ? 0 : 1, store.Commits);
+        var current = store.Current.Items.Single();
+        if (denied) Check.True(LocalItemRules.Same(after, current));
+        else if (opcode is 705 or 706) Check.Equal(opcode == 705 ? (byte)1 : (byte)0, current.Raw119[96]);
+        else Check.True(current.Attributes.Locked && (current.Attributes.UnlockAt is not null) == (opcode == 268));
+    }
 }

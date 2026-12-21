@@ -1163,7 +1163,16 @@ public static class Client110AssetsSkillsModule
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)
         {
-            var (list, slot) = Client110AssetsPackets.ReadBagSortLock(packet.Body);
+            byte list;
+            ushort slot;
+            try { (list, slot) = Client110AssetsPackets.ReadBagSortLock(packet.Body); }
+            catch (ProtocolException error) when (packet.Body.Length > 0)
+            {
+                await ReplyAsync(context, packet.Opcode, packet.Sequence,
+                    Client110AssetsPackets.BagSortLockReply(packet.Body[0], 0, false), token);
+                return new("Client110BagSortLockRejected", error.Message);
+            }
+
             var effect = await context.Session.SubmitAsync(
                 new LocalClient110BagSortLockCommand(list, slot, packet.Opcode == Client110AssetsPackets.BagSortLockOpcode), token);
             var outcome = effect.Outcome as LocalAssetsOutcome
