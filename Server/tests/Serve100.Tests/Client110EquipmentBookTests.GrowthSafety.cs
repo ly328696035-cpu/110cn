@@ -26,6 +26,8 @@ public static partial class Client110EquipmentBookTests
         yield return ("110CN B707 MistGear with a coat film can change within its part", () => MistFilm(false));
         yield return ("110CN B708 archer cannot transform worn MistGear into a job-incompatible result", () => MistWearer(true));
         yield return ("110CN B708 worn MistGear keeps an eligible replacement equipped", () => MistWearer(false));
+        yield return ("110CN B709 identical MistGear selection preserves all collection entries", () => MistRepeat(true));
+        yield return ("110CN B709 MistGear changes with a different final option", () => MistRepeat(false));
         yield break;
     }
 
@@ -167,6 +169,13 @@ public static partial class Client110EquipmentBookTests
     private static Task MistWearer(bool wrongJob)
     {
         MistChange(wrongJob, worn: true, jobs: wrongJob ? (ushort)2 : ushort.MaxValue);
+        return Task.CompletedTask;
+    }
+
+
+    private static Task MistRepeat(bool unchanged)
+    {
+        MistChange(unchanged, unchanged: unchanged);
         return Task.CompletedTask;
     }
 

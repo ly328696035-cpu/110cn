@@ -1415,6 +1415,8 @@ public static partial class LocalClient110GrowthRules
                 Attributes = source.Attributes with { Durability = durability, Epic110Options = nextOpt },
                 Raw119 = raw.ToImmutableArray()
             };
+            if (LocalItemRules.Same(source, updated))
+                throw new InvalidDataException("MistGear already has the selected form and options");
             var next = LocalItemRules.WithItems(before, rows.Select(r => r.InstanceId == source.InstanceId ? updated : r));
             ValidatePlannedAssets(account, nextCharacter, next);
             return new LocalClient110GrowthPlan(cmd, now, seed, nextCharacter, next,
