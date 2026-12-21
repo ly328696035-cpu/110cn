@@ -88,7 +88,7 @@ public static class LocalAutomaticAwakeningRules
         // 旧版全任务券可能先完成三觉，漏掉卷轴任务及其级联折扣。只修复有用券记录且整条三觉链已完成的存档。
         var quests=profile.Quests;
         if(character.Level>=110&&profile.Progression.GrowType>>4==3
-            &&profile.QuestTicketCooldowns.ContainsKey(10319239)
+            &&LocalQuestTicketRules.PerfectAll110Templates.Any(profile.QuestTicketCooldowns.ContainsKey)
             &&quests.Cleared.GetValueOrDefault((ushort)6413)==0
             &&quests.Cleared.GetValueOrDefault((ushort)12313)==0
             &&!quests.Active.ContainsKey(6413)&&!quests.Active.ContainsKey(12313)

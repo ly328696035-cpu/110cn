@@ -12,6 +12,10 @@ public sealed record LocalQuestTicketCompletion(LocalCharacter Character,Immutab
 /// material debits, experience and ordinary item rewards are deliberately absent.</summary>
 public static class LocalQuestTicketRules
 {
+    // Both 110CN templates have the same all-quest action. Keep the IDs shared
+    // by the resource check, completion policy and legacy recovery.
+    public static ImmutableArray<uint> PerfectAll110Templates {get;}=[10319239,490033795];
+
     // Native action130 checks the active/manual lists before sending507. Slot
     // qualification quests have a supported ticket path even when their ordinary
     // combat/material objective is unsupported. Project only eligible metadata;
@@ -133,7 +137,7 @@ public static class LocalQuestTicketRules
         if(ticket.Kind==LocalQuestTicketKind.Assist)
             throw new InvalidDataException("Assist ticket has no proven target quest scope in the matched resources");
         if(ticket.Kind==LocalQuestTicketKind.All&&(ticket.TemplateId==490017395
-            ||ticket.TemplateId==10319239&&!ticket.VerifiedPerfectAll110))
+            ||PerfectAll110Templates.Contains(ticket.TemplateId)&&!ticket.VerifiedPerfectAll110))
             throw new InvalidDataException("This all-quest ticket has no proven exact target scope in the matched resources");
         if(ticket.Kind==LocalQuestTicketKind.AnyQuest&&(ticket.Arguments.IsEmpty
             ||ticket.Arguments.Any(id=>id is 0 or >=30000)||ticket.Arguments.Distinct().Count()!=ticket.Arguments.Length))

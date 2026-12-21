@@ -43,6 +43,8 @@ internal static class QuestTicketRuleTests
         yield return("Quest ticket item candidates qualify the owned source and skip cascades",OwnedCandidates);
         yield return("DPL upper coupon restores only the retired upper-stage endpoint and functional scroll",DplUpper);
         yield return("Verified all-quest ticket clears chained chapters whose prerequisites it also clears",AllTicketsSweepOwnPrerequisites);
+        yield return("Quest ticket 490033795 applies the priest awakening scroll before stage three",()=>PriestScroll(490033795));
+        yield return("Quest ticket 10319239 applies the priest awakening scroll before stage three",()=>PriestScroll(10319239));
     }
 
     private static LocalCharacter Character(byte level=100,byte packed=1)=>new(1,0,"TICKET",0,level,1,0,
@@ -352,8 +354,8 @@ internal static class QuestTicketRuleTests
         var first=Quest(700,20,"epic");
         var second=Quest(701,30,"epic") with {Required=[[700]]};
         var third=Quest(702,40,"epic") with {Required=[[701]]};
-        var ticket=Ticket(LocalQuestTicketKind.All) with {TemplateId=10319239,MinimumLevel=1,VerifiedPerfectAll110=true};
-        var result=Complete(Character(),ticket,first,second,third);
+        var ticket=QuestTicketResourceTests.PerfectTicket110(10319239);
+        var result=Complete(Character(110),ticket,first,second,third);
         Check.True(result.Completed.SequenceEqual(new ushort[]{700,701,702}));
         // An ordinary ticket kind still refuses a pending external prerequisite.
         var side=Quest(703,30,"side") with {Required=[[700]]};
@@ -361,6 +363,32 @@ internal static class QuestTicketRuleTests
         return Task.CompletedTask;
     }
 
+    private sealed class PriestSkills:ILocalSkillCatalog
+    {
+        private static readonly LocalSkillDefinition Wings=new(238,true,85,5,[10],[0,10],[],[2],[],[200,100],[],0,Hash)
+            {QuestDiscount=new(6413,[200,100])};
+        public ImmutableArray<LocalLearnedSkill> Initial(byte job)=>[];
+        public LocalSkillDefinition? Get(byte job,ushort id)=>job==4&&id==238?Wings:null;
+        public ImmutableArray<LocalSkillDefinition> AutomaticAwakeningSkills(byte job)=>job==4?[Wings]:[];
+    }
+    private static Task PriestScroll(uint id)
+    {
+        var ticket=QuestTicketResourceTests.PerfectTicket110(id);
+        var actor=Character(110,0x21);
+        actor=actor with {Job=4,Gameplay=actor.Gameplay with {Skills=[new(238,1,7)]}};
+        // Both quests require stage two. Processing the lower ID first locks out the scroll.
+        var final=Quest(6423,100,"epic") with {AdvancementChain=4,AwakeningAward=new(4,1,3)};
+        var scroll=Quest(12313,100,"epic") with {AdvancementChain=4,CascadeClear=[6413],SkillEffects=[new(4,238,true,false)]};
+        var plan=LocalQuestTicketRules.Complete(actor,ticket,[final,scroll],new PriestSkills());
+        var profile=plan.Character.Gameplay;
+        Check.True(plan.Completed.SequenceEqual(new ushort[]{6413,6423,12313}));
+        Check.Equal((byte)0x31,profile.Progression.GrowType);
+        Check.Equal((ushort)300,profile.Progression.Sp);
+        Check.Equal(new LocalLearnedSkill(238,6,7),profile.Skills.Single());
+        Check.Throws<InvalidDataException>(()=>Complete(actor with {Level=109},ticket,Quest(700,20,"epic")));
+        Check.Throws<InvalidDataException>(()=>Complete(actor,ticket with {VerifiedPerfectAll110=false},Quest(700,20,"epic")));
+        return Task.CompletedTask;
+    }
     private sealed class SkillCatalog : ILocalSkillCatalog    {
         public bool SupportsBranch(byte job,byte grow)=>job==0&&grow==1;
         public ImmutableArray<LocalLearnedSkill> Initial(byte job)=>[];

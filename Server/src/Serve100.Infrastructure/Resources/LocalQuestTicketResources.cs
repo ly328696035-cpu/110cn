@@ -87,10 +87,11 @@ public static class LocalQuestTicketResources
             "impossible contents","action usable place","item category","price","usable period","impossible jobs","unable use grow type",
             "need material","purchase limit","daily purchase limit","value"];
         // 允许调整商店定价，仍按版本、券号、动作和最低等级限定整券清理范围。
-        bool perfectAll110=isClient110&&id==10319239&&policy.Kind==LocalQuestTicketKind.All
+        bool perfectTemplate=LocalQuestTicketRules.PerfectAll110Templates.Contains(id);
+        bool perfectAll110=isClient110&&perfectTemplate&&policy.Kind==LocalQuestTicketKind.All
             &&minimum==110;
         string? reason=policy.Action==0?"Quest ticket native GM action has not been verified":null;
-        if((policy.Kind==LocalQuestTicketKind.All&&id==490017395)||(id==10319239&&!perfectAll110))
+        if((policy.Kind==LocalQuestTicketKind.All&&id==490017395)||(perfectTemplate&&!perfectAll110))
             reason="This all-quest ticket has no proven exact target scope in the matched resources";
         if(!isClient110)
         {

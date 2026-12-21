@@ -17,7 +17,15 @@ internal static class Client110FixedAwakeningTests
         yield return("110CN fixed first awakening prepared rollback and entry recovery commit before N19 then survive reconnect",StorageAndEntry);
         if(!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("DNF110_PVF_PATH"))
             &&!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH")))
+        {
             yield return("110CN actual PVF fixed first awakening job0 level95 grow23 skill85 recovers rank10 without third awakening quests",ActualResources);
+            yield return("110CN actual PVF priest ticket 490033795 and 10319239 complete the scroll before third awakening",PriestTicketSweep);
+            yield return("110CN actual PVF priest ticket recovery restores contract and duel pages without a second refund",PriestTicketPages);
+            yield return("110CN actual PVF priest ticket recovery rejects unrelated and incomplete histories",PriestTicketGuards);
+            yield return("110CN actual PVF priest ticket 490033795 restores second awakening 238 and refunds 240 once on entry",()=>PriestTicketEntry(false));
+            if(!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("S9A1_MYSQL_TEST_CONFIG")))
+                yield return("110CN actual PVF priest ticket MySQL entry commits 238 and its exact SP refund only once",()=>PriestTicketEntry(true));
+        }
     }
 
     private static readonly DateTimeOffset Now=new(2026,12,8,10,0,0,TimeSpan.Zero);
@@ -187,6 +195,145 @@ internal static class Client110FixedAwakeningTests
         await Client110AssetsSkillsModule.ProjectEntryAsync(prior,packet,context,new("LocalEntryTownLoading"),default);
         Check.Equal(1,frames.Count(frame=>frame.Class==0&&frame.Opcode==19));Check.Equal(saved,await fixture.ReadFactsAsync());
         await fixture.Reconnect(Guid.NewGuid());AssertPages(original,fixture.Account.Selected!.Gameplay);
+    }
+
+    private static LocalGameplayProfile PriestHistory(uint ticket)=>LocalGameplayProfile.Empty with
+    {
+        Initialized=true,Progression=LocalProgressionState.Empty with {GrowType=0x31,Sp=570,Tp=4,Hp=100,Mp=80},
+        Quests=LocalQuestState.Empty with {Cleared=new ushort[]{12301,6420,6421,6422,6423}.ToImmutableDictionary(id=>id,_=>(byte)1)},
+        QuestTicketCooldowns=ImmutableDictionary<uint,long>.Empty.Add(ticket,Now.AddDays(-1).ToUnixTimeMilliseconds())
+    };
+    private static LocalAccountSnapshot PriestAccount(LocalGameplayProfile profile,bool contract=false)
+    {
+        var c=Character(profile) with {Level=110,Job=4};
+        return Account(profile,contract) with {Selected=c,Characters=[c]};
+    }
+    private static PvfResourceProvider Resources110()=>new(Environment.GetEnvironmentVariable("DNF110_PVF_PATH")!,
+        Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH")!,budgetPolicy:ResourceBudgetPolicy.Client110);
+
+    private static Task PriestTicketSweep()
+    {
+        using var resources=Resources110();
+        var skills=new LocalSkillCatalog(resources);skills.Prepare([4]);
+        // Skill 240 starts at one free rank. Only paid ranks receive the 35 SP discount.
+        Check.Equal((byte)1,skills.AdvancementGrants(4,110,0x21).Single(row=>row.Id==240).Level);
+        Check.Equal((byte)1,skills.AdvancementGrants(4,110,0x31).Single(row=>row.Id==240).Level);
+        var quests=new LocalQuestCatalog(resources);quests.Prepare([12301,12313,6413,6420,6421,6422,6423]);
+        var stackables=resources.ReadIndex("stackable",resources.BudgetPolicy.MaxListBytes);
+        var start=PriestHistory(490033795);
+        var profile=start with
+        {
+            QuestTicketCooldowns=ImmutableDictionary<uint,long>.Empty,
+            Quests=LocalQuestState.Empty with {Cleared=ImmutableDictionary<ushort,byte>.Empty.Add(12301,1)},
+            Progression=start.Progression with {GrowType=0x21},Skills=[new(240,3,7)]
+        };
+        foreach(uint id in new uint[]{490033795,10319239})
+        {
+            string path=stackables.Entries[id];
+            var ticket=LocalQuestTicketResources.Parse(id,resources.ReadText(path,resources.BudgetPolicy.MaxScriptBytes),
+                resources.Probe(path).Sha256,true);
+            var plan=LocalQuestTicketRules.Complete(PriestAccount(profile).Selected!,ticket,quests.TicketQuests,skills);
+            var saved=plan.Character.Gameplay;
+            Check.True(saved.Quests.Cleared.ContainsKey(12313)&&saved.Quests.Cleared.ContainsKey(6413));
+            Check.Equal((byte)0x31,saved.Progression.GrowType);
+            Check.Equal((byte)6,saved.Skills.Single(s=>s.Id==238).Level);
+            Check.Equal((ushort)(570+2*35),saved.Progression.Sp);Check.True(plan.FunctionalItems.IsEmpty);
+        }
+        return Task.CompletedTask;
+    }
+
+    private static Task PriestTicketPages()
+    {
+        using var resources=Resources110();
+        var skills=new LocalSkillCatalog(resources);skills.Prepare([4]);
+        foreach(uint id in new uint[]{490033795,10319239})
+        {
+            var profile=PriestHistory(id) with
+            {
+                Skills=[new(240,21,7)],SkillStyles=new(0,new([new(238,2,5)],80,10)),DuelSkills=new([new(240,2,7)],11,3)
+            };
+            var saved=LocalAutomaticAwakeningRules.Recover(PriestAccount(profile,true),skills,Now);
+            Check.Equal((byte)7,saved.Skills.Single(row=>row.Id==238).Level);
+            Check.Equal(profile.Skills.Single(),saved.Skills.Single(row=>row.Id==240));
+            Check.Equal((ushort)(570+20*35),saved.Progression.Sp);
+            Check.Equal(new LocalLearnedSkill(238,7,5),saved.SkillStyles!.Other.Skills.Single(row=>row.Id==238));
+            Check.Equal((ushort)380,saved.SkillStyles.Other.Sp);
+            Check.Equal((byte)6,saved.DuelSkills!.Skills.Single(row=>row.Id==238).Level);
+            Check.Equal((ushort)(11+35),saved.DuelSkills.Sp);
+            Check.True(saved.Skills.All(s=>s.Id is not (245 or 249 or 254 or 300)));
+            Check.True(ReferenceEquals(saved,LocalAutomaticAwakeningRules.Recover(PriestAccount(saved,true),skills,Now)));
+        }
+        return Task.CompletedTask;
+    }
+    private static Task PriestTicketGuards()
+    {
+        using var resources=Resources110();
+        var skills=new LocalSkillCatalog(resources);skills.Prepare([4]);
+        var profile=PriestHistory(490033795);var q=profile.Quests;
+        void Unchanged(LocalGameplayProfile input,byte level=110)
+        {
+            var account=PriestAccount(input);var character=account.Selected! with {Level=level};
+            var kept=LocalAutomaticAwakeningRules.Recover(account with {Selected=character,Characters=[character]},skills,Now);
+            Check.True(ReferenceEquals(input.Quests,kept.Quests)&&input.Progression==kept.Progression);
+            Check.True(kept.Skills.All(row=>row.Id!=238));
+        }
+        Unchanged(PriestHistory(490710142));
+        Unchanged(profile with {QuestTicketCooldowns=ImmutableDictionary<uint,long>.Empty});
+        Unchanged(profile,109);
+        Unchanged(profile with {Progression=profile.Progression with {GrowType=0x21}});
+        foreach(ushort id in q.Cleared.Keys)Unchanged(profile with {Quests=q with {Cleared=q.Cleared.Remove(id)}});
+        foreach(ushort id in new ushort[]{12313,6413})
+            Unchanged(profile with {Quests=q with {Active=q.Active.Add(id,new("SYNTHETIC",[1],ImmutableHashSet<string>.Empty))}});
+        return Task.CompletedTask;
+    }
+
+    private static async Task PriestTicketEntry(bool mysql)
+    {
+        using var provider=Resources110();
+        var catalog=new LocalSkillCatalog(provider);catalog.Prepare([4]);
+        await using var fixture=mysql?await QuestCinematicTests.Fixture.CreateMySql(job:4)
+            :await QuestCinematicTests.Fixture.Create("priest-ticket",job:4);
+        var priest=fixture.Account.Selected!;
+        var history=PriestHistory(490033795);
+        var original=priest.Gameplay with
+        {
+            Skills=[new(240,3,102)],Progression=priest.Gameplay.Progression with {GrowType=0x31,Sp=99},
+            Quests=history.Quests,QuestTicketCooldowns=history.QuestTicketCooldowns
+        };
+        await fixture.Save(priest with {Level=110,Gameplay=original});
+        var executor=new LocalSkillsExecutor(fixture.AssetsStore,catalog,fixture.Progression,new ProjectionTail(),()=>Now);
+        string before=await fixture.ReadFactsAsync();
+        var pending=await executor.ExecuteAsync(new LocalAutomaticAwakeningRecoverCommand(),fixture.Context(),default);
+        Check.True(pending.Prepared is not null);pending.Prepared!.Dispose();
+        Check.Equal(before,await fixture.ReadFactsAsync());
+
+        await using var session=new GameSession(16,executor);
+        await fixture.Reconnect(session.Id);
+        var assets=fixture.Assets;
+        await session.SubmitAsync(new Bootstrap(fixture.Account,assets));
+        var frames=new List<WirePacket>();
+        var context=new RouteContext(session,(bytes,_)=>
+        {frames.Add(PacketCodec.Decode(bytes,TransportKind.Game,PacketDirection.ServerToClient));return ValueTask.CompletedTask;},
+            (_,_)=>ValueTask.CompletedTask){Client110Bridge=true,SkillCatalog=catalog};
+        var packet=new WirePacket(TransportKind.Game,PacketDirection.ClientToServer,1,120,55,false,[],[]);
+        await Client110AssetsSkillsModule.ProjectEntryAsync(fixture.Account with {Phase=LocalEntryPhase.Selected},
+            packet,context,new("LocalEntryTownLoading"),default);
+        var saved=session.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay;
+        Check.Equal((ushort)(99+2*35),saved.Progression.Sp);
+        Check.Equal(original.Skills.Single(),saved.Skills.Single(row=>row.Id==240));
+        var learned=saved.Skills.Single(row=>row.Id==238);
+        Check.Equal((byte)6,learned.Level);
+        var notice=frames.Single(frame=>frame.Class==0&&frame.Opcode==19);
+        Check.True(notice.Body.AsSpan().IndexOf(new byte[]{8,checked((byte)learned.Slot),16,0xee,1,24,6})>=0);
+
+        await fixture.Reconnect(Guid.NewGuid());
+        var cold=fixture.Account.Selected!.Gameplay;
+        Check.True(LocalItemRules.SameProfile(saved,cold)&&LocalItemRules.SameAssets(assets,fixture.Assets));
+        Check.True(cold.Quests.Cleared[12313]==1&&cold.Quests.Cleared[6413]==1&&cold.Mailbox.Mails.IsEmpty);
+        string committed=await fixture.ReadFactsAsync();
+        var retry=await executor.ExecuteAsync(new LocalAutomaticAwakeningRecoverCommand(),fixture.Context(),default);
+        Check.True(retry.Prepared is null&&retry.Outcome is LocalGameplayOutcome {Result:LocalGameplayStatus.Unchanged});
+        Check.Equal(committed,await fixture.ReadFactsAsync());
     }
 
     private static Task ActualResources()

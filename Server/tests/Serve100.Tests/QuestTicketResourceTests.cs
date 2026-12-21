@@ -18,7 +18,9 @@ internal static class QuestTicketResourceTests
         yield return("Quest ticket resource action arguments restrictions and native identities remain frozen",Definitions);
         yield return("Quest ticket bounded gift dependency preparation exposes seven DPL rewards",Dependencies);
         yield return("Quest ticket metadata supports unimplemented objectives without relaxing ordinary quests",Metadata);
-        yield return("Quest ticket 10319239 accepts repricing only for the 110 all-quest action",VerifiedPerfectTicket110);
+        yield return("Quest ticket 10319239 accepts repricing only for the 110 all-quest action",()=>VerifiedPerfectTicket110(10319239));
+        yield return("Quest ticket 490033795 accepts repricing only for the 110 all-quest action",()=>VerifiedPerfectTicket110(490033795));
+        yield return("Quest ticket 110 perfect scope leaves unrelated actions and ticket identities unchanged",OtherTicketScopes);
         yield return("Quest ticket action110 table preserves its own exclusions without broadening them",Policy);
     }
 
@@ -110,17 +112,28 @@ internal static class QuestTicketResourceTests
         public LocalSkillDefinition? Get(byte job,ushort id)=>throw new InvalidOperationException("Equipment quest unexpectedly accessed skills");
         public ImmutableArray<LocalLearnedSkill> Initial(byte job)=>throw new InvalidOperationException("Equipment quest unexpectedly reset skills");
     }
-    private static Task VerifiedPerfectTicket110()
+    private static readonly string All110=Ticket.Replace("first awaken clear]` 1 1","all quest clear]`",StringComparison.Ordinal)
+        .Replace("\n50\n","\n110\n",StringComparison.Ordinal);
+    internal static LocalQuestTicketDefinition PerfectTicket110(uint id)=>LocalQuestTicketResources.Parse(id,All110,Hash,true);
+
+    private static Task VerifiedPerfectTicket110(uint id)
     {
-        var script=Ticket.Replace("first awaken clear]` 1 1","all quest clear]`",StringComparison.Ordinal)
-            .Replace("\n50\n","\n110\n",StringComparison.Ordinal);
-        var priced=LocalQuestTicketResources.Parse(10319239,script+"[price]\n1\n",Hash,true);
+        var priced=LocalQuestTicketResources.Parse(id,All110+"[price]\n1\n",Hash,true);
         Check.True(priced.VerifiedPerfectAll110&&priced.UnsupportedReason is null&&priced.ResourceHash==Hash);
-        Check.True(LocalQuestTicketResources.Parse(10319239,Ticket.Replace("\n50\n","\n110\n"),Hash,true).UnsupportedReason is not null);
-        Check.Throws<InvalidDataException>(()=>LocalQuestTicketResources.Parse(10319239,script.Replace("all quest clear]`","all quest clear]` 1"),Hash,true));
-        Check.True(LocalQuestTicketResources.Parse(10319239,script,Hash).UnsupportedReason is not null);
-        Check.True(LocalQuestTicketResources.Parse(10319239,script.Replace("\n110\n","\n109\n"),Hash,true).UnsupportedReason is not null);
-        Check.True(LocalQuestTicketResources.Parse(490017395,script,Hash,true).UnsupportedReason is not null);
+        Check.True(priced.Kind==LocalQuestTicketKind.All&&priced.NativeAction==101&&priced.Arguments.IsEmpty);
+        Check.True(LocalQuestTicketResources.Parse(id,Ticket.Replace("\n50\n","\n110\n"),Hash,true).UnsupportedReason is not null);
+        Check.Throws<InvalidDataException>(()=>LocalQuestTicketResources.Parse(id,All110.Replace("all quest clear]`","all quest clear]` 1"),Hash,true));
+        Check.True(LocalQuestTicketResources.Parse(id,All110,Hash).UnsupportedReason is not null);
+        Check.True(LocalQuestTicketResources.Parse(id,All110.Replace("\n110\n","\n109\n"),Hash,true).UnsupportedReason is not null);
+        Check.True(LocalQuestTicketResources.Parse(id,All110.Replace("\n110\n","\n111\n"),Hash,true).UnsupportedReason is not null);
+        return Task.CompletedTask;
+    }
+    private static Task OtherTicketScopes()
+    {
+        Check.True(PerfectTicket110(490017395).UnsupportedReason is not null);
+        Check.True(PerfectTicket110(123) is {VerifiedPerfectAll110:false,UnsupportedReason:null});
+        Check.True(LocalQuestTicketResources.Parse(490016728,Ticket,Hash,true) is
+            {Kind:LocalQuestTicketKind.FirstAwakening,VerifiedPerfectAll110:false,UnsupportedReason:null});
         return Task.CompletedTask;
     }
     private static Task EquipmentSlotProjection()
