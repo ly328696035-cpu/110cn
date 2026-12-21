@@ -317,6 +317,7 @@ public static class Client110MonsterCollectionResources
             else if (itemId == succDummyId) result.Add(new(1, weight));
             else if (itemId == greatDummyId) result.Add(new(2, weight));
             else if (itemId == superDummyId) result.Add(new(3, weight));
+            else return []; // An unknown outcome cannot be discarded and its probability redistributed.
         }
         return result.ToImmutable();
     }

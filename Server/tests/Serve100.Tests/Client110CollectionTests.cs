@@ -9,6 +9,8 @@ internal static partial class Client110CollectionTests
 {
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN B730 精炼表含未知结果时保留其概率边界", () => Booster(true));
+        yield return ("110CN B730 完整奖池保留失败权重", () => Booster(false));
         yield return ("110CN B729 精炼奖池未载入时禁止默认成功", () => RefineWeights(true));
         yield return ("110CN B729 有效失败权重按比例返还", () => RefineWeights(false));
         yield return ("110CN B728 精炼命中缺失的高阶碎片时不降档交付", () => RefineTarget(true));
@@ -94,6 +96,26 @@ internal static partial class Client110CollectionTests
             Check.Throws<LocalMonsterCollectionRefusal>(() => Rules.ApplyConversion(catalog, Stock(2, 0), 1, 1, 1, 1));
         else
             Check.Equal(1, Rules.ApplyConversion(catalog, Stock(2, 0), 1, 1, 1, 1).ReturnedCount);
+        return Task.CompletedTask;
+    }
+
+    private static Task Booster(bool unknown)
+    {
+        const string pieces = """
+            [piece][no] 1 [grades] 1 [collection no] 1
+            [refine][reward item index] 10 11 12 13 14
+            [cost] 2 [/refine][/piece]
+            """;
+        var catalog = Client110MonsterCollectionResources.Parse("", pieces, "", "", "",
+            _ => $"[booster info][etc] 1 12 10 1 {(unknown ? 99 : 11)} 90 1 [/etc][/booster info]");
+        var weights = catalog.Pieces[1].RefineWeights;
+        if (unknown)
+            Check.True(weights.IsEmpty);
+        else
+        {
+            Check.Equal(100, weights.Sum(row => row.Weight));
+            Check.Equal(0, Rules.RollRefineDelta(catalog.Pieces[1], _ => 50));
+        }
         return Task.CompletedTask;
     }
 }
