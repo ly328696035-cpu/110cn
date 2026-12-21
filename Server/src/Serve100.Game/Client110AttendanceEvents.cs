@@ -607,7 +607,10 @@ public static class Client110AttendanceEventsRules
                 int rewardIndex = w.TotalAttendedWeeks;
                 rewards.Add((cfg.WeeklyRewards[rewardIndex], WeeklyMailTitle, WeeklyMailBody, $"weekly2208:week:{nextSeq}:{rewardIndex + 1}", false));
                 int nextTotal = w.TotalAttendedWeeks + 1;
-                byte markWeek = isBonus ? FindNextUnmarkedWeek(w.WeeklyClaimedMask, duration, currentWeek) : (byte)currentWeek;
+                // A prior bonus can already occupy this week's display slot.
+                byte markWeek = !isBonus && currentWeek <= duration && (w.WeeklyClaimedMask & (1u << currentWeek)) == 0
+                    ? (byte)currentWeek
+                    : FindNextUnmarkedWeek(w.WeeklyClaimedMask, duration);
                 uint nextWeeklyMask = w.WeeklyClaimedMask | (1u << markWeek);
                 var nextIndices = w.AttendedWeekIndices.Contains(markWeek)
                     ? w.AttendedWeekIndices
@@ -970,14 +973,14 @@ public static class Client110AttendanceEventsRules
         return total;
     }
 
-    private static byte FindNextUnmarkedWeek(uint claimedMask, int duration, int currentWeek)
+    private static byte FindNextUnmarkedWeek(uint claimedMask, int duration)
     {
         for (int w = 1; w <= duration; w++)
         {
             if ((claimedMask & (1u << w)) == 0)
                 return (byte)w;
         }
-        return (byte)Math.Clamp(currentWeek, 1, duration);
+        throw new InvalidDataException("No unclaimed weekly attendance slot remains");
     }
 }
 

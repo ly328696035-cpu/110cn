@@ -37,6 +37,8 @@ internal static partial class Client110BattlePassAndAttendanceTests
         yield return ("110CN B781 exact points capacity accepted", () => MileageRoom(false));
         yield return ("110CN B782 underlevel certificate preserved", () => TicketLevel(true));
         yield return ("110CN B782 qualified certificate activates", () => TicketLevel(false));
+        yield return ("110CN B783 second week after first week bonus", () => AdvanceWeek(true));
+        yield return ("110CN B783 second week after ordinary first", () => AdvanceWeek(false));
     }
 
     private sealed record Enter(LocalAccountSnapshot Account, LocalAssetsSnapshot Assets) : SessionCommand;
@@ -151,6 +153,30 @@ internal static partial class Client110BattlePassAndAttendanceTests
     {
         if (edge) Check.Throws<InvalidDataException>(() => UseItem(Op.BattlePassTicketActivate, 490714125, 243, minimum: 111));
         else Check.True(UseItem(Op.BattlePassTicketActivate, 490714125, 243, minimum: 110).Assets.Premium.BattlePass.Advanced);
+        return Task.CompletedTask;
+    }
+
+    private static readonly Client110WeeklyAttendanceConfig WeekConfig = new(7, 4, 20, 3,
+        Enumerable.Repeat(new Client110EventRewardGrant(490031252, 1), 7).ToImmutableArray(), [], null);
+
+    private static State WeekState(int clears)
+        => Rules.NormalizeForTime(null, Catalog.Empty, null, Noon) with
+        {
+            Weekly2208 = new(Rules.ThursdayWeekPeriod(Noon), Rules.ThursdayWeekPeriod(Noon),
+                DungeonClearCount: clears, AttendedWeekIndices: [])
+        };
+
+    private static Task AdvanceWeek(bool edge)
+    {
+        var start = Rules.ThursdayWeekPeriod(Noon) - 7 * 86400;
+        var state = WeekState(4) with { Weekly2208 = WeekState(4).Weekly2208 with
+        {
+            SeasonStartWeekPeriod = start, TotalAttendedWeeks = edge ? 2 : 1, BonusUsedCount = edge ? 1 : 0,
+            WeeklyClaimedMask = edge ? 6u : 2u, AttendedWeekIndices = edge ? [1, 2] : [1]
+        } };
+        var result = MakePlan(new(1, Op.Weekly2208Attend), Catalog.Empty with { Weekly2208 = WeekConfig }, state).Next.Weekly2208;
+        Check.Equal(edge ? 14u : 6u, result.WeeklyClaimedMask);
+        Check.Equal(result.TotalAttendedWeeks, result.AttendedWeekIndices.Distinct().Count());
         return Task.CompletedTask;
     }
 }
