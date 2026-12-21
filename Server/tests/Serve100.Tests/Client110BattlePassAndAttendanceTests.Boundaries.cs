@@ -55,6 +55,8 @@ internal static partial class Client110BattlePassAndAttendanceTests
         yield return ("110CN B790 last readable event ID", () => ReadLimit(false));
         yield return ("110CN B791 unknown action and invalid tab preserve preferences", () => TabValidity(true));
         yield return ("110CN B791 switch to last tab", () => TabValidity(false));
+        yield return ("110CN B792 repeat dismissal is read only", () => DismissOnce(true));
+        yield return ("110CN B792 new dismissal advances operation", () => DismissOnce(false));
     }
 
     private sealed record Enter(LocalAccountSnapshot Account, LocalAssetsSnapshot Assets) : SessionCommand;
@@ -281,6 +283,15 @@ internal static partial class Client110BattlePassAndAttendanceTests
             Check.Throws<InvalidDataException>(() => MakePlan(new(1, Op.EventCenterAction, 2, 65536), state: state));
         }
         else Check.Equal((ushort)3, MakePlan(new(1, Op.EventCenterAction, 0, 3), state: state).Next.EventCenter.LastTabType);
+        return Task.CompletedTask;
+    }
+
+    private static Task DismissOnce(bool edge)
+    {
+        var state = WeekState(0) with { EventCenter = new(0, edge ? [313u] : []) };
+        var plan = MakePlan(new(1, Op.EventCenterAction, 2, 313), state: state);
+        Check.Equal(313u, plan.Next.EventCenter.DismissedRedDots.Single());
+        Check.Equal(edge ? 0L : 1L, plan.Next.OperationSequence);
         return Task.CompletedTask;
     }
 }

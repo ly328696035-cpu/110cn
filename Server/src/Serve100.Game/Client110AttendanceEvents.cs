@@ -795,6 +795,8 @@ public static class Client110AttendanceEventsRules
                 }
                 else
                     throw new InvalidDataException("Invalid event center request");
+                if (ec == current.EventCenter && SameState(previous, current))
+                    return new(request, previous, previous, character, before, nowSec, false, false, false);
                 nextState = current with { EventCenter = ec, OperationSequence = nextSeq };
                 break;
             }
