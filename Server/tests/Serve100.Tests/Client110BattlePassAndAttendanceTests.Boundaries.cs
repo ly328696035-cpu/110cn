@@ -47,6 +47,8 @@ internal static partial class Client110BattlePassAndAttendanceTests
         yield return ("110CN B786 last recorded clear", () => CappedClears(false));
         yield return ("110CN B787 missing weekly struct rejected", () => WeeklyShape(true));
         yield return ("110CN B787 padded weekly struct accepted", () => WeeklyShape(false));
+        yield return ("110CN B788 fourth cumulative tier badge", () => DailyBadge(true));
+        yield return ("110CN B788 third cumulative tier badge", () => DailyBadge(false));
     }
 
     private sealed record Enter(LocalAccountSnapshot Account, LocalAssetsSnapshot Assets) : SessionCommand;
@@ -226,6 +228,16 @@ internal static partial class Client110BattlePassAndAttendanceTests
             Client110AttendanceEventPackets.ReadWeeklyAttendance1107(new byte[13]);
             Client110AttendanceEventPackets.ReadWeeklyAttendance1107(new byte[16]);
         }
+        return Task.CompletedTask;
+    }
+
+    private static Task DailyBadge(bool edge)
+    {
+        var tiers = Enumerable.Range(1, edge ? 4 : 3).Select(i => new Client110DailyAccumulateReward(i, new(490033665, 1)));
+        var cfg = Catalog.Empty with { Daily2370 = new(false, Enumerable.Repeat(new Client110EventRewardGrant(490033665, 1), 5).ToImmutableArray(), tiers.ToImmutableArray()) };
+        var state = State.Empty with { Daily2370 = new(Rules.DayPeriod(Noon), 4, edge ? 7u : 3u) };
+        var notice = View.ToEventCenterNotice(state, cfg, null, BuildSampleActor(Noon).Account, new HashSet<ushort> { 2370 }, Noon);
+        Check.Equal((byte)1, notice[2]);
         return Task.CompletedTask;
     }
 }

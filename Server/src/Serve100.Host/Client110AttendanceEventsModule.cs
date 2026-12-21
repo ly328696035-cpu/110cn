@@ -854,7 +854,7 @@ public static class Client110AttendanceEventsModule
         if (activeEvents.Contains(Client110AttendanceEventPackets.DailyAttendanceEventId) && catalog.Daily2370 is { } dailyCfg)
         {
             var notice = ToDaily2370Notice(state, dailyCfg, now);
-            bool claimable = !notice.TodayAttended || notice.Tier0State == 1 || notice.Tier1State == 1 || notice.Tier2State == 1;
+            bool claimable = !notice.TodayAttended || notice.Tier0State == 1 || notice.Tier1State == 1 || notice.Tier2State == 1 || notice.Tier3State == 1;
             if (claimable && !dismissed.Contains(Client110AttendanceEventPackets.DailyAttendanceEventId))
                 redDots.Add(new(Client110AttendanceEventPackets.DailyAttendanceEventId, 1));
         }
