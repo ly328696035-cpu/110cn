@@ -9,6 +9,8 @@ internal static partial class Client110CollectionTests
 {
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN B727 精炼前预留全部可能产出的容量", () => RefineCapacity(true));
+        yield return ("110CN B727 两次精炼完整到账", () => RefineCapacity(false));
         yield return ("110CN B726 批量分解不再扣全额却只给部分碎片", () => Decompose(true));
         yield return ("110CN B726 两份分解恰好装满", () => Decompose(false));
     }
@@ -43,6 +45,25 @@ internal static partial class Client110CollectionTests
             var result = Rules.ApplyConversion(Catalog(), state, 2, 1, 2, 2);
             Check.Equal(0, result.Next.GetMonster(1).Pieces[2]);
             Check.Equal(Limit, result.Next.GetMonster(1).Pieces[1]);
+            Check.Equal(2, result.Deltas.Single().DeltaCount);
+        }
+        return Task.CompletedTask;
+    }
+
+    private static Task RefineCapacity(bool full)
+    {
+        int draws = 0;
+        var state = Stock(4, Limit - (full ? 1 : 2));
+        if (full)
+        {
+            Check.Throws<LocalMonsterCollectionRefusal>(() => Rules.ApplyConversion(Catalog(), state, 1, 1, 1, 2, _ => draws++));
+            Check.Equal(0, draws);
+        }
+        else
+        {
+            var result = Rules.ApplyConversion(Catalog(), state, 1, 1, 1, 2, _ => draws++);
+            Check.Equal(2, draws);
+            Check.Equal(Limit, result.Next.GetMonster(1).Pieces[2]);
             Check.Equal(2, result.Deltas.Single().DeltaCount);
         }
         return Task.CompletedTask;

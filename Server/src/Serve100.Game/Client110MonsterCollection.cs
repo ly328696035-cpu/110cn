@@ -244,6 +244,19 @@ public static class Client110MonsterCollectionRules
             if (owned < totalCost)
                 throw new LocalMonsterCollectionRefusal(0x72, $"Insufficient piece {pieceNo}: have {owned}, need {totalCost}");
 
+            if (!piece.RefineWeights.IsDefaultOrEmpty)
+            {
+                foreach (var chance in piece.RefineWeights)
+                {
+                    if (chance.Weight <= 0 || chance.GradeDelta <= 0)
+                        continue;
+                    var possible = catalog.FindPieceByGrade(collectionNo, Math.Min(5, piece.Grade + chance.GradeDelta));
+                    if (possible is not null && progress.Pieces.TryGetValue(possible.No, out int have)
+                        && have > Client110MonsterCollectionCatalog.MaxPieceQuantity - count)
+                        throw new LocalMonsterCollectionRefusal(3, $"Insufficient space for refined piece {possible.No}");
+                }
+            }
+
             var pieces = progress.Pieces.SetItem(pieceNo, owned - totalCost);
             var gainedByPiece = new Dictionary<int, int>();
             int returned = 0;
