@@ -8,6 +8,8 @@ internal static partial class Client110CollectionTests
 {
     public static IEnumerable<(string, Func<Task>)> DatabaseCases()
     {
+        yield return ("110CN B742 登记材料按事务时钟和开放格复核", () => RegisterDeadline(true));
+        yield return ("110CN B742 到期前一秒能登记", () => RegisterDeadline(false));
         yield return ("110CN B741 登记前确认账号仓库和角色版本", () => RegisterRevision(true));
         yield return ("110CN B741 当前版本可准备并回滚登记", () => RegisterRevision(false));
         yield return ("110CN B740 组奖励缺件时保留登记材料和资格", () => CompleteRewards(true));
@@ -130,5 +132,25 @@ internal static partial class Client110CollectionTests
                 Check.True(write.Success.Outcome is Client110AdventureCollectionOutcome { RegisteredItemId: 3601 });
             }
             await f.VerifySource();
+        });
+
+    private static LocalItemTemplate Timed(uint id) => Material(id) with { RelativeLifetimeSeconds = 60, PvfGiftItem = true };
+
+    private static Task RegisterDeadline(bool expired)
+        => WithSource(Timed(3601), async f =>
+        {
+            f.Clock.Now += expired ? 60 : 59;
+            if (expired)
+            {
+                await Check.ThrowsAsync<LocalAdventureCollectionRefusal>(async () => { using var write = await f.Register(); });
+                await f.VerifySource();
+            }
+            else
+            {
+                using var write = await f.Register();
+                Check.True(write.Commit() is null);
+                var result = (Client110AdventureCollectionOutcome)write.Success.Outcome!;
+                Check.True((await f.Store.ReadAdventureCollectionAsync(result.Account!, default)).CardItems.Contains(3601u));
+            }
         });
 }

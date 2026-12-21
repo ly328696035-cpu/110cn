@@ -75,6 +75,12 @@ internal sealed partial class MySqlStateStore : IClient110AdventureCollectionSto
             if (item is null)
                 throw new LocalAdventureCollectionRefusal(0x72, "Target item not found in slot");
 
+            var now = _clock.GetUtcNow();
+            if ((location == 0 && !LocalItemQuickSlots.OpenInventory(item, before))
+                || LocalFixedExpirationPolicy.IsExpired(item, now.ToUnixTimeSeconds())
+                || (catalog.DeleteMaterialItem && item.Attributes.Locked))
+                throw new LocalAdventureCollectionRefusal(3, "Adventure collection item unavailable");
+
             uint canonicalId = section.CanonicalItemId(item.Template.TemplateId);
             if (!section.Accepts(canonicalId))
                 throw new LocalAdventureCollectionRefusal(3, $"Item {item.Template.TemplateId} is not part of collection type {request.CollectionType}");
@@ -106,7 +112,6 @@ internal sealed partial class MySqlStateStore : IClient110AdventureCollectionSto
 
             var nextState = previous.WithType(request.CollectionType, nextItems, nextGroups);
 
-            var now = _clock.GetUtcNow();
             var consume = catalog.DeleteMaterialItem
                 ? ImmutableArray.Create(new LocalAssetDebit(item.InstanceId, 1, item))
                 : ImmutableArray<LocalAssetDebit>.Empty;
@@ -127,7 +132,7 @@ internal sealed partial class MySqlStateStore : IClient110AdventureCollectionSto
             {
                 try
                 {
-                    var proposed = LocalAssetMutations.PlanChange(current, before, consume, grants.ToImmutable(), new());
+                    var proposed = LocalAssetMutations.PlanChange(current, before, consume, grants.ToImmutable(), new(), debitTime: now);
                     assetsWrite = await PrepareGameplayChangeCore(current, before, current.Selected!, proposed, null, token, sharedWrite: write);
                     touchedOrdinaryBag = location == 0 || grants.Count > 0;
                     touchedAccountCargo = location == 12;
@@ -137,7 +142,7 @@ internal sealed partial class MySqlStateStore : IClient110AdventureCollectionSto
                     // Bag full fallback: consume source item and deliver group rewards atomically via system mail.
                     var proposedAfterConsume = consume.IsEmpty
                         ? before
-                        : LocalAssetMutations.PlanChange(current, before, consume, [], new());
+                        : LocalAssetMutations.PlanChange(current, before, consume, [], new(), debitTime: now);
                     var targetChar = current.Selected!;
                     var mailbox = targetChar.Gameplay.Mailbox;
                     int idx = 0;
