@@ -18,6 +18,8 @@ public static partial class Client110EquipmentBookTests
         yield return ("110CN B703 Seon upgrade retains the instance and reinforcement", () => SeonMapping(false));
         yield return ("110CN B704 fusion exchange cannot overburden the bag after template replacement", () => ExchangeWeight(true));
         yield return ("110CN B704 fusion exchange permits exact final weight", () => ExchangeWeight(false));
+        yield return ("110CN B705 unregistered exchange group cannot spend MistGear options", () => MistMode(true));
+        yield return ("110CN B705 MistGear accepts the existing form-change mode zero", () => MistMode(false));
         yield break;
     }
 
@@ -103,6 +105,41 @@ public static partial class Client110EquipmentBookTests
         var cmd = new LocalClient110MistGearExchangeCommand(1, 9, 100301597, 0, 100301599, 6, 0, 0, 0, 0, 0);
         if (overweight) Check.Throws<InvalidDataException>(() => BookPlan(account, before, cmd, catalog));
         else Check.Equal(20L, LocalAssetCarryingRules.Weight(BookPlan(account, before, cmd, catalog).Assets));
+        return Task.CompletedTask;
+    }
+
+
+    private static void MistChange(bool reject, uint group = 10, byte targetLevel = 105, bool fused = false,
+        ushort part = 14, bool worn = false, ushort jobs = ushort.MaxValue, bool unchanged = false)
+    {
+        var item = MakeEquip(100051112, worn ? (byte)3 : (byte)0, worn ? (ushort)14 : (ushort)9,
+            LocalItemKind.Equipment, 14, 105, fusion: fused ? new LocalAmalgamationState(100230903) { Group = 6 } : null,
+            epic110: new(800_000, 40001, 40002, 40003, 40004, IsMistGear: true, ExtraFlags: 1));
+        var account = worn ? ReadyAccount(item) : ReadyAccount();
+        var hero = account.Selected!;
+        ushort last = unchanged ? (ushort)40004 : (ushort)40005;
+        hero = hero with { Job = worn ? (byte)16 : hero.Job, Gameplay = LocalCustomOptionCollectionRules.AddOptions(hero.Gameplay, part, [40001, 40002, 40003, last]) };
+        account = account with { Selected = hero, Characters = [hero] };
+        var before = MakeAssets(account, 0, item);
+        var catalog = new FakeGrowthCatalog { Options = [40001, 40002, 40003, 40004, 40005] };
+        uint destination = unchanged ? 100051112u : 100051198u;
+        catalog.Templates[destination] = EquipTemplate(destination, LocalItemKind.Equipment, part, targetLevel) with { UsableJobs = jobs };
+        var cmd = new LocalClient110MistGearExchangeCommand(1, item.Slot, 100051112, item.Location, destination, group,
+            40001, 40002, 40003, last, 1);
+        LocalAssetsRules.Validate(before, account);
+        if (reject) Check.Throws<InvalidDataException>(() => BookPlan(account, before, cmd, catalog));
+        else
+        {
+            var plan = BookPlan(account, before, cmd, catalog);
+            var after = LocalItemRules.All(plan.Assets).Single();
+            Check.True(after.InstanceId == item.InstanceId && after.Attributes.Epic110Options?.Option3 == last);
+            Check.True(plan.Character.Gameplay.CustomOptionCollection.Values.All(n => n == 0));
+        }
+    }
+
+    private static Task MistMode(bool unknown)
+    {
+        MistChange(unknown, group: unknown ? 999u : 0u);
         return Task.CompletedTask;
     }
 

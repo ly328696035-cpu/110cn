@@ -1245,6 +1245,10 @@ public static partial class LocalClient110GrowthRules
             return PlanFusionExchange(account, before, character, cmd, fusionExchange, catalog, now, seed);
         }
 
+        // Zero is the existing form-change request. Other groups need a known MistGear or fusion rule.
+        if (cmd.ExchangeType is not (0 or 10 or 11 or 13 or 14))
+            throw new InvalidDataException("Unsupported MistGear exchange group");
+
         if (cmd.SourceList is not (0 or 3) || cmd.SourceSlot > ushort.MaxValue)
             throw new InvalidDataException("MistGear exchange source slot is invalid");
 

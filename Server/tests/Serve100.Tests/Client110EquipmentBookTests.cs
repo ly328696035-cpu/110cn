@@ -183,7 +183,8 @@ public static partial class Client110EquipmentBookTests
             => isSeon110 ? Client110GrowthCatalog.DefaultSeon110Exp[Math.Clamp(level, 1, 40)] : Client110GrowthCatalog.DefaultLevel105Exp[Math.Clamp(level, 1, 80)];
         public int LevelForExp(ulong exp, bool isSeon110 = false) => isSeon110 ? 1 : 80;
         public ulong MaxExp(bool isSeon110 = false) => isSeon110 ? Client110GrowthCatalog.DefaultSeon110Exp[^1] : Client110GrowthCatalog.DefaultLevel105Exp[^1];
-        public ImmutableArray<ushort> ValidCustomOptions(uint templateId, ushort wornSlot) => [101, 102, 103, 104];
+        public ImmutableArray<ushort> Options { get; init; } = [101, 102, 103, 104];
+        public ImmutableArray<ushort> ValidCustomOptions(uint templateId, ushort wornSlot) => Options;
         public Client110GrowthItemMeta? InspectStackable(uint templateId) => null;
         public LocalItemTemplate? PrepareEquipmentTemplate(uint templateId) => Templates.GetValueOrDefault(templateId);
         public LocalItemTemplate? PrepareStackableTemplate(uint templateId) => Templates.GetValueOrDefault(templateId);
