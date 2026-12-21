@@ -1800,7 +1800,7 @@ public sealed class LocalClient110GrowthExecutor(
                     {
                         Owner = new(account.Account, account.OwnerGuid, account.Epoch, account.Selected!.Id,
                             context.Snapshot.Get<LocalChannelState>()?.SelectionGeneration ?? 0),
-                        WeaponCore = weaponRow.Raw119
+                        Weapon = weaponRow
                     };
                 }
                 else if (command is LocalClient110BakalWeaponFlameApplyCommand)

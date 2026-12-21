@@ -982,6 +982,16 @@ public static partial class Client110EquipmentBookTests
         public ValueTask<IPreparedLocalAssetsWrite> PrepareGameplayChangeAsync(LocalAccountSnapshot expected, LocalAssetsSnapshot before, LocalCharacter nextCharacter, LocalAssetsSnapshot next, CancellationToken token)
             => PrepareCore(expected, before, nextCharacter, next);
 
+        public int GrowthWrites { get; private set; }
+
+        public ValueTask<IPreparedLocalAssetsWrite> PrepareClient110GrowthAsync(
+            LocalAccountSnapshot expected, LocalAssetsSnapshot before, LocalClient110GrowthPlan plan, CancellationToken token)
+        {
+            LocalClient110GrowthRules.ValidatePlan(expected, before, plan);
+            GrowthWrites++;
+            return PrepareCore(expected, before, plan.Character, plan.Assets);
+        }
+
         private ValueTask<IPreparedLocalAssetsWrite> PrepareCore(LocalAccountSnapshot expected, LocalAssetsSnapshot before, LocalCharacter nextCharacter, LocalAssetsSnapshot next)
         {
             var materializedRows = LocalItemRules.All(next)

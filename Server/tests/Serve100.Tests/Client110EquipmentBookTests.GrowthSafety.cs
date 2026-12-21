@@ -51,6 +51,8 @@ public static partial class Client110EquipmentBookTests
         yield return ("110CN B718 other gacha kind cannot start a flame roll", () => FlameMode(false, 3));
         yield return ("110CN B719 exhausted exclusion pool cannot return a banned flame", () => FlamePool(true));
         yield return ("110CN B719 remaining flame candidate obeys current and excluded options", () => FlamePool(false));
+        yield return ("110CN B720 a replaced film with identical lanes cannot receive an old flame", () => FlameSnapshot(true));
+        yield return ("110CN B720 unchanged original film accepts its own flame candidate", () => FlameSnapshot(false));
         yield break;
     }
 
@@ -385,6 +387,42 @@ public static partial class Client110EquipmentBookTests
     {
         RollDragon(exhausted, 1, 2, exhausted ? [110, 181] : [181]);
         return Task.CompletedTask;
+    }
+
+
+    private static async Task FlameSnapshot(bool changed, bool keep = false)
+    {
+        var store = new InMemoryCommerceStore();
+        var catalog = DragonCatalog();
+        catalog.BakalRules = catalog.BakalRules! with { OutputWeapons = [101001067, 101001068] };
+        var executor = new LocalClient110GrowthExecutor(store, catalog, new SeedOnlyExecutor(), () => 1_700_000_000, () => 7);
+        await using var session = new GameSession(8, executor);
+        var account = ReadyAccount() with { OwnerGuid = session.Id };
+        var weapon = MakeEquip(101001101, 0, 9, LocalItemKind.Weapon, 12, 110,
+            fusion: new LocalAmalgamationState(101001067) { Group = 7 }, bakalOpt0: 1, bakalOpt1: 2, bakalOpt2: 120);
+        var before = MakeAssets(account, 0, weapon, MakeStack(10340761, 121, 2));
+        store.Seed(session.Id, before);
+        await session.SubmitAsync(new MistSeedCommand([account, before]));
+        var rolled = await session.SubmitAsync(new LocalClient110BakalWeaponFlameRollCommand(1, 0, 9, 121));
+        Check.True(rolled.Outcome is LocalClient110GrowthOutcome { StatusKind: LocalClient110GrowthStatus.Succeeded });
+        var pending = session.Snapshot.Get<LocalBakalPendingRoll>()!;
+        var current = session.Snapshot.Get<LocalAssetsSnapshot>()!;
+        if (changed)
+        {
+            var rows = LocalItemRules.All(current).Select(row => row.InstanceId != weapon.InstanceId ? row :
+                keep ? row with { Raw119 = row.Raw119.SetItem(114, 20) } : row with { Attributes = row.Attributes with { Amalgamation = new LocalAmalgamationState(101001068) { Group = 7 } } });
+            var replacement = LocalItemRules.WithItems(current, rows);
+            store.Seed(session.Id, replacement);
+            await session.SubmitAsync(new MistSeedCommand([session.Snapshot.Get<LocalAccountSnapshot>()!, replacement]));
+        }
+        var cmd = new LocalClient110BakalWeaponFlameApplyCommand(2, 9, 101001101, keep ? (byte)1 : (byte)0);
+        var applied = (LocalClient110GrowthOutcome)(await session.SubmitAsync(cmd)).Outcome!;
+        Check.Equal(changed ? LocalClient110GrowthStatus.Rejected : LocalClient110GrowthStatus.Succeeded, applied.StatusKind);
+        var actual = await store.ReadAssetsAsync(account, default);
+        var now = LocalItemRules.All(actual).Single(r => r.Slot == 9);
+        Check.Equal(keep || changed ? (byte)120 : pending.CandidateOption2, now.Raw119[116]);
+        if (!changed)
+            Check.True(session.Snapshot.Get<LocalBakalPendingRoll>()?.WeaponInstanceId == Guid.Empty);
     }
 
 }

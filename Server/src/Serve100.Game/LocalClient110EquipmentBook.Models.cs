@@ -101,7 +101,7 @@ public sealed record LocalBakalPendingRoll(
     byte CandidateOption2) : IModuleState
 {
     internal LocalCommerceOwnerScope? Owner { get; init; }
-    internal ImmutableArray<byte> WeaponCore { get; init; }
+    internal LocalItemAsset? Weapon { get; init; }
 }
 
 // ======================== 110CN 装备之力魔法书：8 条新增原子命令 ========================
