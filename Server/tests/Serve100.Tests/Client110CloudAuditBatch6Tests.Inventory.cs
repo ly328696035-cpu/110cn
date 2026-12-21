@@ -47,4 +47,32 @@ internal static partial class Client110CloudAuditBatch6Tests
         Check.Equal(0, store.Reads);
         Check.Equal(reject, store.State.Categories.ContainsKey(2));
     }
+
+    private static RouteContext InventoryRoute(GameSession session, List<WirePacket> frames)
+        => new(session, (raw, _) =>
+        {
+            frames.Add(PacketCodec.Decode(raw, TransportKind.Game, PacketDirection.ServerToClient));
+            return ValueTask.CompletedTask;
+        }, (_, _) => ValueTask.CompletedTask) { Client110Bridge = true, NativeRequestIsNew = true };
+
+    private static Task<RouteResult> InventoryRequest(RouteContext ctx, ushort opcode, byte[] body, CancellationToken token = default)
+    {
+        var packet = new WirePacket(TransportKind.Game, PacketDirection.ClientToServer, 1, opcode, 3, false, body, []);
+        var routes = opcode == 2032 ? Client110ItemDictionaryBookmarkModule.Routes() : Client110AssetsSkillsModule.CommandRoutes();
+        return routes.Single(pair => pair.Key == packet.Key).Value.HandleAsync(packet, ctx, token).AsTask();
+    }
+
+    private static async Task BookmarkRepeat(bool stale)
+    {
+        var store = new BookmarkStore();
+        await using var session = new GameSession(8, new Client110ItemDictionaryBookmarkExecutor(store, new SeedOnlyExecutor()));
+        await session.SubmitAsync(new SeedOnlyCommand([InventoryOwner(session.Id)]));
+        var frames = new List<WirePacket>();
+        var ctx = InventoryRoute(session, frames) with { NativeRequestIsNew = !stale };
+        await InventoryRequest(ctx, 2032, [4, 2, 0, 0, 0, 0, 0]);
+        Check.Equal(stale ? 0 : 1, store.Writes);
+        Check.Equal(stale ? 1 : 0, store.Reads);
+        Check.Equal((ushort)2224, frames.Single().Opcode);
+        Check.Bytes(stale ? [1, 0, 0, 0, 2, 0, 1, 0, 7, 0, 0, 0] : [0, 0, 0, 0], frames.Single().Body);
+    }
 }

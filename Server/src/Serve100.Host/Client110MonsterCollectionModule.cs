@@ -283,8 +283,11 @@ internal sealed class Client110ItemDictionaryBookmarkModule : IFrameHandler
         try { req = Client110ItemDictionaryBookmarkPackets.ReadRequest(packet.Body); }
         catch (ProtocolException ex) { return new("Client110ItemDictionaryBookmarkRejected", ex.Message); }
 
-        var effect = await context.Session.SubmitAsync(
-            new Client110ItemDictionaryBookmarkCommand(req.Operation, req.Category, req.ItemId, req.Flag), token);
+        // A replayed clear must never erase bookmarks collected after the original request.
+        bool replay = context.NativeRequestIsNew == false && req.Operation is 1 or 2 or 4;
+        var command = new Client110ItemDictionaryBookmarkCommand(
+            replay ? Client110ItemDictionaryBookmarkPackets.OpQuery : req.Operation, req.Category, req.ItemId, req.Flag);
+        var effect = await context.Session.SubmitAsync(command, token);
         if (effect.Outcome is not Client110ItemDictionaryBookmarkOutcome { Error: 0 } outcome)
             return new("Client110ItemDictionaryBookmarkRejected", (effect.Outcome as Client110ItemDictionaryBookmarkOutcome)?.Reason ?? "Rejected");
 
