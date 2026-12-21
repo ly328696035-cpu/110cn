@@ -29,6 +29,8 @@ internal static partial class Client110BattlePassAndAttendanceTests
     {
         yield return ("110CN B778 mail fallback does not leak staged inventory", () => ContractFallback(true));
         yield return ("110CN B778 ordinary contract converted once", () => ContractFallback(false));
+        yield return ("110CN B779 stale upgrade hint cannot consume material", () => CargoHint(true));
+        yield return ("110CN B779 catalog voucher upgrades cargo", () => CargoHint(false));
     }
 
     private sealed record Enter(LocalAccountSnapshot Account, LocalAssetsSnapshot Assets) : SessionCommand;
@@ -102,6 +104,26 @@ internal static partial class Client110BattlePassAndAttendanceTests
         Check.Equal(edge, plan.MailDelivered);
         Check.True(!plan.Assets.Items.Any(row => row.Template.TemplateId == id));
         Check.Equal(!edge, plan.Assets.Premium.GrowthExpiresAt > 0);
+        return Task.CompletedTask;
+    }
+
+    private static Client110AttendanceEventsPlan UseItem(Op operation, uint id, int hint, uint prior = 0, byte minimum = 1)
+    {
+        var (account, assets, templates) = BuildSampleActor(Noon);
+        var template = MakeStackableTemplate(id) with { MinimumLevel = minimum };
+        var grant = LocalGiftBoxRules.Grant(template, 1, Noon);
+        var bag = Materialize(LocalAssetMutations.PlanGrant(account, assets, [grant])) with { AccountCargoCapacity = 8 };
+        var slot = bag.Items.Single(x => x.Template.TemplateId == id).Slot;
+        var state = State.Empty with { CharacterFatigueMileage = ImmutableDictionary<string, uint>.Empty.Add("1", prior) };
+        var cargo = new LocalAccountCargoDefinition(60, [new(8, 16, 100_000_000, 0, 0, 1000, -1)]);
+        return Rules.Plan(account, bag, state, new(1, operation, slot, hint), Catalog.Empty,
+            operation == Op.BattlePassTicketActivate ? BuildSample110BattlePassDefinition() : null, templates, Noon, cargo);
+    }
+
+    private static Task CargoHint(bool edge)
+    {
+        if (edge) Check.Throws<InvalidDataException>(() => UseItem(Op.AccountCargoVoucherUpgrade, 490033665, 1));
+        else Check.True(UseItem(Op.AccountCargoVoucherUpgrade, 490714210, 1).AccountCargoUpgraded);
         return Task.CompletedTask;
     }
 }

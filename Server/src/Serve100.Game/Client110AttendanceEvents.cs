@@ -799,7 +799,7 @@ public static class Client110AttendanceEventsRules
                     || LocalFixedExpirationPolicy.IsExpired(source, nowSec)
                     || !LocalItemQuickSlots.OpenInventory(source, before))
                     throw new InvalidDataException("账号金库升级工具状态无效或已锁定");
-                if (!catalog.IsAccountCargoUpgradeVoucher(source.Template.TemplateId) && request.Arg1 != 1)
+                if (!catalog.IsAccountCargoUpgradeVoucher(source.Template.TemplateId))
                     throw new InvalidDataException($"道具 {source.Template.TemplateId} 不是账号金库升级工具");
                 if (character.Level < source.Template.MinimumLevel)
                     throw new InvalidDataException("角色等级不足，无法使用账号金库升级工具");

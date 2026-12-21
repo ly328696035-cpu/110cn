@@ -368,20 +368,11 @@ public static class Client110AttendanceEventsModule
             return new("Client110AccountCargoUpgradeRejected", "Account cargo upgrade voucher must be in ordinary bag");
         }
 
-        int verifiedFlag = 0;
-        if (attendanceCatalog is not null
-            && context.Session.Snapshot.Get<LocalAssetsSnapshot>() is { } snapAssets
-            && LocalItemRules.All(snapAssets).SingleOrDefault(r => r.Location == 0 && r.Slot == dto.Slot) is { } row
-            && attendanceCatalog.IsAccountCargoUpgradeVoucher(row.Template.TemplateId))
-        {
-            verifiedFlag = 1;
-        }
-
         SessionResult effect;
         try
         {
             effect = await context.Session.SubmitAsync(
-                new Client110AttendanceEventsCommand(sequence, Client110AttendanceOperation.AccountCargoVoucherUpgrade, dto.Slot, verifiedFlag), token);
+                new Client110AttendanceEventsCommand(sequence, Client110AttendanceOperation.AccountCargoVoucherUpgrade, dto.Slot), token);
         }
         catch (NotSupportedException)
         {
