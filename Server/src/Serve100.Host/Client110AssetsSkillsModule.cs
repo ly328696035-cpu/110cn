@@ -972,6 +972,15 @@ public static class Client110AssetsSkillsModule
                 return new("Client110ItemLockRejected", ex.Message);
             }
 
+            if (context.NativeRequestIsNew == false)
+            {
+                byte[] rejection = op == LocalItemLockOperation.Unlock
+                    ? Client110ItemLockPackets.UnlockRejected7()
+                    : Client110ItemLockPackets.LockRejected3();
+                await ReplyAsync(context, packet.Opcode, packet.Sequence, rejection, token);
+                return new("Client110ItemLockRejected", "Stale security lock request");
+            }
+
             long nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             var effect = await context.Session.SubmitAsync(
                 new LocalClient110ItemLockCommand(req.List, req.Slot, op, nowUnix), token);

@@ -51,6 +51,11 @@ internal static partial class Client110CloudAuditBatch6Tests
         yield return ("110CN B769 穿戴玉不接受整理标记", () => WornSortMarker(false, true));
         yield return ("110CN B769 背包玉可设置整理标记", () => WornSortMarker(false, false));
         yield return ("110CN B769 背包符文允许整理标记", () => WornSortMarker(true, false));
+        yield return ("110CN B770 过时的锁定指令不得重新改变安全锁状态", () => MarkRequest(268, stale: true));
+        yield return ("110CN B770 重放加锁不得触碰已解锁物品", () => MarkRequest(267, stale: true));
+        yield return ("110CN B770 过时取消不覆盖后续解锁", () => MarkRequest(269, stale: true));
+        yield return ("110CN B770 正常取消清除到期时刻", () => MarkRequest(269));
+        yield return ("110CN B770 新解锁指令生成倒计时", () => MarkRequest(268, stale: false));
         yield return ("110CN B151 security lock cannot be set on an inaccessible stack", () => SecuritySlot(false, 0));
         yield return ("110CN B151 security unlock cannot start from a closed slot", () => SecuritySlot(true, 0));
         yield return ("110CN B151 security unlock timer starts at an expanded slot", () => SecuritySlot(true, 8));
