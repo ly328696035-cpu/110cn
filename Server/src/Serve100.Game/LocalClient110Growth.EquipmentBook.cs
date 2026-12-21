@@ -73,7 +73,7 @@ public static partial class LocalClient110GrowthRules
                                 || loc == 2 && r.Slot < before.PersonalCargoCapacity
                                 || loc == LocalItemRules.ExtendedPersonalCargoLocation && r.Slot < before.ExtendedPersonalCargoCapacity
                                 || loc == 0 && (LocalItemQuickSlots.OpenInventory(r, before) || LocalSharedMaterialRules.IsShared(r)))
-                            && !r.Attributes.Locked
+                            && LocalItemRules.OrdinaryUsable(r)
                             && !LocalFixedExpirationPolicy.IsExpired(r, now))
                         .OrderBy(r => r.Slot))
                     {

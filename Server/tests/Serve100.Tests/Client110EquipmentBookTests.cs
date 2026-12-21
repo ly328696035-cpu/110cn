@@ -10,12 +10,13 @@ namespace Serve100.Tests;
 /// <summary>
 /// 110CN 材质转换器 &amp; 「装备之力魔法书」全菜单（继承/铭刻、转换材质、升神、融合/分离、星辰赋予提炼、融合变换、融合升级、巴卡尔融合武器）回归测试。
 /// </summary>
-public static class Client110EquipmentBookTests
+public static partial class Client110EquipmentBookTests
 {
     private static readonly string HashA = new('A', 64);
 
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        foreach (var test in GrowthSafetyCases()) yield return test;
         yield return ("110CN B303 scent reroll protects unopened weapon row", () => ScentAccess(41, 121, 0, 1));
         yield return ("110CN B303 scent reroll cannot spend unopened material stack", () => ScentAccess(9, 153, 0, 1));
         yield return ("110CN B303 scent reroll excludes expired weapons", () => ScentAccess(9, 121, 0, 0));
