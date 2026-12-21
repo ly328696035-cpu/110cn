@@ -55,6 +55,9 @@ public static partial class Client110EquipmentBookTests
         yield return ("110CN B720 unchanged original film accepts its own flame candidate", () => FlameSnapshot(false));
         yield return ("110CN B721 keeping current flame clears the candidate without a save", () => FlameKeep(true));
         yield return ("110CN B721 keep-current cannot clear a pending roll after an option change", () => FlameKeep(false));
+        yield return ("110CN B722 fusion cannot attach a still sealed piece of armor", () => FusionSeal(true));
+        yield return ("110CN B722 fusion accepts a previously sealed item after unsealing", () => FusionSeal(false));
+        yield return ("110CN B722 fusion target with unidentified amplification must be purified first", () => FusionSeal(false, true));
         yield break;
     }
 
@@ -432,5 +435,33 @@ public static partial class Client110EquipmentBookTests
 
 
     private static Task FlameKeep(bool sameFilm) => FlameSnapshot(!sameFilm, keep: true);
+
+
+    private static Task FusionSeal(bool sealedItem, bool unidentified = false)
+    {
+        var account = ReadyAccount();
+        var target = MakeEquip(100051198, 0, 9, LocalItemKind.Equipment, 14, 105, ampType: unidentified ? (byte)128 : (byte)0);
+        var donor = MakeEquip(100230903, 0, 10, LocalItemKind.Equipment, 14, 105);
+        byte binding = sealedItem ? (byte)1 : (byte)0;
+        donor = donor with
+        {
+            Template = donor.Template with { InitialSealed = true, PvfGiftItem = true },
+            Attributes = donor.Attributes with { Binding = binding },
+            Raw119 = donor.Raw119.SetItem(13, binding)
+        };
+        var before = MakeAssets(account, 20, target, donor);
+        LocalAssetsRules.Validate(before, account);
+        var catalog = new FakeGrowthCatalog();
+        catalog.FusionRecipes[100230903] = new(6, 100230903, 105, 110, [4], true, false, false, 20, [], 0, []);
+        var cmd = new LocalClient110FusionCommand(1, 9, 100051198, 0, 10, 100230903, 0, -1, 0);
+        if (sealedItem || unidentified) Check.Throws<InvalidDataException>(() => BookPlan(account, before, cmd, catalog));
+        else
+        {
+            var after = BookPlan(account, before, cmd, catalog).Assets;
+            Check.Equal(0L, after.Gold);
+            Check.True(after.Items.Single().Attributes.Amalgamation is { Group: 6, SourceTemplateId: 100230903 });
+        }
+        return Task.CompletedTask;
+    }
 
 }

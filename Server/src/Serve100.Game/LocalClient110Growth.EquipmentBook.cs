@@ -507,6 +507,10 @@ public static partial class LocalClient110GrowthRules
             throw new InvalidDataException("Fusion target and material must both be unfused");
         if (target.Template.Kind is not (LocalItemKind.Weapon or LocalItemKind.Equipment) || target.Count != 1)
             throw new InvalidDataException("Fusion target must be weapon or equipment");
+        static bool Sealed(LocalItemAsset row) => row.Attributes.Binding != 0 || row.Raw119[13] != 0
+            || row.Attributes.HasUnidentifiedAmplification || row.Attributes.MagicSeal is not null;
+        if (Sealed(target) || donor.Template.Kind != LocalItemKind.Stackable && Sealed(donor))
+            throw new InvalidDataException("Fusion requires unsealed and identified equipment");
         if (catalog.IsFusionSource(target.Template.TemplateId))
             throw new InvalidDataException("A fusion donor cannot be fused as a target");
 
