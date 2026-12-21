@@ -73,7 +73,7 @@ public static class LocalItemLockRules
                 return (true, checked(nowUnix + UnlockDelaySeconds));
 
             case LocalItemLockOperation.CancelUnlock:
-                if (!currentLocked || currentUnlockAt is null)
+                if (!currentLocked || currentUnlockAt is null || currentUnlockAt <= nowUnix)
                     throw new InvalidDataException("Item is not in unlocking state");
                 return (true, null);
 

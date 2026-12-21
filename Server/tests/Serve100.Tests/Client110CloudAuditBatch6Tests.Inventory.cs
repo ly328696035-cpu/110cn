@@ -309,4 +309,20 @@ internal static partial class Client110CloudAuditBatch6Tests
         }
         return Task.CompletedTask;
     }
+
+    private static Task CancelAtDeadline(bool due)
+    {
+        var actor = InventoryOwner(Guid.NewGuid());
+        var item = StackableAsset(StackableTemplate(70540), 0, 65, 1, true, 1800000060L);
+        var before = Inventory(actor, item);
+        LocalItemAsset Cancel() => LocalItemLockRules.PlanOrdinary(actor, before,
+            new(0, 65, LocalItemLockOperation.CancelUnlock, due ? 1800000060 : 1800000059)).Next.Items.Single();
+        if (due)
+        {
+            Check.Throws<InvalidDataException>(() => Cancel());
+            Check.False(LocalItemLockRules.PlanExpire(actor, before, 1800000060).Assets.Items.Single().Attributes.Locked);
+        }
+        else Check.True(Cancel().Attributes is { Locked: true, UnlockAt: null });
+        return Task.CompletedTask;
+    }
 }
