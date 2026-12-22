@@ -261,6 +261,12 @@ internal static partial class LocalDungeonSettlementTests
         var room = f.Run.Room!;
         f.Run = f.Run with { Gate = 4, Definition = source with { Start = room, Rooms = [], BossX = 0, BossY = 0,
             MinimumLevel = 1, Client110LevelAccelerationExperience = 2700 } };
+        // The shared fixture uses a historical day. Keep this admission on the same fatigue day.
+        var original = f.Account.Selected!;
+        var today = original with { Gameplay = original.Gameplay with
+            { Progression = original.Gameplay.Progression with { FatigueDay = LocalProgressionRules.DayKey(DateTimeOffset.UtcNow) } } };
+        using (var write = await f.Store.PrepareGameplayChangeAsync(f.Account, f.Assets, today, f.Assets, default))
+        { write.Commit(); f.Account = write.ProposedAccount; f.Assets = write.ProposedAssets; }
         var character = f.Account.Selected!;
         var gate = character with { Town = 40, Area = 4, X = 593, Y = 372, Revision = character.Revision + 1 };
         using (var write = await f.Store.PrepareSaveAsync(f.Account, f.Account with { Selected = gate, Characters = [gate] }, false, default))
