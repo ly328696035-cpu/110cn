@@ -81,15 +81,32 @@ internal static class Client110WorldMapProjection
             flags.Add(id);
         }
 
-        // Q3779 also changes Slough's scenery, so it stays out of Locations.
-        // Both airfield phases lead to 22/1. The island roads need this flag
-        // through the Lv83 trip from Luke's laboratory to Metro Center.
-        if (accelerated && actor.Level is >= 79 and <= 83
-            && !flags.Contains(3779) && !flags.Contains(3778) && !flags.Contains(12950)
-            && !actor.Gameplay.Quests.Active.ContainsKey(3779)
-            && quests.Get(3779) is { Client110Verified: true, Grade: "epic", MinimumLevel: 78, Required: [[3778]] } island
-            && LocalQuestsRules.AcceptanceIssue(actor, island, quests, shared) is not null)
-            flags.Add(3779);
+        if (!accelerated) return;
+
+        // These roads also switch scenery. Keep them out of the general list
+        // and cover the exit after a level-up, including a return from Seria.
+        var town = actor is { Town: 38, Area: 1, RoomReturnPoint: { } exit } ? exit.Town : actor.Town;
+        if ((actor.Level is >= 79 and <= 83 && !flags.Contains(12950))
+            || actor.Level == 104 || (actor.Level == 105 && town == 22))
+            Passage(3779, 78, 3778); // Slough airfield to both versions of Silent City
+
+        if (actor.Level is >= 85 and <= 91 || (actor.Level == 92 && town is 31 or 35 or 54))
+        {
+            // The intermediate Metro Center maps have no road to Central Park.
+            if (!flags.Contains(3975) && !flags.Contains(3989))
+                Passage(4832, 82, 4831);
+            if (flags.Contains(4832))
+                Passage(5935, 84, 5933); // Black Market and the road from Harlem to 35/2
+        }
+
+        void Passage(ushort id, byte level, ushort prerequisite)
+        {
+            if (!flags.Contains(id) && !flags.Contains(prerequisite) && !actor.Gameplay.Quests.Active.ContainsKey(id)
+                && quests.Get(id) is { Client110Verified: true, Grade: "epic", Required: [[var required]] } quest
+                && quest.MinimumLevel == level && required == prerequisite
+                && LocalQuestsRules.AcceptanceIssue(actor, quest, quests, shared) is not null)
+                flags.Add(id);
+        }
     }
 
     // The native completed table is additive. Reset it before replaying real

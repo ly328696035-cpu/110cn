@@ -15,6 +15,7 @@ internal static class Client110WorldProjectionTests
         yield return ("110CN world access refreshes designation and withdrawal without hiding accepting or active quests", Transitions);
         yield return ("110CN world access map levels, channel, phase and selection boundaries", Boundaries);
         yield return ("110CN Kronos Island from Slough after Anton and onwards to Metro Center", KronosIsland);
+        yield return ("110CN Central Park and Harlem roads, Lv104 Kronos return and exits after leveling", LaterPassages);
         yield return ("110CN world access before designated level30 West Coast and Alfheim without mainline", () => Projection(30, true, false));
         yield return ("110CN world access before capsule level100 retains locations after reentry", () => Projection(100, false, true));
         yield return ("110CN world access before designated level110 keeps normal map without channel keys", () => Projection(110, true, false));
@@ -185,7 +186,7 @@ internal static class Client110WorldProjectionTests
         var saved = store.Account.Selected!.Gameplay;
         Check.True(!saved.Quests.Cleared.ContainsKey(3779) && saved.Quests.Active.ContainsKey(3170));
         Check.Equal((ushort)53, saved.Progression.Fatigue);
-        foreach (byte level in new byte[] { 78, 84, 104, 110 })
+        foreach (byte level in new byte[] { 78, 84, 103, 106, 110 })
             Check.True(!(await Flags(actor with { Level = level })).Contains(3779u));
         Check.True(!(await Flags(actor, roster with { CharacterIds = [] })).Contains(3779u));
         Check.True(!(await Flags(actor, roster with { Epoch = 1 })).Contains(3779u));
@@ -199,6 +200,63 @@ internal static class Client110WorldProjectionTests
         Check.True(!(await Flags(active)).Contains(3779u) && !routes.AllowsTransition(active, airport, island));
         var cleared = WithStory(story with { Cleared = story.Cleared.Add(3779, 1) });
         Check.True((await Flags(cleared, roster with { CharacterIds = [] })).Contains(3779u));
+    }
+
+    private static async Task LaterPassages()
+    {
+        using var provider = new PvfResourceProvider(Environment.GetEnvironmentVariable("DNF110_PVF_PATH")!,
+            Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH")!, budgetPolicy: ResourceBudgetPolicy.Client110);
+        var quests = new LocalQuestCatalog(provider);
+        quests.Prepare();
+        var roads = new LocalTownRoutes(provider);
+        roads.Prepare();
+        await using var session = new GameSession(16, new Executor());
+        var context = new RouteContext(session, (_, _) => ValueTask.CompletedTask, (_, _) => ValueTask.CompletedTask)
+            { Client110Bridge = true };
+        async Task<uint[]> Flags(LocalCharacter current, bool designated = true)
+        {
+            var actor = current with { Gameplay = current.Gameplay with { Initialized = true } };
+            var account = new LocalAccountSnapshot(LocalAccountSnapshot.LocalAccount, session.Id, 3, LocalEntryPhase.TownReady, [actor], actor);
+            var roster = new Client110AccelerationRoster(account.Account, session.Id, account.Epoch, designated ? [actor.Id] : []);
+            await session.SubmitAsync(new Seed(account, roster, new LocalChannelState(LocalChannelKind.Town, true)));
+            var ids = Client110QuestsCommerceModule.BuildClearedQuestIds(actor, true, quests, account, context);
+            Check.True(!ids.Intersect(new uint[] { 12950, 13748, 12881 }).Any());
+            Check.True(ReferenceEquals(actor.Gameplay.Quests, session.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay.Quests));
+            return ids;
+        }
+        async Task Walk(LocalCharacter actor, params (ushort Town, ushort Area)[] path)
+        {
+            var ids = await Flags(actor);
+            var view = TownRouteCatalogTests.Character(actor.Level, ids.Select(x => checked((ushort)x)).ToArray());
+            LocalTownPoint Point((ushort Town, ushort Area) p) => new(p.Town, p.Area, 230, 300, 5);
+            for (int i = 1; i < path.Length; i++)
+                Check.True(roads.AllowsTransition(view, Point(path[i - 1]), Point(path[i])),
+                    $"Lv{actor.Level} road {path[i - 1]} to {path[i]}");
+        }
+        foreach (byte level in new byte[] { 85, 86, 87 })
+            await Walk(TownRouteCatalogTests.Character(level), (30,2), (30,1), (31,3), (31,1), (31,2), (54,3), (54,1), (54,2));
+        foreach (byte level in new byte[] { 88, 89, 90, 91 })
+            await Walk(TownRouteCatalogTests.Character(level), (54,2), (54,1), (35,2));
+        await Walk(TownRouteCatalogTests.Character(92) with { Town = 35, Area = 2 }, (35,2), (35,0), (31,1));
+        await Walk(TownRouteCatalogTests.Character(104), (14,4), (22,1), (22,2));
+        await Walk(TownRouteCatalogTests.Character(105) with { Town = 22, Area = 2 }, (22,2), (22,1), (14,4));
+        await Walk(TownRouteCatalogTests.Character(105) with { Town = 38, Area = 1, RoomReturnPoint = new(22,1,230,300,5) },
+            (22,1), (14,4));
+        foreach (byte level in new byte[] { 84, 92, 93, 105, 110 })
+            Check.True(!(await Flags(TownRouteCatalogTests.Character(level))).Intersect(new uint[] { 3779, 4832, 5935 }).Any());
+        foreach (var (id, prerequisite) in new (ushort, ushort)[] { (4832, 4831), (5935, 5933) })
+        {
+            var current = TownRouteCatalogTests.Character(85);
+            var story = current.Gameplay.Quests;
+            var active = story with { Active = story.Active.Add(id, new(quests.Get(id)!.Hash, [1], [])) };
+            Check.True(!(await Flags(current with { Gameplay = current.Gameplay with { Quests = active } })).Contains((uint)id));
+            Check.True(!(await Flags(TownRouteCatalogTests.Character(85, prerequisite))).Contains((uint)id));
+            Check.True(!(await Flags(current, false)).Contains((uint)id));
+            Check.True((await Flags(TownRouteCatalogTests.Character(85, id), false)).Contains((uint)id));
+        }
+        foreach (ushort phase in new ushort[] { 3975, 3989 })
+            Check.True(!(await Flags(TownRouteCatalogTests.Character(85, phase))).Contains(4832u));
+        Check.True((await Flags(TownRouteCatalogTests.Character(85, 3975, 4832))).Contains(5935u));
     }
 
     private static async Task Projection(byte level, bool designated, bool boosted)
