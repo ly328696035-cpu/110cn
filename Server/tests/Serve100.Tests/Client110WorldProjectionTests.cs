@@ -14,6 +14,7 @@ internal static class Client110WorldProjectionTests
     {
         yield return ("110CN world access refreshes designation and withdrawal without hiding accepting or active quests", Transitions);
         yield return ("110CN world access map levels, channel, phase and selection boundaries", Boundaries);
+        yield return ("110CN Kronos Island from Slough after Anton and onwards to Metro Center", KronosIsland);
         yield return ("110CN world access before designated level30 West Coast and Alfheim without mainline", () => Projection(30, true, false));
         yield return ("110CN world access before capsule level100 retains locations after reentry", () => Projection(100, false, true));
         yield return ("110CN world access before designated level110 keeps normal map without channel keys", () => Projection(110, true, false));
@@ -26,10 +27,11 @@ internal static class Client110WorldProjectionTests
     {
         public string Status => "Loaded";
     }
-    private sealed class Executor : ICommandExecutor
+    private sealed class Executor(ICommandExecutor? inner = null) : ICommandExecutor
     {
         public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command, CommandContext context, CancellationToken token)
-            => ValueTask.FromResult(new CommandEffect("Load", new Loaded(((Seed)command).States.ToImmutableArray())));
+            => command is Seed seed ? ValueTask.FromResult(new CommandEffect("Load", new Loaded(seed.States.ToImmutableArray())))
+                : (inner ?? throw new InvalidOperationException()).ExecuteAsync(command, context, token);
     }
 
     private static async Task Transitions()
@@ -110,6 +112,93 @@ internal static class Client110WorldProjectionTests
         var result = Client110QuestsCommerceModule.BuildClearedQuestIds(current, true, quests, real, context);
         Check.True(result.Contains(12154u) && result.Contains(12950u) && result.Contains(13595u));
         Check.True(!result.Contains(3156u) && !result.Contains(3883u) && !result.Contains(13576u));
+    }
+
+    private static async Task KronosIsland()
+    {
+        using var provider = new PvfResourceProvider(Environment.GetEnvironmentVariable("DNF110_PVF_PATH")!,
+            Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH")!, budgetPolicy: ResourceBudgetPolicy.Client110);
+        var quests = new LocalQuestCatalog(provider);
+        quests.Prepare();
+        var routes = new LocalTownRoutes(provider);
+        routes.Prepare();
+        var store = new Client110BakalRaidTests.InMemoryBakalMailStore();
+        var entry = new LocalEntryExecutor(store, new LocalEntryTests.SyntheticTemplates(), routes, quests);
+        var dungeons = new LocalDungeonExecutor(store, routes, new LocalDungeonCatalog(provider, quests), entry, store, quests);
+        await using var session = new GameSession(16, new Executor(dungeons));
+        var context = new RouteContext(session, (_, _) => ValueTask.CompletedTask, (_, _) => ValueTask.CompletedTask)
+            { Client110Bridge = true };
+        var town = new LocalChannelState(LocalChannelKind.Town, true);
+        var original = TownRouteCatalogTests.Character(79, 3155, 3156, 3160, 3168, 3169);
+        var story = original.Gameplay.Quests;
+        story = story with { Active = story.Active.Add(3170, new(quests.Get(3170)!.Hash, [1], [])) };
+        var actor = original with { Town = 14, Area = 4, X = 791, Y = 269, Gameplay = original.Gameplay with
+            { Initialized = true, Quests = story, Progression = new(0, 13, 0, 36, 55, 156,
+                LocalProgressionRules.DayKey(DateTimeOffset.UtcNow), 100, 80) } };
+        var account = new LocalAccountSnapshot(LocalAccountSnapshot.LocalAccount, session.Id, 2, LocalEntryPhase.TownReady, [actor], actor);
+        var roster = new Client110AccelerationRoster(account.Account, session.Id, account.Epoch, [actor.Id]);
+        async Task<uint[]> Flags(LocalCharacter current, Client110AccelerationRoster? designation = null, LocalChannelState? channel = null)
+        {
+            var selected = account with { Selected = current, Characters = [current] };
+            await session.SubmitAsync(new Seed(selected, designation ?? roster, channel ?? town), default);
+            var ids = Client110QuestsCommerceModule.BuildClearedQuestIds(current, true, quests, selected, context);
+            Check.Bytes(Client110QuestPackets.ClearedQuests(ids), Client110DungeonModule.BuildClearedQuestsN342(current, true, quests, context));
+            Check.True(ReferenceEquals(current.Gameplay.Quests, session.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay.Quests));
+            return ids;
+        }
+
+        LocalTownPoint airport = new(14, 4, 849, 198, 5), island = new(22, 1, 230, 239, 5);
+        LocalTownPoint silent = new(22, 2, 120, 315, 5), crossroads = new(22, 3, 750, 410, 5);
+        LocalTownPoint laboratory = new(22, 4, 120, 315, 5), metro = new(30, 1, 130, 330, 5);
+        // Compare the two PVF road phases with a separate test character. Never give the server actor these flags.
+        Check.True(!routes.AllowsTransition(TownRouteCatalogTests.Character(79, 3757), airport, island));
+        Check.True(routes.DungeonGate(22, 2) == 326 && routes.DungeonGate(22, 4) == 42);
+        foreach (byte level in new byte[] { 79, 80, 81, 82, 83 })
+        {
+            var current = actor with { Level = level };
+            var ids = await Flags(current);
+            Check.True(ids.Contains(3757u) && ids.Contains(3779u), $"Lv{level} needs Q3779 for Slough 14/4 to Kronos 22/1");
+            Check.True(!ids.Intersect(new uint[] { 3170, 3778, 4869, 12950 }).Any());
+            var view = TownRouteCatalogTests.Character(level, ids.Select(id => checked((ushort)id)).ToArray());
+            Check.True(routes.AllowsTransition(view, airport, island) && routes.AllowsTransition(view, island, airport));
+            if (level <= 80) Check.True(routes.AllowsTransition(view, island, silent));
+            else Check.True(ids.Contains(3883u) && routes.AllowsTransition(view, island, crossroads)
+                && routes.AllowsTransition(view, crossroads, laboratory));
+            if (level == 83) Check.True(routes.AllowsTransition(view, laboratory, crossroads)
+                && routes.AllowsTransition(view, crossroads, metro));
+        }
+        routes.RelaxedClient110QuestGates = true;
+        var assets = new LocalAssetsSnapshot(session.Id, account.Epoch, actor.Id, actor.Revision, []);
+        store.Seed(account, assets);
+        await session.SubmitAsync(new Seed(account, assets, roster, town, LocalDungeonState.Empty));
+        foreach (var destination in new[] { island, silent })
+        {
+            var from = store.Account.Selected!;
+            var move = new LocalTownChangeCommand(destination.Town, (byte)destination.Area, destination.X, destination.Y,
+                destination.Direction, from.Town, (byte)from.Area);
+            Check.Equal("TownAreaChanged", (await session.SubmitAsync(move)).Status);
+            Check.Equal(destination, LocalTownRules.Point(store.Account.Selected!));
+        }
+        Check.Equal("SelectorOpened", (await session.SubmitAsync(new LocalDungeonSelectCommand(9591) { Client110Native = true })).Status);
+        Check.Equal("EntryStarted", (await session.SubmitAsync(new LocalDungeonEnterCommand(9591, true, 0) { Difficulty = 2 })).Status);
+        Check.True(session.Snapshot.Get<LocalDungeonState>() is { Gate: 326, Definition.Id: 9591 });
+        var saved = store.Account.Selected!.Gameplay;
+        Check.True(!saved.Quests.Cleared.ContainsKey(3779) && saved.Quests.Active.ContainsKey(3170));
+        Check.Equal((ushort)53, saved.Progression.Fatigue);
+        foreach (byte level in new byte[] { 78, 84, 104, 110 })
+            Check.True(!(await Flags(actor with { Level = level })).Contains(3779u));
+        Check.True(!(await Flags(actor, roster with { CharacterIds = [] })).Contains(3779u));
+        Check.True(!(await Flags(actor, roster with { Epoch = 1 })).Contains(3779u));
+        Check.True(!(await Flags(actor, channel: new(LocalChannelKind.SpecialLobby, true))).Contains(3779u));
+        LocalCharacter WithStory(LocalQuestState state) => actor with { Gameplay = actor.Gameplay with { Quests = state } };
+        var available = WithStory(story with { Cleared = story.Cleared.Add(3778, 1) });
+        Check.True(LocalQuestsRules.AcceptanceIssue(available, quests.Get(3779)!, quests) is null);
+        Check.True(!(await Flags(available)).Contains(3779u));
+        Check.True(!(await Flags(WithStory(story with { Cleared = story.Cleared.Add(12950, 1) }))).Contains(3779u));
+        var active = WithStory(story with { Active = story.Active.Add(3779, new(quests.Get(3779)!.Hash, [1], [])) });
+        Check.True(!(await Flags(active)).Contains(3779u) && !routes.AllowsTransition(active, airport, island));
+        var cleared = WithStory(story with { Cleared = story.Cleared.Add(3779, 1) });
+        Check.True((await Flags(cleared, roster with { CharacterIds = [] })).Contains(3779u));
     }
 
     private static async Task Projection(byte level, bool designated, bool boosted)

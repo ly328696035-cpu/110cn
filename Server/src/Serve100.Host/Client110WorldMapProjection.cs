@@ -80,6 +80,16 @@ internal static class Client110WorldMapProjection
                 continue;
             flags.Add(id);
         }
+
+        // Q3779 also changes Slough's scenery, so it stays out of Locations.
+        // Both airfield phases lead to 22/1. The island roads need this flag
+        // through the Lv83 trip from Luke's laboratory to Metro Center.
+        if (accelerated && actor.Level is >= 79 and <= 83
+            && !flags.Contains(3779) && !flags.Contains(3778) && !flags.Contains(12950)
+            && !actor.Gameplay.Quests.Active.ContainsKey(3779)
+            && quests.Get(3779) is { Client110Verified: true, Grade: "epic", MinimumLevel: 78, Required: [[3778]] } island
+            && LocalQuestsRules.AcceptanceIssue(actor, island, quests, shared) is not null)
+            flags.Add(3779);
     }
 
     // The native completed table is additive. Reset it before replaying real
