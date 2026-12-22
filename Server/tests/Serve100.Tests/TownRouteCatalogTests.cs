@@ -41,6 +41,11 @@ internal static partial class TownRouteCatalogTests
         yield return ("Town catalog completed phase selects last sorted quest and falls back for missing slots", CompletedPhases);
         yield return ("Town catalog event phases retain only stable roads and completed phase takes priority", EventPhases);
         yield return ("110CN relaxed event roads require the active phase or all event variants", RelaxedEventRoads);
+        yield return ("110CN Behemoth entrance binds the actual port door and preserves town permissions", BehemothEntrance);
+        if (Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is { Length: > 0 } pvf
+            && Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is { Length: > 0 } profile)
+            yield return ("110CN Behemoth entrance actual PVF routes from west coast port to gate 4",
+                () => BehemothEntranceResources(pvf, profile));
         yield return ("110CN Seon warp gate sentinel requires the exact qualified PVF button", Client110SeonWarpGateSentinel);
         yield return ("Town catalog menu warp composes ordinary area AND OR and levels without route-kind fallback", CatalogMenuQualifications);
         yield return ("Town catalog airship room return menu requires its source resource destination and qualifications", AirshipRoomQualifications);

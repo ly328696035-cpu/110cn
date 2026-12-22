@@ -66,6 +66,7 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
         public ImmutableArray<RoomDoor> RoomDoors { get; init; }=[];
         public ImmutableArray<RoomDoor> WalkRegions { get; init; }=[];
         public ImmutableArray<RoomDoor> StreetGates { get; init; }=[];
+        public RoomDoor? BehemothEntrance { get; init; }
         public bool HasWalkGeometry { get; init; }
         public bool HasOrdinaryOutdoorDoor { get; init; }
         public bool HasMarriageRoomDoor { get; init; }
@@ -549,6 +550,8 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
         var routes = new Dictionary<AreaKey, Permission>();
         var roomDoors = new List<RoomDoor>();
         var roadGeometry = new List<(int[] Row,Permission Permission)>();
+        RoomDoor? behemothEntrance = null;
+        int behemothLinks = 0;
         bool ordinaryOutdoorDoor = false, marriageRoomDoor = false;
         var conflicts = new HashSet<AreaKey>();
         int declared = 0;
@@ -594,6 +597,12 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
                 { declared++; issues.Add("Road rectangle has a negative extent; only this road stays closed"); continue; }
                 Add(row[4], row[5], permission);
                 Geometry(row,permission);
+                if (isClient110 && row[4] == 40 && row[5] == 4)
+                {
+                    behemothLinks++;
+                    if (row[2] > 0 && row[3] > 0)
+                        behemothEntrance = new(row[0], row[1], row[2], row[3], permission, 0);
+                }
                 if (room && row[4] == Outdoor.Town && row[5] == Outdoor.Area && row[2] > 0 && row[3] > 0 && !permission.Blocked)
                     ordinaryOutdoorDoor = true;
             }
@@ -650,6 +659,7 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
             metadataTags.ToImmutableArray(), declared, TownNpcPlacements.Read(text, isClient110), HasAirshipRoomMenu(text),HasDockMenu(text))
         {
             RoomDoors=roomDoors.ToImmutableArray(),StreetGates=streetGates,WalkRegions=walkRegions,
+            BehemothEntrance = behemothLinks == 1 ? behemothEntrance : null,
             HasWalkGeometry=roomStreet&&BareTagCount(text,"virtual movable area")>0,
             HasOrdinaryOutdoorDoor = ordinaryOutdoorDoor, HasMarriageRoomDoor=marriageRoomDoor,
             UsesImportedRoomExit = isClient110 && room && BareTagCount(text, "import script") > 0
@@ -694,6 +704,26 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
     public bool AllowsTransition(LocalTownPoint from, LocalTownPoint to, byte level) =>
         Transition(Current(), from, to, level, null, RelaxedClient110QuestGates) is not null;
     public bool AllowsTransition(LocalCharacter character, LocalTownPoint from, LocalTownPoint to) => ResolveTransition(character, from, to) is not null;
+    public LocalTownPoint? ResolveClient110BehemothEntrance(LocalCharacter character, LocalTownPoint approach)
+    {
+        if (character is not { Town: 40, Area: 1, Level: >= 25 and <= 29 }
+            || approach is not { Town: 40, Area: 1, Direction: <= 7 }
+            || character.Gameplay.Quests.Cleared.GetValueOrDefault((ushort)3195) != 0)
+            return null;
+        var snapshot = Current();
+        if (!snapshot.Areas.TryGetValue(new(40, 1), out var port)
+            || !snapshot.Areas.TryGetValue(new(40, 4), out var destination) || destination.DungeonGate != 4)
+            return null;
+        foreach (string path in EffectiveMaps(snapshot, port, character))
+        {
+            if (!snapshot.Maps.TryGetValue(path, out var map) || map.BehemothEntrance is not { } door
+                || !door.Allows(character.Level, character, RelaxedClient110QuestGates)
+                || !door.Contains(approach.X, approach.Y))
+                return null;
+        }
+        // 40/4 的基础图、风暴图和联合军地图均可站立，且位于返回港口的门框之外。
+        return ResolveTransition(character, approach, new(40, 4, 130, 315, 5));
+    }
     public LocalTownPoint? ResolveTransition(LocalCharacter character, LocalTownPoint from, LocalTownPoint requested) =>
         Transition(Current(), from, requested, character.Level, character, RelaxedClient110QuestGates);
     public LocalTownPoint? ResolveTransition(LocalCharacter character, LocalTownPoint from, LocalTownPoint requested, LocalSceneTransition? previous) =>

@@ -71,6 +71,8 @@ public sealed class LocalFateTownRoutes(ILocalTownRoutes ordinary,ILocalFateCata
     }
     public bool AllowsClient110SeonWarpGate(LocalCharacter character, LocalTownPoint from, LocalTownPoint to)
         => ordinary.AllowsClient110SeonWarpGate(character, from, to);
+    public LocalTownPoint? ResolveClient110BehemothEntrance(LocalCharacter character, LocalTownPoint approach)
+        => ordinary.ResolveClient110BehemothEntrance(character, approach);
 
     public bool AllowsSeriaWarp(LocalCharacter character,LocalTownPoint from,LocalTownPoint to,byte kind)=>ordinary.AllowsSeriaWarp(character,from,to,kind);
     public bool AllowsNpcWarp(LocalCharacter character,LocalTownPoint from,LocalTownPoint to,uint targetNpcId)=>ordinary.AllowsNpcWarp(character,from,to,targetNpcId);

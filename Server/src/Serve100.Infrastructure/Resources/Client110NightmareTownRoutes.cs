@@ -114,6 +114,8 @@ public sealed class Client110NightmareTownRoutes(ILocalTownRoutes ordinary, bool
 
     public bool AllowsClient110SeonWarpGate(LocalCharacter character, LocalTownPoint from, LocalTownPoint to)
         => ordinary.AllowsClient110SeonWarpGate(character, from, to);
+    public LocalTownPoint? ResolveClient110BehemothEntrance(LocalCharacter character, LocalTownPoint approach)
+        => ordinary.ResolveClient110BehemothEntrance(character, approach);
 
     public bool AllowsSeriaWarp(LocalCharacter character, LocalTownPoint from, LocalTownPoint to, byte kind)
         => !BelowMinimum(to, character.Level) && ordinary.AllowsSeriaWarp(character, from, to, kind)
