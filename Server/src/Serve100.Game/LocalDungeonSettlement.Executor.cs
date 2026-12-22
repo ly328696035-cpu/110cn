@@ -51,6 +51,10 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
             if(account is not null && old is {ExitOption:0} && old.Owner==account.OwnerGuid && old.Epoch==account.Epoch
                 && old.CharacterId==account.Selected?.Id && run.Phase is LocalDungeonPhase.Idle or LocalDungeonPhase.Selecting
                 && command is LocalDungeonEnterCommand enter && Client110StormGuide.Resolve(enter.Dungeon,enter.Difficulty)!=old.ExitDungeon
+                && !(old is { ResultSent: true, AccelerationNextDungeon: > 0 } && old.RunId != Guid.Empty
+                    && old.AccelerationNextDungeon == enter.Dungeon && run.Gate == old.ExitGate
+                    && run.Phase == LocalDungeonPhase.Selecting && run.Current(account) && run.Permissions.Contains(enter.Dungeon)
+                    && Client110AccelerationRoster.Enabled(context.Snapshot, account, old.CharacterId))
                 &&!(LocalStormLaneRules.Supported(enter.Dungeon)&&LocalStormLaneRules.Supported(old.ExitDungeon))
                 &&!(LocalRubyCurse.Supported(enter.Dungeon)&&LocalRubyCurse.Supported(old.ExitDungeon)))
                 return new("LocalDungeon",new LocalDungeonOutcome(LocalDungeonStatus.Rejected,account,run,Reason:"Retry must name the dungeon just completed"));
@@ -913,7 +917,13 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
         if(command.Option==1&&!old.LayoutSent&&proof.Oculus is null&&run.Definition?.Abaddon!=true
             &&run.Definition?.DisableClearReward!=true&&run.Definition?.UsesOrdinaryRewards!=false)
             return Reject("Select-other exit before native card layout");
-        var state=old with {ExitOption=command.Option,ExitBody=body,ExitDungeon=run.Definition!.Id,ExitGate=run.Gate};
+        // Level acceleration reuses the retry exit for a linked stage. Only the completed
+        // definition can name it. The subsequent C15/C16 still require a fresh grant and admission.
+        uint nextStage = command.Option == 0 && run.Definition is { Client110LevelAccelerationExperience: > 0 } source
+            && Client110AccelerationRoster.Enabled(context.Snapshot, account, old.CharacterId)
+            ? source.Client110LevelAccelerationNextDungeon : 0;
+        var state=old with {ExitOption=command.Option,ExitBody=body,ExitDungeon=run.Definition!.Id,ExitGate=run.Gate,
+            AccelerationNextDungeon=nextStage};
         // Reuse the actual return transaction and town recovery barrier. No
         // reward or second transaction is introduced by the option handshake.
         // Pass only the already-read candidate to the nested return operation;

@@ -26,6 +26,9 @@ internal static partial class LocalDungeonSettlementTests
     {
         yield return("Named and rank EXP MySQL atomic award rollback frozen replay and lost COMMIT",NamedRankStorage);
         yield return("Named and rank EXP real TCP display matches committed progression and replay",()=>FreeGoldTcp(false,37,true,true));
+        if (Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is { Length: > 0 } pvf
+            && Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is { Length: > 0 } profile)
+            yield return ("110CN Rotus next-stage C72 C15 C16 checks the actual link and charges only once", () => LinkedStageAdmission(pvf, profile));
         yield return("110CN level acceleration MySQL clear grants once with rollback and cold replay",AccelerationSettlementStorage);
         yield return("Clear EXP MySQL atomic progression rollback cold replay and legacy receipts",ClearExperienceStorage);
         yield return("Clear EXP unknown COMMIT retains one award and permanent receipt",ClearExperienceUnknown);
@@ -242,6 +245,82 @@ internal static partial class LocalDungeonSettlementTests
         await Client110DungeonModule.ProjectSettlementAsync(new(TransportKind.Game,PacketDirection.ClientToServer,1,46,3,false,[],[]),
             Play(),replay with { RepeatedPlayResult = false },context,null,default);
         Check.True(frames.Select(p=>p.Opcode).SequenceEqual(new ushort[]{34,37,35,36}));
+    }
+
+    private static async Task LinkedStageAdmission(string pvf, string profile)
+    {
+        using var provider = new PvfResourceProvider(pvf, profile, budgetPolicy: ResourceBudgetPolicy.Client110);
+        var towns = new LocalTownRoutes(provider) { RelaxedClient110QuestGates = true };
+        towns.Prepare();
+        var quests = new LocalQuestCatalog(provider);
+        quests.Prepare();
+        var catalog = new LocalDungeonCatalog(provider, quests);
+        var source = catalog.PreparedDefinitions().Single(x => x.Id == 9511);
+        await using var f = await Seed("rotus-link", dungeonId: 9511);
+        // Keep the PVF link. Use the settlement fixture's two actors and 100 EXP per level.
+        var room = f.Run.Room!;
+        f.Run = f.Run with { Gate = 4, Definition = source with { Start = room, Rooms = [], BossX = 0, BossY = 0,
+            MinimumLevel = 1, Client110LevelAccelerationExperience = 2700 } };
+        var character = f.Account.Selected!;
+        var gate = character with { Town = 40, Area = 4, X = 593, Y = 372, Revision = character.Revision + 1 };
+        using (var write = await f.Store.PrepareSaveAsync(f.Account, f.Account with { Selected = gate, Characters = [gate] }, false, default))
+        { write.Commit(); f.Account = write.Proposed; }
+        f.Assets = await f.Store.ReadAssetsAsync(f.Account, default);
+        await Kill(f, 402);
+        await Kill(f, 403);
+        Check.Equal(LocalDungeonSettlementStatus.Entered, (await Execute(f, Boss())).Result);
+        Check.Equal(LocalDungeonSettlementStatus.Completed, (await ClearPlay(f)).Result);
+        Check.True(f.Account.Selected is { Level: 28 });
+        var account = f.Account;
+        var roster = new Client110AccelerationRoster(account.Account, account.OwnerGuid, account.Epoch, [character.Id]);
+        var owner = new LocalDungeonSettlementExecutor(f.Store, f.Store, new LocalRevivalExecutor(f.Store,
+            new LocalDungeonExecutor(f.Store, towns, catalog, new FoundationExecutor(), f.Store, quests)));
+        CommandContext Context(Client110AccelerationRoster? designation)
+        {
+            var context = f.Context;
+            return designation is null ? context : context with { Snapshot = context.Snapshot with
+                { Modules = context.Snapshot.Modules!.Add(typeof(Client110AccelerationRoster), designation) } };
+        }
+        async Task<LocalDungeonSettlementOutcome> Leave(byte action)
+        {
+            var command = new LocalDungeonSettlementExitCommand(action, 0, [action, 0, 1]);
+            return (LocalDungeonSettlementOutcome)f.Apply(await owner.ExecuteAsync(command, Context(roster), default)).Outcome!;
+        }
+        Check.Equal(LocalDungeonSettlementStatus.ChoicePreview, (await Leave(2)).Result);
+        Check.Equal(LocalDungeonSettlementStatus.Exited, (await Leave(1)).Result);
+        Check.Equal(LocalDungeonSettlementStatus.ExitReplay, (await Leave(1)).Result);
+        Check.True(f.Run.Phase == LocalDungeonPhase.Idle && f.Settlement is { ExitDungeon: 9511, ExitOption: 0, ExitGate: 4 });
+        // C16 observed on the 110CN next-stage path.
+        var request = RequestParser.Enter(Convert.FromHexString("282500000200000000FFFF00000000000000000000"));
+        var enter = new LocalDungeonEnterCommand(request.Dungeon, Client110DungeonModule.SupportedOptions110(request), request.QuestHint)
+            { Difficulty = request.Difficulty, ChallengeStage = request.Field5 };
+        var select = new LocalDungeonSelectCommand(LocalDungeonPackets.ReadSelector([0x28, 0x25, 0, 0])) { Client110Native = true };
+        async Task Admit(SessionCommand command, Client110AccelerationRoster? designation, LocalDungeonStatus expected)
+        {
+            var result = (LocalDungeonOutcome)f.Apply(await owner.ExecuteAsync(command, Context(designation), default)).Outcome!;
+            Check.True(result.Result == expected, $"Expected {expected}, got {result.Result} ({result.Reason})");
+        }
+        await Admit(enter, roster, LocalDungeonStatus.Rejected);
+        await Admit(select, roster, LocalDungeonStatus.SelectorOpened);
+        var valid = f.Settlement!;
+        var fatigue = f.Account.Selected!.Gameplay.Progression.Fatigue;
+        await Admit(enter, null, LocalDungeonStatus.Rejected);
+        await Admit(enter, roster with { Epoch = roster.Epoch + 1 }, LocalDungeonStatus.Rejected);
+        await Admit(enter with { Dungeon = 9513 }, roster, LocalDungeonStatus.Rejected);
+        await Admit(enter with { Difficulty = 1 }, roster, LocalDungeonStatus.Rejected);
+        f.Settlement = valid with { ExitGate = 3 };
+        await Admit(enter, roster, LocalDungeonStatus.Rejected);
+        f.Settlement = valid;
+        Check.Equal(fatigue, f.Account.Selected!.Gameplay.Progression.Fatigue);
+        await Admit(enter, roster, LocalDungeonStatus.EntryStarted);
+        var secondRun = f.Run.RunId;
+        Check.True(secondRun != valid.RunId && f.Run.Definition is { Id: 9512, Start.MapId: 312411 });
+        await Admit(enter, roster, LocalDungeonStatus.EntryReplay);
+        Check.Equal(secondRun, f.Run.RunId);
+        var cold = await f.ColdStoreAsync();
+        var saved = (await cold.ReadLocalEntryAsync(account.OwnerGuid, account.Epoch, default)).Selected!;
+        Check.Equal((ushort)(fatigue - 2), saved.Gameplay.Progression.Fatigue);
+        Check.Equal(account.Selected!.Gameplay.Progression.Experience, saved.Gameplay.Progression.Experience);
     }
 
     private static async Task AccelerationSettlementStorage()

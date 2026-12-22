@@ -30,6 +30,20 @@ public sealed partial class LocalDungeonCatalog
         return cost;
     }
 
+    // 9561→9562 的尾字段为 0，其余为 2。实际入场难度始终取目标副本定义。
+    internal static uint ReadLevelAccelerationNextDungeon(uint source, string script)
+    {
+        int tags = Matches(script, @"^\[/?(?:linked dungeon|next)\]").Count();
+        if (tags == 0) return 0;
+        var link = Match(script,
+            @"^\[linked dungeon\]\s+\[next\]\s+([0-9]+)\s+0\s+[02]\s+\[/next\]\s+\[/linked dungeon\][ \t]*\r?$");
+        if (tags != 4 || !link.Success
+            || !uint.TryParse(link.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var next)
+            || next is 0 or > int.MaxValue || next == source)
+            throw new InvalidDataException($"Invalid level acceleration dungeon link from {source}");
+        return next;
+    }
+
     // 同级可有多张图。转职、一觉和二觉的零经验专用图不在该等级表内。
     internal static ImmutableDictionary<uint, (ImmutableHashSet<byte> Levels, uint Experience)> ReadLevelAccelerationStages(string text)
     {
@@ -113,10 +127,16 @@ public sealed partial class LocalDungeonCatalog
                 throw new InvalidDataException($"Invalid level acceleration dungeon conditions {id}");
             LocalMainlineDungeonCatalog.RequireReachable(parsed);
 
+            // 连战仅限同一入口的已登记活动图。觉醒专用图和跨城镇入口仍走各自流程。
+            uint next = ReadLevelAccelerationNextDungeon(id, script);
+            if (!entrances.TryGetValue(next, out var nextGates) || !gates.Overlaps(nextGates))
+                next = 0;
+
             // 活动专用通关经验只授予一次。不复用普通副本翻牌、地面掉落或怪物经验。
             var definition = parsed with
             {
                 Client110LevelAccelerationExperience = stage.Experience,
+                Client110LevelAccelerationNextDungeon = next,
                 ResourceHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
                     $"LevelAcceleration/v1/{parsed.ResourceHash}/{configHash}"))),
                 SelectableDifficulties = [],

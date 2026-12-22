@@ -12,6 +12,7 @@ internal static class Client110LevelAccelerationResourceTests
     public static IEnumerable<(string, Func<Task>)> Cases(bool full)
     {
         yield return ("110CN level acceleration rejects conflicting or incomplete stage tables", Tables);
+        yield return ("110CN level acceleration accepts only one complete next dungeon link", Links);
         if (full && Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is { Length: > 0 } pvf
             && Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is { Length: > 0 } profile)
             yield return ("110CN level acceleration actual PVF gates, stage eligibility and single-charge entry",
@@ -48,6 +49,24 @@ internal static class Client110LevelAccelerationResourceTests
         return Task.CompletedTask;
     }
 
+    private static Task Links()
+    {
+        const string link = "[linked dungeon]\n[next]\n9512 0 2 \n[/next]\n[/linked dungeon]";
+        static uint Read(string text) => LocalDungeonCatalog.ReadLevelAccelerationNextDungeon(9511, text);
+        Check.Equal(0u, Read("[maze info]\n[escape hell]\n1"));
+        Check.Equal(9512u, Read(link));
+        Check.Equal(9512u, Read(link.ReplaceLineEndings("\r\n").Replace("0 2", "0 0", StringComparison.Ordinal)));
+        foreach (string fields in new[] { "0 0 2", "9511 0 2", "-1 0 2", "4294967296 0 2",
+                     "9512 0", "9512 0 2 3", "9512 1 2", "9512 0 1", "9512x 0 2" })
+            Check.Throws<InvalidDataException>(() => Read(link.Replace("9512 0 2", fields, StringComparison.Ordinal)));
+        foreach (string invalid in new[] { link + "\n" + link, "[next]\n9512 0 2\n[/next]",
+                     link.Replace("[/next]", "", StringComparison.Ordinal),
+                     link.Replace("[/linked dungeon]", "", StringComparison.Ordinal),
+                     link.Replace("[/next]", "[/next]\n[next]\n9513 0 2\n[/next]", StringComparison.Ordinal) })
+            Check.Throws<InvalidDataException>(() => Read(invalid));
+        return Task.CompletedTask;
+    }
+
     private static async Task Resources(string pvf, string profile)
     {
         using var provider = new PvfResourceProvider(pvf, profile, budgetPolicy: ResourceBudgetPolicy.Client110);
@@ -59,6 +78,19 @@ internal static class Client110LevelAccelerationResourceTests
         var stages = catalog.PreparedDefinitions().Where(d => d.Client110LevelAccelerationExperience != 0)
             .ToDictionary(d => d.Id);
         Check.Equal(61, stages.Count);
+        // 37 个原始链接中，9582/9583 为觉醒专用图，100003429 与来源图不共用入口。
+        var expectedLinks = new Dictionary<uint, uint>
+        {
+            [9501] = 9507, [9507] = 9502, [9503] = 9504, [9511] = 9512, [9513] = 9514, [9533] = 9534,
+            [9561] = 9562, [9562] = 9563, [9531] = 9532, [9572] = 9573, [9573] = 9574, [9524] = 9525,
+            [9525] = 9526, [9551] = 9552, [9552] = 9553, [9553] = 9554, [9555] = 9556, [9505] = 9506,
+            [9591] = 9592, [9592] = 9593, [9594] = 9557, [9557] = 9558, [9515] = 9516, [9516] = 9517,
+            [9517] = 9508, [9535] = 9536, [9536] = 9537, [9537] = 9538, [9538] = 9539, [9539] = 9540,
+            [100003016] = 100003017, [100003018] = 100003019, [100003426] = 100003427, [100003427] = 100003428
+        };
+        Check.Equal(34, stages.Values.Count(d => d.Client110LevelAccelerationNextDungeon != 0));
+        foreach (var (id, stage) in stages)
+            Check.Equal(expectedLinks.GetValueOrDefault(id), stage.Client110LevelAccelerationNextDungeon);
         Check.True(stages.Values.All(d => d is
             { Difficulty: 2, EntryFatigueCost: 2, RoomFatigueCost: 0, DisableClearReward: true, DisableExperience: true,
               UsesOrdinaryRewards: false, AllowsOrdinaryMonsterDrops: false }
@@ -95,6 +127,14 @@ internal static class Client110LevelAccelerationResourceTests
             new(ImmutableDictionary<string, long>.Empty), 38, 2, 1085, 249, 5, 0, new string('A', 64))
             { Gameplay = LocalGameplayProfile.Empty with { Initialized = true } };
         var active = ordinary with { Client110LevelAcceleration = true };
+        var rotus = stages[9511].Client110LevelAccelerationNextDungeon;
+        int behemoth = towns.DungeonGate(40, 4)!.Value;
+        foreach (byte level in new byte[] { 27, 28, 29, 30 })
+        {
+            var atGate = active with { Town = 40, Area = 4, Level = level };
+            Check.Equal(level is 28 or 29, catalog.GetForCharacter(behemoth, rotus, atGate, 0, [], 2)?.Id == rotus);
+            Check.True(catalog.GetForCharacter(behemoth, rotus, atGate with { Client110LevelAcceleration = false }, 0, [], 2) is null);
+        }
         Check.True(!JsonSerializer.Serialize(active).Contains(nameof(LocalCharacter.Client110LevelAcceleration), StringComparison.Ordinal));
         Check.True(catalog.AvailableForCharacter(2, ordinary).Contains(3u));
         Check.True(!catalog.Available(2, 110).Contains(9501u) && catalog.Get(2, 9501, 110) is null);
