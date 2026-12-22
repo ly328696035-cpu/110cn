@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Text.Json;
+using Microsoft.Data.Sqlite;
 using Serve100.Game;
 using Serve100.Infrastructure.Resources;
 using Serve100.Infrastructure.Storage;
@@ -132,32 +133,45 @@ internal static class Client110LevelAccelerationResourceTests
         Check.True(reached.SetEquals(stages.Keys));
         await Admission(towns, catalog, quests, false);
         await Admission(towns, catalog, quests, true);
+        await Admission(towns, catalog, quests, true, partialStory: true);
     }
 
-    private static async Task Admission(LocalTownRoutes towns, LocalDungeonCatalog catalog, LocalQuestCatalog quests, bool harbor)
+    private static async Task Admission(LocalTownRoutes towns, LocalDungeonCatalog catalog, LocalQuestCatalog quests, bool harbor, bool partialStory = false)
     {
-        var store = new SqliteStateStore(Path.Combine(Program.Work, "level-acc-" + Guid.NewGuid().ToString("N") + ".db"));
+        var path = Path.Combine(Program.Work, "level-acc-" + Guid.NewGuid().ToString("N") + ".db");
+        var store = new SqliteStateStore(path);
         await store.InitializeLocalEntryAsync(default);
         LocalAccountSnapshot account;
         using (var write = await store.PrepareLoginAsync(Guid.NewGuid(), default)) { write.Commit(); account = write.Proposed; }
         using (var write = await store.PrepareSaveAsync(account, account with { Phase = LocalEntryPhase.CharacterList }, false, default))
         { write.Commit(); account = write.Proposed; }
+        var story = partialStory
+            ? LocalQuestState.Empty with { Cleared = new ushort[] { 3156, 3160 }.ToImmutableDictionary(id => id, _ => (byte)2) }
+            : LocalQuestState.Empty;
         var template = new LocalEntryTests.SyntheticTemplates().Get(0)! with
         {
-            Gameplay = new([], LocalProgressionState.Empty with { Hp = 100, Mp = 80 }, LocalQuestState.Empty, true)
+            Gameplay = new([], LocalProgressionState.Empty with { Hp = 100, Mp = 80 }, story, true)
         };
         using (var write = await store.PrepareCreateAsync(account, "BLADE", template, 1, default))
         { write.Commit(); account = write.Proposed; }
         using (var write = await store.PrepareSaveAsync(account,
             account with { Phase = LocalEntryPhase.TownReady, Selected = account.Characters.Single() }, false, default))
         { write.Commit(); account = write.Proposed; }
-        var start = account.Selected! with { Town = 38, Area = 2, X = 1085, Y = 249, Revision = account.Selected!.Revision + 1 };
         if (harbor)
         {
-            var story = LocalQuestState.Empty with { Cleared = new ushort[] { 3156, 3160 }.ToImmutableDictionary(id => id, _ => (byte)2) };
-            start = start with { Town = 40, Area = 1, Level = 26, X = 1820, Y = 342,
-                Gameplay = start.Gameplay with { Quests = story } };
+            // Town saves persist movement only. Seed the level in this fixture before loading the character.
+            using var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString());
+            db.Open();
+            using var seed = db.CreateCommand();
+            seed.CommandText = "UPDATE local_entry_characters SET level=26 WHERE id=@id";
+            seed.Parameters.AddWithValue("@id", account.Selected!.Id);
+            Check.Equal(1, seed.ExecuteNonQuery());
+            account = await store.ReadLocalEntryAsync(account.OwnerGuid, account.Epoch, default);
+            Check.True(account.Selected is { Level: 26 });
         }
+        var start = account.Selected! with { Revision = account.Selected!.Revision + 1 };
+        start = harbor ? start with { Town = 40, Area = 1, X = 1820, Y = 342 }
+            : start with { Town = 38, Area = 2, X = 1085, Y = 249 };
         using (var write = await store.PrepareSaveAsync(account, account with { Selected = start, Characters = [start] }, false, default))
         { write.Commit(); account = write.Proposed; }
         var assets = await store.ReadAssetsAsync(account, default);
@@ -188,13 +202,16 @@ internal static class Client110LevelAccelerationResourceTests
                 .Add(typeof(LocalChannelState), new LocalChannelState(LocalChannelKind.Town, true));
             var change = await entryExecutor.ExecuteAsync(new LocalPositionCommand(2022, 342, 5),
                 new(account.OwnerGuid, new(true, 0, null, state)), default);
+            Check.True(change.Prepared is not null, $"Harbor movement returned {(change.Outcome as LocalEntryOutcome)?.Status}");
             using var transfer = change.Prepared!;
             var moved = (LocalEntryOutcome)transfer.Success.Outcome!;
             Check.Equal(LocalEntryStatus.TownAreaChanged, moved.Status);
             Check.True(transfer.Commit() is null);
             account = await store.ReadLocalEntryAsync(account.OwnerGuid, account.Epoch, default);
             Check.Equal(new LocalTownPoint(40, 4, 130, 315, 5), LocalTownRules.Point(account.Selected!));
-            Check.True(!account.Selected!.Gameplay.Quests.Cleared.ContainsKey(3195));
+            var cleared = account.Selected!.Gameplay.Quests.Cleared;
+            Check.True(!cleared.ContainsKey(3195));
+            Check.True(cleared.Count == story.Cleared.Count && story.Cleared.All(pair => cleared[pair.Key] == pair.Value));
             assets = await store.ReadAssetsAsync(account, default);
         }
         uint dungeon = harbor ? 9511u : 9501u;
