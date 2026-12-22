@@ -1664,7 +1664,7 @@ public static class Client110SocialModule
             bool placedInLobby = packet.Opcode is PositionCommandOpcode or LocalEntryPackets.MotionOpcode
                 && beforeSnapshot.Get<LocalChannelState>() is { Kind: LocalChannelKind.SpecialLobby, PendingPlacement: true }
                 && afterSnapshot.Get<LocalChannelState>() is { Kind: LocalChannelKind.SpecialLobby, PendingPlacement: false };
-            if (recoveredToTown || placedInLobby
+            if (recoveredToTown || placedInLobby || result.Outcome == "LocalEntryTownAreaChanged"
                 || packet.Opcode is LocalEntryPackets.SyncOpcode
                 or LocalEntryPackets.BootstrapOpcode
                 or LocalEntryPackets.TownChangeOpcode

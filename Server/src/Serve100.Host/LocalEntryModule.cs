@@ -826,6 +826,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     // on wire; the existing launcher expands error U8 to U16.
                     await Reply(LocalEntryPackets.QuestAcceptOpcode,FailureBody(0));
                     await context.RecordResultAsync("PENDING_QuestRejected",$"quest={((LocalRejectQuestCommand)command).QuestId}; not accepted; no state/database change");break;
+                case LocalEntryStatus.PositionIgnored:
                 case LocalEntryStatus.PositionSaved:break; // Native C2S35 has no class1 ACK.
                 case LocalEntryStatus.RaidBoardingObserved: // Shared delivery sends the authoritative deck scene once.
                 case LocalEntryStatus.RaidMovementObserved:break;

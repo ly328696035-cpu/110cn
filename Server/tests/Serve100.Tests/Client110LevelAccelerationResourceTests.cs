@@ -130,10 +130,11 @@ internal static class Client110LevelAccelerationResourceTests
             Check.Equal(level switch { 78 or 80 or 82 or 83 or 84 or 85 or 86 or 87 => 2, 110 => 0, _ => 1 }, offered.Count);
         }
         Check.True(reached.SetEquals(stages.Keys));
-        await Admission(towns, catalog, quests);
+        await Admission(towns, catalog, quests, false);
+        await Admission(towns, catalog, quests, true);
     }
 
-    private static async Task Admission(LocalTownRoutes towns, LocalDungeonCatalog catalog, LocalQuestCatalog quests)
+    private static async Task Admission(LocalTownRoutes towns, LocalDungeonCatalog catalog, LocalQuestCatalog quests, bool harbor)
     {
         var store = new SqliteStateStore(Path.Combine(Program.Work, "level-acc-" + Guid.NewGuid().ToString("N") + ".db"));
         await store.InitializeLocalEntryAsync(default);
@@ -151,6 +152,12 @@ internal static class Client110LevelAccelerationResourceTests
             account with { Phase = LocalEntryPhase.TownReady, Selected = account.Characters.Single() }, false, default))
         { write.Commit(); account = write.Proposed; }
         var start = account.Selected! with { Town = 38, Area = 2, X = 1085, Y = 249, Revision = account.Selected!.Revision + 1 };
+        if (harbor)
+        {
+            var story = LocalQuestState.Empty with { Cleared = new ushort[] { 3156, 3160 }.ToImmutableDictionary(id => id, _ => (byte)2) };
+            start = start with { Town = 40, Area = 1, Level = 26, X = 1820, Y = 342,
+                Gameplay = start.Gameplay with { Quests = story } };
+        }
         using (var write = await store.PrepareSaveAsync(account, account with { Selected = start, Characters = [start] }, false, default))
         { write.Commit(); account = write.Proposed; }
         var assets = await store.ReadAssetsAsync(account, default);
@@ -173,8 +180,26 @@ internal static class Client110LevelAccelerationResourceTests
             return result;
         }
 
-        var selector = new LocalDungeonSelectCommand(9501) { Client110Native = true };
-        var entry = new LocalDungeonEnterCommand(9501, true, 0) { Difficulty = 2 };
+        if (harbor)
+        {
+            var entryExecutor = new LocalEntryExecutor(store, new LocalEntryTests.SyntheticTemplates(), towns);
+            var state = ImmutableDictionary<Type, IModuleState>.Empty.Add(typeof(LocalAccountSnapshot), account)
+                .Add(typeof(Client110AccelerationRoster), roster)
+                .Add(typeof(LocalChannelState), new LocalChannelState(LocalChannelKind.Town, true));
+            var change = await entryExecutor.ExecuteAsync(new LocalPositionCommand(2022, 342, 5),
+                new(account.OwnerGuid, new(true, 0, null, state)), default);
+            using var transfer = change.Prepared!;
+            var moved = (LocalEntryOutcome)transfer.Success.Outcome!;
+            Check.Equal(LocalEntryStatus.TownAreaChanged, moved.Status);
+            Check.True(transfer.Commit() is null);
+            account = await store.ReadLocalEntryAsync(account.OwnerGuid, account.Epoch, default);
+            Check.Equal(new LocalTownPoint(40, 4, 130, 315, 5), LocalTownRules.Point(account.Selected!));
+            Check.True(!account.Selected!.Gameplay.Quests.Cleared.ContainsKey(3195));
+            assets = await store.ReadAssetsAsync(account, default);
+        }
+        uint dungeon = harbor ? 9511u : 9501u;
+        var selector = new LocalDungeonSelectCommand(dungeon) { Client110Native = true };
+        var entry = new LocalDungeonEnterCommand(dungeon, true, 0) { Difficulty = 2 };
         await Execute(selector, null, LocalDungeonStatus.Rejected);
         await Execute(selector, roster with { CharacterIds = [start.Id + 1u] }, LocalDungeonStatus.Rejected);
         run = (await Execute(selector, roster, LocalDungeonStatus.SelectorOpened)).Run;
@@ -186,7 +211,11 @@ internal static class Client110LevelAccelerationResourceTests
         run = started.Run;
         account = started.Account;
         assets = started.Assets!;
-        Check.True(run.Definition is { Id: 9501, Start.MapId: 310307, Client110LevelAccelerationExperience: 5066 });
+        Check.Equal(dungeon, run.Definition!.Id);
+        if (!harbor)
+            Check.True(run.Definition is { Start.MapId: 310307, Client110LevelAccelerationExperience: 5066 });
+        else
+            Check.Equal(1378174u, run.Definition.Client110LevelAccelerationExperience);
         Check.True(!LocalDungeonCheckpoint.Supports(run));
         var replay = await Execute(entry, roster, LocalDungeonStatus.EntryReplay);
         Check.Equal(run.RunId, replay.Run.RunId);

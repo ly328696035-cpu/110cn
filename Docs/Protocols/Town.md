@@ -1,5 +1,7 @@
 # 城镇位置与返回协议
 
+110CN 西海岸港口活动入口沿用 C35 和 C623 的坐标与 grid=5 停步判定。正常移动仍无 ACK。匹配真实门框且通过活动、频道和阶段校验后，服务端仅在切区提交成功时发 N23、N24，与普通 C36 成功同序。同屏按离开旧区和进入新区重建，不转发旧区移动坐标。在目标落点重收本次门内坐标不二次保存。详见[城镇规则](../Modules/Town.md)。
+
 入口：Protocol/LocalEntryPackets.cs、Host/LocalEntryModule.cs、Game/LocalTownRoutes.cs；语义见[Town](../Modules/Town.md)。以下均为Game C2S class1，小端，长度不含帧头。
 
 | opcode | 长度 | 包体字段 |

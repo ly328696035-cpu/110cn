@@ -3,6 +3,7 @@ using System.Collections.Immutable;
 using System.Text;
 using Serve100.Game;
 using Serve100.Host;
+using Serve100.Infrastructure.Resources;
 using Serve100.Protocol;
 
 namespace Serve100.Tests;
@@ -11,6 +12,13 @@ public static class Client110HostM2Tests
 {
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        if (Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is { Length: > 0 } pvf
+            && Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is { Length: > 0 } profile)
+        {
+            yield return ("110CN Behemoth harbor stopped C35 opens gate 4 after Sky Tower", () => HarborEntrance(pvf, profile, 35));
+            yield return ("110CN Behemoth harbor stopped C623 opens gate 4 and preserves the story", () => HarborEntrance(pvf, profile, 623));
+            yield return ("110CN Behemoth harbor ordinary movement preserves level, roster and door boundaries", () => HarborEntrance(pvf, profile, 0));
+        }
         yield return ("110CN B625 a dropped mailbox page cannot publish the unread baseline", () => SkippedPage());
         yield return ("110CN B625 stale unread pages and N99 are skipped if the mail was read before write", () => UpdatedMailboxAtWrite(true));
         yield return ("110CN B625 current N97 and N99 complete in order on a stable mailbox", () => UpdatedMailboxAtWrite(false));
@@ -125,6 +133,95 @@ public static class Client110HostM2Tests
         await h.DispatchAsync(120, []);
         Check.Equal(LocalEntryPhase.TownReady, h.Session.Snapshot.Get<LocalAccountSnapshot>()!.Phase);
         Check.True(h.Sent.Any(p => p.Class == 0 && p.Opcode == 2));
+    }
+
+    private static async Task HarborEntrance(string pvf, string profile, ushort opcode)
+    {
+        using var provider = new PvfResourceProvider(pvf, profile, budgetPolicy: ResourceBudgetPolicy.Client110);
+        var ordinary = new LocalTownRoutes(provider) { RelaxedClient110QuestGates = true };
+        ordinary.Prepare();
+        ILocalTownRoutes routes = new Client110NightmareTownRoutes(
+            new LocalFateTownRoutes(ordinary, new LocalFateCatalog(provider)), true);
+        var store = new InMemoryM2Store();
+        var executor = new LocalEntryExecutor(store, new LocalEntryTests.SyntheticTemplates(), routes);
+        await using var session = new GameSession(16, new SeedModuleStateExecutor(executor));
+        await session.SubmitAsync(new LocalLoginCommand());
+        var template = TownRouteCatalogTests.Character(26, 3156, 3160);
+        var actor = template with { Town = 40, Area = 1, X = 1830, Y = 342, Direction = 5,
+            Gameplay = template.Gameplay with { Initialized = true } };
+        var valid = new Client110AccelerationRoster(store.Account.Account, session.Id, store.Account.Epoch, [actor.Id]);
+        using var entry = new LocalEntryModule(store, [], () => 0);
+        var handlers = entry.Routes(client110Bridge: true).ToDictionary(r => r.Key, r => r.Value);
+        var sent = new List<WirePacket>();
+        var context = new RouteContext(session, (raw, _) =>
+        {
+            sent.Add(PacketCodec.Decode(raw, TransportKind.Game, PacketDirection.ServerToClient));
+            return ValueTask.CompletedTask;
+        }, (_, _) => ValueTask.CompletedTask) { Client110Bridge = true };
+        async Task SetUp(LocalCharacter character, Client110AccelerationRoster roster)
+        {
+            var ready = store.Account with { Phase = LocalEntryPhase.TownReady, Characters = [character],
+                Selected = character, LastSceneTransition = null };
+            using var write = await store.PrepareSaveAsync(store.Account, ready, false, default);
+            write.Commit();
+            await session.SubmitAsync(new SeedModuleStateCommand(ready, new LocalChannelState(LocalChannelKind.Town, true), roster));
+        }
+        async Task<string> Send(ushort op, ushort x = 2022, ushort y = 342, byte axis = 5)
+        {
+            sent.Clear();
+            byte[] body = new byte[op == 35 ? 7 : 13];
+            BinaryPrimitives.WriteUInt16LittleEndian(body, x);
+            BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(2), y);
+            body[4] = axis;
+            body[5] = 100;
+            return (await handlers[RouteTableBuilder.GameKey(op)].HandleAsync(
+                MakeC2SPacket(op, body, 17), context, default)).Outcome;
+        }
+
+        if (opcode == 0)
+        {
+            foreach (var roster in new[] { valid with { Owner = Guid.NewGuid() }, valid with { Epoch = valid.Epoch + 1 },
+                valid with { CharacterIds = [] }, valid with { CharacterIds = [actor.Id + 1u] } })
+            {
+                await SetUp(actor, roster);
+                Check.Equal("LocalEntryPositionSaved", await Send(35));
+                Check.Equal((ushort)1, store.Account.Selected!.Area);
+                Check.Equal(0, sent.Count);
+            }
+            foreach (byte level in new byte[] { 24, 30, 110 })
+            {
+                await SetUp(actor with { Level = level }, valid);
+                Check.Equal("LocalEntryMotionSaved", await Send(623));
+                Check.Equal((ushort)1, store.Account.Selected!.Area);
+            }
+            await SetUp(actor, valid);
+            Check.Equal("LocalEntryPositionSaved", await Send(35, 1935));
+            Check.Equal("LocalEntryMotionSaved", await Send(623, axis: 6));
+            Check.Equal((ushort)1, store.Account.Selected!.Area);
+            Check.Equal(0, sent.Count);
+            var cleared = actor.Gameplay.Quests with { Cleared = actor.Gameplay.Quests.Cleared.SetItem(3195, 2) };
+            await SetUp(actor with { Gameplay = actor.Gameplay with { Quests = cleared } }, valid);
+            Check.Equal("LocalEntryPositionSaved", await Send(35));
+            Check.Equal((ushort)1, store.Account.Selected!.Area);
+            return;
+        }
+
+        await SetUp(opcode == 35 ? actor : actor with { X = 2022 }, valid);
+        Check.Equal("LocalEntryTownAreaChanged", await Send(opcode));
+        var arrived = store.Account.Selected!;
+        Check.Equal((ushort)40, arrived.Town);
+        Check.Equal((ushort)4, arrived.Area);
+        Check.Equal(4, routes.DungeonGate(arrived.Town, arrived.Area)!.Value);
+        Check.True(routes.AllowsPosition(arrived, LocalTownRules.Point(arrived)));
+        Check.Equal(actor.Revision + 1, arrived.Revision);
+        Check.True(ReferenceEquals(actor.Gameplay.Quests, arrived.Gameplay.Quests));
+        Check.True(arrived.Gameplay.Quests.Cleared.GetValueOrDefault((ushort)3195) == 0);
+        Check.True(sent.Select(p => (p.Class, p.Opcode)).SequenceEqual(new (byte, ushort)[] { (0, 23), (0, 24) }));
+        Check.True(session.Snapshot.Get<LocalAccountSnapshot>()!.LastSceneTransition is
+            { From: { Town: 40, Area: 1 }, To: { Town: 40, Area: 4 } });
+        await Send(opcode);
+        Check.Equal(arrived.Revision, store.Account.Selected!.Revision);
+        Check.Equal(0, sent.Count);
     }
 
     private static async Task SeonWarpGateC36()

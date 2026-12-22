@@ -14,7 +14,7 @@ public enum LocalEntryStatus
     OculusSelectionUnavailable, OculusLoading, OculusReady, OculusMovementObserved, OculusAreaChanged, TownEntered, TownArrivalObserved, OculusEntered,
     SpecialLobbyUnavailable, SpecialLobbyLoading, SpecialLobbyReady, SpecialLobbyMovement, SpecialLobbyAreaChanged, SpecialLobbyArrival,
     TutorialPositionObserved,
-    RaidSelectionUnavailable, RaidLoading, RaidReady, RaidMovementObserved, RaidAreaChanged, RaidEntered, CharacterInfo, RaidBoardingObserved, Deleted, DeleteBlocked, ServerCharacterList
+    RaidSelectionUnavailable, RaidLoading, RaidReady, RaidMovementObserved, RaidAreaChanged, RaidEntered, CharacterInfo, RaidBoardingObserved, Deleted, DeleteBlocked, ServerCharacterList, PositionIgnored
 }
 public enum LocalChannelKind { Town, FreeDuel, RankedDuel, Oculus, SpecialLobby, Anton, Luke, Fiendwar, Prey, Siroco, Ozma, SirocoGuide, OzmaGuide }
 public sealed record LocalChannelState(LocalChannelKind Kind,bool Ready=false,LocalTownPoint? Position=null,
@@ -596,6 +596,7 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                     if(oculusChannel)return MoveOculus(position.X,position.Y);
                     if(isRaidChannel)return LocalRaidEntryRules.Move(before,channel,context.Snapshot,raidRules,towns,position.X,position.Y);
                     if(!LocalEntryRules.CanPosition(before,position))return Result(LocalEntryStatus.InvalidPhase);
+                    if (PreviousHarborReport(position.X, position.Y)) return Result(LocalEntryStatus.PositionIgnored);
                     if(towns!=null && !towns.AllowsMovement(before.Selected!,LocalTownRules.Point(before.Selected!) with {X=position.X,Y=position.Y}))
                         return Result(LocalEntryStatus.Invalid);
                     // Native35 and623 use the same grid-axis producer. Scene
@@ -610,6 +611,7 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                     if(isRaidChannel)return LocalRaidEntryRules.Move(before,channel,context.Snapshot,raidRules,towns,motion.X,motion.Y);
                     if(!LocalTownRules.CanMove(before))return Result(LocalEntryStatus.InvalidPhase);
                     if(towns==null)return Result(LocalEntryStatus.TownRouteUnavailable);
+                    if (PreviousHarborReport(motion.X, motion.Y)) return Result(LocalEntryStatus.PositionIgnored);
                     if(!towns.AllowsMovement(before.Selected!,LocalTownRules.Point(before.Selected!) with {X=motion.X,Y=motion.Y}))return Result(LocalEntryStatus.Invalid);
                     // Native35 and623 share the 1..9 grid axis; never store it in scene direction.
                     return await SaveTownMovement(motion.X,motion.Y,motion.Speed,LocalEntryStatus.MotionSaved,motion.SkipTransientPersistence);
@@ -796,9 +798,42 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                 return new("LocalEntry",new LocalEntryOutcome(LocalEntryStatus.OculusMovementObserved,before)
                     {Channel=channel with {Position=point},Arrival=LocalInitialTownArrival.Empty});
             }
+            // A queued report at the source door must not overwrite the destination or disconnect
+            // the session. Only the exact stopped position of the last committed crossing is stale.
+            bool PreviousHarborReport(ushort x, ushort y) =>
+                before.Selected is { Town: 40, Area: 4 } actor
+                && before.LastSceneTransition is { From: { Town: 40, Area: 1 } from, To: var to } trip
+                && trip.CharacterId == actor.Id && from.X == x && from.Y == y
+                && to == LocalTownRules.Point(actor) && Client110AccelerationRoster.Enabled(context.Snapshot, before, actor.Id)
+                && towns?.ResolveClient110BehemothEntrance(actor with { Area = 1, X = x, Y = y }, from) == to;
+
             ValueTask<CommandEffect> SaveTownMovement(ushort x,ushort y,ushort wireTail,LocalEntryStatus status,bool transient)
             {
                 var character=before.Selected!;
+                // 110CN can stop at the port door without sending C36 while story quest 3195 is
+                // incomplete. Resolve only a stopped, validated approach using the actual PVF door.
+                if (character is { Town: 40, Area: 1, Level: >= 25 and <= 29 }
+                    && channel is { Kind: LocalChannelKind.Town, Ready: true }
+                    && command is LocalPositionCommand { GridDirection: 5 } or LocalMotionCommand { GridDirection: 5 }
+                    && Client110AccelerationRoster.Enabled(context.Snapshot, before, character.Id)
+                    && context.Snapshot.Get<LocalDungeonState>() is null or { Phase: LocalDungeonPhase.Idle }
+                    && context.Snapshot.Get<LocalTownRecovery>()?.Current(before) != true
+                    && !arcade && character.Gameplay.DungeonCheckpoint is null
+                    && !character.Gameplay.Quests.Active.ContainsKey(3195)
+                    && character.Gameplay.Quests.Cleared.GetValueOrDefault((ushort)3195) == 0
+                    && towns is not null)
+                {
+                    var approach = LocalTownRules.Point(character) with { X = x, Y = y };
+                    bool returning = before.LastSceneTransition is { From: { Town: 40, Area: 4 }, To: var landing }
+                        && landing == approach && LocalTownRules.Point(character) == landing;
+                    if (!returning && towns.ResolveClient110BehemothEntrance(character, approach) is { Town: 40, Area: 4 } gate)
+                    {
+                        var next = character with { Area = gate.Area, X = gate.X, Y = gate.Y, Direction = gate.Direction,
+                            State = 0, RoomReturnPoint = towns.RoomReturnAfterTravel(character, gate),
+                            Revision = checked(character.Revision + 1) };
+                        return SaveTown(next, LocalEntryStatus.TownAreaChanged, movementOrigin: approach);
+                    }
+                }
                 if(transient&&(quests is null||character.Gameplay.Quests.Active.IsEmpty))
                     return ValueTask.FromResult(LiveTownMovement(character,x,y,status));
                 var destination=character.X==x&&character.Y==y&&character.WireTail==wireTail
@@ -809,7 +844,7 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                 new("LocalEntry",new LocalEntryOutcome(status,before)
                     {LivePosition=new(before.OwnerGuid,before.Epoch,character.Id,character.Town,character.Area,x,y)});
             async ValueTask<CommandEffect> SaveTown(LocalCharacter character,LocalEntryStatus status,
-                LocalTownPoint? requestedDestination=null,bool transientMovement=false)
+                LocalTownPoint? requestedDestination=null,bool transientMovement=false,LocalTownPoint? movementOrigin=null)
             {
                 var previous=before.Selected!;
                 bool unchanged=ReferenceEquals(previous,character);
@@ -830,7 +865,8 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                 return Prepared(write,before,status,
                     command is LocalTownChangeCommand transition?transition.TransitionKind:(byte)0,
                     command is LocalTownChangeCommand npcTransition?npcTransition.TargetNpcId:0,
-                    nativeNpc:command is LocalTownChangeCommand {NativeNpc:true},requestedDestination:requestedDestination);
+                    nativeNpc:command is LocalTownChangeCommand {NativeNpc:true},requestedDestination:requestedDestination,
+                    movementOrigin:movementOrigin);
             }
         }
         catch(LocalEntryLeaseException){return Result(LocalEntryStatus.LeaseLost);}
@@ -840,9 +876,9 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
         catch(LocalEntryPersistenceException ex){return Result(LocalEntryStatus.PersistenceFailure,ex.Phase);}
     }
     private CommandEffect Prepared(IPreparedLocalEntryWrite write,LocalAccountSnapshot before,LocalEntryStatus status,
-        byte transitionKind=0,uint targetNpcId=0,LocalChannelState? channel=null,bool nativeNpc=false,LocalTownPoint? requestedDestination=null)
+        byte transitionKind=0,uint targetNpcId=0,LocalChannelState? channel=null,bool nativeNpc=false,LocalTownPoint? requestedDestination=null,LocalTownPoint? movementOrigin=null)
     {
-        try{return new("LocalEntry",Prepared:new LocalPrepared(write,before,status,transitionKind,targetNpcId,channel,nativeNpc,requestedDestination,progression));}
+        try{return new("LocalEntry",Prepared:new LocalPrepared(write,before,status,transitionKind,targetNpcId,channel,nativeNpc,requestedDestination,progression,movementOrigin));}
         catch{write.Dispose();throw;}
     }
     private sealed class LocalPrepared : IPreparedCommandEffect
@@ -851,7 +887,7 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
         private readonly LocalAccountSnapshot _before;
         private int _disposed;
         public CommandEffect Success { get; }
-        public LocalPrepared(IPreparedLocalEntryWrite write,LocalAccountSnapshot before,LocalEntryStatus status,byte transitionKind,uint targetNpcId,LocalChannelState? channel,bool nativeNpc,LocalTownPoint? requestedDestination,ILocalProgressionCatalog? progression)
+        public LocalPrepared(IPreparedLocalEntryWrite write,LocalAccountSnapshot before,LocalEntryStatus status,byte transitionKind,uint targetNpcId,LocalChannelState? channel,bool nativeNpc,LocalTownPoint? requestedDestination,ILocalProgressionCatalog? progression,LocalTownPoint? movementOrigin)
         {
             _write=write;_before=before;
             var next=write.Proposed;
@@ -884,7 +920,7 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
             bool probe=status is LocalEntryStatus.List or LocalEntryStatus.Created or LocalEntryStatus.Deleted or LocalEntryStatus.Returned
                 ? next.Characters.IsEmpty : next.Phase==LocalEntryPhase.CharacterList && before.EmptyRosterProbe;
             var trace=status is LocalEntryStatus.TownAreaChanged or LocalEntryStatus.RoomReturned
-                ? new LocalSceneTransition(next.Selected!.Id,LocalTownRules.Point(before.Selected!),LocalTownRules.Point(next.Selected),status==LocalEntryStatus.RoomReturned)
+                ? new LocalSceneTransition(next.Selected!.Id,movementOrigin??LocalTownRules.Point(before.Selected!),LocalTownRules.Point(next.Selected),status==LocalEntryStatus.RoomReturned)
                     {TransitionKind=transitionKind,TargetNpcId=targetNpcId,NativeNpc=nativeNpc,RequestedDestination=requestedDestination}
                 : status is LocalEntryStatus.PositionSaved or LocalEntryStatus.MotionSaved or LocalEntryStatus.TownLoading or LocalEntryStatus.TownReady or LocalEntryStatus.TownEntered
                     or LocalEntryStatus.OculusLoading or LocalEntryStatus.OculusReady or LocalEntryStatus.OculusEntered or LocalEntryStatus.OptionsSaved
