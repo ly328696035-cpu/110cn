@@ -104,7 +104,8 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                 }
                 return new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(LocalDungeonSettlementStatus.CardSkipObserved,
                     account,run,old with {CardSkipReported=true},skipAssets,Apply:!old.CardSkipReported)
-                    {Rechallenge=skipAssets is null?null:LocalDungeonSettlementRules.Rechallenge(account.Selected!,skipAssets,run.Definition,_time.GetUtcNow(),cardSkip.Client110Bridge)});
+                    {Rechallenge=skipAssets is null?null:MenuRechallenge(context.Snapshot,account,skipAssets,run,
+                        _time.GetUtcNow(),cardSkip.Client110Bridge)});
             }
             if(LocalAbaddonMechanicsRules.Failed(run))return Fail(LocalDungeonSettlementStatus.Rejected,"Abaddon failed attempt cannot settle");
             if(run.Definition?.Tournament is not null)
@@ -158,7 +159,7 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                     var currentAssets=await ReadAssetsAsync(context,account,token);
                     if(LocalWatcherRules.Supported(run.Definition?.Id??0))LocalWatcherRules.RequireClear(account,currentAssets,run);
                     else LocalWisdomRules.RequireClear(account,currentAssets,run);
-                    return CardWindow(new(command is LocalDungeonCardScrollCommand?LocalDungeonSettlementStatus.Scroll:LocalDungeonSettlementStatus.Layout,
+                    return CardWindow(context.Snapshot,new(command is LocalDungeonCardScrollCommand?LocalDungeonSettlementStatus.Scroll:LocalDungeonSettlementStatus.Layout,
                         account,run,old,currentAssets), refreshOnScroll:true);
                 }
                 return Fail(LocalDungeonSettlementStatus.Rejected,"Special PVF disables the result board and reward cards");
@@ -530,17 +531,17 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                     bool client110Window=command is LocalDungeonCardLayoutCommand {Client110Bridge:true} or LocalDungeonCardScrollCommand {Client110Bridge:true};
                     if((run.Definition!.Abaddon||run.Definition.Id==LocalDungeonCombatRules.ArbitratorDungeonId)
                         && command is LocalDungeonCardScrollCommand or LocalDungeonCardLayoutCommand)
-                        return CardWindow(new(command is LocalDungeonCardLayoutCommand?LocalDungeonSettlementStatus.Layout:LocalDungeonSettlementStatus.Scroll,
+                        return CardWindow(context.Snapshot,new(command is LocalDungeonCardLayoutCommand?LocalDungeonSettlementStatus.Layout:LocalDungeonSettlementStatus.Scroll,
                             account,run,state,assets,result), refreshOnScroll:true, client110Bridge:client110Window);
                     state=state with {PaidCardRevealed=LocalDungeonSettlementRules.HasPaidCardClaim(assets,run,result)};
                     state=state with {EmptyCardRevealed=state.EmptyCardRevealed
                         || LocalDungeonSettlementRules.HasFreeCardClaim(assets,run,result)};
                     if(command is LocalDungeonFreeCardCommand card)
-                        return await ClaimAsync(card,account,assets,run,state,result,token);
+                        return await ClaimAsync(context.Snapshot,card,account,assets,run,state,result,token);
                     if(command is LocalDungeonCardTimeoutCommand cardTimeout)
                     {
                         byte member=LocalOperationHopeAdmission.CardMember(run);
-                        try{return await ClaimAsync(new(member,true,[member]){Client110Bridge=cardTimeout.Client110Bridge},account,assets,run,state,result,token,allowOverflowMail:cardTimeout.Client110Bridge);}
+                        try{return await ClaimAsync(context.Snapshot,new(member,true,[member]){Client110Bridge=cardTimeout.Client110Bridge},account,assets,run,state,result,token,allowOverflowMail:cardTimeout.Client110Bridge);}
                         catch(InvalidDataException ex) when(ex.Data[nameof(LocalAssetLimitKind)] is LocalAssetLimitKind.Gold or LocalAssetLimitKind.Weight || ex.Data[typeof(LocalAssetDestinationCapacity)] is LocalAssetDestinationCapacity)
                         {
                             // A full wallet/bag is a business refusal, not a lost owner.
@@ -556,7 +557,7 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                     state=state with {ResultSent=true,LayoutSent=state.LayoutSent || command is LocalDungeonCardLayoutCommand,
                         EmptyCardRevealed=state.EmptyCardRevealed,
                         FreeCardOpenedAt=command is LocalDungeonCardLayoutCommand ? state.FreeCardOpenedAt??_time.GetTimestamp():state.FreeCardOpenedAt};
-                    return CardWindow(new(command is LocalDungeonCardLayoutCommand?LocalDungeonSettlementStatus.Layout:LocalDungeonSettlementStatus.Scroll,
+                    return CardWindow(context.Snapshot,new(command is LocalDungeonCardLayoutCommand?LocalDungeonSettlementStatus.Layout:LocalDungeonSettlementStatus.Scroll,
                         account,run,state,assets,result,true), client110Bridge:client110Window);
                 }
             }
@@ -695,7 +696,7 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
         }
         catch{write.Dispose();throw;}
     }
-    private async ValueTask<CommandEffect> ClaimAsync(LocalDungeonFreeCardCommand command,LocalAccountSnapshot account,
+    private async ValueTask<CommandEffect> ClaimAsync(SessionSnapshot snapshot,LocalDungeonFreeCardCommand command,LocalAccountSnapshot account,
         LocalAssetsSnapshot assets,LocalDungeonState run,LocalDungeonSettlementState state,
         LocalDungeonSettlementReceiptResult result,CancellationToken token,bool allowOverflowMail=false)
     {
@@ -723,7 +724,7 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                         || Client110AdvancedClearCards.UsesPvfEplpButtonMap(freeDef.Id)
                         || Client110AdvancedClearCards.SupportsReturnToTownOnlyRechallenge(freeDef.Id)
                         || freeDef.Id is >=100003295u and <=100003297u))
-                    ?LocalDungeonSettlementRules.Rechallenge(owner.Selected!,committed,run.Definition,_time.GetUtcNow(),command.Client110Bridge):null
+                    ?MenuRechallenge(snapshot,owner,committed,run,_time.GetUtcNow(),command.Client110Bridge):null
             });
         if(result.OculusReward is {} oculusReward)
         {
@@ -824,7 +825,13 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
             assets=assets with {LastMove=replay};
         return assets;
     }
-    private CommandEffect CardWindow(LocalDungeonSettlementOutcome outcome, bool refreshOnScroll=false, bool client110Bridge=false)
+    private static LocalDungeonRechallengeStatus? MenuRechallenge(SessionSnapshot snapshot, LocalAccountSnapshot account,
+        LocalAssetsSnapshot assets, LocalDungeonState run, DateTimeOffset now, bool client110Bridge) =>
+        client110Bridge && Client110AccelerationAwakening.CanChain(snapshot, account, run)
+            ? LocalDungeonRechallengeStatus.Allowed
+            : LocalDungeonSettlementRules.Rechallenge(account.Selected!, assets, run.Definition, now, client110Bridge);
+
+    private CommandEffect CardWindow(SessionSnapshot snapshot, LocalDungeonSettlementOutcome outcome, bool refreshOnScroll=false, bool client110Bridge=false)
     {
         bool layout=outcome.Result==LocalDungeonSettlementStatus.Layout;
         if(!layout && !refreshOnScroll)return new("LocalDungeonSettlement",outcome);
@@ -834,7 +841,7 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
         return new("LocalDungeonSettlement",outcome with
         {
             MenuFatigue=layout?LocalProgressionRules.RefreshFatigue(character.Gameplay.Progression,now).Fatigue:null,
-            Rechallenge=outcome.Rechallenge??LocalDungeonSettlementRules.Rechallenge(character,outcome.Assets!,outcome.Run.Definition,now,client110Bridge)
+            Rechallenge=outcome.Rechallenge??MenuRechallenge(snapshot,outcome.Account,outcome.Assets!,outcome.Run,now,client110Bridge)
         });
     }
 
@@ -904,7 +911,8 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
             }
             catch(InvalidDataException error){return Reject(error.Message);}
         }
-        else if(retryFatigue==0 && run.Definition?.MaterialEntryCost is null&&!LocalDungeonSettlementRules.RetryWithoutFatigue(run.Definition))
+        else if(retryFatigue==0 && run.Definition?.MaterialEntryCost is null&&!LocalDungeonSettlementRules.RetryWithoutFatigue(run.Definition)
+            && !Client110AccelerationAwakening.CanChain(context.Snapshot, account, run))
             return Reject("No fatigue available for a retry");
         await entryStore.ValidateLocalCharacterAsync(account,token);
         var before=await ReadAssetsAsync(context,account,token);
@@ -1099,7 +1107,7 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
             {
                 // 110CN PVF declares all 656 Weiyang dungeons with RewardCard=0, ResultBoard=1.
                 // Native ACK69 (0x143f5fb10) advances ResultUI::SetState(2) and ACK70 (0x143f57a10) + N261([5]) enables Return-to-Town.
-                return CardWindow(new(command is LocalDungeonCardScrollCommand?LocalDungeonSettlementStatus.Scroll:LocalDungeonSettlementStatus.Layout,
+                return CardWindow(context.Snapshot,new(command is LocalDungeonCardScrollCommand?LocalDungeonSettlementStatus.Scroll:LocalDungeonSettlementStatus.Layout,
                     account,run,old,assets) { Rechallenge=command is LocalDungeonCardLayoutCommand?LocalDungeonRechallengeStatus.EntryCostUnavailable:null });
             }
             return new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(LocalDungeonSettlementStatus.RetiredWindow,

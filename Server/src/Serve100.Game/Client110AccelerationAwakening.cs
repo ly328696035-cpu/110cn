@@ -14,6 +14,22 @@ public static class Client110AccelerationAwakening
             && (character.Job is 9 or 10 ? branch == 0 : branch is >= 1 and <= 5);
     }
 
+    // The retry button can lead to a free awakening map. Never exempt a retry
+    // of the paid source itself. The catalog has already checked the PVF link.
+    internal static bool CanChain(SessionSnapshot snapshot, LocalAccountSnapshot account, LocalDungeonState run)
+    {
+        if (run.Definition is not { Client110LevelAccelerationExperience: > 0, MaterialEntryCost: null } source)
+            return false;
+        byte stage = (source.Id, source.Client110LevelAccelerationNextDungeon, run.Gate) switch
+        {
+            (9563, 9582, 7) => 1,
+            (9554, 9583, 17) => 2,
+            _ => 0
+        };
+        return stage != 0 && Client110AccelerationRoster.Enabled(snapshot, account, run.CharacterId)
+            && Eligible(account.Selected!, stage);
+    }
+
     // At level 51 the event panel advances past the first awakening gate. Only
     // a new ordinary selection may repair a missed gate, never a live room.
     public static bool MissedFirst(SessionSnapshot snapshot, LocalAccountSnapshot account) =>
