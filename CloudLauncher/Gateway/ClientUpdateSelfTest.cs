@@ -1,5 +1,6 @@
 using System.Net;
 using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -118,20 +119,50 @@ internal static class ClientUpdateSelfTest
 
             var profile110Builder = WebApplication.CreateBuilder();
             profile110Builder.Logging.ClearProviders();
-            profile110Builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0));
+            using var key = RSA.Create(2048);
+            var request = new CertificateRequest("CN=localhost", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+            var names = new SubjectAlternativeNameBuilder();
+            names.AddIpAddress(IPAddress.Loopback);
+            request.CertificateExtensions.Add(names.Build());
+            using var generated = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddHours(1));
+            // Windows Schannel requires a certificate backed by a named key.
+            using var certificate = X509CertificateLoader.LoadPkcs12(generated.Export(X509ContentType.Pkcs12), null);
+            profile110Builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0,
+                listener => listener.UseHttps(certificate)));
             await using var profile110App = profile110Builder.Build();
-            ClientUpdateEndpoints.Map(profile110App, root, configured: true, expectedProfile: DNF100.Updates.UpdateRules.Profile110);
+            ClientUpdateEndpoints.Map(profile110App, root, configured: true, httpPort: 7080, baseUrl: "http://127.0.0.1:7080/",
+                expectedProfile: DNF100.Updates.UpdateRules.Profile110);
             await profile110App.StartAsync();
-            using var profile110Client = new HttpClient { BaseAddress = new Uri(profile110App.Services.GetRequiredService<IServer>()
+            using var handler = new HttpClientHandler
+            {
+                AllowAutoRedirect = false, UseProxy = false,
+                ServerCertificateCustomValidationCallback = (_, received, _, _) => received?.Equals(certificate) == true
+            };
+            using var profile110Client = new HttpClient(handler) { BaseAddress = new Uri(profile110App.Services.GetRequiredService<IServer>()
                 .Features.Get<IServerAddressesFeature>()!.Addresses.Single()), Timeout = TimeSpan.FromSeconds(15) };
-            await File.WriteAllTextAsync(Path.Combine(root, "manifest.json"), deltaManifest.Replace("s9a1-100cn-v1", "s9a1-110cn-v1"));
-            using (var ok110 = await profile110Client.GetAsync("api/v1/updates/manifest.json"))
-                if (ok110.StatusCode != HttpStatusCode.OK) throw new InvalidOperationException("110CN gateway must serve s9a1-110cn-v1 delta manifest.");
+            string manifest110 = deltaManifest.Replace("s9a1-100cn-v1", "s9a1-110cn-v1");
+            foreach (string published in new[] { manifest110, manifest110.Insert(1, "\"downloadBaseUrl\":\"http://example.invalid/\",") })
+            {
+                await File.WriteAllTextAsync(Path.Combine(root, "manifest.json"), published);
+                using var ok110 = await profile110Client.GetAsync("api/v1/updates/manifest.json");
+                if (ok110.StatusCode != HttpStatusCode.OK || ok110.Headers.CacheControl?.NoStore != true)
+                    throw new InvalidOperationException("110CN gateway must serve a fresh s9a1-110cn-v1 delta manifest.");
+                using var json = JsonDocument.Parse(await ok110.Content.ReadAsByteArrayAsync());
+                var file = json.RootElement.GetProperty("files")[0];
+                if (json.RootElement.GetProperty("downloadBaseUrl").ValueKind != JsonValueKind.Null
+                    || file.GetProperty("sha256").GetString() != largeHash
+                    || file.GetProperty("deltas")[0].GetProperty("sha256").GetString() != deltaHash)
+                    throw new InvalidOperationException("110CN resources must retain both digests and use the same HTTPS origin.");
+            }
+            if (profile110Client.BaseAddress.Scheme != Uri.UriSchemeHttps
+                || !(await profile110Client.GetByteArrayAsync("api/v1/updates/files/" + largeHash)).SequenceEqual(large)
+                || !(await profile110Client.GetByteArrayAsync("api/v1/updates/files/" + deltaHash)).SequenceEqual(deltaBytes))
+                throw new InvalidOperationException("110CN same-origin HTTPS update bytes differ.");
             await File.WriteAllTextAsync(Path.Combine(root, "manifest.json"), deltaManifest);
             using (var bad100 = await profile110Client.GetAsync("api/v1/updates/manifest.json"))
                 if (bad100.StatusCode != HttpStatusCode.ServiceUnavailable) throw new InvalidOperationException("110CN gateway must reject s9a1-100cn-v1 manifest.");
             await profile110App.StopAsync();
-            Console.WriteLine("Client update HTTP self-test passed (no MySQL).");
+            Console.WriteLine("Client update HTTP self-test passed (no MySQL). 110CN same-origin HTTPS manifest, delta and full downloads verified.");
 
             async Task ExpectStatus(string path, HttpStatusCode expected)
             {

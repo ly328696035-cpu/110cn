@@ -108,6 +108,11 @@ internal static class ClientUpdateEndpoints
                     }
                     snapshot = new Snapshot(identity, stamps);
                     context.Response.Headers.CacheControl = "no-store";
+                    // 110CN clients reuse the authenticated HTTPS gateway when this
+                    // field is null. Never advertise the internal HTTP port or
+                    // inherit an alternate download host from a stored manifest.
+                    if (expectedProfile == UpdateRules.Profile110)
+                        return Results.Json(manifest with { DownloadBaseUrl = null }, Json);
                     if (httpPort is int port)
                     {
                         string downloadBase = string.IsNullOrWhiteSpace(baseUrl)
