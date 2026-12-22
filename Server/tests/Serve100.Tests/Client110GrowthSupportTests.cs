@@ -15,6 +15,9 @@ internal static class Client110GrowthSupportTests
 
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN GrowthSupport 851 transmits acceleration level in both selected actor profiles", () => AccelerationProfiles(true));
+        yield return ("110CN GrowthSupport normal, max-level and stale lease profiles keep acceleration disabled", () => AccelerationProfiles(false));
+        yield return ("110CN GrowthSupport disabled events do not project dormant designations", () => AccelerationProfiles(false, false));
         yield return ("110CN GrowthSupport wire packets N1588/N1589/N2100(809B)/N2214(256B) and C681 16B/32B", WirePacketLayoutsAndAsymmetricAcks);
         yield return ("110CN GrowthSupport 368 designate, first-login box, level tiers, duplicate reject and full-bag mail", Levelup368FullLifecycle);
         yield return ("110CN GrowthSupport 851 max-2 chars, DPS/Buffer dual rewards, fame/dungeon/trigger progress and daily/weekly reset", SongOfBlade851DualTrackAndProgress);
@@ -27,6 +30,60 @@ internal static class Client110GrowthSupportTests
         yield return ("110CN GrowthSupport C5 event create (options[9]=1/2) auto-designates 368/851 before N2", EventCreateCharacterAutoDesignates368And851BeforeN2);
         yield return ("110CN GrowthSupport Ispins/Cloister/PreBakal/BakalRaid full-clear matching and half-clear guard", LegionPreBakalAndBakalRaidFullClearMatching);
         yield return ("110CN GrowthSupport real Script.pvf (368/851/518) and festival_catalog_110.json (2660/10011/131/368/851/518) probe", RealPvfAndFestivalCatalogProbe);
+    }
+
+    private static async Task AccelerationProfiles(bool active, bool enabled = true)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var (seed, assets, templates) = BuildSampleActor(level: 1, job: 0, growType: 1);
+        var catalog = BuildSampleCatalog();
+        var store = new InMemoryClient110GrowthSupportStore();
+        var executor = new Client110GrowthSupportExecutor(null!, store, catalog, templates,
+            new TestGrowthSupportSessionExecutor(store, catalog, templates, () => now), () => now, active368: enabled, active851: enabled);
+        await using var session = new GameSession(16, executor);
+        var first = seed.Selected! with { Id = 101, Name = "First", StorageSlot = 0 };
+        var second = first with { Id = 102, Name = "Second", Level = 109, StorageSlot = 1 };
+        var normal = first with { Id = 103, Name = "Normal", StorageSlot = 2 };
+        var roster = seed with { OwnerGuid = session.Id, Epoch = 7, Selected = null,
+            Phase = LocalEntryPhase.CharacterList, Characters = [first, second, normal] };
+        await session.SubmitAsync(new SeedSnapshotCommand(roster, assets), default);
+        for (int slot = 0; slot < 2; slot++)
+        {
+            var write = await session.SubmitAsync(new Client110GrowthSupportCommand(1,
+                Client110GrowthSupportOperation.SongOfBlade851Designate, Arg0: slot), default);
+            Check.True(write.Outcome is Client110GrowthSupportOutcome { Accepted: true });
+        }
+        var ctx = new RouteContext(session, (_, _) => ValueTask.CompletedTask,
+            (_, _) => ValueTask.CompletedTask) { Client110Bridge = true };
+        async Task Profile(LocalCharacter actor, int limit, long epoch = 7)
+        {
+            var selected = roster with { Selected = actor, Phase = LocalEntryPhase.TownReady, Epoch = epoch };
+            await session.SubmitAsync(new SeedSnapshotCommand(selected, assets), default);
+            var view = new LocalCharacterView(actor.Id, actor.Name, actor.Job, actor.Level, 1, 0, new byte[LocalEntryPackets.StatsBytes], true) { Fame = 1 };
+            var local = LocalActorProjection.Mode0(ctx, view);
+            var peer = LocalActorProjection.Client110Mode0(ctx, session.Snapshot, view);
+            foreach (byte[] body in new[] { local, peer })
+            {
+                Check.Equal(limit, BinaryPrimitives.ReadInt32LittleEndian(body.AsSpan(5 + 0x51, 4)));
+                Check.Equal((byte)0, body[5 + 0x21]);
+                Check.Equal(actor.Id, BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan(5 + 196)));
+            }
+        }
+        if (active)
+        {
+            await Profile(second, 110);
+            await session.SubmitAsync(new SeedSnapshotCommand(roster, assets), default);
+            var sync = await session.SubmitAsync(new Client110GrowthSupportCommand(2, Client110GrowthSupportOperation.Sync), default);
+            Check.True(sync.Outcome is Client110GrowthSupportOutcome { Accepted: true });
+            await Profile(first, 110);
+        }
+        else
+        {
+            if (!enabled) await Profile(second, 0);
+            await Profile(normal, 0);
+            await Profile(first with { Level = 110 }, 0);
+            await Profile(second, 0, epoch: 8);
+        }
     }
 
     private static Task WirePacketLayoutsAndAsymmetricAcks()
@@ -1023,9 +1080,8 @@ internal static class Client110GrowthSupportTests
 
     private static Client110FestivalCatalog LoadTestFestivalCatalog()
     {
-        string dataDir = Path.Combine(AppContext.BaseDirectory, "Data", "110CN");
-        if (!Directory.Exists(dataDir))
-            dataDir = @"E:\PC\DNF100\DNF100\CloudLauncher100\worktrees\bridge-110cn-20261123\Server\Data\110CN";
+        string dataDir = Path.Combine(Path.GetDirectoryName(
+            Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH")) ?? Path.Combine(AppContext.BaseDirectory, "Data"), "110CN");
         return Client110FestivalCatalog.LoadFromDirectory(dataDir);
     }
 
@@ -1097,9 +1153,8 @@ internal static class Client110GrowthSupportTests
     private static Task RealPvfAndFestivalCatalogProbe()
     {
         // 1. 校验 festival_catalog_110.json 已启用 3 个活动中心入口 + 3 个成长支援活动
-        string dataDir = Path.Combine(AppContext.BaseDirectory, "Data", "110CN");
-        if (!Directory.Exists(dataDir))
-            dataDir = @"E:\PC\DNF100\DNF100\CloudLauncher100\worktrees\bridge-110cn-20261123\Server\Data\110CN";
+        string dataDir = Path.Combine(Path.GetDirectoryName(
+            Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH")) ?? Path.Combine(AppContext.BaseDirectory, "Data"), "110CN");
         var festival = Client110FestivalCatalog.LoadFromDirectory(dataDir);
         var active = festival.GetActiveEventIds();
         Check.Equal((ushort)518, Client110GrowthSupportPackets.NewRoadmapEventId);
@@ -1110,13 +1165,13 @@ internal static class Client110GrowthSupportTests
         Check.True(!active.Contains(619), "festival_catalog_110.json must NOT enable legacy KOR missing-art event 619");
 
         // 2. 真实 Script.pvf 探针：验证 368/851/518 全量解析和全部奖励模板预热
-        const string pvfPath = @"C:\Games\110CN\110CN\Script.pvf";
+        string pvfPath = Environment.GetEnvironmentVariable("DNF110_PVF_PATH") ?? @"C:\Games\110CN\110CN\Script.pvf";
         if (!File.Exists(pvfPath))
             return Task.CompletedTask;
 
         string[] profileCandidates =
         [
-            Path.Combine(AppContext.BaseDirectory, "Data", "Client110Profile.json"),
+            Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") ?? Path.Combine(AppContext.BaseDirectory, "Data", "Client110Profile.json"),
             @"E:\PC\DNF100\DNF100\CloudLauncher100\worktrees\bridge-110cn-20261123\Server\Data\Client110Profile.json"
         ];
         string? profilePath = profileCandidates.FirstOrDefault(File.Exists);

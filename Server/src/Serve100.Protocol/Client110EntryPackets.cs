@@ -24,6 +24,7 @@ public static class Client110EntryPackets
     public const int TownChangeRequestBytes = 25;         // Native 0x3a3f87a / 0x58b92e9 producer
     public const int Mode0ProfileBytes = 196;             // Native 0x4306452 ReadRaw(0xC4)
     public const int Mode0PartyFrameOffset = 0x3e;        // Native 0x43075c3 -> 0x14b00135e (U32 main party frame subType==0)
+    public const int Mode0AccelerationLimitOffset = 0x51; // 0x4307730 -> userInfo+0x328 (I32)
     public const int Mode0WeaponSkinOffset = 0x6f;        // Native 0x43071e1 -> 0x14b00138f (U32 weapon skin type==4)
     public const int Mode0FameOffset = 0x8a;              // Native 0x4307f4e -> 0x14b0013aa (U32 adventurer fame)
     public const int Mode1HeaderBytes = 61;               // Native 0x4304eef ReadRaw(0x3D)
@@ -598,6 +599,7 @@ public static class Client110EntryPackets
         }
         if (character.PartyFrameId != 0)
             BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(Mode0PartyFrameOffset, 4), character.PartyFrameId);
+        BinaryPrimitives.WriteInt32LittleEndian(raw.AsSpan(Mode0AccelerationLimitOffset, 4), character.Client110AccelerationLimit);
         if (character.WeaponSkinId != 0)
             BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(Mode0WeaponSkinOffset, 4), character.WeaponSkinId);
         // 0x4307823/0x4307845 -> userInfo+0x527/0x528. Kind 0 is a real set, -1 means absent.

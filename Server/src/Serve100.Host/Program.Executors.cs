@@ -303,12 +303,17 @@ public static partial class Program
         {
             var growthSupportCatalog = services.GetService<Client110GrowthSupportSupport>()?.Catalog
                 ?? Client110GrowthSupportCatalogData.Empty;
+            var events = serverOptions?.Client110BridgeEnabled == true
+                ? services.GetService<Client110FestivalCatalog>()?.GetActiveEventIds() ?? []
+                : System.Collections.Immutable.ImmutableArray<ushort>.Empty;
             executor = new Client110GrowthSupportExecutor(
                 assets,
                 growthSupportStore,
                 growthSupportCatalog,
                 services.GetService<ILocalItemTemplates>(),
-                executor);
+                executor,
+                active368: events.Contains(Client110GrowthSupportPackets.LevelupEventId),
+                active851: events.Contains(Client110GrowthSupportPackets.SongOfBladeEventId));
         }
         if(planningAssets is null&&assets is IClient110DumplingMissionStore dumplingClaims
             &&assets is IClient110DumplingHouseStore dumplingHouse

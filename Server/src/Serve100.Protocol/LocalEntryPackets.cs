@@ -74,6 +74,7 @@ public sealed record LocalCharacterView(ushort Id, string Name, byte Job, byte L
     public uint PersonalPowerWarPoints {get;init;}
     public string? AdventureName {get;init;}
     public uint AdventureLevel {get;init;}
+    public byte Client110AccelerationLimit {get;init;}
     public LocalMarriageBonusView? MarriageBonuses {get;init;}
     public byte ExpertJob {get;init;}
     public uint ExpertExperience {get;init;}

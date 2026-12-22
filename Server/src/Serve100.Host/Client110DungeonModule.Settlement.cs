@@ -461,6 +461,7 @@ public static partial class Client110DungeonModule
                 // its first C46 from the receipt without setting RepeatedPlayResult.
                 if (outcome.RepeatedPlayResult && outcome.Run.Definition is
                     { UsesOrdinaryRewards: true, DisableClearReward: false }
+                    or { Client110LevelAccelerationExperience: > 0 }
                     or { Id: >= 100003295u and <= 100003297u, DisableClearReward: true })
                     break;
                 if (outcome.Result == LocalDungeonSettlementStatus.ResultReplay

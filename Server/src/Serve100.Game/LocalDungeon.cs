@@ -1054,6 +1054,10 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
         // The shared account lease is checked even though this entry changes no durable asset.
         await store.ValidateLocalCharacterAsync(account,token);
         token.ThrowIfCancellationRequested();
+        // The selector and the actual entry must independently use the same authenticated role.
+        var admissionCharacter = command is LocalDungeonSelectCommand or LocalDungeonEnterCommand
+            ? character with { Client110LevelAcceleration = Client110AccelerationRoster.Enabled(context.Snapshot, account, character.Id) }
+            : character;
         var receiptCandidate=context.Snapshot.Get<LocalAssetsSnapshot>();
         if(receiptCandidate?.BelongsTo(account)!=true)receiptCandidate=null;
         LocalAssetsSnapshot? refreshedAssets=null;
@@ -1100,7 +1104,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
             int? unavailableGate=specialChannel is {Position:{} spPt}
                 ?(towns.DungeonGate(spPt.Town,spPt.Area)??LocalSpecialChannelRules.Client110DungeonGate(specialChannel.SpecialChannelId))
                 :towns.DungeonGate(character.Town,character.Area);
-            byte? required=unavailableGate is {} gate?catalog.MinimumEntryLevel(gate,target,character):null;
+            byte? required=unavailableGate is {} gate?catalog.MinimumEntryLevel(gate,target,admissionCharacter):null;
             bool tooLow=required is {} minimum && character.Level<minimum;
             return Result(LocalDungeonStatus.Rejected,run,reason:reason,
                 rejection:tooLow?LocalDungeonRejection.LevelTooLow:LocalDungeonRejection.None,requiredEntryLevel:tooLow?required:null);
@@ -1221,7 +1225,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 if(gate is null)return Result(LocalDungeonStatus.Rejected,run,reason:"Current area is not a supported dungeon gate");
                 if(gate==LocalGuildDungeonRules.Gate&&guildCatalog is {SupportsConquest:false})
                     return Result(LocalDungeonStatus.Rejected,run,reason:LocalGuildDungeonRules.UnavailableConquest);
-                var permissions=catalog.AvailableForCharacter(gate.Value,character);
+                var permissions=catalog.AvailableForCharacter(gate.Value,admissionCharacter);
                 if(gate==LocalGuildDungeonRules.Gate)
                 {
                     if(guildStore is null||guildCatalog is null)return Result(LocalDungeonStatus.Rejected,run,reason:"Guild dungeon persistent owner is unavailable");
@@ -1335,7 +1339,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                         ??LocalSpecialChannelRules.Client110AdvancedDungeonGateByTownArea(character.Town,character.Area));
                 if(run.Gate!=LocalTutorialRules.Gate && currentGate!=run.Gate)
                     return Result(LocalDungeonStatus.Rejected,run,reason:"The current entrance or quest qualification changed after selection");
-                var available=catalog.AvailableForCharacter(run.Gate,character);
+                var available=catalog.AvailableForCharacter(run.Gate,admissionCharacter);
                 if(!available.Contains(enter.Dungeon)||!available.Contains(selectedDungeon))
                     return Result(LocalDungeonStatus.Rejected,run,reason:"The current entrance or quest qualification changed after selection");
                 uint hint=enter.QuestHint==uint.MaxValue?0:enter.QuestHint;
@@ -1384,7 +1388,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                     catch(Exception error) when(error is InvalidDataException or JsonException)
                     {return Result(LocalDungeonStatus.Rejected,run,reason:error.Message);}
                 }
-                var resourceCharacter=run.Gate==LocalGuildDungeonRules.Gate&&effectiveIdentity?.GuildMonsterLevel is {} guildLevel?character with{Level=guildLevel}:character;
+                var resourceCharacter=run.Gate==LocalGuildDungeonRules.Gate&&effectiveIdentity?.GuildMonsterLevel is {} guildLevel?character with{Level=guildLevel}:admissionCharacter;
                 var wisdomAdmissionAt=DateTimeOffset.UtcNow;
                 bool wisdomSolo=effectiveIdentity is null&&run.PartyMemberCount==1&&run.SharedPartyGeneration==Guid.Empty;
                 bool wisdomPotion=false;

@@ -212,6 +212,20 @@ public sealed record Client110GrowthSupportPlan(
     bool MailDelivered,
     int AckValue0 = 0);
 
+// Derived on the account actor from a successful growth read/commit. Never persist this on the character.
+public sealed record Client110AccelerationRoster(
+    string Account, Guid Owner, long Epoch, ImmutableArray<uint> CharacterIds) : IModuleState
+{
+    public const byte LevelLimit = 110;
+
+    public static bool Enabled(SessionSnapshot snapshot, LocalAccountSnapshot account, ushort characterId) =>
+        snapshot.Get<Client110AccelerationRoster>() is { } roster
+        && roster.Account == account.Account && roster.Epoch == account.Epoch
+        && LocalEntryRules.Owns(account, roster.Owner)
+        && account.Selected is { Level: > 0 and < LevelLimit, Gameplay.Initialized: true } selected
+        && selected.Id == characterId && roster.CharacterIds.Contains(characterId);
+}
+
 public sealed record Client110GrowthSupportOutcome(
     bool Accepted,
     Client110GrowthSupportState State,
@@ -224,9 +238,16 @@ public sealed record Client110GrowthSupportOutcome(
     int AckValue0 = 0) : IModuleOutcome
 {
     public string Status => Accepted ? "Applied" : "Rejected";
-    public ImmutableArray<IModuleState> StateChanges => Account is not null && Assets is not null && (AssetsChanged || MailDelivered)
-        ? [Account, Assets]
-        : [];
+    internal Client110AccelerationRoster? Acceleration { get; init; }
+    public ImmutableArray<IModuleState> StateChanges
+    {
+        get
+        {
+            ImmutableArray<IModuleState> changes = Account is not null && Assets is not null && (AssetsChanged || MailDelivered)
+                ? [Account, Assets] : [];
+            return Accepted && Acceleration is not null ? changes.Add(Acceleration) : changes;
+        }
+    }
 }
 
 public interface IClient110GrowthSupportStore
@@ -1175,8 +1196,23 @@ public sealed class Client110GrowthSupportExecutor(
     Client110GrowthSupportCatalogData catalog,
     ILocalItemTemplates? fallbackTemplates,
     ICommandExecutor inner,
-    Func<DateTimeOffset>? clock = null) : ICommandExecutor
+    Func<DateTimeOffset>? clock = null,
+    bool active368 = false,
+    bool active851 = false) : ICommandExecutor
 {
+    private Client110AccelerationRoster? Roster(LocalAccountSnapshot account, Client110GrowthSupportState state)
+    {
+        if (!active368 && !active851) return null;
+        var members = ImmutableArray.CreateBuilder<uint>();
+        if (active851 && catalog.SongOfBlade851 is not null)
+            foreach (var member in state.SongOfBlade851.Characters)
+                members.Add(member.CharacterId);
+        uint first = state.Levelup368.DesignatedCharacterId;
+        if (active368 && catalog.Levelup368 is not null && first != 0 && !members.Contains(first))
+            members.Add(first);
+        return new(account.Account, account.OwnerGuid, account.Epoch, members.ToImmutable());
+    }
+
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command, CommandContext context, CancellationToken token)
     {
         if (command is not Client110GrowthSupportCommand req)
@@ -1225,7 +1261,8 @@ public sealed class Client110GrowthSupportExecutor(
                 return new CommandEffect(
                     "Client110GrowthSupport",
                     new Client110GrowthSupportOutcome(
-                        true, plan.Next, Account: account, Before: before, Assets: before, AckValue0: plan.AckValue0));
+                        true, plan.Next, Account: account, Before: before, Assets: before, AckValue0: plan.AckValue0)
+                    { Acceleration = Roster(account, plan.Next) });
             }
 
             var write = await growthStore.PrepareClient110GrowthSupportAsync(account, before, plan, token);
@@ -1239,7 +1276,8 @@ public sealed class Client110GrowthSupportExecutor(
                     Assets: before is not null ? write.ProposedAssets : null,
                     AssetsChanged: plan.AssetsChanged,
                     MailDelivered: plan.MailDelivered,
-                    AckValue0: plan.AckValue0);
+                    AckValue0: plan.AckValue0)
+                { Acceleration = Roster(write.ProposedAccount, plan.Next) };
                 return new CommandEffect(
                     "Client110GrowthSupport",
                     Prepared: new LocalDungeonPreparedEffect(

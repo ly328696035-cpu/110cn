@@ -234,6 +234,14 @@ internal static partial class LocalDungeonSettlementTests
         Check.Equal(5066u,BinaryPrimitives.ReadUInt32LittleEndian(body));
         Check.True(body.AsSpan(4,101).IndexOfAnyExcept((byte)0)<0);
         Check.True(body.AsSpan(159,28).IndexOfAnyExcept((byte)0)<0);
+        frames.Clear();
+        var replay = outcome with { Result = LocalDungeonSettlementStatus.ResultReplay, RepeatedPlayResult = true };
+        await Client110DungeonModule.ProjectSettlementAsync(new(TransportKind.Game,PacketDirection.ClientToServer,1,46,2,false,[],[]),
+            Play(),replay,context,null,default);
+        Check.Equal(0,frames.Count);
+        await Client110DungeonModule.ProjectSettlementAsync(new(TransportKind.Game,PacketDirection.ClientToServer,1,46,3,false,[],[]),
+            Play(),replay with { RepeatedPlayResult = false },context,null,default);
+        Check.True(frames.Select(p=>p.Opcode).SequenceEqual(new ushort[]{34,37,35,36}));
     }
 
     private static async Task AccelerationSettlementStorage()

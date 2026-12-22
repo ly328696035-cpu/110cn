@@ -1,0 +1,26 @@
+{
+  "domain": "level_acceleration",
+  "functions": [
+    {
+      "rva": "0x4307730",
+      "name": "Mode0_CopyLevelAccelerationLimit",
+      "summary_cn": "N2 Mode0 从 196 字节资料的 +0x51 复制四字节等级上限到用户资料 +0x328。",
+      "related_opcodes": [
+        "N2"
+      ],
+      "key_offsets": "0x4306446..52 读取 0xC4 字节到 RVA 0xB001320。0x4307730 8B053B9CCF06 读取 RVA 0xB001371。0x430773C 41898728030000 写 [r15+0x328]。0x4307572 另取资料 +0x21 的禁用状态。",
+      "verified_source": "110CN DNF.exe SHA256 E33229FD15B3E331AC95D8ADD33F40BD8AAEFA9392C4BFB5173E51DE164DE22B，ImageBase 0x140000000，Capstone 5.0.6 x86-64 定向检查原 PE。仅静态证据，位于 0x23f 的人工描述名不表示原生符号。"
+    },
+    {
+      "rva": "0x23f2a60",
+      "name": "LevelAcceleration_IsLocalActorEligible",
+      "summary_cn": "检查自己和队伍成员的加速资格。活动资料存在、禁用位为零、等级上限为正且等级严格小于上限才成立。",
+      "related_opcodes": [
+        "N2",
+        "N1606"
+      ],
+      "key_offsets": "0x23F2A94 检查 +0x497，0x23F2AA5 检查 +0x328，再比较等级 +0x18。0x23F29E0 是传入角色分支。0x23EEF86 由 N1606 路径进入。110 的数值取自同版 PVF 的 max level limit，是否显示地图仍需客户端验证。",
+      "verified_source": "110CN DNF.exe SHA256 E33229FD15B3E331AC95D8ADD33F40BD8AAEFA9392C4BFB5173E51DE164DE22B，ImageBase 0x140000000，Capstone 5.0.6 x86-64 定向检查原 PE。仅静态证据，位于 0x23f 的人工描述名不表示原生符号。"
+    }
+  ]
+}

@@ -111,6 +111,8 @@ public static class LocalActorProjection
                 Fame=recipient.Client110Bridge&&character.Fame==0
                     ?ResolveClient110Fame(account,account.Selected,subject.Get<LocalAssetsSnapshot>())
                     :character.Fame,
+                Client110AccelerationLimit=Client110AccelerationRoster.Enabled(subject,account,character.Id)
+                    ?Client110AccelerationRoster.LevelLimit:(byte)0,
                 PartyFrameId=partyFrame,
                 WeaponSkinId=weaponSkin};
         }
@@ -162,6 +164,8 @@ public static class LocalActorProjection
                 Fame=character.Fame==0
                     ?ResolveClient110Fame(account,account.Selected,subject.Get<LocalAssetsSnapshot>())
                     :character.Fame,
+                Client110AccelerationLimit=Client110AccelerationRoster.Enabled(subject,account,character.Id)
+                    ?Client110AccelerationRoster.LevelLimit:(byte)0,
                 PartyFrameId=partyFrame,
                 WeaponSkinId=weaponSkin
             };

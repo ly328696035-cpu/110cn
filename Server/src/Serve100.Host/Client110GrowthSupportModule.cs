@@ -211,6 +211,7 @@ public static class Client110GrowthSupportModule
         uint fame = ResolveFame(context.Session, account, character);
 
         Client110GrowthSupportState state;
+        var beforeSync = context.Session.Snapshot;
         Client110GrowthSupportOutcome? syncOutcome = null;
         try
         {
@@ -242,6 +243,7 @@ public static class Client110GrowthSupportModule
         var latestChar = latestAcc.Selected ?? character;
 
         var frames = new List<(byte Class, ushort Opcode, byte[] Body)>(8);
+        AddAccelerationChange(frames, context, beforeSync);
         if (syncOutcome is { Accepted: true, AssetsChanged: true, Before: { } before, Assets: { } assets })
             AddInventoryDeltas(frames, before, assets);
         if (active368)
@@ -562,6 +564,19 @@ public static class Client110GrowthSupportModule
         return new(tag, outcome.Reason);
     }
 
+    private static void AddAccelerationChange(
+        List<(byte Class, ushort Opcode, byte[] Body)> frames, RouteContext context, SessionSnapshot before)
+    {
+        var after = context.Session.Snapshot;
+        if (!context.Client110Bridge || after.Get<LocalAccountSnapshot>() is not { Selected: { } actor } account
+            || !LocalEntryRules.Owns(account, context.Session.Id)
+            || Client110AccelerationRoster.Enabled(before, account, actor.Id)
+                == Client110AccelerationRoster.Enabled(after, account, actor.Id))
+            return;
+        // Direct selection can skip the roster request. Refresh only if that request or designation changed eligibility.
+        frames.Add((0, 2, LocalActorProjection.Mode0(context, after, LocalEntryModule.View(actor))));
+    }
+
     private static async ValueTask<RouteResult> ExecuteAndReply681Async(
         Client110GrowthSupportCommand command,
         int eventId,
@@ -571,8 +586,10 @@ public static class Client110GrowthSupportModule
         string tagPrefix,
         CancellationToken token)
     {
+        var beforeSync = context.Session.Snapshot;
         var outcome = await SubmitAsync(context, command, token);
         var bodies = new List<(byte Class, ushort Opcode, byte[] Body)>(6);
+        AddAccelerationChange(bodies, context, beforeSync);
         if (outcome.Accepted && outcome.AssetsChanged && outcome.Before is { } before && outcome.Assets is { } assets)
             AddInventoryDeltas(bodies, before, assets);
 
