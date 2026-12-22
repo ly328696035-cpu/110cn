@@ -645,7 +645,19 @@ internal sealed partial class MySqlStateStore : ILocalAssetsStore, ILocalMedalGe
             if(premium is not null)LocalPremiumRules.ValidatePlan(current,actual,nextCharacter,next,premium,premiumCatalog!,premiumAvatars,freeTemplates);
             if(skillMasterExpiry is not null)LocalSkillMasterRules.ValidatePlan(current,nextCharacter,skillMasterExpiry,skillCatalog!);
             arad?.Validate(current,actual);
-            if(awakeningRecovery is not null)LocalAutomaticAwakeningRules.ValidatePlan(current,nextCharacter,awakeningRecovery,skillCatalog!);
+            if(awakeningRecovery is not null)
+            {
+                LocalAutomaticAwakeningRules.ValidatePlan(current,nextCharacter,awakeningRecovery,skillCatalog!);
+                if(awakeningRecovery.RecoverMissedFirst)
+                {
+                    // Recheck designation under the same account lock as the character write.
+                    var designation=await ReadGrowthSupportValueAsync(db,transaction,GrowthSupportAccountKey(current.Account),token);
+                    ushort selectedId=current.Selected!.Id;
+                    if(designation is null||designation.Levelup368.DesignatedCharacterId!=selectedId
+                        &&designation.SongOfBlade851.FindCharacter(selectedId) is null)
+                        throw new LocalEntryLeaseException();
+                }
+            }
             if(skillStyle is not null)LocalSkillStyles.ValidatePurchase(current,actual,nextCharacter,next,skillStyle,premiumCatalog!,freeTemplates!,premiumAvatars,skillCatalog!);
             if(battlePass is not null)LocalBattlePassRules.ValidatePlan(current,actual,battlePass,battlePassTemplates!);
             if(battlePassExperienceItem is not null)

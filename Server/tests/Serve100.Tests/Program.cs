@@ -35,6 +35,7 @@ internal static class Program
             var tests=Group(nameof(Client110TransportTests),Client110TransportTests.Cases())
                 .Concat(Group(nameof(Client110CreatureQuestTests),Client110CreatureQuestTests.Cases()))
                 .Concat(Group(nameof(Client110FixedAwakeningTests),Client110FixedAwakeningTests.Cases()))
+                .Concat(suite=="full"?Group(nameof(Client110MissedAwakeningTests),Client110MissedAwakeningTests.MySqlCases()):[])
                 .Concat(Group("EricaTown",LocalTownResourceTests.EricaCases()))
                 .Concat(Group(nameof(Client110QuestNpcPresenceTests),Client110QuestNpcPresenceTests.Cases()))
                 .Concat(Group(nameof(Client110QuestTicketProjectionTests),Client110QuestTicketProjectionTests.Cases()))

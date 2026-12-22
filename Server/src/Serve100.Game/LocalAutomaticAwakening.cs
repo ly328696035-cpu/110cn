@@ -5,8 +5,12 @@ namespace Serve100.Game;
 public sealed record LocalAutomaticAwakeningRecovery(DateTimeOffset CheckedAt)
 {
     public byte? SwitchCurrent {get;init;}
+    public bool RecoverMissedFirst {get;init;}
 }
-public sealed record LocalAutomaticAwakeningRecoverCommand(bool PreserveCommerceReplay=false) : SessionCommand;
+public sealed record LocalAutomaticAwakeningRecoverCommand(bool PreserveCommerceReplay=false) : SessionCommand
+{
+    public bool RecoverMissedFirst {get;init;}
+}
 
 public static class LocalAutomaticAwakeningRules
 {
@@ -119,7 +123,11 @@ public static class LocalAutomaticAwakeningRules
     {
         if(recovery.CheckedAt.ToUnixTimeSeconds()<=0||account.Selected is not {Gameplay.Initialized:true} original)
             throw new InvalidDataException("Automatic awakening recovery requires an initialized owner and clock");
-        var profile=Recover(account,catalog,recovery.CheckedAt);
+        if(recovery is {RecoverMissedFirst:true,SwitchCurrent:not null})
+            throw new InvalidDataException("Selection cannot switch skill pages");
+        var profile=recovery.RecoverMissedFirst
+            ?Client110AccelerationAwakening.RecoverFirst(account,catalog)
+            :Recover(account,catalog,recovery.CheckedAt);
         if(recovery.SwitchCurrent is {} current)profile=LocalSkillStyles.Switch(profile,current);
         var expected=original with {Gameplay=profile};
         if(!LocalAssetsRules.SameAccountFacts(account with {Selected=expected},account with {Selected=next}))

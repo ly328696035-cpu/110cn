@@ -14,6 +14,27 @@ public static class Client110AccelerationAwakening
             && (character.Job is 9 or 10 ? branch == 0 : branch is >= 1 and <= 5);
     }
 
+    // At level 51 the event panel advances past the first awakening gate. Only
+    // a new ordinary selection may repair a missed gate, never a live room.
+    public static bool MissedFirst(SessionSnapshot snapshot, LocalAccountSnapshot account) =>
+        CanRecoverFirst(account)
+        && snapshot.Get<LocalChannelState>() is null or { Kind: LocalChannelKind.Town }
+        && snapshot.Get<LocalDungeonState>() is not { Phase: LocalDungeonPhase.Loading or LocalDungeonPhase.Ready }
+        && Client110AccelerationRoster.Enabled(snapshot, account, account.Selected!.Id);
+
+    private static bool CanRecoverFirst(LocalAccountSnapshot account) =>
+        account.Phase == LocalEntryPhase.Selected && account.Selected is { } character
+        && !LocalTutorialRules.Pending(character) && Eligible(character, 1);
+
+    internal static LocalGameplayProfile RecoverFirst(LocalAccountSnapshot account, ILocalSkillCatalog skills)
+    {
+        if (!CanRecoverFirst(account))
+            throw new InvalidDataException("Missing first awakening requires a qualified selection");
+        var character = account.Selected!;
+        byte grow = checked((byte)(character.Gameplay.Progression.GrowType | 0x10));
+        return LocalSkillsRules.Advance(character.Job, character.Level, character.Gameplay, grow, skills);
+    }
+
     // Called only after the normal settlement receipt has been validated and replay excluded.
     internal static LocalCharacter Complete(LocalCharacter character, LocalDungeonState run,
         bool designated, ILocalSkillCatalog? skills)

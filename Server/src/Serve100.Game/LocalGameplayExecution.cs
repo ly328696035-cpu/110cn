@@ -151,11 +151,20 @@ public sealed class LocalSkillsExecutor(ILocalAssetsStore store,ILocalSkillCatal
             LocalSkillTrainingPlan? training=null;LocalGameplayStatus status;LocalSkillMasterExpiry? contractExpiry=null;
             LocalAutomaticAwakeningRecovery? awakeningRecovery=null;
             DateTimeOffset now=(clock??(()=>DateTimeOffset.UtcNow))();
-            if(command is LocalAutomaticAwakeningRecoverCommand)
+            if(command is LocalAutomaticAwakeningRecoverCommand automaticRecovery)
             {
-                var restored=LocalAutomaticAwakeningRules.Recover(account,skills,now);
+                if(automaticRecovery.RecoverMissedFirst)
+                {
+                    if(!delegatedCombat||automaticRecovery.PreserveCommerceReplay)
+                        return Reject(LocalGameplayStatus.Rejected,"Missed awakening requires 110CN selection");
+                    if(!Client110AccelerationAwakening.MissedFirst(context.Snapshot,account))
+                        return new("LocalSkills",new LocalGameplayOutcome(LocalGameplayStatus.Unchanged,account,before));
+                }
+                var restored=automaticRecovery.RecoverMissedFirst
+                    ?Client110AccelerationAwakening.RecoverFirst(account,skills)
+                    :LocalAutomaticAwakeningRules.Recover(account,skills,now);
                 if(ReferenceEquals(restored,profile))return new("LocalSkills",new LocalGameplayOutcome(LocalGameplayStatus.Unchanged,account,before));
-                profile=restored;awakeningRecovery=new(now);status=LocalGameplayStatus.Initialized;
+                profile=restored;awakeningRecovery=new(now){RecoverMissedFirst=automaticRecovery.RecoverMissedFirst};status=LocalGameplayStatus.Initialized;
             }
             else if(initialize)
             {

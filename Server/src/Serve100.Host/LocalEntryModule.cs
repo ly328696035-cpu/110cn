@@ -503,6 +503,22 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     command=new LocalRejectQuestCommand(LocalEntryPackets.ReadQuestAcceptRequest(packet.Body).QuestId);break;
                 default:throw new ProtocolException("Unregistered local entry opcode");
             }
+            // Direct selection after authentication can skip the character-list event sync.
+            if(context.Client110Bridge && command is LocalSelectCommand direct
+                && context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:null} rosterAccount
+                && LocalEntryRules.CanSelect(rosterAccount,direct.DisplayIndex)
+                && context.Session.Snapshot.Get<LocalChannelState>() is null or {Kind:LocalChannelKind.Town}
+                && Client110AccelerationAwakening.Eligible(rosterAccount.Characters[direct.DisplayIndex],1)
+                && (context.Session.Snapshot.Get<Client110AccelerationRoster>() is not {} roster
+                    || roster.Owner!=rosterAccount.OwnerGuid || roster.Epoch!=rosterAccount.Epoch || roster.Account!=rosterAccount.Account))
+            {
+                try
+                {
+                    await context.Session.SubmitAsync(new Client110GrowthSupportCommand(
+                        packet.Sequence,Client110GrowthSupportOperation.Sync),token);
+                }
+                catch(NotSupportedException) { } // Growth support is optional.
+            }
             var previousOptions=context.Client110Bridge && command is LocalSaveClient110GameOptionsCommand
                 ? context.Session.Snapshot.Get<LocalAccountSnapshot>() : null;
             bool deferredQuickChat=(command is LocalSaveGameOptionsCommand
@@ -708,6 +724,15 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                         &&(loginCharacter.Gameplay.Progression.FatigueDay<LocalProgressionRules.DayKey(selectNow)
                             ||loginCharacter.Gameplay.Progression.FatigueLimit!=LocalPremiumRules.EffectiveFatigueLimit(state.Premium,selectNow)))
                         state=(await LocalFatigueItemModule.HeartbeatAsync(context,loginCharacter.Id,token)).State;
+                    // Publish the committed advancement before building the first character view.
+                    if(context.Client110Bridge&&Client110AccelerationAwakening.MissedFirst(context.Session.Snapshot,state))
+                    {
+                        var recoveryResult=await context.Session.SubmitAsync(
+                            new LocalAutomaticAwakeningRecoverCommand {RecoverMissedFirst=true},token);
+                        if(recoveryResult.Outcome is not LocalGameplayOutcome {Result:LocalGameplayStatus.Initialized or LocalGameplayStatus.Unchanged} recovered)
+                            throw new ProtocolException("110CN missed first awakening could not be committed");
+                        state=recovered.Account;
+                    }
                     var selected=View(state.Selected!);
                     var selectedChannel=context.Session.Snapshot.Get<LocalChannelState>();
                     uint initialTown=selectedChannel?.Kind switch

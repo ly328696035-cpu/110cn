@@ -13,6 +13,7 @@ internal static class Client110FixedAwakeningTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("110CN fixed first awakening marker and free ranks enforce profession branch stage and character level",MarkerAndEligibility);
+        yield return("110CN missed first awakening requires a selected eligible event character and a current town roster",MissedFirstEligibility);
         yield return("110CN fixed first awakening recovery preserves both page balances shortcuts ordinary skills and duel state",PagesAndBalances);
         yield return("110CN fixed first awakening prepared rollback and entry recovery commit before N19 then survive reconnect",StorageAndEntry);
         if(!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("DNF110_PVF_PATH"))
@@ -74,6 +75,52 @@ internal static class Client110FixedAwakeningTests
             {SkillMasterExpiresAt=contract?Now.AddHours(1).ToUnixTimeSeconds():0}};
     }
     private static byte Rank(LocalGameplayProfile profile)=>profile.Skills.Single(row=>row.Id==85).Level;
+
+    private static Task MissedFirstEligibility()
+    {
+        var profile=LocalGameplayProfile.Empty with
+        {
+            Initialized=true,Progression=LocalProgressionState.Empty with {GrowType=4}
+        };
+        var account=Account(profile) with {Phase=LocalEntryPhase.Selected};
+        var asura=account.Selected! with {Level=56};
+        var roster=new Client110AccelerationRoster(account.Account,account.OwnerGuid,account.Epoch,[asura.Id]);
+        bool Eligible(LocalCharacter? selected,Client110AccelerationRoster? members,
+            LocalChannelKind? channel=LocalChannelKind.Town,LocalEntryPhase phase=LocalEntryPhase.Selected)
+        {
+            var state=account with {Selected=selected,Characters=[selected??asura],Phase=phase};
+            var modules=ImmutableDictionary<Type,IModuleState>.Empty.Add(typeof(LocalAccountSnapshot),state);
+            if(members is not null)modules=modules.Add(typeof(Client110AccelerationRoster),members);
+            if(channel is {} kind)modules=modules.Add(typeof(LocalChannelState),new LocalChannelState(kind));
+            return Client110AccelerationAwakening.MissedFirst(new SessionSnapshot(true,0,null,modules),state);
+        }
+
+        foreach(byte level in new byte[]{51,56,109})
+            Check.True(Eligible(asura with {Level=level},roster),$"Missed first at level {level}");
+        Check.True(Eligible(asura,roster,null));
+        foreach(byte level in new byte[]{50,110})
+            Check.True(!Eligible(asura with {Level=level},roster),$"Ineligible level {level}");
+        foreach(byte grow in new byte[]{0,0x14,0x24,0x34})
+            Check.True(!Eligible(asura with {Gameplay=profile with
+                {Progression=profile.Progression with {GrowType=grow}}},roster),$"Ineligible growth {grow}");
+        Check.True(!Eligible(asura with {Gameplay=profile with {Initialized=false}},roster));
+        var tutorial=new LocalTutorialProgress(1,"SYNTHETIC",new(1,0,100,100,0));
+        Check.True(!Eligible(asura with {Gameplay=profile with {Tutorial=tutorial}},roster));
+        Check.True(Eligible(asura with {Gameplay=profile with {Tutorial=tutorial with {Completed=true}}},roster));
+
+        Check.True(!Eligible(null,roster));
+        Check.True(!Eligible(asura,null));
+        Check.True(!Eligible(asura,roster with {CharacterIds=[]}));
+        Check.True(!Eligible(asura,roster with {CharacterIds=[23]}));
+        Check.True(!Eligible(asura,roster with {Account="other"}));
+        Check.True(!Eligible(asura,roster with {Owner=Guid.NewGuid()}));
+        Check.True(!Eligible(asura,roster with {Epoch=account.Epoch+1}));
+        foreach(var kind in Enum.GetValues<LocalChannelKind>().Where(k=>k!=LocalChannelKind.Town))
+            Check.True(!Eligible(asura,roster,kind),$"Ineligible channel {kind}");
+        foreach(var phase in Enum.GetValues<LocalEntryPhase>().Where(p=>p!=LocalEntryPhase.Selected))
+            Check.True(!Eligible(asura,roster,phase:phase),$"Ineligible phase {phase}");
+        return Task.CompletedTask;
+    }
 
     private static Task MarkerAndEligibility()
     {
