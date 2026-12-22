@@ -61,6 +61,9 @@ public sealed record LocalCharacter(ushort Id, byte StorageSlot, string Name, by
     long Revision, LocalCharacterStats Stats, ushort Town, ushort Area, ushort X, ushort Y, byte Direction, byte State,
     string StoredResourceHash, ushort WireTail=100, LocalTownPoint? RoomReturnPoint=null, LocalEquippedWeapon? Weapon=null)
 {
+    // 仅由服务端当前账号的活动指定状态投影，角色存档不持有第二份资格。
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool Client110LevelAcceleration { get; init; }
     public LocalGameplayProfile Gameplay { get; init; } = LocalGameplayProfile.Empty;
     public ImmutableArray<LocalItemAsset> Worn { get; init; } = [];
 }

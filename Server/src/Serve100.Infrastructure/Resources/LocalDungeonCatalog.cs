@@ -43,6 +43,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         public LocalDungeonDefinition? GaeBolgF4Phase4 {get;init;}
         public ImmutableArray<LocalDungeonDefinition> ArbitratorVariants {get;init;}=[];
         public ImmutableDictionary<int,ImmutableDictionary<uint,Client110NormalDungeon>> Client110NormalDungeons {get;init;}=ImmutableDictionary<int,ImmutableDictionary<uint,Client110NormalDungeon>>.Empty;
+        public ImmutableDictionary<uint,LevelAccelerationDungeon> LevelAcceleration {get;init;}=ImmutableDictionary<uint,LevelAccelerationDungeon>.Empty;
     }
     private sealed record PreparedRuby([property:JsonConverter(typeof(RubyDefinitionsConverter))] ImmutableArray<LocalDungeonDefinition> Values);
     private sealed class RubyDefinitionsConverter : JsonConverter<ImmutableArray<LocalDungeonDefinition>>
@@ -115,6 +116,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
             .Concat(snapshot.AdvancedDungeons.Values.SelectMany(map=>map.Values).DistinctBy(d=>d.Id))
             .Concat(snapshot.NightmareCloister.Values)
             .Concat(snapshot.ArbitratorVariants.Skip(1))
+            .Concat(snapshot.LevelAcceleration.Values.Select(row=>row.Definition))
             .Concat(snapshot.Client110NormalDungeons.Values.SelectMany(map=>map.Values).DistinctBy(d=>d.Default.Id)
                 .SelectMany(d=>d.Mazes.OrderBy(row=>row.Key).Select(row=>row.Value))).Concat(guildDefs).ToImmutableArray();
     }
@@ -134,6 +136,8 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
     {
         if(gate==LocalGuildDungeonRules.Gate)return guildDungeons?.MinimumEntryLevel(id,character);
         var snapshot=Current();
+        if(snapshot.LevelAcceleration.TryGetValue(id,out var stage))
+            return stage.Eligible(gate,character)?stage.Definition.MinimumLevel:null;
         if(id==LocalOperationHopeLayout.Dungeon)
             return gate==LocalOperationHopeLayout.Gate&&OperationHopeUnlocked(character)&&!snapshot.OperationHope.IsEmpty
                 ?snapshot.OperationHope[0].MinimumLevel:null;
@@ -163,6 +167,8 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         if(gate==LocalTutorialRules.Gate)return LocalTutorialRules.Match(character,tutorials) is {} opening?[opening.Dungeon.Id]:[];
         var snapshot=Current();
         var ids=Available(gate,character.Level).ToBuilder();
+        if(character.Client110LevelAcceleration)
+            ids.AddRange(snapshot.LevelAcceleration.Values.Where(stage=>stage.Eligible(gate,character)).Select(stage=>stage.Definition.Id));
         if(gate==185)
         {
             if(snapshot.Sky.Any(row=>row.Value.Dungeon.Id==11&&QualifiedSky(snapshot,row.Key,character)))ids.Add(11);
@@ -201,6 +207,9 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
     {
         if(gate==LocalGuildDungeonRules.Gate)return challengeStage==0?guildDungeons?.Get(id,character,difficulty,seed):null;
         if(gate==LocalTutorialRules.Gate)return difficulty==0&&challengeStage==0&&LocalTutorialRules.Match(character,tutorials) is {} opening&&opening.Dungeon.Id==id?opening.Dungeon:null;
+        if(Current().LevelAcceleration.TryGetValue(id,out var stage))
+            return challengeStage==0&&questHint==0&&difficulty==stage.Definition.Difficulty&&stage.Eligible(gate,character)
+                ?stage.Definition:null;
         if(BakalRaidGates.Contains(gate)&&Current().BakalRaid.TryGetValue(id,out var bakal))
             return challengeStage==0&&character.Gameplay.Initialized?bakal.SelectDifficulty(difficulty):null;
         if(Current().LegionPreBakal.TryGetValue(gate,out var legionDefs)&&legionDefs.TryGetValue(id,out var legionDungeon))
@@ -562,6 +571,8 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                 :(ImmutableDictionary<int,ImmutableDictionary<uint,LocalDungeonDefinition>>.Empty,(LocalDungeonDefinition?)null,ImmutableArray<LocalDungeonDefinition>.Empty);
             var client110NormalDungeons=isClient110?PrepareClient110NormalDungeons(dungeons,maps,monsters,farmingAics,objectTypes,scriptBudget)
                 :ImmutableDictionary<int,ImmutableDictionary<uint,Client110NormalDungeon>>.Empty;
+            var levelAcceleration=isClient110?PrepareLevelAcceleration(worlds,dungeons,maps,monsters,farmingAics,objectTypes,scriptBudget)
+                :ImmutableDictionary<uint,LevelAccelerationDungeon>.Empty;
             var nightmareCloister=isClient110?PrepareNightmareCloister(dungeons,maps,monsters,objectTypes,scriptBudget)
                 :ImmutableDictionary<uint,LocalDungeonDefinition>.Empty;
             HashSet<uint> legacy;
@@ -586,6 +597,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                     .Concat(advancedDungeons.Values.SelectMany(m=>m.Keys))
                     .Concat(nightmareCloister.Keys)
                     .Concat(client110NormalDungeons.Values.SelectMany(m=>m.Keys))
+                    .Concat(levelAcceleration.Keys)
                     .Concat(new uint[]{120,121,123,124,100003298,100003299}).ToHashSet();
                 legacy.RemoveWhere(Client110SharedQuestDungeon);
             }
@@ -612,7 +624,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
             farming=farming.Select(row=>row with {Dungeon=cinematics.Bind(row.Dungeon)}).ToImmutableArray();
             foreach(uint id in training.Keys.ToArray())training[id]=cinematics.Bind(training[id]);
             _snapshot=new(result.ToImmutable(),sky){PassOrdinary=ordinary.ToImmutable(),Mainline=mainline,Advancement=advancement,DailyTournament=dailyTournament,Farming=farming,
-                Training=training.ToImmutable(),Wisdom=wisdom,Client110WisdomGate=client110WisdomGate,StormLane=storm,OperationHope=hope,Ruby=ruby,Abaddon=abaddon,Watcher=watcher.Normal,WatcherStory=watcher.Story,BakalRaid=bakalRaid,LegionPreBakal=legionPreBakal,AdvancedDungeons=advancedDungeons,NightmareCloister=nightmareCloister,GaeBolgF4Phase4=gaeBolgF4Phase4,ArbitratorVariants=arbitratorVariants,Client110NormalDungeons=client110NormalDungeons};return _snapshot;
+                LevelAcceleration=levelAcceleration,Training=training.ToImmutable(),Wisdom=wisdom,Client110WisdomGate=client110WisdomGate,StormLane=storm,OperationHope=hope,Ruby=ruby,Abaddon=abaddon,Watcher=watcher.Normal,WatcherStory=watcher.Story,BakalRaid=bakalRaid,LegionPreBakal=legionPreBakal,AdvancedDungeons=advancedDungeons,NightmareCloister=nightmareCloister,GaeBolgF4Phase4=gaeBolgF4Phase4,ArbitratorVariants=arbitratorVariants,Client110NormalDungeons=client110NormalDungeons};return _snapshot;
         }
     }
     internal static ImmutableArray<SelectorRow> ParseSkySelector(string text)=>ParseSkySelector(text,false);
@@ -1496,7 +1508,10 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         }
         else if(Match(text,@"^\[use fatigue only start dungeon\]").Success)
         {
-            long[] costs=Numbers(Block(text,"use fatigue only start dungeon"));
+            // 110CN 成长加速 DGN 使用无结束标签的单值，其他副本保留原有完整块约束。
+            const string tag="use fatigue only start dungeon";
+            long[] costs=isClient110&&IsLevelAccelerationScript(text)
+                ?[LevelAccelerationEntryCost(text)]:Numbers(Block(text,tag));
             if(costs.Length!=1||costs[0] is <0 or >ushort.MaxValue)
                 throw new InvalidDataException("Entry-only dungeon fatigue cost is invalid");
             entryFatigue=(ushort)costs[0];roomFatigue=0;

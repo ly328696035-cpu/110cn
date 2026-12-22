@@ -112,6 +112,8 @@ public sealed record LocalDungeonDefinition(uint Id, byte MinimumLevel, byte Maz
         =>!DisableDrops&&UsesOrdinaryMonsterDrops&&(UsesOrdinaryRewards||Difficulty!=0);
     public ushort EntryFatigueCost { get; init; }=1;
     public ushort RoomFatigueCost { get; init; }=1;
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public uint Client110LevelAccelerationExperience { get; init; }
     public ImmutableArray<byte> SelectableDifficulties { get; init; }=[];
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public ImmutableArray<uint?> Client110FameByDifficulty { get; init; }
