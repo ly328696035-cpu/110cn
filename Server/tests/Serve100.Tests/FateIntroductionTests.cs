@@ -93,8 +93,9 @@ internal static class FateIntroductionTests
         Check.Equal(0,(await f.Assets()).Receipts.Count);
         var first=await f.Apply(new LocalQuestCompleteCommand(8884));AssertClaim(first,8884,original.Gold+100,before);
         await f.Replay(8884,first);
-        var clearedAccept=await f.Apply(new LocalQuestAcceptCommand(8884));
-        Check.Equal(LocalGameplayStatus.Accepted,clearedAccept.Result);Check.Equal(0U,clearedAccept.Remaining);
+        // A stale accept must not re-register a cleared quest via ACK31.
+        await f.Rejected(new LocalQuestAcceptCommand(8884));
+        Check.Equal((byte)1,f.Account.Selected!.Gameplay.Quests.Cleared[8884]);
         Check.True(!f.Account.Selected!.Gameplay.Quests.Active.ContainsKey(8884));Check.Equal(original.Gold+100,(await f.Assets()).Gold);
         var secondAccept=await f.Apply(new LocalQuestAcceptCommand(8885));Check.Equal(LocalGameplayStatus.Accepted,secondAccept.Result);
         await f.Rejected(new LocalQuestTriggerCommand(8885,0,0));
