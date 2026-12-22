@@ -82,6 +82,8 @@ public static class Client110HostM2Tests
             SortInventoryC20Refreshes188AndHandlesMissingSnapshot);
         yield return ("110CN Host M2 C439 1028B command locks, C331 1B/3B ACK331, C28 slot swap and C778 quick-slot sync",
             CommandLocksC439AndManualCommandsC331AndSkillOps);
+        yield return ("110CN C1904 saves role settings across ordinary and duel builds and replays N2079 once after N19",
+            SkillAdditionalDataAcrossChannels);
         yield return ("110CN Host M2 C96 open mailbox 188B N97, C95 64-bit claim with 188B N13 refresh and C134 mail deletion",
             OpenMailboxC96AndClaimMailC95AndChangeStateC134);
         yield return ("110CN Host M2 C324 recipient lookup 4B tail (no charId) and C94 player mail send with 188B N14 delta",
@@ -941,6 +943,54 @@ public static class Client110HostM2Tests
         Check.Equal(5 + 2 * Client110AssetsPackets.ItemRowBytes, frames[0].Body.Length);
         Check.Equal((ushort)20, frames[1].Opcode);
         Check.Bytes(LocalInventorySortPackets.Accepted(0), frames[1].Body);
+    }
+
+    private static async Task SkillAdditionalDataAcrossChannels()
+    {
+        await using var h = new HostHarness();
+        h.SeedCharacter(id: 1, name: "SkillFlags", job: 0, level: 50, growType: 0, initialized: true);
+        var actor = h.Store.Characters[0];
+        var duel = new LocalSkillBuild([new LocalLearnedSkill(11, 2, 4)], 31, 2);
+        h.Store.Characters[0] = actor with { Gameplay = actor.Gameplay with { DuelSkills = duel } };
+        await h.EnterTownReadyAsync();
+        Check.Bytes(new byte[20], h.Sent.Single(p => p.Class == 0 && p.Opcode == 2079).Body);
+        LocalAccountSnapshot Current() => h.Session.Snapshot.Get<LocalAccountSnapshot>()!;
+        var town = h.Session.Snapshot.Get<LocalChannelState>() ?? new LocalChannelState(LocalChannelKind.Town, true);
+        var ordinary = LocalSkillBuilds.Capture(Current().Selected!.Gameplay);
+        byte[] data = new byte[20];
+        data[0] = 11;
+        ushort seq = 100;
+        foreach (var channel in new[] { LocalChannelKind.Town, LocalChannelKind.FreeDuel, LocalChannelKind.RankedDuel })
+        {
+            if (channel != LocalChannelKind.Town)
+                await h.SeedStateAsync(Current() with { Phase = LocalEntryPhase.Selected },
+                    new LocalChannelState(channel, true, new(10, 0, 500, 300, 5)));
+            data[2] ^= 1;
+            long revision = Current().Selected!.Revision;
+            h.Sent.Clear();
+            var saved = await h.DispatchWithSeqAsync(1904, data, seq++);
+            Check.Equal("Client110SkillAdditionalDataSkillAdditionalDataSaved", saved.Outcome);
+            var committed = h.Store.Account.Selected!;
+            Check.Equal(revision + 1, committed.Revision);
+            Check.Bytes(data, committed.Gameplay.SkillAdditionalData!.Value.ToArray());
+            Check.Equal(ordinary, LocalSkillBuilds.Capture(committed.Gameplay));
+            Check.Equal(duel, committed.Gameplay.DuelSkills!);
+            var repeated = await h.DispatchWithSeqAsync(1904, data, seq++);
+            Check.Equal("Client110SkillAdditionalDataUnchanged", repeated.Outcome);
+            Check.Equal(committed.Revision, Current().Selected!.Revision);
+            Check.Equal(0, h.Sent.Count);
+        }
+
+        await h.SeedStateAsync(Current() with { Phase = LocalEntryPhase.TownReady }, town);
+        await h.DispatchAsync(7, []);
+        await h.DispatchAsync(8, [255, 255, 2]);
+        await h.DispatchAsync(4, [0, 0]);
+        h.Sent.Clear();
+        await h.DispatchAsync(120, []);
+        var skills = h.Sent.Single(p => p.Class == 0 && p.Opcode == 19);
+        var flags = h.Sent.Single(p => p.Class == 0 && p.Opcode == 2079);
+        Check.True(h.Sent.IndexOf(skills) < h.Sent.IndexOf(flags));
+        Check.Bytes(data, flags.Body);
     }
 
     private static async Task CommandLocksC439AndManualCommandsC331AndSkillOps()

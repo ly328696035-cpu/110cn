@@ -145,7 +145,9 @@ public sealed class LocalSkillsExecutor(ILocalAssetsStore store,ILocalSkillCatal
             LocalDuelAutoAllocation Automatic(LocalAccountSnapshot saved)=>trainingLobby&&command is LocalSkillResetCommand {Action:1} automatic
                 ?LocalDuelAutoAllocation.Arm(saved,quests!,automatic.Tree):LocalDuelAutoAllocation.Empty;
             if(duel && !initialize && !preference && original.DuelSkills is null)return Reject(LocalGameplayStatus.Rejected,"Duel skills are not initialized");
-            var profile=duel && !initialize && !preference?LocalSkillBuilds.ForDuel(original):original;
+            // C1904 belongs to the character. SaveDuel only captures ranks, points and command locks.
+            bool useDuelBuild=duel && !initialize && !preference && !additionalData;
+            var profile=useDuelBuild?LocalSkillBuilds.ForDuel(original):original;
             LocalSkillTrainingPlan? training=null;LocalGameplayStatus status;LocalSkillMasterExpiry? contractExpiry=null;
             LocalAutomaticAwakeningRecovery? awakeningRecovery=null;
             DateTimeOffset now=(clock??(()=>DateTimeOffset.UtcNow))();
@@ -274,7 +276,7 @@ public sealed class LocalSkillsExecutor(ILocalAssetsStore store,ILocalSkillCatal
                 var move=(LocalSkillSlotCommand)command;
                 profile=profile with {Skills=LocalSkillsRules.SwapSlots(selected.Job,profile,move.Tree,move.Source,move.Destination,skills,move.ContextIndex,move.Mode)};status=LocalGameplayStatus.Slotted;
             }
-            if(duel && !initialize && !preference)profile=LocalSkillBuilds.SaveDuel(original,profile);
+            if(useDuelBuild)profile=LocalSkillBuilds.SaveDuel(original,profile);
             var character=selected with {Gameplay=profile};
             ushort trainingQuest=0;
             if(trainingLobby&&command is LocalSkillTrainCommand {Request.Mode:1} automaticTrain
@@ -315,7 +317,7 @@ public sealed class LocalSkillsExecutor(ILocalAssetsStore store,ILocalSkillCatal
             return command switch
             {
                 LocalSkillCommandLockCommand locks=>ReferenceEquals(profile,LocalSkillCommandLocks.Save(profile,locks.Configuration)),
-                LocalSkillAdditionalDataCommand additional=>ReferenceEquals(profile,LocalSkillAdditionalData.Save(profile,additional.Data)),
+                LocalSkillAdditionalDataCommand additional=>ReferenceEquals(original,LocalSkillAdditionalData.Save(original,additional.Data)),
                 LocalSkillCommandSaveCommand save when !duel=>ReferenceEquals(profile,LocalSkillCommands.Save(profile,save.Entries)),
                 LocalCinematicSkipCommand skip=>ReferenceEquals(original,LocalClientPreferences.Skip(original,skip.Movie)),
                 LocalQuestNotificationsCommand notify=>ReferenceEquals(original,LocalClientPreferences.Track(original,notify.Quests)),
