@@ -16,9 +16,12 @@ public static class Client110HostM2Tests
             && Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is { Length: > 0 } profile)
         {
             yield return ("110CN Saint Land level acceleration C36 validates both approaches at level 101", () => SaintLandEntrance(pvf, profile));
-            yield return ("110CN Behemoth harbor stopped C35 opens gate 4 after Sky Tower", () => HarborEntrance(pvf, profile, 35));
-            yield return ("110CN Behemoth harbor stopped C623 opens gate 4 and preserves the story", () => HarborEntrance(pvf, profile, 623));
-            yield return ("110CN Behemoth harbor ordinary movement preserves level, roster and door boundaries", () => HarborEntrance(pvf, profile, 0));
+            yield return ("110CN Behemoth harbor stopped C35 opens gate 4 after Sky Tower", () => AcceleratedEntrance(pvf, profile, 35));
+            yield return ("110CN Behemoth harbor stopped C623 opens gate 4 and preserves the story", () => AcceleratedEntrance(pvf, profile, 623));
+            yield return ("110CN Behemoth harbor ordinary movement preserves level, roster and door boundaries", () => AcceleratedEntrance(pvf, profile, 0));
+            yield return ("110CN Alfheim stopped C35 enters from Hendon Myre after Rotus", () => AcceleratedEntrance(pvf, profile, 35, alfheim: true));
+            yield return ("110CN Alfheim stopped C623 enters without changing story progress", () => AcceleratedEntrance(pvf, profile, 623, alfheim: true));
+            yield return ("110CN Alfheim ordinary movement preserves door, level, roster and quest boundaries", () => AcceleratedEntrance(pvf, profile, 0, alfheim: true));
         }
         yield return ("110CN B625 a dropped mailbox page cannot publish the unread baseline", () => SkippedPage());
         yield return ("110CN B625 stale unread pages and N99 are skipped if the mail was read before write", () => UpdatedMailboxAtWrite(true));
@@ -215,7 +218,7 @@ public static class Client110HostM2Tests
         }
     }
 
-    private static async Task HarborEntrance(string pvf, string profile, ushort opcode)
+    private static async Task AcceleratedEntrance(string pvf, string profile, ushort opcode, bool alfheim = false)
     {
         using var provider = new PvfResourceProvider(pvf, profile, budgetPolicy: ResourceBudgetPolicy.Client110);
         var ordinary = new LocalTownRoutes(provider) { RelaxedClient110QuestGates = true };
@@ -226,9 +229,11 @@ public static class Client110HostM2Tests
         var executor = new LocalEntryExecutor(store, new LocalEntryTests.SyntheticTemplates(), routes);
         await using var session = new GameSession(16, new SeedModuleStateExecutor(executor));
         await session.SubmitAsync(new LocalLoginCommand());
-        var template = TownRouteCatalogTests.Character(26, 3156, 3160);
-        var actor = template with { Town = 40, Area = 1, X = 1830, Y = 342, Direction = 5,
-            Gameplay = template.Gameplay with { Initialized = true } };
+        var template = TownRouteCatalogTests.Character(alfheim ? (byte)30 : (byte)26, 3156, 3160);
+        var actor = template with { Gameplay = template.Gameplay with { Initialized = true } };
+        actor = alfheim
+            ? actor with { Town = 39, Area = 0, X = 1263, Y = 455, Direction = 5 }
+            : actor with { Town = 40, Area = 1, X = 1830, Y = 342, Direction = 5 };
         var valid = new Client110AccelerationRoster(store.Account.Account, session.Id, store.Account.Epoch, [actor.Id]);
         using var entry = new LocalEntryModule(store, [], () => 0);
         var handlers = entry.Routes(client110Bridge: true).ToDictionary(r => r.Key, r => r.Value);
@@ -256,6 +261,64 @@ public static class Client110HostM2Tests
             body[5] = 100;
             return (await handlers[RouteTableBuilder.GameKey(op)].HandleAsync(
                 MakeC2SPacket(op, body, 17), context, default)).Outcome;
+        }
+
+        if (alfheim && opcode == 0)
+        {
+            async Task Ordinary(LocalCharacter source, Client110AccelerationRoster roster, ushort op,
+                ushort x = 1263, ushort y = 455, byte axis = 5)
+            {
+                await SetUp(source, roster);
+                Check.Equal(op == 35 ? "LocalEntryPositionSaved" : "LocalEntryMotionSaved", await Send(op, x, y, axis));
+                var current = store.Account.Selected!;
+                Check.Equal((ushort)39, current.Town);
+                Check.Equal((ushort)0, current.Area);
+                Check.True(ReferenceEquals(source.Gameplay.Quests, current.Gameplay.Quests));
+                Check.True(session.Snapshot.Get<LocalAccountSnapshot>()!.LastSceneTransition is null);
+                Check.Equal(0, sent.Count);
+            }
+
+            await Ordinary(actor, valid, 623, axis: 6);
+            await Ordinary(actor, valid, 35, x: 1160);
+            await Ordinary(actor, valid, 623, y: 440);
+            await Ordinary(actor, valid with { CharacterIds = [] }, 35);
+            await Ordinary(actor with { Level = 29 }, valid, 35);
+            await Ordinary(actor with { Level = 38 }, valid, 623);
+            var story = actor.Gameplay.Quests with
+                { Cleared = actor.Gameplay.Quests.Cleared.Add(3223, 2).Add(3226, 2) };
+            await Ordinary(actor with { Gameplay = actor.Gameplay with { Quests = story } }, valid, 35);
+            return;
+        }
+
+        if (alfheim)
+        {
+            await SetUp(actor, valid);
+            Check.Equal("LocalEntryTownAreaChanged", await Send(opcode, actor.X, actor.Y));
+            var landed = store.Account.Selected!;
+            Check.Equal((ushort)41, landed.Town);
+            Check.Equal((ushort)3, landed.Area);
+            Check.True(routes.AllowsPosition(landed, LocalTownRules.Point(landed)));
+            Check.Equal(actor.Revision + 1, landed.Revision);
+            Check.True(ReferenceEquals(actor.Gameplay.Quests, landed.Gameplay.Quests));
+            var transition = session.Snapshot.Get<LocalAccountSnapshot>()!.LastSceneTransition!;
+            Check.Equal(LocalTownRules.Point(actor), transition.From);
+            Check.Equal(LocalTownRules.Point(landed), transition.To);
+            Check.True(sent.Select(p => (p.Class, p.Opcode)).SequenceEqual(new (byte, ushort)[] { (0, 23), (0, 24) }));
+            var area = sent[0].Body;
+            var town = sent[1].Body;
+            Check.Equal(16, area.Length);
+            Check.Equal(19, town.Length);
+            Check.Equal(41u, BinaryPrimitives.ReadUInt32LittleEndian(area.AsSpan(2)));
+            Check.Equal(3u, BinaryPrimitives.ReadUInt32LittleEndian(area.AsSpan(6)));
+            Check.True(area.AsSpan(2, 8).SequenceEqual(town.AsSpan(0, 8)));
+            Check.Equal(landed.X, BinaryPrimitives.ReadUInt16LittleEndian(area.AsSpan(10)));
+            Check.Equal(landed.Y, BinaryPrimitives.ReadUInt16LittleEndian(area.AsSpan(12)));
+            Check.True(area.AsSpan(10, 4).SequenceEqual(town.AsSpan(12, 4)));
+            Check.Equal("LocalEntryPositionIgnored", await Send(opcode, actor.X, actor.Y));
+            Check.Equal(landed.Revision, store.Account.Selected!.Revision);
+            Check.Equal(LocalTownRules.Point(landed), LocalTownRules.Point(store.Account.Selected!));
+            Check.Equal(0, sent.Count);
+            return;
         }
 
         if (opcode == 0)

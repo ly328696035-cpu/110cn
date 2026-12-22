@@ -67,6 +67,7 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
         public ImmutableArray<RoomDoor> WalkRegions { get; init; }=[];
         public ImmutableArray<RoomDoor> StreetGates { get; init; }=[];
         public RoomDoor? BehemothEntrance { get; init; }
+        public AlfheimPassage? Alfheim { get; init; }
         public bool HasWalkGeometry { get; init; }
         public bool HasOrdinaryOutdoorDoor { get; init; }
         public bool HasMarriageRoomDoor { get; init; }
@@ -552,6 +553,8 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
         var roadGeometry = new List<(int[] Row,Permission Permission)>();
         RoomDoor? behemothEntrance = null;
         int behemothLinks = 0;
+        RoomDoor? alfheimEntrance = null;
+        int alfheimLinks = 0;
         bool ordinaryOutdoorDoor = false, marriageRoomDoor = false;
         var conflicts = new HashSet<AreaKey>();
         int declared = 0;
@@ -597,6 +600,12 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
                 { declared++; issues.Add("Road rectangle has a negative extent; only this road stays closed"); continue; }
                 Add(row[4], row[5], permission);
                 Geometry(row,permission);
+                if (isClient110 && row[4] == 41 && row[5] == 3)
+                {
+                    alfheimLinks++;
+                    if (row[2] > 0 && row[3] > 0)
+                        alfheimEntrance = new(row[0], row[1], row[2], row[3], permission, 0);
+                }
                 if (isClient110 && row[4] == 40 && row[5] == 4)
                 {
                     behemothLinks++;
@@ -660,6 +669,7 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
         {
             RoomDoors=roomDoors.ToImmutableArray(),StreetGates=streetGates,WalkRegions=walkRegions,
             BehemothEntrance = behemothLinks == 1 ? behemothEntrance : null,
+            Alfheim = alfheimLinks == 1 && alfheimEntrance is { } door ? ReadAlfheimPassage(door, walkRegions) : null,
             HasWalkGeometry=roomStreet&&BareTagCount(text,"virtual movable area")>0,
             HasOrdinaryOutdoorDoor = ordinaryOutdoorDoor, HasMarriageRoomDoor=marriageRoomDoor,
             UsesImportedRoomExit = isClient110 && room && BareTagCount(text, "import script") > 0

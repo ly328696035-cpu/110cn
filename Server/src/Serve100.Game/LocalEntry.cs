@@ -596,7 +596,7 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                     if(oculusChannel)return MoveOculus(position.X,position.Y);
                     if(isRaidChannel)return LocalRaidEntryRules.Move(before,channel,context.Snapshot,raidRules,towns,position.X,position.Y);
                     if(!LocalEntryRules.CanPosition(before,position))return Result(LocalEntryStatus.InvalidPhase);
-                    if (PreviousHarborReport(position.X, position.Y)) return Result(LocalEntryStatus.PositionIgnored);
+                    if (PreviousActivityDoorReport(position.X, position.Y)) return Result(LocalEntryStatus.PositionIgnored);
                     if(towns!=null && !towns.AllowsMovement(before.Selected!,LocalTownRules.Point(before.Selected!) with {X=position.X,Y=position.Y}))
                         return Result(LocalEntryStatus.Invalid);
                     // Native35 and623 use the same grid-axis producer. Scene
@@ -611,7 +611,7 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                     if(isRaidChannel)return LocalRaidEntryRules.Move(before,channel,context.Snapshot,raidRules,towns,motion.X,motion.Y);
                     if(!LocalTownRules.CanMove(before))return Result(LocalEntryStatus.InvalidPhase);
                     if(towns==null)return Result(LocalEntryStatus.TownRouteUnavailable);
-                    if (PreviousHarborReport(motion.X, motion.Y)) return Result(LocalEntryStatus.PositionIgnored);
+                    if (PreviousActivityDoorReport(motion.X, motion.Y)) return Result(LocalEntryStatus.PositionIgnored);
                     if(!towns.AllowsMovement(before.Selected!,LocalTownRules.Point(before.Selected!) with {X=motion.X,Y=motion.Y}))return Result(LocalEntryStatus.Invalid);
                     // Native35 and623 share the 1..9 grid axis; never store it in scene direction.
                     return await SaveTownMovement(motion.X,motion.Y,motion.Speed,LocalEntryStatus.MotionSaved,motion.SkipTransientPersistence);
@@ -811,38 +811,53 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
             }
             // A queued report at the source door must not overwrite the destination or disconnect
             // the session. Only the exact stopped position of the last committed crossing is stale.
-            bool PreviousHarborReport(ushort x, ushort y) =>
-                before.Selected is { Town: 40, Area: 4 } actor
-                && before.LastSceneTransition is { From: { Town: 40, Area: 1 } from, To: var to } trip
-                && trip.CharacterId == actor.Id && from.X == x && from.Y == y
-                && to == LocalTownRules.Point(actor) && Client110AccelerationRoster.Enabled(context.Snapshot, before, actor.Id)
-                && towns?.ResolveClient110BehemothEntrance(actor with { Area = 1, X = x, Y = y }, from) == to;
+            bool PreviousActivityDoorReport(ushort x, ushort y)
+            {
+                if (before.Selected is not { } actor || before.LastSceneTransition is not { From: var from, To: var to } trip
+                    || trip.CharacterId != actor.Id || from.X != x || from.Y != y || to != LocalTownRules.Point(actor)
+                    || towns is null || !Client110AccelerationRoster.Enabled(context.Snapshot, before, actor.Id))
+                    return false;
+                var source = actor with { Town = from.Town, Area = from.Area, X = x, Y = y, Direction = from.Direction };
+                return (from.Town, from.Area, to.Town, to.Area) switch
+                {
+                    (40, 1, 40, 4) => towns.ResolveClient110BehemothEntrance(source, from) == to,
+                    (39, 0, 41, 3) => towns.ResolveClient110AlfheimEntrance(source, from) == to,
+                    _ => false
+                };
+            }
 
             ValueTask<CommandEffect> SaveTownMovement(ushort x,ushort y,ushort wireTail,LocalEntryStatus status,bool transient)
             {
                 var character=before.Selected!;
-                // 110CN can stop at the port door without sending C36 while story quest 3195 is
-                // incomplete. Resolve only a stopped, validated approach using the actual PVF door.
-                if (character is { Town: 40, Area: 1, Level: >= 25 and <= 29 }
-                    && channel is { Kind: LocalChannelKind.Town, Ready: true }
+                // The client may stop before a story-gated crossing without emitting C36.
+                // Only a stopped activity character at the actual PVF approach can cross.
+                bool harbor = character is { Town: 40, Area: 1, Level: >= 25 and <= 29 };
+                bool alfheim = character is { Town: 39, Area: 0, Level: >= 30 and <= 37 };
+                ushort quest = harbor ? (ushort)3195 : (ushort)3223;
+                if ((harbor || alfheim) && channel is { Kind: LocalChannelKind.Town, Ready: true }
                     && command is LocalPositionCommand { GridDirection: 5 } or LocalMotionCommand { GridDirection: 5 }
                     && Client110AccelerationRoster.Enabled(context.Snapshot, before, character.Id)
                     && context.Snapshot.Get<LocalDungeonState>() is null or { Phase: LocalDungeonPhase.Idle }
                     && context.Snapshot.Get<LocalTownRecovery>()?.Current(before) != true
                     && !arcade && character.Gameplay.DungeonCheckpoint is null
-                    && !character.Gameplay.Quests.Active.ContainsKey(3195)
-                    && character.Gameplay.Quests.Cleared.GetValueOrDefault((ushort)3195) == 0
+                    && !character.Gameplay.Quests.Active.ContainsKey(quest)
+                    && character.Gameplay.Quests.Cleared.GetValueOrDefault(quest) == 0
                     && towns is not null)
                 {
                     var approach = LocalTownRules.Point(character) with { X = x, Y = y };
-                    bool returning = before.LastSceneTransition is { From: { Town: 40, Area: 4 }, To: var landing }
-                        && landing == approach && LocalTownRules.Point(character) == landing;
-                    if (!returning && towns.ResolveClient110BehemothEntrance(character, approach) is { Town: 40, Area: 4 } gate)
+                    var destinationGate = harbor ? towns.ResolveClient110BehemothEntrance(character, approach)
+                        : towns.ResolveClient110AlfheimEntrance(character, approach);
+                    if (destinationGate is { } gate && (harbor ? gate is { Town: 40, Area: 4 } : gate is { Town: 41, Area: 3 }))
                     {
-                        var next = character with { Area = gate.Area, X = gate.X, Y = gate.Y, Direction = gate.Direction,
-                            State = 0, RoomReturnPoint = towns.RoomReturnAfterTravel(character, gate),
-                            Revision = checked(character.Revision + 1) };
-                        return SaveTown(next, LocalEntryStatus.TownAreaChanged, movementOrigin: approach);
+                        bool returning = before.LastSceneTransition is { From: var prior, To: var landing }
+                            && LocalTownRules.SameArea(prior, gate) && landing == approach && LocalTownRules.Point(character) == landing;
+                        if (!returning)
+                        {
+                            var next = character with { Town = gate.Town, Area = gate.Area, X = gate.X, Y = gate.Y, Direction = gate.Direction,
+                                State = 0, RoomReturnPoint = towns.RoomReturnAfterTravel(character, gate),
+                                Revision = checked(character.Revision + 1) };
+                            return SaveTown(next, LocalEntryStatus.TownAreaChanged, movementOrigin: approach);
+                        }
                     }
                 }
                 if(transient&&(quests is null||character.Gameplay.Quests.Active.IsEmpty))

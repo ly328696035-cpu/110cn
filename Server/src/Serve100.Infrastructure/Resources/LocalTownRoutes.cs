@@ -48,6 +48,8 @@ public sealed class LocalTownRoutes : ILocalTownRoutes
         => _routes.AllowsClient110SeonWarpGate(character, from, to);
     public LocalTownPoint? ResolveClient110BehemothEntrance(LocalCharacter character, LocalTownPoint approach)
         => _routes.ResolveClient110BehemothEntrance(character, approach);
+    public LocalTownPoint? ResolveClient110AlfheimEntrance(LocalCharacter character, LocalTownPoint approach)
+        => _routes.ResolveClient110AlfheimEntrance(character, approach);
 
     public bool AllowsSeriaWarp(LocalCharacter character, LocalTownPoint from, LocalTownPoint to, byte kind) =>
         _routes.AllowsSeriaWarp(character, from, to, kind);

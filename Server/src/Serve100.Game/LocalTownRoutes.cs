@@ -31,6 +31,7 @@ public interface ILocalTownRoutes
     LocalTownPoint? ResolveTransition(LocalCharacter character, LocalTownPoint from, LocalTownPoint requested, LocalSceneTransition? previous) =>
         ResolveTransition(character, from, requested);
     LocalTownPoint? ResolveClient110BehemothEntrance(LocalCharacter character, LocalTownPoint approach) => null;
+    LocalTownPoint? ResolveClient110AlfheimEntrance(LocalCharacter character, LocalTownPoint approach) => null;
     bool AllowsClient110SeonWarpGate(LocalCharacter character, LocalTownPoint from, LocalTownPoint to) => false;
     bool AllowsSeriaWarp(LocalCharacter character, LocalTownPoint from, LocalTownPoint to, byte kind) => false;
     bool AllowsNpcWarp(LocalCharacter character, LocalTownPoint from, LocalTownPoint to, uint targetNpcId) => false;
