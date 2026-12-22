@@ -43,11 +43,17 @@ public sealed class LocalEvildomWarCatalog : ILocalEvildomWarCatalog
             {
                 if(mapTexts.TryGetValue(id,out string? text))return text;
                 if(mapTexts.Count>=30*256)throw new InvalidDataException("Evildom maps exceed preparation capacity");
-                if(!maps.Entries.TryGetValue(id,out string? path))throw new InvalidDataException("Evildom map is absent from the resource index: "+id.ToString(CultureInfo.InvariantCulture));
+                if(!maps.Entries.TryGetValue(id,out string? path)
+                    &&(!resources.BudgetPolicy.IsClient110||(path=Client110ChallengeMap(id)) is null))
+                    throw new InvalidDataException("Evildom map is absent from the resource index: "+id.ToString(CultureInfo.InvariantCulture));
                 text=resources.ReadDungeonMapText(path,Budget);mapTexts.Add(id,text);return text;
             }
             var built=Build(rulesText,texts,ReadMap,id=>monsters.Entries.ContainsKey(id),id=>aics.Entries.ContainsKey(id));
-            _rules=built.Rules with {UnlimitedChallenges=_unlimitedChallenges};
+            bool client110=resources.BudgetPolicy.IsClient110;
+            if(built.Rules.NeedFatigue!=(client110?8:30)
+                ||built.Modes.Any(m=>m.MemberCount!=(m.Mode is 0 or 1?(client110?2:4):1)))
+                throw new InvalidDataException("Evildom costs or party sizes differ from the selected profile");
+            _rules=built.Rules with {UnlimitedChallenges=_unlimitedChallenges,Client110=client110};
             _modes=built.Modes.Select(mode=>mode with {Rules=_rules}).ToImmutableArray();return _modes.Length;
         }
     }
@@ -107,6 +113,37 @@ public sealed class LocalEvildomWarCatalog : ILocalEvildomWarCatalog
         return(rules,modes.MoveToImmutable());
     }
 
+    // The 110CN archive contains these challenge maps but omits their map.lst entries.
+    // File names are identifiers only. Use the DGN placements even when their coordinates differ.
+    private static string? Client110ChallengeMap(uint id)=>id switch
+    {
+        100000685=>"map/kcontents2/theevildomwar/challenge/thethroneofhelix/100000685_100000225_(0,0).map",
+        100000686=>"map/kcontents2/theevildomwar/challenge/thethroneofhelix/100000686_100000225_(1,0).map",
+        100000687=>"map/kcontents2/theevildomwar/challenge/thethroneofhelix/100000687_100000225_(2,0).map",
+        100000688=>"map/kcontents2/theevildomwar/challenge/thethroneofhelix/100000688_100000225_(3,0).map",
+        100000689=>"map/kcontents2/theevildomwar/challenge/thethroneofhelix/100000689_100000225_(3,1).map",
+        100000690=>"map/kcontents2/theevildomwar/challenge/thethroneofhelix/100000690_100000225_(3,2).map",
+        100000691=>"map/kcontents2/theevildomwar/challenge/chapeloftheomerta/100000691_100000226_(0,0).map",
+        100000692=>"map/kcontents2/theevildomwar/challenge/chapeloftheomerta/100000692_100000226_(1,0).map",
+        100000693=>"map/kcontents2/theevildomwar/challenge/chapeloftheomerta/100000693_100000226_(2,0).map",
+        100000694=>"map/kcontents2/theevildomwar/challenge/chapeloftheomerta/100000694_100000226_(3,0).map",
+        100000695=>"map/kcontents2/theevildomwar/challenge/academy/100000695_100000227_(0,0).map",
+        100000696=>"map/kcontents2/theevildomwar/challenge/academy/100000696_100000227_(1,0).map",
+        100000697=>"map/kcontents2/theevildomwar/challenge/academy/100000697_100000227_(2,0).map",
+        100000698=>"map/kcontents2/theevildomwar/challenge/academy/100000698_100000227_(3,0).map",
+        100000699=>"map/kcontents2/theevildomwar/challenge/subwayofthebleed/100000699_100000228_(0,0).map",
+        100000700=>"map/kcontents2/theevildomwar/challenge/subwayofthebleed/100000700_100000228_(1,0).map",
+        100000701=>"map/kcontents2/theevildomwar/challenge/subwayofthebleed/100000701_100000228_(2,0).map",
+        100000702=>"map/kcontents2/theevildomwar/challenge/subwayofthebleed/100000702_100000228_(3,0).map",
+        100000703=>"map/kcontents2/theevildomwar/challenge/reversestreet/100000703_100000229_(0,0).map",
+        100000704=>"map/kcontents2/theevildomwar/challenge/reversestreet/100000704_100000229_(1,0).map",
+        100000705=>"map/kcontents2/theevildomwar/challenge/reversestreet/100000705_100000229_(2,0).map",
+        100000706=>"map/kcontents2/theevildomwar/challenge/reversestreet/100000706_100000229_(3,0).map",
+        100000707=>"map/kcontents2/theevildomwar/challenge/giselles_laboratory/100000707_100000230_(0,0).map",
+        100000708=>"map/kcontents2/theevildomwar/challenge/giselles_laboratory/100000708_100000230_(1,0).map",
+        _=>null
+    };
+
     private static LocalEvildomWarDungeonDefinition BuildDungeon(uint id,int rawFlag,int? hiddenRaw,IReadOnlyDictionary<uint,string> dungeons,
         Func<uint,string> readMap,Func<uint,bool> knownMonster,Func<uint,bool>? knownAic)
     {
@@ -145,6 +182,9 @@ public sealed class LocalEvildomWarCatalog : ILocalEvildomWarCatalog
         foreach(var placement in placements)
         foreach(uint map in placement.MapIds)
         {
+            if(map is >=100000685 and <=100000708 &&
+                !Regex.IsMatch(Read(map),@"(?im)^\[dungeon\]\s+"+id.ToString(CultureInfo.InvariantCulture)+@"\s+\[/dungeon\]\s*$"))
+                throw new InvalidDataException("Evildom challenge map belongs to another dungeon");
             LocalDungeonRoom? existing=definition.Rooms.SingleOrDefault(value=>value.X==placement.X&&value.Y==placement.Y&&value.MapId==map);
             var room=existing;
             if(room is null)

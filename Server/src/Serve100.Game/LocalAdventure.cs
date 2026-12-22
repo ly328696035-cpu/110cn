@@ -29,7 +29,7 @@ public sealed partial record LocalAdventureState
     public bool Same(LocalAdventureState other)=>ReferenceEquals(this,other)||
         SummerStage2023==other.SummerStage2023 && SameSummerStageOperations(other) && Name==other.Name && CreatedDate==other.CreatedDate && SelectedChallengeCategory==other.SelectedChallengeCategory && Arad.Same(other.Arad) && SameEconomy(other) && SameStories(other) && SameAccountFlag(other) &&
         (StormWrathWeek is null?other.StormWrathWeek is null:StormWrathWeek.Same(other.StormWrathWeek)) &&
-        Representatives.Count==other.Representatives.Count &&
+        SameEliteSquads(other) && Representatives.Count==other.Representatives.Count &&
         Representatives.All(pair=>other.Representatives.TryGetValue(pair.Key,out ushort id)&&id==pair.Value);
 }
 

@@ -19,6 +19,12 @@ public sealed partial class LocalPartyModule
             :request.Group==0;
         bool client110SpecialParty=context.Client110Bridge&&identity is not null
             &&LocalSpecialChannelRules.IsClient110PartyChannel(identity.RaidChannel);
+        bool client110War=context.Client110Bridge&&identity is {Channel:54,SemiRaidType:5,EvildomChallenge:false};
+        // Native 36/80-byte searches omit the raid type and may omit both filters.
+        // Resolve those fields only from the verified type5 lobby, never from another channel.
+        if(client110War&&packet.Body.Length is Client110PartyPackets.SearchRequestShortBytes or Client110PartyPackets.SearchRequest80Bytes)
+            request=request with {SemiRaidType=5,Channel=request.Channel==0?(ushort)54:request.Channel,
+                Character=request.Character==0?request.Requester:request.Character};
         bool validCharacter=identity is not null&&(!context.Client110Bridge||identity==requester)
             &&request.Requester==identity.Character
             &&(client110SpecialParty?request.Character is 0||request.Character==identity.Character:request.Character==identity.Character);
@@ -32,7 +38,7 @@ public sealed partial class LocalPartyModule
             ||(context.Client110Bridge&&identity is {RaidChannel:0,SemiRaidType:0,EvildomChallenge:false});
         bool validSemiRaid=identity is not null&&(allowClient110SemiRaidSearch
             ?request.SemiRaidType<=21
-            :request.SemiRaidType==LocalPartyWorld.SearchType(identity));
+            :request.SemiRaidType==LocalPartyWorld.SearchType(identity,client110War));
         if(identity is null||!context.NativePartyNotices||!context.NativeChannelInformation
             ||context.TrySendBatch is null||!validCharacter||!validGroup||!validQuery||!validChannel||!validSemiRaid)
         {
@@ -41,7 +47,7 @@ public sealed partial class LocalPartyModule
         }
         byte effectiveRoles=context.Client110Bridge&&request.Roles==0?(byte)7:request.Roles;
         var result=world.SearchParties(identity,new(request.Page,request.Sort,request.Direction!=0,
-            request.ReadyOnly!=0,effectiveRoles,request.TitleBytes.ToImmutableArray()));
+            request.ReadyOnly!=0,effectiveRoles,request.TitleBytes.ToImmutableArray()),client110War);
         var frames=new List<byte[]>();
         // List rows use same-channel UID references. Supply real leader names
         // even when the leader is in a different lobby area; no N11/transport.

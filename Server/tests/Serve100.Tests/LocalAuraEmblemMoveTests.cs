@@ -20,7 +20,7 @@ internal static partial class LocalAuraEmblemMoveTests
         yield return("Aura233 native1647 six I32 values and independent ACK boundaries",Packets);
         yield return("Aura233 consumes material aura and coupon while preserving destination identity and rejecting invalid transfers",Rules);
         yield return("Aura233 freezes the complete ticket metadata and excludes other actions",Resources);
-        yield return("110CN Aura transfer C1647 (32B zero-padded + 490713676), C2055 ACK unlock and C783/C1718 silent bridge routes",Client110AuraAndBridgeAux);
+        yield return("110CN Aura transfer C1647 (32B zero-padded + 490713676), C2055 ACK unlock and C783 observation and C1718 rejected settings",Client110AuraAndBridgeAux);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {yield return("Actual PVF aura233 ticket and Golden2021 box auras transfer complete owned detail",ActualResources);}
@@ -61,7 +61,7 @@ internal static partial class LocalAuraEmblemMoveTests
         Check.Equal(0,plan110.Assets.Items.Length);
         Check.Equal(1,plan110.Character.Gameplay.SpecialAssets.Items.Length);
 
-        // 2) C2055 (event 0xa64) returns exact 9B ACK2055([1], U32(op), U32(missionIndex)); C783/C1718 observed silently
+        // 2) C2055 (event 0xa64) returns exact 9B ACK2055([1], U32(op), U32(missionIndex)); C783 observed silently, C1718 returns the current selection
         var routes=Client110BridgeModule.Routes().ToDictionary(k=>k.Key.Opcode,v=>v.Value);
         await using var session=new GameSession(8,new FoundationExecutor());
         var sent=new List<WirePacket>();
@@ -81,8 +81,10 @@ internal static partial class LocalAuraEmblemMoveTests
 
         sent.Clear();
         Check.Equal("Client110AuxiliaryObserved",(await routes[783].HandleAsync(new(TransportKind.Game,PacketDirection.ClientToServer,1,783,12,false,new byte[8],[]),ctx,default)).Outcome);
-        Check.Equal("Client110AuxiliaryObserved",(await routes[1718].HandleAsync(new(TransportKind.Game,PacketDirection.ClientToServer,1,1718,13,false,new byte[16],[]),ctx,default)).Outcome);
         Check.Equal(0,sent.Count);
+        Check.Equal("Client110EliteSquadRejected",(await routes[1718].HandleAsync(new(TransportKind.Game,PacketDirection.ClientToServer,1,1718,13,false,new byte[16],[]),ctx,default)).Outcome);
+        Check.Equal((ushort)1762,sent.Single().Opcode);
+        Check.Equal((byte)0,sent.Single().Class);
     }
     private sealed class Catalog110(Catalog inner,LocalAuraEmblemMoveDefinition alt):ILocalAuraEmblemMoveCatalog
     {

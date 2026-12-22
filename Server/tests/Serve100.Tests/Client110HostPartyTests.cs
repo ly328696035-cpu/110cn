@@ -844,7 +844,7 @@ public static class Client110HostPartyTests
             .U32(uint.MaxValue).Bytes();
     }
 
-    private static byte[] BuildSearch110(ushort requester, ushort channel, ushort group, string title = "", byte semiRaidType = 0)
+    internal static byte[] BuildSearch110(ushort requester, ushort channel, ushort group, string title = "", byte semiRaidType = 0)
     {
         byte[] body = new byte[Client110PartyPackets.SearchRequestBytes];
         BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(0, 2), requester);
@@ -1392,7 +1392,7 @@ public static class Client110HostPartyTests
         if(retained)Check.True(f.Sent[0].Any(p=>p.Class==0&&p.Opcode==9)&&f.Sent[0].Any(p=>p.Class==0&&p.Opcode==11));
     }
 
-    private sealed class PartyHostFixture : IAsyncDisposable
+    internal sealed class PartyHostFixture : IAsyncDisposable
     {
         public LocalPartyDungeonCoordinatorTests.MemoryStore Store { get; } = new();
         public LocalPartyWorld World { get; } = new();

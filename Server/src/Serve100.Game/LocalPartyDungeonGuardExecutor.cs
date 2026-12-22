@@ -52,6 +52,7 @@ public sealed class LocalPartyDungeonGuardExecutor(ICommandExecutor inner) : ICo
                 =>new LocalBattlePassOutcome("Rejected",account,assets,reason),
             LocalClient110FriendCommand=>new LocalClient110FriendOutcome(LocalClient110FriendStatus.Rejected,account,[],Reason:reason),
             LocalAdventureRequest=>new LocalAdventureOutcome(3,account),
+            LocalEliteSquadCommand=>new LocalEliteSquadOutcome(2,account,Reason:"shared-scene"),
             LocalPlayerMailCommand=>new LocalPlayerMailOutcome(LocalPlayerMailStatus.Rejected,account,assets,Reason:reason),
             LocalClient110AccountFlagUpgradeCommand flag=>new LocalClient110AccountFlagOutcome(3,flag.OperationType,flag.Slot,false,account,assets,assets,Reason:reason),
             LocalClient110BakalWeaponEffectCommand or LocalClient110EquipmentSpecificitySaveCommand

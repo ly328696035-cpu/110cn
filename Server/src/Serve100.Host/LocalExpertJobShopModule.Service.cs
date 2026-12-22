@@ -105,7 +105,8 @@ public sealed partial class LocalExpertJobShopModule
         await Task.WhenAll(SendSettlement(context,buyerFrames,visit!.SelectionGeneration,buyer.Account),
             SendSettlement(peer,sellerFrames,shop!.SelectionGeneration,seller.Account));
         if(planned.Result.Tutorial is not null&&Quests is not null&&peer.Client110Bridge)
-            await Client110QuestsCommerceModule.ProjectQuestsInternalAsync(peer,0,seller.Account.Selected!,Quests,seller.Assets!,CancellationToken.None);
+            await Client110QuestsCommerceModule.ProjectQuestsInternalAsync(peer,0,seller.Account.Selected!,Quests,seller.Assets!,CancellationToken.None,
+                unlockSpecialChannelQuests:peer.Client110Bridge&&peer.Session.Snapshot.Get<LocalChannelState>()?.RelaxedClient110Admission==true);
         await context.RecordResultAsync("LocalExpertJobShopServed",$"opcode={packet.Opcode}; owner={owner}; fee={planned.Fee}; UI=NOT_OBSERVED");
         return new("LocalExpertJobShopServed");
     }

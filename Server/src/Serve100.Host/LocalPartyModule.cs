@@ -330,6 +330,7 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
                 settings.Capacity,settings.Difficulty,settings.DetailRaw6,settings.DetailRaw8,settings.Dungeon,settings.OptionsRaw)
                 {SemiRaidType=settings.SemiRaidType,SemiRaidMode=settings.SemiRaidMode,EvildomChallenge=identity.EvildomChallenge,
                     AllowClient110OrdinarySemiRaid=context.Client110Bridge,
+                    Client110EvildomWar=context.Client110Bridge&&context.ChannelId==54&&settings.SemiRaidType==5,
                     Client110UnknownForest=context.Client110Bridge&&context.ChannelId==87&&settings.SemiRaidType==16};
             change=!context.Client110Bridge?await world.SetAsync(identity,preferences,token)
                 :actor!=identity?new(false,"Rejected","The original party selection changed")
@@ -560,8 +561,9 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
         var viewer=await Authorize(context,token);
         bool validBody=packet.Body.Length==13
             &&(context.Client110Bridge?request is {Peer:0,Raw9:0}:request is {Peer:0,Raw7:0,Raw9:0});
+        bool warLobby=context.Client110Bridge&&context.ChannelId==54;
         var peer=viewer is not null&&context.NativePartyNotices&&context.NativeChannelInformation
-            &&NearbyScene(context.Session.Snapshot)
+            &&NearbyScene(context.Session.Snapshot,warLobby)
             &&viewer.Character!=request.Target&&validBody
             ?FindCharacter(context,request.Target):null;
         // A character UID survives reselection. Do not resolve an old click against a new selection.
@@ -579,7 +581,7 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
             if(context.Client110Bridge&&target!=observed?.Target)return false;
             var source=viewer.Session.Snapshot;
             var destination=target.Session.Snapshot;
-            if(!NearbyScene(source)||!NearbyScene(destination)
+            if(!NearbyScene(source,warLobby)||!NearbyScene(destination,warLobby)
                 ||source.Get<LocalAccountSnapshot>()?.Selected is not {} a||a.Id!=viewer.Character
                 ||destination.Get<LocalAccountSnapshot>()?.Selected is not {} b||b.Id!=request.Target)
                 return false;
@@ -628,8 +630,9 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
         return new("LocalNearbyMenuQueued");
     }
 
-    private static bool NearbyScene(SessionSnapshot snapshot)
+    private static bool NearbyScene(SessionSnapshot snapshot,bool warLobby)
         =>snapshot.Get<LocalChannelState>()?.Kind==LocalChannelKind.Town
+            ||warLobby&&LocalEvildomWarPartyRules.Ready(snapshot,54)
             ||snapshot.Get<LocalAccountSnapshot>() is {} account&&LocalBlackExileLobbyRules.Qualified(account,snapshot.Get<LocalChannelState>())
             ||LocalWeiyangEntryScene.PartyLobby(snapshot.Get<LocalAccountSnapshot>(),snapshot.Get<LocalChannelState>())
             ||LocalSpecialChannelRules.IsClient110PartyLobby(snapshot.Get<LocalAccountSnapshot>(),snapshot.Get<LocalChannelState>());

@@ -124,7 +124,8 @@ internal sealed class Client110AdventureCollectionModule(ILocalQuestCatalog? que
             }
         }
         if (changed)
-            await Client110QuestsCommerceModule.ProjectQuestsInternalAsync(context, sequence, character, quests, null, token);
+            await Client110QuestsCommerceModule.ProjectQuestsInternalAsync(context, sequence, character, quests, null, token,
+                unlockSpecialChannelQuests: context.Client110Bridge && context.Session.Snapshot.Get<LocalChannelState>()?.RelaxedClient110Admission == true);
     }
 
     private static ValueTask SendNoticeForTypeAsync(

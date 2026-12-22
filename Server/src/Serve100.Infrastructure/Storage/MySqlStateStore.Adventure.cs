@@ -23,6 +23,7 @@ internal sealed partial class MySqlStateStore:ILocalAdventureStore,ILocalAradDai
             state.Representatives==null||state.Representatives.Count>100||state.Representatives.Values.Any(id=>id==0))
             throw new InvalidDataException("Invalid saved adventure account");
         LocalAccountStoryRules.Validate(state);
+        LocalEliteSquadRules.Validate(state.EliteSquads);
         if(state.SummerStage2023 is {} stage)LocalMidsummer2021Rules.ValidateState(stage);
         LocalStormWrathWeeklyRules.Validate(state.StormWrathWeek);
         return state;
@@ -47,6 +48,7 @@ internal sealed partial class MySqlStateStore:ILocalAdventureStore,ILocalAradDai
     // The caller holds the parent account row lock and has fenced the owner's current snapshot.
     private static async Task SaveAdventureAsync(MySqlWriteTransaction write,string account,LocalAdventureState state,CancellationToken token)
     {
+        LocalEliteSquadRules.Validate(state.EliteSquads);
         byte[] bytes=JsonSerializer.SerializeToUtf8Bytes(state);
         if(bytes.Length>65536)throw new InvalidDataException("Adventure account exceeds its saved state budget");
         using var read=LocalCommand(write,"SELECT 1 FROM local_account_adventure WHERE account=@account");

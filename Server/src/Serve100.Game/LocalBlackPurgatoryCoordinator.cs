@@ -113,10 +113,9 @@ public sealed partial class LocalBlackPurgatoryCoordinator(LocalPartyWorld world
                     return Reject(roster,"Black Purgatory mode requires its actual qualified player count");
                 foreach(var p in participants)
                 {
-                    var before=await assetsStore.ReadAssetsAsync(p.Account,token);var count=LocalBlackPurgatoryEntryRules.Read(before,Now());
-                    if(mode.Rules.EntryQuota is not {} quota||!mode.Rules.UnlimitedChallenges&&(count.DailyUsed>=quota.DailyLimit||count.WeeklyUsed>=quota.WeeklyLimit)
-                        ||LocalProgressionRules.RefreshFatigue(p.Account.Selected!.Gameplay.Progression,Now()).Fatigue<mode.Rules.NeedFatigue)
-                        return Reject(roster,"Black Purgatory quota or fatigue is unavailable");
+                    var before=await assetsStore.ReadAssetsAsync(p.Account,token);
+                    _=LocalBlackPurgatoryEntryRules.CheckAdmission(p.Account,before,mode,
+                        p.Member.Identity.SelectionGeneration,Now(),p.Snapshot);
                 }
                 Guid challenge=Guid.NewGuid();var layout=LocalBlackPurgatoryLayoutRules.Create(mode,challenge);
                 var selector=new LocalDungeonState(sender.Owner,sender.Epoch,sender.Character,LocalDungeonPhase.Selecting,LocalBlackPurgatoryRunIdentity.Gate,[mode.DungeonId])
@@ -263,7 +262,23 @@ public sealed partial class LocalBlackPurgatoryCoordinator(LocalPartyWorld world
         foreach(var participant in participants)
         {
             var before=await assetsStore.ReadAssetsAsync(participant.Account,token);var run=Project(canonical,participant.Account);
-            var plan=LocalBlackPurgatoryEntryRules.Plan(participant.Account,before,run,mode,participant.Member.Identity.SelectionGeneration,Now());
+            LocalBlackPurgatoryEntryPlan plan;
+            try
+            {
+                plan=LocalBlackPurgatoryEntryRules.Plan(participant.Account,before,run,mode,
+                    participant.Member.Identity.SelectionGeneration,Now(),participant.Snapshot);
+            }
+            catch(InvalidDataException error)
+            {
+                // A changed eligibility, fee or quota must end this countdown for every member.
+                // No write has been prepared. Storage failures below retain their retry semantics.
+                var failed=previous with {Phase=LocalBlackPurgatoryPhase.Failed,Run=LocalDungeonState.Empty};
+                var reset=participants.Select(p=>Projection(p,"EntryCancelled",LocalDungeonState.Empty,failed,apply:true))
+                    .ToImmutableArray();
+                if(!Publish(reservations,owner,state,failed,reset,null,token))
+                    return Reject(previous.Roster,"Black Purgatory countdown cancellation failed");
+                return new(false,"EntryCancelled",error.Message,previous.Roster,reset){State=failed};
+            }
             plans.Add(new(participant.Account,before,plan.Character,plan.Assets,run,plan));
         }
         using var write=await store.PrepareBlackPurgatoryAsync(plans.ToImmutable(),token);ValidateProposed(write,plans.ToImmutable());

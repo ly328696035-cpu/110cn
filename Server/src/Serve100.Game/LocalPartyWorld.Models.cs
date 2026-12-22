@@ -85,13 +85,16 @@ public sealed record LocalPartyPreferences(byte KindRaw,byte TitleStyle,Immutabl
     public bool EvildomChallenge {get;init;}
     public bool AllowClient110OrdinarySemiRaid {get;init;}
     public bool Client110UnknownForest {get;init;}
+    public bool Client110EvildomWar {get;init;}
     public bool Valid=>KindRaw<=1&&TitleStyle<=7&&!TitleBytes.IsDefault&&TitleBytes.Length<=63
+        &&(!Client110EvildomWar||SemiRaidType==5)
         &&(TitleStyle==0||TitleBytes.IsEmpty)&&Capacity>=1&&Capacity<=(Client110UnknownForest&&SemiRaidType==16?6:4)&&Difficulty<=5&&DetailRaw8<=1&&(OptionsRaw&~7)==0
         &&(SemiRaidType switch
         {
             0=>SemiRaidMode==0&&(!EvildomChallenge||Capacity==4),
             5=>!EvildomChallenge&&SemiRaidMode is 0 or 1 or 2 or 4 or 6&&TitleStyle==0
-                &&Difficulty==5&&DetailRaw6==0&&DetailRaw8==0&&Dungeon==0&&Capacity==(SemiRaidMode is 0 or 1?4:1),
+                &&Difficulty==5&&DetailRaw6==0&&DetailRaw8==0&&Dungeon==0
+                &&Capacity==(SemiRaidMode is 0 or 1?(Client110EvildomWar?2:4):1),
             7=>!EvildomChallenge&&SemiRaidMode is 0 or 2 or 6&&RaidOptions(),
             8=>!EvildomChallenge&&SemiRaidMode is 0 or 2 or 5 or 6&&RaidOptions(),
             >=1 and <=21=>!EvildomChallenge,
@@ -100,6 +103,7 @@ public sealed record LocalPartyPreferences(byte KindRaw,byte TitleStyle,Immutabl
     internal bool MatchesScope(LocalPartyIdentity identity)
     {
         if(!Valid||EvildomChallenge!=identity.EvildomChallenge)return false;
+        if(Client110EvildomWar&&identity is not {RaidChannel:0,Channel:54,SemiRaidType:5})return false;
         if(Client110UnknownForest&&(identity.RaidChannel!=87||identity.Channel!=87||SemiRaidType!=16))return false;
         if(identity.SemiRaidType==5)return identity.RaidChannel==0&&identity.Channel==54&&!EvildomChallenge&&SemiRaidType==5;
         if(identity.EvildomChallenge)return identity.RaidChannel==0&&identity.Channel==66&&identity.SemiRaidType==0&&SemiRaidType==0;
@@ -123,7 +127,8 @@ public sealed record LocalPartyPreferences(byte KindRaw,byte TitleStyle,Immutabl
         &&TitleBytes.AsSpan().SequenceEqual(other.TitleBytes.AsSpan())&&Capacity==other.Capacity&&Difficulty==other.Difficulty
         &&DetailRaw6==other.DetailRaw6&&DetailRaw8==other.DetailRaw8&&Dungeon==other.Dungeon&&OptionsRaw==other.OptionsRaw
         &&SemiRaidType==other.SemiRaidType&&SemiRaidMode==other.SemiRaidMode&&EvildomChallenge==other.EvildomChallenge
-        &&AllowClient110OrdinarySemiRaid==other.AllowClient110OrdinarySemiRaid&&Client110UnknownForest==other.Client110UnknownForest;
+        &&AllowClient110OrdinarySemiRaid==other.AllowClient110OrdinarySemiRaid&&Client110UnknownForest==other.Client110UnknownForest
+        &&Client110EvildomWar==other.Client110EvildomWar;
 }
 
 public sealed record LocalPartyMember(LocalPartyIdentity Identity,byte Slot)

@@ -78,6 +78,8 @@ public sealed class LocalBlackExileModule(LocalPartyWorld world,LocalExileCoordi
                 var result=await purgatory.ExecuteAsync(leader,new LocalBlackPurgatoryClockCommand(black.ChallengeId),token);
                 if(!ReferenceEquals(result.State,black)||!result.Members.IsEmpty)
                     await ProjectAsync(result,source,null,CancellationToken.None);
+                if(result.Status=="EntryCancelled")
+                    await source.RecordResultAsync("LocalBlackPurgatoryEntryCancelled",result.Reason);
             }
         }
         finally{gate.Release();}
@@ -187,6 +189,13 @@ public sealed class LocalBlackExileModule(LocalPartyWorld world,LocalExileCoordi
             if(!accepted)
             {
                 if(requester&&request is not null)await Failure(capture,request,token);
+                if(status=="EntryCancelled"&&identity.RaidChannel==73&&state(recipient) is {} cancelled)
+                {
+                    frames.Add(Frame(0,cancelled.Opcode,sequence,cancelled.Body));
+                    if(!requester||request is null)
+                        frames.Add(Frame(0,LocalChatPackets.PrivateOpcode,sequence,LocalChatPackets.Private(1,0,
+                            "[系统 黑鸦之境]","入场条件已变化，请确认全队的等级、资格、疲劳和剩余次数后重新开始。")));
+                }
             }
             else
             {

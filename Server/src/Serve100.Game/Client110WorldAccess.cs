@@ -5,7 +5,7 @@ using System.Text.Json.Serialization;
 
 namespace Serve100.Game;
 
-// World-map presentation only. This is not dungeon admission or quest completion.
+// Selected designation evidence shared by world-map projection and scoped admission. Never modifies quests.
 public static class Client110WorldAccess
 {
     private const string CapsulePrefix = "level100-capsule:";

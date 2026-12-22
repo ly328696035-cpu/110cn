@@ -20,6 +20,8 @@ public sealed record LocalEvildomWarRewardGroup(int Id,ImmutableArray<ImmutableA
 
 public sealed record LocalEvildomWarRules
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Client110 {get;init;}
     public bool UnlimitedChallenges {get;init;}
     public required int LimitTimeSeconds {get;init;}
     public required ushort NeedFatigue {get;init;}

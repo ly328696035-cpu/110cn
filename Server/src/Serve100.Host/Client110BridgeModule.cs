@@ -11,7 +11,7 @@ public static class Client110BridgeModule
 {
     internal static readonly ushort[] ObservedNoReplyOpcodes =
     [
-        209, 283, 284, 316, 469, 470, 495, 782, 783, 822, 863, 1289, 1462, 1465, 1718, 1837, 1838, 1839, 1840,
+        209, 283, 284, 316, 469, 470, 495, 782, 783, 822, 863, 1289, 1462, 1465, 1837, 1838, 1839, 1840,
         1952, 2040, 2059, 2068, 2077, 2114, 2154, 2155, 2159, 2161
     ];
 
@@ -51,6 +51,8 @@ public static class Client110BridgeModule
         // 110CN event 0xa64 (2660) ReturnSystem CN mission report (C2055, 13B stack header + 3xI32 = 25B, DNF.exe 0xcd18c0/0xccf9a0)
         // -> replies 9B ACK2055([1], U32(op), U32(missionIndex)) so the client clears its in-flight mission lock byte[entry+4].
         yield return Route(2055, new ReturnSystemChnMissionHandler());
+        foreach (var entry in Client110EliteSquadModule.Routes())
+            yield return entry;
         foreach (ushort op in ObservedNoReplyOpcodes)
         {
             if (!includeBakalCombatReport && op == Client110BakalRaidPackets.CombatReportRequestOpcode)

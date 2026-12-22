@@ -50,6 +50,11 @@ public static partial class LocalEvildomWarAdmissionRules
             throw new InvalidDataException("Evildom committed admission does not belong to this selection");
         return receipt;
     }
+    public const string Client110Policy="evildom-admission:110cn-day06-thursday06:v1";
+    public const string Client110UnlimitedPolicy="evildom-admission:110cn-unlimited-challenges:v1";
+    private static string ReceiptPolicy(LocalEvildomWarRules rules)=>rules.Client110
+        ?(rules.UnlimitedChallenges?Client110UnlimitedPolicy:Client110Policy)
+        :(rules.UnlimitedChallenges?UnlimitedPolicy:Policy);
     public const string Policy="evildom-admission:local-day06-thursday06:v1";
     public const string UnlimitedPolicy="evildom-admission:unlimited-challenges:v1";
     private const string Prefix="evildom-admission:v1:",SourcePrefix=Prefix+"challenge:",DayPrefix=Prefix+"day:",WeekPrefix=Prefix+"week:",Result="admitted";
@@ -81,10 +86,10 @@ public static partial class LocalEvildomWarAdmissionRules
         if(ledger.Sources.ContainsKey(context.ChallengeId))throw new InvalidDataException("Evildom challenge already has its durable admission");
         if(!mode.Rules.UnlimitedChallenges&&(counts.DailyRemaining==0||counts.WeeklyRemaining==0))throw new InvalidDataException("Evildom shared daily or weekly entry limit is exhausted");
         var progression=LocalProgressionRules.RefreshFatigue(character.Gameplay.Progression,now);
-        if(progression.Hp==0||progression.Fatigue<mode.Rules.NeedFatigue)throw new InvalidDataException("Evildom admission requires a living character and thirty fatigue");
+        if(progression.Hp==0||progression.Fatigue<mode.Rules.NeedFatigue)throw new InvalidDataException($"Evildom admission requires a living character and {mode.Rules.NeedFatigue} fatigue");
         ushort after=checked((ushort)(progression.Fatigue-mode.Rules.NeedFatigue));
         var nextCharacter=character with {Gameplay=character.Gameplay with {Progression=progression with {Fatigue=after}}};
-        var receipt=new LocalEvildomWarAdmissionReceipt(mode.Rules.UnlimitedChallenges?UnlimitedPolicy:Policy,account.OwnerGuid,account.Epoch,character.Id,
+        var receipt=new LocalEvildomWarAdmissionReceipt(ReceiptPolicy(mode.Rules),account.OwnerGuid,account.Epoch,character.Id,
             assets.Revision,assets.AccountRevision,context.ChallengeId,context.PartyId,context.PartyGeneration,context.PartyVersion,
             context.SelectionGeneration,context.Mode,context.Seed,context.Members,context.ResourceHash,mode.Rules.SourceHash,
             mode.Rules.IncountDungeonId,now.ToUniversalTime(),counts.Day,counts.Week,mode.Rules.UnlimitedChallenges?(byte)0:checked((byte)(counts.DailyUsed+1)),
@@ -122,6 +127,7 @@ public static partial class LocalEvildomWarAdmissionRules
         LocalAssetsRules.Validate(assets,account);ValidateContext(account,context,mode);
         if(!ReadLedger(assets).Sources.TryGetValue(context.ChallengeId,out var receipt)
             ||receipt.Owner!=account.OwnerGuid||receipt.Epoch!=account.Epoch||receipt.CharacterId!=account.Selected!.Id
+            ||receipt.Policy!=ReceiptPolicy(mode.Rules)||receipt.FatigueCost!=mode.Rules.NeedFatigue
             ||receipt.SourceRevision>=assets.Revision||receipt.SourceAccountRevision>assets.AccountRevision
             ||receipt.PartyId!=context.PartyId||receipt.PartyGeneration!=context.PartyGeneration||receipt.PartyVersion!=context.PartyVersion
             ||receipt.SelectionGeneration!=context.SelectionGeneration||receipt.Mode!=context.Mode||receipt.Seed!=context.Seed
@@ -162,17 +168,17 @@ public static partial class LocalEvildomWarAdmissionRules
         if(context is null||mode is null||mode.Rules is null||!LocalEntryRules.Owns(account,account.OwnerGuid)||account.Selected is not {} character
             ||context.ChallengeId==Guid.Empty||context.PartyId==0||context.PartyGeneration==Guid.Empty||context.PartyVersion<=0
             ||context.SelectionGeneration<=0||context.Mode!=mode.Mode||!Hash(context.ResourceHash)||context.ResourceHash!=mode.SourceHash
-            ||!Hash(mode.Rules.SourceHash)||mode.MemberCount!=MemberCount(mode.Mode)||mode.MinimumLevel!=(mode.Mode==4?100:95)
-            ||mode.Rules.NeedFatigue!=30||mode.Rules.DailyEntryLimit!=1||mode.Rules.WeeklyEntryLimit!=1||mode.Rules.IncountDungeonId!=5428
-            ||!ValidMembers(context.Members,mode.Mode)||!context.Members.Contains(new(account.Account,account.OwnerGuid,account.Epoch,character.Id,context.SelectionGeneration)))
+            ||!Hash(mode.Rules.SourceHash)||mode.MemberCount!=MemberCount(mode.Mode,mode.Rules.Client110)||mode.MinimumLevel!=(mode.Mode==4?100:95)
+            ||mode.Rules.NeedFatigue!=(mode.Rules.Client110?8:30)||mode.Rules.DailyEntryLimit!=1||mode.Rules.WeeklyEntryLimit!=1||mode.Rules.IncountDungeonId!=5428
+            ||!ValidMembers(context.Members,mode.Mode,mode.Rules.Client110)||!context.Members.Contains(new(account.Account,account.OwnerGuid,account.Epoch,character.Id,context.SelectionGeneration)))
             throw new InvalidDataException("Evildom admission lacks its current owner complete party and unchanged resource snapshot");
     }
-    private static bool ValidMembers(ImmutableArray<LocalEvildomWarAdmissionPartyMember> members,ushort mode)
-        =>!members.IsDefault&&members.Length==MemberCount(mode)&&members.All(m=>m is not null&&LocalAccountIdentity.IsValid(m.Account)
+    private static bool ValidMembers(ImmutableArray<LocalEvildomWarAdmissionPartyMember> members,ushort mode,bool client110)
+        =>!members.IsDefault&&members.Length==MemberCount(mode,client110)&&members.All(m=>m is not null&&LocalAccountIdentity.IsValid(m.Account)
             &&m.Owner!=Guid.Empty&&m.Epoch>0&&m.CharacterId>0&&m.SelectionGeneration>0)
             &&members.Select(m=>m.Account).Distinct(StringComparer.Ordinal).Count()==members.Length
             &&members.Select(m=>m.Owner).Distinct().Count()==members.Length&&members.Select(m=>m.CharacterId).Distinct().Count()==members.Length;
-    private static int MemberCount(ushort mode)=>mode switch {0 or 1=>4,2 or 4 or 6=>1,_=>0};
+    private static int MemberCount(ushort mode,bool client110)=>mode switch {0 or 1=>client110?2:4,2 or 4 or 6=>1,_=>0};
     private static bool Hash(string hash)=>hash is {Length:64}&&hash.All(Uri.IsHexDigit);
     private static (long Day,long Week) Periods(DateTimeOffset now)
     {
@@ -212,13 +218,14 @@ public static partial class LocalEvildomWarAdmissionRules
             var saved=pair.Value;LocalEvildomWarAdmissionReceipt entry;
             try{entry=JsonSerializer.Deserialize<LocalEvildomWarAdmissionReceipt>(saved.Input)??throw new InvalidDataException("Evildom admission is absent");}
             catch(JsonException error){throw new InvalidDataException("Evildom admission JSON is malformed",error);}
-            var observed=Periods(entry.EnteredAt);bool unlimited=entry.Policy==UnlimitedPolicy;
+            var observed=Periods(entry.EnteredAt);bool unlimited=entry.Policy is UnlimitedPolicy or Client110UnlimitedPolicy;
+            bool client110=entry.Policy is Client110Policy or Client110UnlimitedPolicy;
             if(saved.Key!=pair.Key||saved.Revision<=revision||saved.Revision>assets.Revision||!saved.Grants.IsEmpty||!saved.SpecialGrants.IsDefaultOrEmpty
-                ||saved.Result!=Result||entry.Policy is not (Policy or UnlimitedPolicy)||entry.Owner==Guid.Empty||entry.Epoch<=0||entry.CharacterId!=assets.CharacterId
+                ||saved.Result!=Result||entry.Policy is not (Policy or UnlimitedPolicy or Client110Policy or Client110UnlimitedPolicy)||entry.Owner==Guid.Empty||entry.Epoch<=0||entry.CharacterId!=assets.CharacterId
                 ||entry.SourceRevision<0||entry.SourceRevision>=long.MaxValue||saved.Revision!=entry.SourceRevision+1
                 ||entry.SourceAccountRevision<0||entry.SourceAccountRevision>assets.AccountRevision||entry.ChallengeId==Guid.Empty
                 ||entry.PartyId==0||entry.PartyGeneration==Guid.Empty||entry.PartyVersion<=0||entry.SelectionGeneration<=0
-                ||!ValidMembers(entry.Members,entry.Mode)||!entry.Members.Any(m=>m.Owner==entry.Owner&&m.Epoch==entry.Epoch
+                ||!ValidMembers(entry.Members,entry.Mode,client110)||!entry.Members.Any(m=>m.Owner==entry.Owner&&m.Epoch==entry.Epoch
                     &&m.CharacterId==entry.CharacterId&&m.SelectionGeneration==entry.SelectionGeneration)
                 ||!Hash(entry.ResourceHash)||!Hash(entry.RulesHash)||entry.IncountDungeonId!=5428||entry.EnteredAt.Offset!=TimeSpan.Zero
                 ||entry.Day!=Math.Max(ledger.LatestDay,observed.Day)||entry.Week!=Math.Max(ledger.LatestWeek,observed.Week)
@@ -226,7 +233,7 @@ public static partial class LocalEvildomWarAdmissionRules
                 ||!unlimited&&(entry.DailyOrdinal!=ledger.Days.GetValueOrDefault(entry.Day)+1
                     ||entry.WeeklyOrdinal!=ledger.Weeks.GetValueOrDefault(entry.Week)+1||entry.DailyOrdinal>entry.DailyLimit||entry.WeeklyOrdinal>entry.WeeklyLimit)
                 ||unlimited&&(entry.DailyOrdinal!=0||entry.WeeklyOrdinal!=0)
-                ||entry.FatigueCost!=30||entry.FatigueBefore<30||entry.FatigueAfter!=entry.FatigueBefore-30
+                ||entry.FatigueCost!=(client110?8:30)||entry.FatigueBefore<entry.FatigueCost||entry.FatigueAfter!=entry.FatigueBefore-entry.FatigueCost
                 ||pair.Key!=SourceKey(entry.ChallengeId)||ledger.Sources.ContainsKey(entry.ChallengeId)||JsonSerializer.Serialize(entry)!=saved.Input)
                 throw new InvalidDataException("Evildom admission conflicts with its complete source and contiguous shared limits");
             foreach(string key in unlimited?Array.Empty<string>():new[]{DayKey(entry.Day,entry.DailyOrdinal),WeekKey(entry.Week,entry.WeeklyOrdinal)})

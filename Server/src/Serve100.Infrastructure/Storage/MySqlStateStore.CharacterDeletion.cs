@@ -77,10 +77,16 @@ internal sealed partial class MySqlStateStore
             delete.Parameters.AddWithValue("@revision", target.Revision);
             await RequireLocalWriteAsync(delete, token);
 
+            // Clear this ID from every group in the same transaction. Other
+            // slots retain their client positions even when the roster shrinks.
+            var adventure = current.Adventure.WithoutEliteCharacter(target.Id);
+            if (!ReferenceEquals(adventure, current.Adventure))
+                await SaveAdventureAsync(write, expected.Account, adventure, token);
+
             var remaining = expected.Characters.Where(character => character.Id != target.Id).ToImmutableArray();
             var next = LocalRosterLayoutRules.Align(
                 await ReadLocalSnapshot(write.Connection, write.Transaction, token, expected.Account), remaining);
-            Fence(next, expected);
+            Fence(next, expected with { Adventure = adventure });
             return next;
         }, token, expected.Account);
     }

@@ -37,9 +37,12 @@ public sealed class LocalBlackPurgatoryCatalog : ILocalBlackPurgatoryCatalog
                 if(mapTexts.Count>=256||!maps.Entries.TryGetValue(id,out string? path))throw new InvalidDataException("Black Purgatory map is absent or exceeds capacity");
                 text=resources.ReadDungeonMapText(path,Budget);mapTexts.Add(id,text);return text;
             }
-            _modes=Build(resources.ReadText(RulesPath,Budget),texts,ReadMap,id=>monsters.Entries.ContainsKey(id),id=>aics.Entries.ContainsKey(id),
+            var modes=Build(resources.ReadText(RulesPath,Budget),texts,ReadMap,id=>monsters.Entries.ContainsKey(id),id=>aics.Entries.ContainsKey(id),
                 ReadQuota(resources.ReadText("etc/dungeonetc/dungeonincountinfo.etc",Budget)));
-            if(_unlimitedChallenges)_modes=_modes.Select(mode=>mode with {Rules=mode.Rules with {UnlimitedChallenges=true}}).ToImmutableArray();
+            ushort cost=resources.BudgetPolicy.IsClient110?LocalBlackPurgatoryEntryRules.Client110Fatigue:LocalBlackPurgatoryEntryRules.LegacyFatigue;
+            if(modes.Any(mode=>mode.Rules.NeedFatigue!=cost))
+                throw new InvalidDataException("Black Purgatory fatigue cost differs from the selected client profile");
+            _modes=_unlimitedChallenges?modes.Select(mode=>mode with {Rules=mode.Rules with {UnlimitedChallenges=true}}).ToImmutableArray():modes;
             return _modes.Length;
         }
     }

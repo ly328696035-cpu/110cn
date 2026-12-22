@@ -173,9 +173,13 @@ public static class Client110QuestsCommerceModule
             ids.Add(8734u);
         }
 
-        if (quests is not null && context is not null && account is not null
-            && Client110WorldMapProjection.Enabled(context, character))
-            Client110WorldMapProjection.Append(ids, character, quests, account, context.Session.Snapshot);
+        if (quests is not null && context is not null && account is not null)
+        {
+            if (Client110WorldMapProjection.Enabled(context, character))
+                Client110WorldMapProjection.Append(ids, character, quests, account, context.Session.Snapshot);
+            if (unlockSpecialChannelQuests)
+                Client110WorldMapProjection.AppendBlackPurgatory(ids, character, quests, account, context);
+        }
 
         foreach(ushort suppressed in LocalQuestNpcProjection.SuppressedQuests(character))ids.Remove(suppressed);
         var result = ids.ToArray();

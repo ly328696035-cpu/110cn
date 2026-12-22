@@ -719,6 +719,8 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                             Client110PreferencePackets.SynopsisTableInfo(selectedGameplay.ReadSynopses??[]));
                         await Notice(Client110PreferencePackets.GrowthGuideUiInfoNoticeOpcode,
                             Client110PreferencePackets.GrowthGuideUiInfo(selectedGameplay.GrowthGuideWeaponSelection??0));
+                        if(state.Adventure.EliteSquads is { Count: > 0 })
+                            await Notice(Client110EliteSquadPackets.SelectInfoNoticeOpcode,Client110EliteSquadModule.SelectInfoNotice(state));
                     }
                     break;
                 case LocalEntryStatus.DuelLoading:
@@ -776,6 +778,8 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                             Client110PreferencePackets.SynopsisTableInfo(selectedGameplay.ReadSynopses??[]));
                         await Notice(Client110PreferencePackets.GrowthGuideUiInfoNoticeOpcode,
                             Client110PreferencePackets.GrowthGuideUiInfo(selectedGameplay.GrowthGuideWeaponSelection??0));
+                        if(state.Adventure.EliteSquads is { Count: > 0 })
+                            await Notice(Client110EliteSquadPackets.SelectInfoNoticeOpcode,Client110EliteSquadModule.SelectInfoNotice(state));
                         var dnlTutorials=BuildDungeonAndLifeTutorials(selectedGameplay,loading.TutorialDone);
                         if(dnlTutorials.Count>0)
                             await Notice(Client110PreferencePackets.DungeonAndLifeNpcStateNoticeOpcode,

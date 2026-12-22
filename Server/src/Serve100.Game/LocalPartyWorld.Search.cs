@@ -7,8 +7,9 @@ public sealed record LocalPartySearchResult(ushort Pages,ImmutableArray<LocalPar
 
 public sealed partial class LocalPartyWorld
 {
-    public static byte? SearchType(LocalPartyIdentity identity)=>identity switch
+    public static byte? SearchType(LocalPartyIdentity identity,bool client110War=false)=>identity switch
     {
+        {RaidChannel:0,Channel:54,SemiRaidType:5,EvildomChallenge:false} when client110War=>5,
         {RaidChannel:0,SemiRaidType:0,EvildomChallenge:false}=>0,
         {RaidChannel:72}=>7,
         {RaidChannel:73}=>8,
@@ -18,12 +19,13 @@ public sealed partial class LocalPartyWorld
 
     // A pure read of the existing topology owner. No second party directory,
     // player publication, durable write or cross-owner queue is needed.
-    public LocalPartySearchResult SearchParties(LocalPartyIdentity viewer,LocalPartySearch query)
+    public LocalPartySearchResult SearchParties(LocalPartyIdentity viewer,LocalPartySearch query,bool client110War=false)
     {
         var snapshot=_owner.Snapshot;var state=snapshot.Get<LocalPartyWorldState>();
-        if(!snapshot.Active||state is null||SearchType(viewer) is null||!viewer.IsCurrent()
+        if(!snapshot.Active||state is null||SearchType(viewer,client110War) is null||!viewer.IsCurrent()
             ||query.Sort>4||query.Roles>7||query.TitleBytes.IsDefault||query.TitleBytes.Length>31)return new(0,[]);
         var candidates=state.Parties.Values.Where(party=>Searchable(party,viewer)
+            &&party.Settings.Client110EvildomWar==client110War
             &&(!query.ReadyOnly||party.Members.Length<party.Settings.Capacity)
             &&(query.Roles==7||(party.Settings.OptionsRaw&query.Roles)!=0)
             &&(query.TitleBytes.IsEmpty||party.Settings.TitleBytes.AsSpan().IndexOf(query.TitleBytes.AsSpan())>=0));

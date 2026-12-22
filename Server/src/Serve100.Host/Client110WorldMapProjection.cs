@@ -34,7 +34,29 @@ internal static class Client110WorldMapProjection
         => context is { Client110Bridge: true } && Enabled(context.Session.Snapshot, context.Session.Id, actor);
 
     internal static bool ResetRequired(RouteContext? context, LocalCharacter actor) =>
-        !actor.Gameplay.Quests.Active.IsEmpty && Enabled(context, actor);
+        !actor.Gameplay.Quests.Active.IsEmpty && context is { Client110Bridge: true }
+        && (Enabled(context, actor) || BlackPurgatory(context.Session.Snapshot, context.Session.Id, actor));
+
+    // etc/enterablespecialchannel.cos checks 12392 before the player can even
+    // select channel 73. Recheck actual session evidence at C1851 and admission.
+    private static bool BlackPurgatory(SessionSnapshot snapshot, Guid session, LocalCharacter actor) =>
+        actor.Level >= 100 && snapshot.Get<LocalAccountSnapshot>() is { } account
+        && LocalEntryRules.Owns(account, session)
+        && snapshot.Get<LocalChannelState>() is { RelaxedClient110Admission: true } channel
+        && (channel.Kind == LocalChannelKind.Town
+            || channel is { Kind: LocalChannelKind.SpecialLobby, SpecialChannelId: 73, Ready: true })
+        && Client110WorldAccess.Eligible(snapshot, actor);
+
+    internal static void AppendBlackPurgatory(HashSet<uint> flags, LocalCharacter actor, ILocalQuestCatalog quests,
+        LocalAccountSnapshot account, RouteContext context)
+    {
+        const ushort gate = 12392;
+        if (context.Client110Bridge && BlackPurgatory(context.Session.Snapshot, context.Session.Id, actor)
+            && !flags.Contains(gate) && !actor.Gameplay.Quests.Active.ContainsKey(gate)
+            && quests.Get(gate) is { Client110Verified: true, Grade: "epic", MinimumLevel: 99 } quest
+            && LocalQuestsRules.AcceptanceIssue(actor, quest, quests, LocalAccountQuestRules.CollectClearedIds(account, quests)) is not null)
+            flags.Add(gate);
+    }
 
     private static bool Enabled(SessionSnapshot snapshot, Guid session, LocalCharacter actor) =>
         snapshot.Get<LocalAccountSnapshot>() is { } account && LocalEntryRules.Owns(account, session)
@@ -68,7 +90,8 @@ internal static class Client110WorldMapProjection
         var after = context.Session.Snapshot;
         if (!context.Client110Bridge || after.Get<LocalAccountSnapshot>()?.Selected is not { } actor
             || before.Get<LocalAccountSnapshot>()?.Selected is not { } prior || prior.Id != actor.Id
-            || Enabled(before, context.Session.Id, prior) == Enabled(after, context.Session.Id, actor))
+            || (Enabled(before, context.Session.Id, prior) == Enabled(after, context.Session.Id, actor)
+                && (!unlockChannels || BlackPurgatory(before, context.Session.Id, prior) == BlackPurgatory(after, context.Session.Id, actor))))
             return;
         await Client110QuestsCommerceModule.ProjectQuestsInternalAsync(context, sequence, actor, quests,
             after.Get<LocalAssetsSnapshot>(), token, unlockChannels, resetCompleted: true);
