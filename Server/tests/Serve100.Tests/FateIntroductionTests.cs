@@ -20,7 +20,7 @@ internal static class FateIntroductionTests
     }
     // Independent minimal structural fixtures. Source probe contains
     // decisionsuntodestiny2_1/2.qst; dialogue, names and presentation are omitted.
-    private static string Source(ushort id)=>"[grade]\n`[special]`\n[difficulty]\n`M`\n"+
+    internal static string Source(ushort id)=>"[grade]\n`[special]`\n[difficulty]\n`M`\n"+
         "[npc index]\n400001285\n[complete npc index]\n"+(id==8884?"400001285":"400001287")+"\n"+
         "[event]\n1\n[synchronization account quest]\n1\n"+
         (id==8885?"[pre required quest]\n8884\n[/pre required quest]\n":"")+

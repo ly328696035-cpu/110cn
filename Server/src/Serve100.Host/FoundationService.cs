@@ -267,11 +267,14 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
                             exile.Modes.Length,purgatory.Modes.Length,blackExileRewards.Prepare(rewardDefinitions));
                         WorldPhase("BlackExile");
                     }
-                    fateLayouts=fate is null?0:RunLegacyCatalog(isClient110,log,"Fate",()=>fate.Prepare(),0);
-                    fateExchangeCount=fateExchange is null?0:RunLegacyCatalog(isClient110,log,"FateExchange",()=>fateExchange.Prepare(fate?.Definition),0);
-                    fateRewardBoxCount=fateRewardBoxes is null?0:RunLegacyCatalog(isClient110,log,"FateRewardBoxes",()=>fateRewardBoxes.Prepare(fateExchange?.Definition),0);
-                    WorldPhase("Fate");
                 }
+                // A stock 110 archive has no entrance. A registered event must load the complete reward chain before listening.
+                fateLayouts=fate?.Prepare()??0;
+                fateExchangeCount=fateExchange?.Prepare(fate?.Definition)??0;
+                fateRewardBoxCount=fateRewardBoxes?.Prepare(fateExchange?.Definition)??0;
+                if(isClient110 && fate?.Definition is not null && (fateExchangeCount==0 || fateRewardBoxCount==0))
+                    throw new InvalidDataException("Incomplete Destiny II exchange or reward catalog");
+                WorldPhase("Fate");
                 dungeonExperience?.Prepare();
                 WorldPhase("DungeonExperience");
                 bool oculusEquipmentReady=false;

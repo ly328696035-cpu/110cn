@@ -177,7 +177,8 @@ public sealed class LocalFateExecutor(ILocalAssetsStore store,ILocalFateCatalog 
                     if(profile.Run.Settled && profile.Run.ResultBody!=resultBody && profile.Run.ResultBody!="reconnect-forfeit")
                         return Failure(LocalFateStatus.Rejected,"Activity result retry changes its original body");
                     (nextProfile,gameplay,nextAssets)=Settle(character,profile,definition,assets,now,false,resultBody);
-                    nextFate=fate with {ResultSent=true};break;
+                    // A mid-run query cannot close the 110CN retreat path before a result is committed.
+                    nextFate=fate with {ResultSent=nextProfile.Run!.Settled};break;
                 case LocalFateStoryCloseCommand story:
                     if(story.CompleteBody.IsDefault || story.CompleteBody.Length!=8
                         || Read(story.CompleteBody,0)!=definition.EventId || Read(story.CompleteBody,4)!=7)
@@ -251,10 +252,11 @@ public sealed class LocalFateExecutor(ILocalAssetsStore store,ILocalFateCatalog 
                     }
                     collectionSlot=definition.Collection.Single(item=>item.EffectId==ground.EffectId).Slot;break;
                 case LocalFateDeathCommand death:
-                    if(!loaded || death.CompleteBody.Length!=6 || death.Related!=0 && death.Related!=character.Id
+                    bool shortDeath=death.Client110 && death.CompleteBody.Length==4 && death.Related==0;
+                    if(!loaded || !shortDeath && death.CompleteBody.Length!=6 || death.Related!=0 && death.Related!=character.Id
                         || System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(death.CompleteBody.AsSpan())!=death.X
                         || System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(death.CompleteBody.AsSpan().Slice(2))!=death.Y
-                        || System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(death.CompleteBody.AsSpan().Slice(4))!=death.Related)
+                        || !shortDeath && System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(death.CompleteBody.AsSpan().Slice(4))!=death.Related)
                         return Failure(LocalFateStatus.Rejected,"Activity death report has no living loaded player");
                     string deathBody=Convert.ToBase64String(death.CompleteBody.AsSpan());
                     if(profile.Run!.Settled)return Failure(LocalFateStatus.Rejected,"Settled activity cannot die again");

@@ -438,7 +438,11 @@ internal static class Client110GameplayRoutes
             quests110,
             commerce110,
             mallParts.EntryProjector,
-            festivalProjector,
+            async (packet, context, result, token) =>
+            {
+                await festivalProjector(packet, context, result, token);
+                await LocalFateModule.ProjectEntry110Async(packet, context, result, fate110, token);
+            },
             bakalCoordinator110,
             unlockSpecialChannelQuests110,
             guildLifecycle110,
@@ -561,6 +565,8 @@ internal static class Client110GameplayRoutes
                 Client110DumplingHouseModule.BuildNativeInfo, clock110,
                 (packet, context, token) => Client110DumplingMissionModule.HandleAsync(packet, context, token,
                     Client110DumplingHouseModule.BuildNativeInfo)), "Client110DumplingHouse");
+        if (fate110 is not null)
+            LocalFateModule.Apply110(builder, fate110);
         IEnumerable<KeyValuePair<RouteKey, IFrameHandler>> finalRoutes = quests110 is not null && commerceConcrete110 is not null
             ? Client110QuestTicketProjection.Routes(builder.Build(), quests110, commerceConcrete110.FindPreparedQuestTicket)
             : builder.Build();

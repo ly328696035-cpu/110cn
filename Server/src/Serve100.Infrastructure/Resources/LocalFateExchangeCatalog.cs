@@ -72,7 +72,7 @@ public sealed class LocalFateExchangeCatalog : ILocalFateExchangeCatalog
                 && products.Order().SequenceEqual(LocalFateExchangeRules.Products.Keys.Order()),"Exchange shop requires the complete unique product list");
             Require(Integers(Block(shopText,"show account common inventory item on itemshop")).SequenceEqual(new uint[]{490023498}),
                 "Exchange shop must display the reviewed common material");
-            RequirePlacement(source,shop);
+            RequirePlacement(source.ResolveText("town",shop.Town),shop.Area,shop.Npc,source.Text,source.TryText);
         }
         string materialPath=ItemPath(490023498),materialText=source.ResolveText("stackable",490023498,materialPath);
         LocalItemTemplate material=Item(source,490023498,materialText,materialPath,common:true);
@@ -96,8 +96,9 @@ public sealed class LocalFateExchangeCatalog : ILocalFateExchangeCatalog
 
     private static LocalItemTemplate Item(Source source,uint id,string text,string path,bool common)
     {
+        if(source.IsClient110)LocalFateCatalog.ValidateClient110IconMarks(text);
         string[] commonTags=["name","explain","flavor text","grade","rarity","usable job","attach type","minimum level",
-            "icon","icon mark","stackable type","move wav","expiration date","item category","stack limit","weight","field image"];
+            "icon",source.IsClient110?"icon marks":"icon mark","stackable type","move wav","expiration date","item category","stack limit","weight","field image"];
         string[] acquisitionTags=common?["stack in account common item inventory"]
             :id switch
             {
@@ -132,10 +133,9 @@ public sealed class LocalFateExchangeCatalog : ILocalFateExchangeCatalog
         Require(LocalItemRules.ValidTemplate(item),"Exchange acquisition template is invalid");return item;
     }
 
-    private static void RequirePlacement(Source source,LocalFateExchangeShop shop)
+    internal static void RequirePlacement(string town,ushort areaId,uint npc,Func<string,string> read,Func<string,string?> tryRead)
     {
-        string town=source.ResolveText("town",shop.Town);
-        var areas=Blocks(town,"area").Where(area=>Regex.IsMatch(area,@"\A\s*"+shop.Area.ToString(CultureInfo.InvariantCulture)+@"\s+`",
+        var areas=Blocks(town,"area").Where(area=>Regex.IsMatch(area,@"\A\s*"+areaId.ToString(CultureInfo.InvariantCulture)+@"\s+`",
             RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1))).ToArray();
         Require(areas.Length==1,"Activity merchant town area is absent or ambiguous");
         var header=Match(areas[0],@"\A\s*\d+\s+`([^`]+\.map)`");
@@ -148,14 +148,14 @@ public sealed class LocalFateExchangeCatalog : ILocalFateExchangeCatalog
         void Visit(string path,bool imported)
         {
             Require(seen.Add(path) && seen.Count<=2,"Activity merchant map import is cyclic or exceeds its bound");
-            string? map=imported?source.TryText(path):source.Text(path);
+            string? map=imported?tryRead(path):read(path);
             if(map is null)
             {
                 // Matched951DED ReadTravelNpcs/import resolver uses literal first,
                 // then the resource (r) member; it never substitutes the (f) map.
                 int split=path.LastIndexOf('/');string alternative=path[..(split+1)]+"(r)"+path[(split+1)..];
                 Require(!path[(split+1)..].StartsWith("(r)",StringComparison.Ordinal),"Missing explicit resource import");
-                map=source.Text(alternative);
+                map=read(alternative);
             }
             RequireTopLevelMapFields(map);
             string import=Section(map,"import script",optional:true);
@@ -168,7 +168,7 @@ public sealed class LocalFateExchangeCatalog : ILocalFateExchangeCatalog
                 Require(string.IsNullOrWhiteSpace(placements[consumed..]),"Activity merchant placement has an unsupported condition");
                 // The reference visits imports before the main map. A later
                 // NPC block replaces the prior set rather than unioning it.
-                merchants=rows.Count(row=>One(row.Groups[1].Value)==shop.Npc);hasPlacements=true;
+                merchants=rows.Count(row=>One(row.Groups[1].Value)==npc);hasPlacements=true;
             }
         }
     }
@@ -250,6 +250,7 @@ public sealed class LocalFateExchangeCatalog : ILocalFateExchangeCatalog
         private readonly Dictionary<string,ResourceProbe> _probes=new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string,string> _identity=new(StringComparer.Ordinal);
         private int _characters;
+        public bool IsClient110=>provider?.BudgetPolicy.IsClient110==true;
         public ImmutableArray<ResourceProbe> Probes=>_probes.Values.OrderBy(probe=>probe.Path,StringComparer.Ordinal).ToImmutableArray();
         public string ResolveText(string category,uint id,string? expected=null)
         {

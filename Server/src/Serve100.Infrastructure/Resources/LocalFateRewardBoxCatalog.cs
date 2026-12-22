@@ -78,8 +78,10 @@ public sealed class LocalFateRewardBoxCatalog : ILocalFateRewardBoxCatalog
 
     private static LocalItemTemplate Item(Source source,uint id,string text,string path,bool parent)
     {
+        bool eventIcon=source.IsClient110 && id!=10319615;
+        if(eventIcon)LocalFateCatalog.ValidateClient110IconMarks(text);
         string[] common=["name","explain","flavor text","grade","rarity","usable job","attach type","minimum level",
-            "icon","icon mark","stackable type","move wav","expiration date","item category","stack limit","weight","field image"];
+            "icon",eventIcon?"icon marks":"icon mark","stackable type","move wav","expiration date","item category","stack limit","weight","field image"];
         string[] specific=parent?["booster info","etc","hide booster info","action usable place","purchase limit","need material"]
             :id switch
             {
@@ -162,7 +164,7 @@ public sealed class LocalFateRewardBoxCatalog : ILocalFateRewardBoxCatalog
     private static void KnownTags(string text,IEnumerable<string> tags)
     {
         var allowed=tags.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var blocks=new HashSet<string>(["usable job","booster info","etc","purchase limit","need material","item category",
+        var blocks=new HashSet<string>(["usable job","icon marks","booster info","etc","purchase limit","need material","item category",
             "string data","action type","action usable place","transformation mythology info","transformation input","transformation output"],
             StringComparer.OrdinalIgnoreCase);
         var scope=new Stack<string>();
@@ -234,6 +236,7 @@ public sealed class LocalFateRewardBoxCatalog : ILocalFateRewardBoxCatalog
         private readonly Dictionary<string,ResourceProbe> _probes=new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string,string> _identity=new(StringComparer.Ordinal);
         private int _characters;
+        public bool IsClient110=>provider?.BudgetPolicy.IsClient110==true;
         public ImmutableArray<ResourceProbe> Probes=>_probes.Values.OrderBy(probe=>probe.Path,StringComparer.Ordinal).ToImmutableArray();
         public string ResolveText(uint id,string expected)
         {

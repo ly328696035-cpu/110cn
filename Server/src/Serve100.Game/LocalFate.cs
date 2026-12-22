@@ -106,7 +106,10 @@ public sealed record LocalFateFactionCommand(int Faction,ImmutableArray<byte> Co
 public sealed record LocalFateAbilityReportCommand(uint Kind,uint ReportedId,ImmutableArray<byte> CompleteBody) : LocalFateCommand(CompleteBody);
 public sealed record LocalFatePickupCommand(uint ObjectKey,ImmutableArray<byte> CompleteBody) : LocalFateCommand(CompleteBody);
 // Complete native death input is retained; ordinary LocalPlayerDeathCommand does not carry it.
-public sealed record LocalFateDeathCommand(ushort X,ushort Y,ushort Related,ImmutableArray<byte> CompleteBody) : LocalFateCommand(CompleteBody);
+public sealed record LocalFateDeathCommand(ushort X,ushort Y,ushort Related,ImmutableArray<byte> CompleteBody) : LocalFateCommand(CompleteBody)
+{
+    public bool Client110 {get;init;}
+}
 public sealed record LocalFateEmptyConsumptionCommand(ImmutableArray<byte> CompleteBody) : LocalFateCommand(CompleteBody);
 public sealed record LocalFateAuxiliaryReportCommand(ushort Opcode,ImmutableArray<byte> CompleteBody) : LocalFateCommand(CompleteBody);
 
