@@ -28,7 +28,11 @@ internal static partial class LocalDungeonSettlementTests
         yield return("Named and rank EXP real TCP display matches committed progression and replay",()=>FreeGoldTcp(false,37,true,true));
         if (Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is { Length: > 0 } pvf
             && Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is { Length: > 0 } profile)
+        {
             yield return ("110CN Rotus next-stage C72 C15 C16 checks the actual link and charges only once", () => LinkedStageAdmission(pvf, profile));
+            yield return ("110CN level acceleration awakening gates 9582 and 9583 admit real C15 C16 and save one advancement",
+                () => AwakeningStageAdmission(pvf, profile));
+        }
         yield return("110CN level acceleration MySQL clear grants once with rollback and cold replay",AccelerationSettlementStorage);
         yield return("Clear EXP MySQL atomic progression rollback cold replay and legacy receipts",ClearExperienceStorage);
         yield return("Clear EXP unknown COMMIT retains one award and permanent receipt",ClearExperienceUnknown);

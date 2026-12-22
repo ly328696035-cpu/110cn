@@ -462,6 +462,7 @@ public static partial class Client110DungeonModule
                 if (outcome.RepeatedPlayResult && outcome.Run.Definition is
                     { UsesOrdinaryRewards: true, DisableClearReward: false }
                     or { Client110LevelAccelerationExperience: > 0 }
+                    or { Client110AccelerationAwakening: > 0 }
                     or { Id: >= 100003295u and <= 100003297u, DisableClearReward: true })
                     break;
                 if (outcome.Result == LocalDungeonSettlementStatus.ResultReplay
@@ -503,6 +504,12 @@ public static partial class Client110DungeonModule
                             && LocalBlackPurgatoryDailyRewardExecutor.Supported(dailyCardDef.Id)));
                 if (!hasRewardCards)
                 {
+                    if (outcome.Run.Definition is { Client110AccelerationAwakening: > 0 })
+                    {
+                        await SendNoticeAsync(context, 2, packet.Sequence,
+                            LocalActorProjection.Mode0(context, LocalEntryModule.View(character)), token);
+                        await LocalSkillsModule.ProjectAsync(context, packet.Sequence, character, token);
+                    }
                     uint fixedClearExperience = outcome.Run.Definition is { Client110LevelAccelerationExperience: > 0 }
                         ? receipt.ClearExperienceAward : 0;
                     await SendNoticeAsync(context, 35, packet.Sequence,

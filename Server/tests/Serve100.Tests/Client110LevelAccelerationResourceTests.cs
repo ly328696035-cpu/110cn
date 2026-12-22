@@ -78,17 +78,18 @@ internal static class Client110LevelAccelerationResourceTests
         var stages = catalog.PreparedDefinitions().Where(d => d.Client110LevelAccelerationExperience != 0)
             .ToDictionary(d => d.Id);
         Check.Equal(61, stages.Count);
-        // 37 个原始链接中，9582/9583 为觉醒专用图，100003429 与来源图不共用入口。
+        // 37 个原始链接中，9582/9583 走同门的零经验觉醒图，100003429 与来源图不共用入口。
         var expectedLinks = new Dictionary<uint, uint>
         {
             [9501] = 9507, [9507] = 9502, [9503] = 9504, [9511] = 9512, [9513] = 9514, [9533] = 9534,
             [9561] = 9562, [9562] = 9563, [9531] = 9532, [9572] = 9573, [9573] = 9574, [9524] = 9525,
+            [9563] = 9582, [9554] = 9583,
             [9525] = 9526, [9551] = 9552, [9552] = 9553, [9553] = 9554, [9555] = 9556, [9505] = 9506,
             [9591] = 9592, [9592] = 9593, [9594] = 9557, [9557] = 9558, [9515] = 9516, [9516] = 9517,
             [9517] = 9508, [9535] = 9536, [9536] = 9537, [9537] = 9538, [9538] = 9539, [9539] = 9540,
             [100003016] = 100003017, [100003018] = 100003019, [100003426] = 100003427, [100003427] = 100003428
         };
-        Check.Equal(34, stages.Values.Count(d => d.Client110LevelAccelerationNextDungeon != 0));
+        Check.Equal(36, stages.Values.Count(d => d.Client110LevelAccelerationNextDungeon != 0));
         foreach (var (id, stage) in stages)
             Check.Equal(expectedLinks.GetValueOrDefault(id), stage.Client110LevelAccelerationNextDungeon);
         Check.True(stages.Values.All(d => d is
@@ -127,6 +128,32 @@ internal static class Client110LevelAccelerationResourceTests
             new(ImmutableDictionary<string, long>.Empty), 38, 2, 1085, 249, 5, 0, new string('A', 64))
             { Gameplay = LocalGameplayProfile.Empty with { Initialized = true } };
         var active = ordinary with { Client110LevelAcceleration = true };
+        foreach (var (gate, id, stage, level) in new (int Gate, uint Id, byte Stage, byte Level)[]
+                 { (7, 9582, 1, 51), (17, 9583, 2, 75) })
+        {
+            var visitor = active with { Level = level, Gameplay = active.Gameplay with
+                { Progression = active.Gameplay.Progression with { GrowType = (byte)(((stage - 1) << 4) | 4) } } };
+            var definition = catalog.GetForCharacter(gate, id, visitor, 0, [], 2);
+            Check.True(definition is { DisableDrops: true, DisableExperience: true, DisableClearReward: true,
+                UsesOrdinaryRewards: false, MaximumPartyMembers: 1, EntryFatigueCost: 0, RoomFatigueCost: 0,
+                Client110LevelAccelerationExperience: 0, QuestConnections.IsEmpty: true }
+                && definition.Client110AccelerationAwakening == stage
+                && LocalDungeonNavigation.CanReachBossByGates(definition, definition.Start));
+            Check.True(catalog.AvailableForCharacter(gate, visitor).Contains(id));
+            Check.True(catalog.GetForCharacter(gate, id, visitor, 0, [], 1) is null);
+            Check.True(catalog.GetForCharacter(gate, id, visitor, 3362, [3362], 2) is null);
+            Check.True(catalog.GetForCharacter(gate + 1, id, visitor, 0, [], 2) is null);
+            foreach (var denied in new[]
+            {
+                visitor with { Client110LevelAcceleration = false }, visitor with { Level = (byte)(level - 1) },
+                visitor with { Gameplay = visitor.Gameplay with { Progression = visitor.Gameplay.Progression with
+                    { GrowType = (byte)((stage << 4) | 4) } } }, visitor with { Gameplay = LocalGameplayProfile.Empty }
+            })
+            {
+                Check.True(!catalog.AvailableForCharacter(gate, denied).Contains(id));
+                Check.True(catalog.GetForCharacter(gate, id, denied, 0, [], 2) is null);
+            }
+        }
         var rotus = stages[9511].Client110LevelAccelerationNextDungeon;
         int behemoth = towns.DungeonGate(40, 4)!.Value;
         foreach (byte level in new byte[] { 27, 28, 29, 30 })

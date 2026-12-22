@@ -116,6 +116,8 @@ public sealed record LocalDungeonDefinition(uint Id, byte MinimumLevel, byte Maz
     public uint Client110LevelAccelerationExperience { get; init; }
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public uint Client110LevelAccelerationNextDungeon { get; init; }
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public byte Client110AccelerationAwakening { get; init; }
     public ImmutableArray<byte> SelectableDifficulties { get; init; }=[];
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public ImmutableArray<uint?> Client110FameByDifficulty { get; init; }

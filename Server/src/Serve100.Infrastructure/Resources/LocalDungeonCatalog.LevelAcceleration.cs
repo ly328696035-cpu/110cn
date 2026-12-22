@@ -15,7 +15,9 @@ public sealed partial class LocalDungeonCatalog
     {
         public bool Eligible(int gate, LocalCharacter character) =>
             character.Client110LevelAcceleration && character.Gameplay.Initialized &&
-            Gates.Contains(gate) && Levels.Contains(character.Level);
+            Gates.Contains(gate) && (Definition.Client110AccelerationAwakening == 0
+                ? Levels.Contains(character.Level)
+                : Client110AccelerationAwakening.Eligible(character, Definition.Client110AccelerationAwakening));
     }
 
     private static bool IsLevelAccelerationScript(string text) =>
@@ -89,6 +91,12 @@ public sealed partial class LocalDungeonCatalog
         try { text = resources.ReadText(LevelAccelerationPath, budget); }
         catch (FileNotFoundException) { return ImmutableDictionary<uint, LevelAccelerationDungeon>.Empty; }
         var stages = ReadLevelAccelerationStages(text);
+        // The two advancement maps have zero clear EXP and no ordinary level row.
+        // Check both the dedicated entry and the special-type table. The DGN's
+        // minimum level (51 for the first awakening) takes precedence over the UI's 50.
+        var awakenings = ReadAccelerationAwakenings(text);
+        foreach (var (id, awakening) in awakenings)
+            stages = stages.Add(id, (ImmutableHashSet.Create(awakening.Level), 0u));
         aics ??= resources.ReadIndex("aicharacter", resources.BudgetPolicy.MaxListBytes);
         string configHash = resources.ReadRawSha256Cached(LevelAccelerationPath);
         var entrances = new Dictionary<uint, HashSet<int>>();
@@ -98,7 +106,8 @@ public sealed partial class LocalDungeonCatalog
             foreach (var extra in Matches(world, @"^\[extra map\]\s*`level acc`\s*(.*?)^\[/extra map\]"))
             foreach (var row in ParseSelectorBody(Block(extra.Groups[1].Value, "dungeon"), isClient110: true))
             {
-                if (row.Quest != -1 || !stages.ContainsKey(row.Dungeon))
+                if (row.Quest != -1 || !stages.ContainsKey(row.Dungeon)
+                    || awakenings.TryGetValue(row.Dungeon, out var special) && gate != special.Gate)
                     continue;
                 if (!entrances.TryGetValue(row.Dungeon, out var gates))
                     entrances.Add(row.Dungeon, gates = []);
@@ -112,8 +121,9 @@ public sealed partial class LocalDungeonCatalog
             if (!entrances.TryGetValue(id, out var gates) || !dungeons.Entries.TryGetValue(id, out var path))
                 throw new InvalidDataException($"Missing level acceleration dungeon or entrance {id}");
             string script = resources.ReadText(path, budget);
+            bool awakening = awakenings.TryGetValue(id, out var special);
             if (!IsLevelAccelerationScript(script) || !Match(script, @"^\[disable clear gold reward\]").Success
-                || Matches(script, @"^\[maze info\]").Count() != 1)
+                || !awakening && Matches(script, @"^\[maze info\]").Count() != 1)
                 throw new InvalidDataException($"Invalid level acceleration dungeon script {id}");
 
             var parsed = ParseDefinition(id, script,
@@ -122,13 +132,19 @@ public sealed partial class LocalDungeonCatalog
                 code => monsters.Entries.ContainsKey(code), mazeIndex: 0, mainline: true,
                 knownAic: code => aics.Entries.ContainsKey(code),
                 objectTypes: objectTypes.Lookup, optionalRank: true, isClient110: true);
-            if (parsed is not { Difficulty: 2, DisableClearReward: true, EntryFatigueCost: > 0, RoomFatigueCost: 0 }
+            if (parsed is not { Difficulty: 2, DisableClearReward: true, RoomFatigueCost: 0 }
+                || (awakening ? parsed is not { EntryFatigueCost: 0, DisableDrops: true, DisableExperience: true,
+                    MaximumPartyMembers: 1 } || Scalar(script, "enter without fatigue", 0) != 1 : parsed.EntryFatigueCost == 0)
                 || !parsed.QuestConnections.IsEmpty || parsed.MinimumLevel != stage.Levels.Min())
                 throw new InvalidDataException($"Invalid level acceleration dungeon conditions {id}");
+            if (awakening)
+                parsed = PrepareAccelerationAwakening(parsed, special.Stage, maps, monsters, objectTypes, budget);
             LocalMainlineDungeonCatalog.RequireReachable(parsed);
 
-            // 连战仅限同一入口的已登记活动图。觉醒专用图和跨城镇入口仍走各自流程。
+            // 连战仅限同一入口的已登记活动图。两张觉醒专用图还须匹配其指定的前置关卡。
             uint next = ReadLevelAccelerationNextDungeon(id, script);
+            if (awakenings.TryGetValue(next, out var target) && target.Source != id)
+                throw new InvalidDataException($"Unexpected awakening link from {id}");
             if (!entrances.TryGetValue(next, out var nextGates) || !gates.Overlaps(nextGates))
                 next = 0;
 
@@ -147,5 +163,56 @@ public sealed partial class LocalDungeonCatalog
             result.Add(id, new(definition, gates.ToImmutableHashSet(), stage.Levels));
         }
         return result.ToImmutable();
+    }
+
+    private static Dictionary<uint, (byte Stage, byte Level, int Gate, uint Source)> ReadAccelerationAwakenings(string text)
+    {
+        var result = new Dictionary<uint, (byte Stage, byte Level, int Gate, uint Source)>();
+        long[] kinds = Numbers(Block(text, "special dungeon info", optional: true));
+        long[] rewards = Numbers(Block(text, "dungeon clear exp"));
+        void Register(string tag, uint id, byte stage, byte threshold, byte level, int gate, uint source)
+        {
+            string entry = Section(text, tag, optional: true);
+            if (entry.Length == 0) return;
+            if (Numbers(entry) is not [var dungeon, var unlock] || dungeon != id || unlock != threshold
+                || kinds.Length % 2 != 0 || kinds.Chunk(2).Count(row => row[0] == id) != 1
+                || !kinds.Chunk(2).Any(row => row[0] == id && row[1] == stage)
+                || !rewards.Chunk(2).Any(row => row[0] == id && row[1] == 0)
+                || Matches(text, @"^\[" + tag + @" need item\]\s*(.*?)^\[/" + tag + @" need item\]")
+                    .Any(block => !string.IsNullOrWhiteSpace(block.Groups[1].Value)))
+                throw new InvalidDataException($"Invalid acceleration awakening configuration for {id}");
+            result.Add(id, (stage, level, gate, source));
+        }
+        Register("first awakening dungeon", 9582, 1, 50, 51, 7, 9563);
+        Register("second awakening dungeon", 9583, 2, 75, 75, 17, 9554);
+        return result;
+    }
+
+    private LocalDungeonDefinition PrepareAccelerationAwakening(LocalDungeonDefinition definition, byte stage,
+        ResourceIndex maps, ResourceIndex monsters, LocalMonsterObjectTypes objectTypes, int budget)
+    {
+        var boss = definition.Rooms.Single(room => room.X == definition.BossX && room.Y == definition.BossY);
+        definition = definition with { Client110AccelerationAwakening = stage };
+        if (stage == 2)
+        {
+            if (boss is not { MapId: 53707, Monsters: [{ Code: 63464, Type: 3, BlocksRoom: true }] })
+                throw new InvalidDataException("Unexpected second awakening boss");
+            return definition;
+        }
+
+        // C16 supplies no quest hint. Maze zero is the unqualified route. The
+        // native terminal is the dummy boss on the 53762 layer, not actor 505009.
+        const uint layerMap = 53762;
+        if (boss is not { MapId: 53727, X: 2, Y: 0, Monsters: [{ Code: 505009 }],
+                CinematicLayer: { MapId: layerMap, Monsters.IsEmpty: true } layer }
+            || !maps.Entries.TryGetValue(layerMap, out var path))
+            throw new InvalidDataException("Unexpected first awakening terminal map");
+        string layerText = resources.ReadDungeonMapText(path, budget);
+        var actors = TryParseCombatLayerActors(layerText, code => monsters.Entries.ContainsKey(code),
+            objectTypes.Lookup, definition.BasisLevel);
+        if (actors is not [{ Code: 70226, Type: 3, Dummy: true, Level: 51 }])
+            throw new InvalidDataException("Unexpected first awakening boss");
+        var terminal = boss with { CinematicLayer = layer with { Monsters = [actors[0] with { BlocksRoom = true }] } };
+        return definition with { Rooms = definition.Rooms.Replace(boss, terminal) };
     }
 }

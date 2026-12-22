@@ -594,6 +594,9 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                         PendingConfirmation=confirmation is not null && pending is {Confirmations.IsDefaultOrEmpty:false}?LocalDungeonPendingConfirmationState.Empty:null});
             }
             var resultCharacter=nextCharacter;
+            if (command is LocalDungeonPlayResultCommand && run.Definition is { Client110AccelerationAwakening: > 0 })
+                resultCharacter = Client110AccelerationAwakening.Complete(resultCharacter, run,
+                    Client110AccelerationRoster.Enabled(context.Snapshot, account, resultCharacter.Id), skills);
             var unlockedPermissions=ImmutableArray<(uint DungeonId, sbyte WireLevel)>.Empty;
             if(command is LocalDungeonPlayResultCommand&&run.Definition is {} clearDefinition)
                 (resultCharacter,unlockedPermissions)=LocalDungeonDifficultyRules.AdvanceOnClear(resultCharacter,clearDefinition);
