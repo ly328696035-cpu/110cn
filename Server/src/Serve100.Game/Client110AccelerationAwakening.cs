@@ -25,9 +25,9 @@ public static class Client110AccelerationAwakening
             || definition is not { Difficulty: 2, DisableExperience: true, DisableClearReward: true,
                 DisableDrops: true, EntryFatigueCost: 0, RoomFatigueCost: 0, Client110LevelAccelerationExperience: 0 }
             || (stage, definition.Id, run.Gate) is not ((1, 9582, 7) or (2, 9583, 17))
-            || run.Scene is not { Monsters: [{ Type: 3, BlocksRoom: true } boss] } scene
+            || LocalDungeonSettlementRules.EffectiveSettlementRoom(run) is not { Monsters: [{ Type: 3, BlocksRoom: true } boss] } scene
             || (stage, scene.MapId, boss.Code) is not ((1, 53762, 70226) or (2, 53707, 63464))
-            || !run.DeadActors.Contains(LocalDungeonNavigation.SceneActorBase(run)))
+            || !run.DeadActors.Contains(LocalDungeonNavigation.ActorBase(run with { Room = scene })))
             throw new InvalidDataException("Level acceleration awakening lacks its qualified character or cleared boss");
 
         byte grow = checked((byte)((character.Gameplay.Progression.GrowType & 15) | stage << 4));

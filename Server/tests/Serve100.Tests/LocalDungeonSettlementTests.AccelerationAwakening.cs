@@ -19,9 +19,10 @@ internal static partial class LocalDungeonSettlementTests
         var catalog = new LocalDungeonCatalog(provider, quests);
         var definitions = catalog.PreparedDefinitions();
         await Run(9563, 9582, 39, 5, 7, 51, 4, "6E250000");
+        await Run(9563, 9582, 39, 5, 7, 51, 4, "6E250000", reconnect: true);
         await Run(9554, 9583, 12, 0, 17, 75, 0x14, "6F250000");
 
-        async Task Run(uint prior, uint target, ushort town, ushort area, int gate, byte level, byte grow, string id)
+        async Task Run(uint prior, uint target, ushort town, ushort area, int gate, byte level, byte grow, string id, bool reconnect = false)
         {
             await using var f = await Seed("acceleration-awakening-" + prior, dungeonId: prior);
             var source = definitions.Single(d => d.Id == prior);
@@ -73,6 +74,14 @@ internal static partial class LocalDungeonSettlementTests
             var request = RequestParser.Enter(Convert.FromHexString(id + "0200000000FFFF00000000000000000000"));
             var enter = new LocalDungeonEnterCommand(request.Dungeon, Client110DungeonModule.SupportedOptions110(request), request.QuestHint)
                 { Difficulty = request.Difficulty, ChallengeStage = request.Field5 };
+            if (reconnect)
+            {
+                var store = await f.ColdStoreAsync();
+                f.Account = await store.ReadLocalEntryAsync(f.Account.OwnerGuid, f.Account.Epoch, default);
+                f.Assets = await store.ReadAssetsAsync(f.Account, default);
+                f.Run = LocalDungeonState.Empty;
+                f.Settlement = null;
+            }
             await Send(select, LocalDungeonStatus.Rejected, false);
             await Send(select, LocalDungeonStatus.SelectorOpened);
             await Send(enter, LocalDungeonStatus.Rejected, false);
@@ -97,7 +106,15 @@ internal static partial class LocalDungeonSettlementTests
                 await Kill(f, LocalDungeonNavigation.SceneActorBase(f.Run));
             }
             Check.True(f.Run.DungeonCleared);
-            await Send(Confirmation(LocalDungeonNavigation.SceneActorBase(f.Run), character.Id), LocalDungeonSettlementStatus.Entered);
+            ushort actor = LocalDungeonNavigation.SceneActorBase(f.Run);
+
+            if (reconnect)
+            {
+                await Send(new LocalDungeonMoveCommand(2, 0) { Layer = true, Sequence = 21 }, LocalDungeonStatus.RoomStarted);
+                await Send(new LocalDungeonLoadedCommand(), LocalDungeonStatus.Loaded);
+                Check.Equal(53727u, f.Run.Scene!.MapId);
+            }
+            await Send(Confirmation(actor, character.Id), LocalDungeonSettlementStatus.Entered);
             await Send(Play(), LocalDungeonSettlementStatus.Rejected, false);
             await Sql(f, "CREATE TRIGGER awakening_fail BEFORE UPDATE ON local_entry_characters FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='rollback'");
             await Send(Play(), LocalDungeonSettlementStatus.PersistenceFailure);
@@ -108,6 +125,8 @@ internal static partial class LocalDungeonSettlementTests
             var cold = await f.ColdStoreAsync();
             var saved = (await cold.ReadLocalEntryAsync(f.Account.OwnerGuid, f.Account.Epoch, default)).Selected!;
             Check.Equal((byte)(grow + 16), saved.Gameplay.Progression.GrowType);
+            if (target == 9582)
+                Check.True(saved.Gameplay.Skills.Any(row => row.Id == 88 && row.Level == 1));
             Check.Equal(before.Experience, saved.Gameplay.Progression.Experience);
             Check.Equal(before.Fatigue, saved.Gameplay.Progression.Fatigue);
             var active = saved with { Client110LevelAcceleration = true };
