@@ -758,8 +758,8 @@ public static class Client110DungeonPackets
     // Settlement Experience & Reward Cards N35 (0x3faff90..0x3fb13b8)
     // -------------------------------------------------------------------------
 
-    public static byte[] SettlementWithoutCardsN35()
-        => BuildSettlementN35(includeFreeCard: false, 0, 0, 0, 0);
+    public static byte[] SettlementWithoutCardsN35(uint clearExperience = 0)
+        => BuildSettlementN35(includeFreeCard: false, 0, 0, 0, 0, clearExperience: clearExperience);
 
     public readonly record struct Client110PartyFreeCardSeat(
         byte Slot,

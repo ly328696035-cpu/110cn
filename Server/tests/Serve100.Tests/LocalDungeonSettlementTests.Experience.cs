@@ -1,4 +1,6 @@
+using System.Buffers.Binary;
 using System.Collections.Immutable;
+using Serve100.Protocol;
 using Serve100.Game;
 using Serve100.Infrastructure.Resources;
 using Serve100.Infrastructure.Storage;
@@ -16,12 +18,15 @@ internal static partial class LocalDungeonSettlementTests
     {
         yield return("Dungeon EXP difficulty story qualification multiplier ordering and invalid PVF refusal",DifficultyStoryRules);
         yield return("Named EXP classification rank boundaries and native settlement rows",NamedRankRules);
+        yield return("110CN level acceleration fixed clear requires a proof and rejects ordinary reward mixing",AccelerationProofRules);
+        yield return("110CN level acceleration projects fixed clear EXP without free or paid cards",AccelerationProjection);
         yield return("Clear EXP PVF rates rounding limits restrictions and frozen proof",ClearExperienceRules);
     }
     private static IEnumerable<(string,Func<Task>)> ClearExperienceMySqlCases()
     {
         yield return("Named and rank EXP MySQL atomic award rollback frozen replay and lost COMMIT",NamedRankStorage);
         yield return("Named and rank EXP real TCP display matches committed progression and replay",()=>FreeGoldTcp(false,37,true,true));
+        yield return("110CN level acceleration MySQL clear grants once with rollback and cold replay",AccelerationSettlementStorage);
         yield return("Clear EXP MySQL atomic progression rollback cold replay and legacy receipts",ClearExperienceStorage);
         yield return("Clear EXP unknown COMMIT retains one award and permanent receipt",ClearExperienceUnknown);
         yield return("Clear EXP real TCP kill and clear experience agree with committed state",()=>FreeGoldTcp(false,37,true));
@@ -175,6 +180,95 @@ internal static partial class LocalDungeonSettlementTests
         Check.Equal(LocalDungeonSettlementStatus.ResultReplay,(await ClearPlay(legacy)).Result);
         Check.Equal(100UL,legacy.Account.Selected!.Gameplay.Progression.Experience);
     }
+    private static LocalDungeonDefinition AccelerationDefinition(LocalDungeonDefinition source)
+        =>source with {Client110LevelAccelerationExperience=5066,DisableClearReward=true,DisableExperience=true,
+            UsesOrdinaryMonsterDrops=false,UsesOrdinaryRewards=false};
+
+    private static Task AccelerationProofRules()
+    {
+        var definition=AccelerationDefinition(new(9501,1,0,0,0,new(0,0,901,[])){ResourceHash=new('B',64)});
+        var run=LocalDungeonState.Empty with {Definition=definition,RewardLevel=1};
+        var empty=new LocalDungeonSettlementReceiptResult(100,23,[0,0,0,0]);
+        Check.Throws<InvalidDataException>(()=>LocalDungeonClearExperienceRules.Validate(empty,run));
+        var normal=run with {Definition=definition with {Client110LevelAccelerationExperience=0}};
+        LocalDungeonClearExperienceRules.Validate(empty,normal);
+        var proof=new LocalLevelAccelerationClearProof(definition.ResourceHash,1,5066,7,5073);
+        var valid=empty with {ClearExperienceAward=5066,LevelAcceleration=proof};
+        LocalDungeonClearExperienceRules.Validate(valid,run);
+        Check.Throws<InvalidDataException>(()=>LocalDungeonClearExperienceRules.Validate(valid,normal));
+        Check.Throws<InvalidDataException>(()=>LocalDungeonClearExperienceRules.Validate(valid with {MonsterExperienceTotals=[0,0,0,1]},run));
+        Check.Throws<InvalidDataException>(()=>LocalDungeonClearExperienceRules.Validate(valid with {RankExperienceAward=1},run));
+        Check.Throws<InvalidDataException>(()=>LocalDungeonClearExperienceRules.Validate(valid with {BlackDiamondClearExperienceAward=1},run));
+        Check.Throws<InvalidDataException>(()=>LocalDungeonClearExperienceRules.Validate(valid with {LevelAcceleration=proof with {After=5072}},run));
+        Check.Throws<InvalidDataException>(()=>LocalDungeonClearExperienceRules.Validate(valid,run with {Definition=definition with {ResourceHash=new('C',64)}}));
+        Check.Throws<InvalidDataException>(()=>LocalDungeonClearExperienceRules.Validate(valid,run with {Definition=definition with {Client110LevelAccelerationExperience=5067}}));
+        Check.Equal(3u,LocalDungeonClearExperienceRules.LevelAccelerationAward(run,ulong.MaxValue-3));
+        Check.Equal(1400000000u,LocalDungeonClearExperienceRules.LevelAccelerationAward(run with {RewardLevel=106,
+            Definition=definition with {Id=100003426,MinimumLevel=105,Client110LevelAccelerationExperience=1400000000}},0));
+        foreach(byte level in new byte[]{0,110})
+            Check.Throws<InvalidDataException>(()=>LocalDungeonClearExperienceRules.LevelAccelerationAward(run with {RewardLevel=level},0));
+        return Task.CompletedTask;
+    }
+
+    private static async Task AccelerationProjection()
+    {
+        await using var session=new GameSession(64,new FoundationExecutor());
+        var hero=TownRouteCatalogTests.Character(5);
+        var account=new LocalAccountSnapshot(LocalAccountSnapshot.LocalAccount,session.Id,1,LocalEntryPhase.Selected,[hero],hero);
+        var definition=AccelerationDefinition(new(9501,1,0,0,0,new(0,0,901,[])));
+        var run=new LocalDungeonState(session.Id,1,hero.Id,LocalDungeonPhase.Ready,2,[9501],definition)
+            {RewardLevel=1,RunId=Guid.NewGuid(),DungeonCleared=true};
+        var frames=new List<WirePacket>();
+        var context=new RouteContext(session,(raw,_)=>
+        {
+            frames.Add(PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient));
+            return ValueTask.CompletedTask;
+        },(_,_)=>ValueTask.CompletedTask){Client110Bridge=true};
+        var receipt=new LocalDungeonSettlementReceiptResult(100,23,[0,0,0,0],5066);
+        var outcome=new LocalDungeonSettlementOutcome(LocalDungeonSettlementStatus.Completed,account,run,null,Receipt:receipt);
+        await Client110DungeonModule.ProjectSettlementAsync(new(TransportKind.Game,PacketDirection.ClientToServer,1,46,1,false,[],[]),
+            Play(),outcome,context,null,default);
+        Check.True(frames.Select(p=>p.Opcode).SequenceEqual(new ushort[]{34,37,35,36}));
+        var body=frames[2].Body;
+        Check.Equal(277,body.Length);
+        Check.Equal(5066u,BinaryPrimitives.ReadUInt32LittleEndian(body));
+        Check.True(body.AsSpan(4,101).IndexOfAnyExcept((byte)0)<0);
+        Check.True(body.AsSpan(159,28).IndexOfAnyExcept((byte)0)<0);
+    }
+
+    private static async Task AccelerationSettlementStorage()
+    {
+        await using var f=await Seed("acceleration-exp",dungeonId:9501);
+        f.Run=f.Run with {Definition=AccelerationDefinition(f.Run.Definition!)};
+        await Kill(f,402);await Kill(f,403);await Execute(f,Boss());
+        var before=f.Account.Selected!;
+        Check.Equal(0UL,before.Gameplay.Progression.Experience);
+        long gold=f.Assets.Gold;
+        await Sql(f,"CREATE TRIGGER accel_exp_fail BEFORE UPDATE ON local_entry_characters FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='rollback'");
+        Check.Equal(LocalDungeonSettlementStatus.PersistenceFailure,(await ClearPlay(f)).Result);
+        Check.Equal(before,f.Account.Selected!);
+        await Sql(f,"DROP TRIGGER accel_exp_fail");
+        var result=await ClearPlay(f,ClearExecutor(f,rate:9));
+        Check.Equal(LocalDungeonSettlementStatus.Completed,result.Result);
+        var receipt=result.Receipt!;
+        Check.Equal(5066U,receipt.ClearExperienceAward);
+        Check.True(receipt is {RankExperienceAward:0,BlackDiamondClearExperienceAward:0,FreeCardReward:null,
+            PaidCardReward:null,SpecialReward:null,CompletionReward:null});
+        Check.Equal(gold,f.Assets.Gold);
+        var cold=await f.ColdStoreAsync();
+        f.Account=await cold.ReadLocalEntryAsync(f.Account.OwnerGuid,f.Account.Epoch,default);
+        f.Assets=await cold.ReadAssetsAsync(f.Account,default);
+        var saved=f.Account.Selected!;
+        Check.Equal(5066UL,saved.Gameplay.Progression.Experience);
+        Check.Equal((byte)51,saved.Level); // The fixture crosses one threshold every 100 EXP.
+        Check.Equal(1051,saved.Stats.Values["hp_max"]);
+        Check.Equal((ushort)(before.Gameplay.Progression.Sp+2650),saved.Gameplay.Progression.Sp);
+        Check.Equal(LocalDungeonSettlementStatus.ResultReplay,(await ClearPlay(f)).Result);
+        Check.Equal(saved.Revision,f.Account.Selected!.Revision);
+        Check.Equal(5066UL,f.Account.Selected.Gameplay.Progression.Experience);
+        Check.Throws<InvalidDataException>(()=>LocalDungeonClearExperienceRules.Validate(receipt with {ClearExperienceAward=5067},f.Run));
+    }
+
     private static async Task ClearExperienceUnknown()
     {
         await using var f=await ClearFixture("clear-exp-unknown");var cause=new IOException("Synthetic lost clear EXP COMMIT response");

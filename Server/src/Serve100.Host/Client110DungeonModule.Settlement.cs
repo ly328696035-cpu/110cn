@@ -502,7 +502,10 @@ public static partial class Client110DungeonModule
                             && LocalBlackPurgatoryDailyRewardExecutor.Supported(dailyCardDef.Id)));
                 if (!hasRewardCards)
                 {
-                    await SendNoticeAsync(context, 35, packet.Sequence, Client110DungeonPackets.SettlementWithoutCardsN35(), token);
+                    uint fixedClearExperience = outcome.Run.Definition is { Client110LevelAccelerationExperience: > 0 }
+                        ? receipt.ClearExperienceAward : 0;
+                    await SendNoticeAsync(context, 35, packet.Sequence,
+                        Client110DungeonPackets.SettlementWithoutCardsN35(fixedClearExperience), token);
                     await SendNoticeAsync(context, 36, packet.Sequence, Client110EntryPackets.Fatigue(actor), token);
                     if (outcome.Result == LocalDungeonSettlementStatus.Completed && !outcome.UnlockedDungeonPermissions.IsDefaultOrEmpty)
                     {

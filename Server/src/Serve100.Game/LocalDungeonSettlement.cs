@@ -118,6 +118,8 @@ public sealed record LocalDungeonSettlementReceiptResult(uint ElapsedMillisecond
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public LocalDungeonClearExperienceProof? ClearExperience { get; init; }
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public LocalLevelAccelerationClearProof? LevelAcceleration { get; init; }
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public LocalAbaddonFixedReward? AbaddonReward {get;init;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public LocalAbaddonMail? AbaddonMail {get;init;}

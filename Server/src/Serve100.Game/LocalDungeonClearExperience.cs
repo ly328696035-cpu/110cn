@@ -7,6 +7,7 @@ public interface ILocalDungeonClearExperienceCatalog
     LocalDungeonClearExperienceRate ClearExperience { get; }
     LocalDungeonRankExperienceRate? RankExperience=>null;
 }
+public sealed record LocalLevelAccelerationClearProof(string ResourceHash,byte EntryLevel,uint ConfiguredExperience,ulong Before,ulong After);
 public sealed record LocalDungeonClearExperienceRate(string ResourceHash,decimal Multiplier);
 public sealed record LocalDungeonClearExperienceProof(string Policy,LocalDungeonClearExperienceRate Rate,ulong Before,ulong After)
 {
@@ -73,8 +74,35 @@ public static class LocalDungeonClearExperienceRules
         ulong remaining=before>ulong.MaxValue-used?0:ulong.MaxValue-before-used;
         return (uint)Math.Min(bonus,Math.Min(remaining,(ulong)uint.MaxValue-used));
     }
+    // The 110CN level-acceleration table grants a fixed amount independently of ordinary
+    // kills, score, contracts and reward cards. Entry already froze the eligible level/map pair.
+    internal static uint LevelAccelerationAward(LocalDungeonState run,ulong before)
+    {
+        if(run.Definition is not {Client110LevelAccelerationExperience:>0,DisableExperience:true,
+            DisableClearReward:true,UsesOrdinaryRewards:false,ResourceHash.Length:64} definition
+            ||run.RewardLevel is 0 or >=110||run.RewardLevel<definition.MinimumLevel
+            ||definition.ResourceHash.Any(c=>!Uri.IsHexDigit(c)))
+            throw new InvalidDataException("Invalid level acceleration clear source or entry level");
+        return (uint)Math.Min(definition.Client110LevelAccelerationExperience,ulong.MaxValue-before);
+    }
+
     public static void Validate(LocalDungeonSettlementReceiptResult result,LocalDungeonState run)
     {
+        if(run.Definition is {Client110LevelAccelerationExperience:>0} accelerated)
+        {
+            if(result.LevelAcceleration is not {} frozen||frozen.EntryLevel!=run.RewardLevel
+                ||frozen.ResourceHash!=accelerated.ResourceHash||frozen.ConfiguredExperience!=accelerated.Client110LevelAccelerationExperience
+                ||frozen.After<frozen.Before||frozen.After-frozen.Before!=result.ClearExperienceAward
+                ||result.ClearExperienceAward!=LevelAccelerationAward(run,frozen.Before)
+                ||result.MonsterExperienceTotals is not {Length:4}||result.MonsterExperienceTotals.Any(v=>v!=0)
+                ||result.ClearExperience is not null||result.RankExperienceAward!=0||result.BlackDiamondClearExperienceAward!=0
+                ||result.FreeCardReward is not null||result.PaidCardReward is not null||result.SpecialReward is not null
+                ||result.CompletionReward is not null||result.OculusReward is not null)
+                throw new InvalidDataException("Level acceleration award conflicts with the frozen dungeon or result");
+            return;
+        }
+        if(result.LevelAcceleration is not null)
+            throw new InvalidDataException("Level acceleration proof on an ordinary dungeon");
         if(result.ClearExperience is not {} proof)
         {
             if(result.ClearExperienceAward!=0||result.RankExperienceAward!=0||result.BlackDiamondClearExperienceAward!=0)

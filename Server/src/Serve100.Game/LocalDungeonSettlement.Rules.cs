@@ -532,6 +532,8 @@ public static class LocalDungeonSettlementRules
                 || !result.MonsterExperienceTotals.SequenceEqual(entry.MonsterExperienceTotals)
                 || !LocalDungeonNamedExperienceRules.Same(result.NamedExperience,entry.NamedExperience))
                 throw new InvalidDataException("Settlement result differs from its complete frozen entry and report");
+            if(run.Definition is {Client110LevelAccelerationExperience:>0}||result.LevelAcceleration is not null)
+                LocalDungeonClearExperienceRules.Validate(result,run);
             if(result.FreeCardReward is {} reward)ValidateFreePlan(reward);
             if(result.PaidCardReward is {} paid)
             {

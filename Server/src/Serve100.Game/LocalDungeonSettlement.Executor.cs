@@ -463,18 +463,32 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                     }
                     if(result.SpecialReward is {} specialPlan)LocalDungeonSpecialRewardRules.Validate(specialPlan);
                     state=state with {PaidCardRevealed=LocalDungeonSettlementRules.HasPaidCardClaim(assets,run,result)};
-                    if(!replay&&scope is null&&LocalDungeonClearExperienceRules.Eligible(run.Definition)&&clearExperience is not null)
+                    bool accelerated=run.Definition.Client110LevelAccelerationExperience!=0;
+                    if(!replay&&scope is null&&(accelerated||LocalDungeonClearExperienceRules.Eligible(run.Definition)&&clearExperience is not null))
                     {
-                        var rate=clearExperience.ClearExperience;
                         ulong before=nextCharacter.Gameplay.Progression.Experience;
-                        byte? growthBonus=LocalDungeonCombatRules.HasGrowthContractBonus(account,context.Snapshot.Get<LocalChannelState>(),_time.GetUtcNow())
-                            ?(byte?)LocalDungeonCombatRules.GrowthContractBonusPercent:null;
-                        byte? blackDiamondBonus=blackDiamondActive?(byte?)LocalPremiumRules.BlackDiamondClearExpBonusPercent:null;
-                        uint basis=LocalDungeonClearExperienceRules.Award(entry.MonsterExperienceTotals,rate,before,growthBonus);
-                        var rankRate=clearExperience.RankExperience;
-                        uint rank=rankRate is null?0:LocalDungeonClearExperienceRules.RankAward(basis,play.RankPoint,rankRate,before);
-                        uint blackDiamondExp=LocalDungeonClearExperienceRules.BlackDiamondAward(entry.MonsterExperienceTotals,rate,before,checked(basis+rank),blackDiamondBonus);
-                        uint award=checked(basis+rank+blackDiamondExp);
+                        uint award;
+                        if(accelerated)
+                        {
+                            award=LocalDungeonClearExperienceRules.LevelAccelerationAward(run,before);
+                            result=result with {ClearExperienceAward=award,LevelAcceleration=new(run.Definition.ResourceHash,
+                                run.RewardLevel,run.Definition.Client110LevelAccelerationExperience,before,before+award)};
+                        }
+                        else
+                        {
+                            var rate=clearExperience!.ClearExperience;
+                            byte? growthBonus=LocalDungeonCombatRules.HasGrowthContractBonus(account,context.Snapshot.Get<LocalChannelState>(),_time.GetUtcNow())
+                                ?(byte?)LocalDungeonCombatRules.GrowthContractBonusPercent:null;
+                            byte? blackDiamondBonus=blackDiamondActive?(byte?)LocalPremiumRules.BlackDiamondClearExpBonusPercent:null;
+                            uint basis=LocalDungeonClearExperienceRules.Award(entry.MonsterExperienceTotals,rate,before,growthBonus);
+                            var rankRate=clearExperience.RankExperience;
+                            uint rank=rankRate is null?0:LocalDungeonClearExperienceRules.RankAward(basis,play.RankPoint,rankRate,before);
+                            uint blackDiamondExp=LocalDungeonClearExperienceRules.BlackDiamondAward(entry.MonsterExperienceTotals,rate,before,checked(basis+rank),blackDiamondBonus);
+                            award=checked(basis+rank+blackDiamondExp);
+                            result=result with {ClearExperienceAward=basis,RankExperienceAward=rank,BlackDiamondClearExperienceAward=blackDiamondExp,
+                                ClearExperience=new(LocalDungeonClearExperienceRules.Policy,rate,before,before+award)
+                                {Rank=rankRate,GrowthBonusPercent=growthBonus,BlackDiamondBonusPercent=blackDiamondBonus}};
+                        }
                         if(award>0)
                         {
                             var change=LocalProgressionRules.AddExperience(nextCharacter.Job,nextCharacter.Level,nextCharacter.Stats,
@@ -486,10 +500,9 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                                 nextCharacter=nextCharacter with {Gameplay=LocalSkillsRules.Advance(nextCharacter.Job,change.Level,
                                     nextCharacter.Gameplay,change.Progression.GrowType,skills)};
                         }
-                        result=result with {AdventureCredit=LocalAdventureExperienceCredit.For(account,account.Selected!.Level,award),
-                            ClearExperienceAward=basis,RankExperienceAward=rank,BlackDiamondClearExperienceAward=blackDiamondExp,
-                            ClearExperience=new(LocalDungeonClearExperienceRules.Policy,rate,
-                            before,nextCharacter.Gameplay.Progression.Experience){Rank=rankRate,GrowthBonusPercent=growthBonus,BlackDiamondBonusPercent=blackDiamondBonus}};
+                        if(nextCharacter.Gameplay.Progression.Experience!=before+award)
+                            throw new InvalidDataException("Clear experience differs from applied progression");
+                        result=result with {AdventureCredit=LocalAdventureExperienceCredit.For(account,account.Selected!.Level,award)};
                     }
                     LocalDungeonClearExperienceRules.Validate(result,run);
                     // A fresh client has lost its local score. Recovery reuses
