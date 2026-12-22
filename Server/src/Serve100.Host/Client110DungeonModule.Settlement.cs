@@ -457,8 +457,11 @@ public static partial class Client110DungeonModule
             case LocalDungeonSettlementStatus.ResultReplay:
                 // A second score window can deliver ACK69 after the first window has advanced
                 // to the exit menu. N261 enables the buttons but cannot restore ResultUI state 10.
+                // Shared parties can deliver the score once per member. A fresh session recovers
+                // its first C46 from the receipt without setting RepeatedPlayResult.
                 if (outcome.RepeatedPlayResult && outcome.Run.Definition is
-                    { Id: >= 100003295u and <= 100003297u, DisableClearReward: true })
+                    { UsesOrdinaryRewards: true, DisableClearReward: false }
+                    or { Id: >= 100003295u and <= 100003297u, DisableClearReward: true })
                     break;
                 if (outcome.Result == LocalDungeonSettlementStatus.ResultReplay
                     && (outcome.Settlement?.EmptyCardRevealed == true || outcome.Settlement?.PaidCardRevealed == true))

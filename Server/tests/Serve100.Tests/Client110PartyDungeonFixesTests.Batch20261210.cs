@@ -26,6 +26,8 @@ internal static partial class Client110PartyDungeonFixesTests
             AdvancedSemiRaidDepartureRetainsPartyStateRecalculatesVoteAndIsolatesBoost);
         yield return ("110CN Party 2026-12-10 P1-1/P2-1: multi-seat N35/ACK70/ACK71 real-time card broadcast, non-leader C72(1,2) solo leave, and 0-fatigue C72(1,0) smooth town fallback",
             MultiSeatCardsRealTimeBroadcastNonLeaderSoloExitAndZeroFatigueFallback);
+        yield return ("110CN ordinary party repeated C46 from a peer preserves both menus before one leader return",
+            SharedReturnAfterPeerScore);
         yield return ("110CN Party 2026-12-10 P1-2: 45s loading barrier timeout evicts only slow unloaded member and releases N30 for loaded survivors",
             LoadingTimeoutEvictsOnlySlowMemberAndReleasesLoadedSurvivors);
         yield return ("110CN Party 2026-12-10 P1-3: town SendRoster emits N26, application to non-leader redirects to leader, and cross-area gear change unicasts 110CN Mode0",
@@ -325,6 +327,39 @@ internal static partial class Client110PartyDungeonFixesTests
             await p1.Session.DisposeAsync();
             await p0.Session.DisposeAsync();
             await world.DisposeAsync();
+        }
+    }
+
+    private static async Task SharedReturnAfterPeerScore()
+    {
+        await using var f = await MultiPartyDungeonFixture.CreateAsync(playerCount: 2, withGuaranteedDrop: false);
+        var routes = BuildSharedCombatRoutes110(f);
+        await ClearTwoRoomOrdinaryDungeonToSettlementAsync(f, routes);
+        foreach (var frames in f.Sent)
+            Check.Equal(1, frames.Count(p => p.Class == 0 && p.Opcode == 35));
+
+        f.ClearFrames();
+        await SendThroughFullStackAsync(f, routes, 0, 70, [], 806);
+        Check.True(f.Sent[0].Any(p => p.Class == 1 && p.Opcode == 70));
+        f.ClearFrames();
+        var score = new byte[42];
+        score[10] = 5;
+        var repeat = await SendThroughFullStackAsync(f, routes, 1, 46, score, 807);
+        Check.True(repeat.Outcome.Contains("ResultReplay", StringComparison.Ordinal), repeat.Outcome);
+        foreach (var frames in f.Sent)
+            Check.True(frames.All(p => p.Class != 0 || p.Opcode is not (34 or 35)), "A peer score must not restart either menu");
+
+        f.ClearFrames();
+        await SendThroughFullStackAsync(f, routes, 0, 72, [2, 2, 1], 808);
+        Check.True(f.Players.All(p => p.Session.Snapshot.Get<LocalDungeonState>()?.Phase == LocalDungeonPhase.Ready));
+        Check.Bytes([1, 2, 2], f.Sent[0].Single(p => p.Class == 1 && p.Opcode == 72).Body);
+        f.ClearFrames();
+        await SendThroughFullStackAsync(f, routes, 0, 72, [1, 2, 1], 809);
+        for (int slot = 0; slot < 2; slot++)
+        {
+            Check.Equal(LocalDungeonPhase.Idle, f.Players[slot].Session.Snapshot.Get<LocalDungeonState>()!.Phase);
+            Check.Bytes([1, 1, 2], f.Sent[slot].Single(p => p.Class == 1 && p.Opcode == 72).Body);
+            Check.Equal(1, f.Sent[slot].Count(p => p.Class == 0 && p.Opcode == 24));
         }
     }
 

@@ -42,6 +42,8 @@ public static partial class Client110HostM4Tests
             PlayerDeathRevivalAndTownReturn);
         yield return ("110CN M4 Host full settlement C117(39B) -> C46(N35 277+29*own) -> C69/C70/C71(188B N14) -> C72(3B) retry and town exit",
             FullSettlementCardsRetryAndTownExit);
+        yield return ("110CN ordinary settlement repeated C46 preserves the return menu until a single confirmed C72",
+            OrdinaryReturnAfterRepeatedScore);
         yield return ("110CN M4 Host death countdown expiry pushes 110CN N23/N24 without a bag reset, and unsettled/late C72 [1,2,0] retreats safely without disconnect",
             DeathCountdownExpiryAndUnsettledC72Retreat);
         yield return ("110CN M4 Host adjacent odd/even monster drops emit collision-free low-16-bit wire ObjectKeys preventing N39->C217 lockup",
@@ -629,6 +631,54 @@ public static partial class Client110HostM4Tests
     {
         public ValueTask OpenedAsync(TransportKind transport, RouteContext context, CancellationToken token) => ValueTask.CompletedTask;
         public ValueTask ClosedAsync(TransportKind transport, GameSession session) => ValueTask.CompletedTask;
+    }
+
+    private static async Task OrdinaryReturnAfterRepeatedScore()
+    {
+        await using var host = await HostHarness.CreateAsync();
+        await host.EnterAndLoadAsync();
+        var runId = host.Run.RunId;
+        await host.SendAsync(39, BuildMonsterDeath110(LocalDungeonNavigation.ActorBase(host.Run), host.Character.Id), 10);
+        await host.SendAsync(45, BuildMoveRoom118(1, 0), 11);
+        await host.SendAsync(37, new byte[8], 12);
+        ushort boss = LocalDungeonNavigation.ActorBase(host.Run);
+        await host.SendAsync(39, BuildMonsterDeath110(boss, host.Character.Id), 13);
+        await host.SendAsync(117, BuildBossConfirm39(host.Character.Id, boss), 14);
+
+        var score = BuildPlayResult(rankPoint: 88, memberCount: 1);
+        var first = await host.SendAsync(46, score, 15);
+        Check.Equal("LocalDungeonSettlementCompleted", first.Result.Outcome);
+        Check.Equal(1, first.Sent.Count(p => p.Class == 0 && p.Opcode == 35));
+        long revision = host.Character.Revision;
+        var repeat = await host.SendAsync(46, score, 16);
+        Check.Equal("LocalDungeonSettlementResultReplay", repeat.Result.Outcome);
+        Check.True(repeat.Sent.Count == 0, "Repeated C46 must not start a second score window before C69");
+        Check.Bytes([1], (await host.SendAsync(69, [], 17)).Sent.Single().Body);
+        var layout = await host.SendAsync(70, [], 18);
+        Check.True(layout.Sent.Select(p => p.Opcode).SequenceEqual(new ushort[] { 70, 261 }));
+
+        var preview = await host.SendAsync(72, [2, 2, 1], 19);
+        Check.Equal("LocalDungeonSettlementChoicePreview", preview.Result.Outcome);
+        Check.Bytes([1, 2, 2], preview.Sent.Single().Body);
+        var late = await host.SendAsync(46, score, 20);
+        Check.Equal("LocalDungeonSettlementResultReplay", late.Result.Outcome);
+        Check.True(late.Sent.Count == 0, "The active exit menu must not be reset after C70");
+        Check.Equal(runId, host.Run.RunId);
+        Check.Equal(revision, host.Character.Revision);
+        Check.True(host.Session.Snapshot.Get<LocalDungeonSettlementState>() is { LayoutSent: true, ExitOption: null });
+
+        var click = await host.SendAsync(72, [1, 2, 1], 21);
+        Check.Equal("LocalDungeonSettlementExited", click.Result.Outcome);
+        Check.True(click.Sent.Select(p => (p.Class, p.Opcode)).SequenceEqual(new (byte, ushort)[] { (1, 72), (0, 23), (0, 24) }));
+        Check.Bytes([1, 1, 2], click.Sent[0].Body);
+        Check.Equal(LocalDungeonPhase.Idle, host.Run.Phase);
+        Check.True(host.Session.Snapshot.Get<LocalTownRecovery>() is { CommittedDungeonReturn: true });
+        var exitedRevision = host.Character.Revision;
+        var replay = await host.SendAsync(72, [1, 2, 1], 22);
+        Check.Equal("LocalDungeonSettlementExitReplay", replay.Result.Outcome);
+        Check.Equal(exitedRevision, host.Character.Revision);
+        await host.SendAsync(35, BuildPositionBody(84, 249, 5), 23);
+        Check.True(host.Session.Snapshot.Get<LocalTownRecovery>()?.Current(host.Account) != true);
     }
 
     // -------------------------------------------------------------------------

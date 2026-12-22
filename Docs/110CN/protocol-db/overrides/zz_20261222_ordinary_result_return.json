@@ -1,0 +1,21 @@
+{
+  "domain": "dungeon_settlement",
+  "functions": [
+    {
+      "rva": "0x565c660",
+      "name": "ResultUI_OnChoice",
+      "summary_cn": "普通结算菜单的悬停预选 action=2 检查当前选项及计时值。点击返回城镇 action=1、option=2 跳过这两个预选条件，仍会检查队伍槽位状态。通过后记录选择和动作并写 C72(1,2,1)。",
+      "related_opcodes": ["C72", "ACK72"],
+      "key_offsets": "0565C6C2 83FD02、0565C6C5 7523 将非预选分支转到 0565C6EA，跳过 +1484 比较和 +1490 计时器的 0x1F4 比较。0565C79C 83FF02、0565C79F 7411 转 0565C7B2，0565C7B9 E872B13FFF 调 04A57930。0565C862/69 写 +1484、+1488。0565C932 BB48000000 及 0565C94F/60/71 写 action、option、1。",
+      "verified_source": "110CN DNF.exe SHA256 E33229FD15B3E331AC95D8ADD33F40BD8AAEFA9392C4BFB5173E51DE164DE22B，ImageBase 0x140000000，Capstone 5.0.6 x86-64 定向检查原 PE 的 RVA 05657717、0565C660 及调用点。仅静态证据。"
+    },
+    {
+      "rva": "0x4a57930",
+      "name": "Party_HasAnyNonzeroSlot1E0",
+      "summary_cn": "人工描述名。检查队伍对象 +0x1E0 起 8 个四字节值，任一非零即返回真。普通结果菜单的确认分支遇到真值后走提示路径并返回，不执行此处的 C72 发送。各槽值的具体业务含义未确定。",
+      "related_opcodes": ["C72"],
+      "key_offsets": "04A57932 488D81E0010000、04A57940 833800、04A5794C 4883FA08、04A57955 B001。调用方 0565C7C0 0F849C000000 为全零时转 0565C862 的正常发送分支，否则经 0565C858 后跳至 0565CA0E。",
+      "verified_source": "110CN DNF.exe SHA256 E33229FD15B3E331AC95D8ADD33F40BD8AAEFA9392C4BFB5173E51DE164DE22B，ImageBase 0x140000000，Capstone 5.0.6 x86-64 定向检查原 PE 的 RVA 04A57930、0565C7B9。仅静态证据。"
+    }
+  ]
+}
