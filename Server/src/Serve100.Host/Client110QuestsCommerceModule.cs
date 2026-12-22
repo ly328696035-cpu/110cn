@@ -97,7 +97,8 @@ public static class Client110QuestsCommerceModule
         LocalCharacter character,
         bool unlockSpecialChannelQuests = false,
         ILocalQuestCatalog? quests = null,
-        LocalAccountSnapshot? account = null)
+        LocalAccountSnapshot? account = null,
+        RouteContext? context = null)
     {
         var ids = new HashSet<uint>();
         foreach (var row in character.Gameplay.Quests.Cleared)
@@ -171,6 +172,10 @@ public static class Client110QuestsCommerceModule
         {
             ids.Add(8734u);
         }
+
+        if (quests is not null && context is not null && account is not null
+            && Client110WorldMapProjection.Enabled(context, character))
+            Client110WorldMapProjection.Append(ids, character, quests, account, context.Session.Snapshot);
 
         foreach(ushort suppressed in LocalQuestNpcProjection.SuppressedQuests(character))ids.Remove(suppressed);
         var result = ids.ToArray();
@@ -248,7 +253,8 @@ public static class Client110QuestsCommerceModule
         LocalAssetsSnapshot? assets,
         CancellationToken token,
         bool unlockSpecialChannelQuests = false,
-        bool triggerGrowthGuideScan = false)
+        bool triggerGrowthGuideScan = false,
+        bool resetCompleted = false)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(character);
@@ -262,7 +268,8 @@ public static class Client110QuestsCommerceModule
             if (!accountCleared.Contains(id) && LocalSeonHiddenQuestRules.MatchesSource(id, opened.ObjectiveHash))
                 await SendNoticeAsync(context, Client110QuestPackets.OpenHiddenQuestNoticeOpcode, sequence,
                     Client110QuestPackets.HiddenQuestOpened(id), token);
-        if(!LocalQuestNpcProjection.SuppressedQuests(character).IsEmpty)
+        if(resetCompleted || Client110WorldMapProjection.ResetRequired(context, character)
+            || !LocalQuestNpcProjection.SuppressedQuests(character).IsEmpty)
             await SendNoticeAsync(context, Client110QuestPackets.ActiveQuestsOpcode, sequence,
                 Client110QuestPackets.ActiveQuests([]), token);
         var growthGuideRows = await SendActiveQuestsAsync(context, sequence, character, quests, assets, token);
@@ -316,7 +323,7 @@ public static class Client110QuestsCommerceModule
         bool unlockSpecialChannelQuests = false)
     {
         var account = context.Session.Snapshot.Get<LocalAccountSnapshot>();
-        var cleared = BuildClearedQuestIds(character, unlockSpecialChannelQuests, quests, account);
+        var cleared = BuildClearedQuestIds(character, unlockSpecialChannelQuests, quests, account, context);
         byte[] body = Client110QuestPackets.ClearedQuests(cleared);
         return SendNoticeAsync(context, Client110QuestPackets.ClearedQuestsOpcode, sequence, body, token);
     }

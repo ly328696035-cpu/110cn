@@ -206,9 +206,13 @@ internal static class Client110EntrySyncPipeline
                     || result.Outcome == "LocalEntrySpecialLobbyLoading"
                     || beforeAccount?.Phase != LocalEntryPhase.TownReady))
             {
+                var beforeSync = effectiveContext.Session.Snapshot;
                 await Client110GrowthSupportModule.ProjectEntryAsync(
                     effectiveContext, packet.Sequence, growthSupportCatalog, festivalCatalog,
                     clock ?? (() => DateTimeOffset.UtcNow), token);
+                if (quests is not null)
+                    await Client110WorldMapProjection.RefreshChangeAsync(beforeSync, effectiveContext,
+                        packet.Sequence, quests, unlockSpecialChannelQuests, token);
             }
             await Client110DungeonModule.ProjectSpecialRewardEntryAsync(packet, effectiveContext, result, token);
             if (achievementEnabled && (LocalEntryModule.IsInitialTownProjection(result)

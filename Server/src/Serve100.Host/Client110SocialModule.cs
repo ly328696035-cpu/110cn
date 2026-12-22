@@ -1335,6 +1335,9 @@ public static class Client110SocialModule
             CancellationToken token,
             bool unlockSpecialChannelQuests = false)
         {
+            if (Client110WorldMapProjection.ResetRequired(context, character))
+                await context.SendAsync(NoticeFrame(Client110QuestPackets.ActiveQuestsOpcode,
+                    Client110QuestPackets.ActiveQuests([]), sequence), token);
             var activeRows = BuildActiveQuestRows(context, character, quests, assets);
             await context.SendAsync(
                 NoticeFrame(Client110QuestPackets.ActiveQuestsOpcode, Client110QuestPackets.ActiveQuests(activeRows), sequence),
@@ -1348,7 +1351,8 @@ public static class Client110SocialModule
                     token);
             }
 
-            var cleared = Client110QuestsCommerceModule.BuildClearedQuestIds(character, unlockSpecialChannelQuests, quests);
+            var cleared = Client110QuestsCommerceModule.BuildClearedQuestIds(character, unlockSpecialChannelQuests, quests,
+                context.Session.Snapshot.Get<LocalAccountSnapshot>(), context);
             await context.SendAsync(
                 NoticeFrame(Client110QuestPackets.ClearedQuestsOpcode, Client110QuestPackets.ClearedQuests(cleared), sequence),
                 token);

@@ -472,6 +472,9 @@ internal static class Client110GameplayRoutes
         }
         if (growthSupportCatalog110 is not null)
         {
+            if (quests110 is not null)
+                builder.WrapManyGame([680, 681], inner =>
+                    new Client110WorldMapProjection.DesignationHandler(inner, quests110, unlockSpecialChannelQuests110));
             builder.WrapManyGame([5, 6, 7, 8],
                 inner => Client110GrowthSupportModule.WrapRosterSync(inner, growthSupportCatalog110, festival110, battlePass110, clock110));
             builder.WrapManyGame([3, 7], inner => Client110GrowthSupportModule.WrapDeparture(inner, clock110));

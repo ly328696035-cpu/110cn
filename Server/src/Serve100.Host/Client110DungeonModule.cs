@@ -337,8 +337,9 @@ public static partial class Client110DungeonModule
     }
 
     internal static byte[] BuildClearedQuestsN342(LocalCharacter character, bool unlockSpecialChannelQuests = false,
-        ILocalQuestCatalog? quests = null)
+        ILocalQuestCatalog? quests = null, RouteContext? context = null)
         => Client110QuestPackets.ClearedQuests(
-            Client110QuestsCommerceModule.BuildClearedQuestIds(character, unlockSpecialChannelQuests, quests));
+            Client110QuestsCommerceModule.BuildClearedQuestIds(character, unlockSpecialChannelQuests, quests,
+                context?.Session.Snapshot.Get<LocalAccountSnapshot>(), context));
 
 }

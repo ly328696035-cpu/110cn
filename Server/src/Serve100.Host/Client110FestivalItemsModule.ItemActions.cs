@@ -469,7 +469,7 @@ public static partial class Client110FestivalItemsModule
                 foreach (var (wornOpcode, wornBody) in Client110AssetsSkillsModule.BuildWornRestoreAfterMode1(character, assets))
                     bodies.Add((0, wornOpcode, wornBody));
                 bodies.Add((0, 19, LocalSkillsModule.SkillsBody(character)));
-                AddQuests110(bodies, character, assets, quests, unlockSpecialChannelQuests, context.PreparedQuestTicket);
+                AddQuests110(bodies, character, assets, quests, unlockSpecialChannelQuests, context.PreparedQuestTicket, context);
                 bodies.Add((0, 13, OrdinaryBagPacket188(assets)));
             }
 
@@ -809,7 +809,7 @@ public static partial class Client110FestivalItemsModule
                 foreach (var (wornOpcode, wornBody) in Client110AssetsSkillsModule.BuildWornRestoreAfterMode1(character, assets))
                     bodies.Add((0, wornOpcode, wornBody));
                 bodies.Add((0, 19, LocalSkillsModule.SkillsBody(character)));
-                AddQuests110(bodies, character, assets, quests, unlockSpecialChannelQuests, context.PreparedQuestTicket);
+                AddQuests110(bodies, character, assets, quests, unlockSpecialChannelQuests, context.PreparedQuestTicket, context);
                 bodies.Add((0, 13, OrdinaryBagPacket188(assets)));
             }
 
