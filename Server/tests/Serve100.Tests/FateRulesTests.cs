@@ -1025,7 +1025,7 @@ internal static partial class FateRulesTests
             using(var list=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.CharacterList},false,token)){list.Commit();account=list.Proposed;}
             if(account.Characters.IsEmpty)
             {
-                var stats=new LocalCharacterStats(ImmutableDictionary<string,long>.Empty.Add("hp_max",100).Add("mp_max",80));
+                var stats=new LocalEntryTests.SyntheticTemplates().Get(0)!.Stats;
                 var template=new LocalCharacterTemplate(0,stats,Hash)
                     {Gameplay=new([],new(0,13,0,0,0,156,20261013,100,80),LocalQuestState.Empty,true)};
                 foreach(string name in new[]{"FateOne","FateTwo"})
