@@ -20,6 +20,14 @@ internal static class BlackSquadEntryTests
     {
         if(Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is not {Length:>0} pvf
             ||Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is not {Length:>0} profile)yield break;
+        yield return ("110CN Black Purgatory admission weekly and daily reward resources stay available alongside Exile",()=>
+        {
+            using var provider=new PvfResourceProvider(pvf,profile,budgetPolicy:ResourceBudgetPolicy.Client110);
+            var rewards=BlackExileRewardTests.PrepareActualRewards(provider);
+            foreach(uint id in new uint[]{100000521,100000526,100000527,100002663,100000522,100000523,100000524,100000525})
+                Check.True(rewards.Get(id) is {Rows.IsEmpty:false});
+            return Task.CompletedTask;
+        });
         yield return ("110CN Black Purgatory admission actual PVF all four modes at eight fatigue with journal reload",()=>
         {
             using var provider=new PvfResourceProvider(pvf,profile,budgetPolicy:ResourceBudgetPolicy.Client110);
@@ -177,7 +185,10 @@ internal static class BlackSquadEntryTests
         await Rejected();
         await p.Publish(Designation(p) with {Epoch=p.Account.Epoch+1});
         await Rejected();
-        await p.Publish(Designation(p));
+        var channel=p.Session.Snapshot.Get<LocalChannelState>()!;
+        await p.Publish(Designation(p),channel with {RelaxedClient110Admission=false});
+        await Rejected();
+        await p.Publish(channel);
         await p.Change(c=>c with {Level=99},f.Store);
         await Rejected();
         await p.Change(c=>c with {Level=100,Gameplay=c.Gameplay with
