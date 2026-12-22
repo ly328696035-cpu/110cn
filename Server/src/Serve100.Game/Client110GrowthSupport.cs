@@ -723,6 +723,8 @@ public static class Client110GrowthSupportRules
                 var cfg = catalog.SongOfBlade851 ?? throw new InvalidDataException("成长任务活动 851 未配置");
                 var designated = current.SongOfBlade851.FindCharacter(activeChar.Id)
                     ?? throw new InvalidDataException("当前角色未指定为成长支援任务角色");
+                if (activeChar.Level < cfg.RewardLevel)
+                    throw new InvalidDataException($"角色达到 Lv.{cfg.RewardLevel} 后才能领取成长任务奖励");
                 int missionIndex = request.Arg0;
                 var mission = cfg.Missions.FirstOrDefault(m => m.Index == missionIndex)
                     ?? throw new InvalidDataException($"成长任务 {missionIndex} 不存在");
@@ -1016,7 +1018,8 @@ public static class Client110GrowthSupportRules
                     return true;
             }
         }
-        if (catalog.SongOfBlade851 is { } scfg && norm.SongOfBlade851.FindCharacter(character.Id) is not null)
+        if (catalog.SongOfBlade851 is { } scfg && character.Level >= scfg.RewardLevel
+            && norm.SongOfBlade851.FindCharacter(character.Id) is not null)
         {
             var cp = norm.SongOfBlade851.GetProgress(character.Id);
             foreach (var m in scfg.Missions)

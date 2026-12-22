@@ -22,6 +22,7 @@ internal static class Client110GrowthSupportTests
         yield return ("110CN GrowthSupport 851 GB18030 names, existing-character selection and one slot per type", BladeSlotsAndNames);
         yield return ("110CN GrowthSupport 851 legacy slot inference preserves claims and explicit normal selection", LegacyBladeSlotRecovery);
         yield return ("110CN GrowthSupport 368 designate, first-login box, level tiers, duplicate reject and full-bag mail", Levelup368FullLifecycle);
+        yield return ("110CN GrowthSupport 851 gates daily rewards at 110 without blocking 368 or acceleration", SongOfBlade851RewardLevel);
         yield return ("110CN GrowthSupport 851 max-2 chars, Blade/regular slot rewards, fame/dungeon/trigger progress and daily/weekly reset", SongOfBlade851DualTrackAndProgress);
         yield return ("110CN GrowthSupport 851 character-list designate by DisplayIndex, N2100(3) ServerGroup=1/DisplayIndex and 368 auto-link", CharacterListDesignateByDisplayIndexAndN2100WireMapping);
         yield return ("110CN GrowthSupport 518 roadmap prerequisites, 490033894 coin debit, purchase limits and designated Blade double reward", Roadmap619PrereqAndCoinExchange);
@@ -357,6 +358,52 @@ internal static class Client110GrowthSupportTests
             catalog, templates, now);
         Check.True(!replay.MailDelivered, "Repeated Sync must not duplicate 368 level reward mails");
 
+        return Task.CompletedTask;
+    }
+
+    private static Task SongOfBlade851RewardLevel()
+    {
+        var now = new DateTimeOffset(2026, 12, 6, 12, 0, 0, TimeSpan.FromHours(8));
+        var (account, assets, templates) = BuildSampleActor(level: 109, job: 0, growType: 1);
+        var sample = BuildSampleCatalog();
+        var catalog = sample with
+        {
+            SongOfBlade851 = sample.SongOfBlade851! with
+            {
+                Missions = [new(15, 4, "daily login", [], 1, new(CoinId, 3), new(CoinId, 3), "每天登录游戏")]
+            }
+        };
+        var assigned = Client110GrowthSupportRules.Plan(account, assets, null,
+            new(1, Client110GrowthSupportOperation.SongOfBlade851Designate, Arg0: 0), catalog, templates, now);
+        var actor = assigned.Character!;
+        account = account with { Selected = actor, Characters = [actor] };
+        Check.True(assigned.MailDelivered && assigned.Next.Levelup368.FirstLoginClaimed);
+        Check.True(assigned.Next.Levelup368.ClaimedLevels.SequenceEqual(new short[] { 50 }));
+        Check.Equal(1, assigned.Next.SongOfBlade851.GetProgress(actor.Id).GetProgress(15));
+        var roster = new Client110AccelerationRoster(account.Account, account.OwnerGuid, account.Epoch,
+            [assigned.Next.SongOfBlade851.Characters.Single().CharacterId]);
+        var snapshot = new SessionSnapshot(true, 1, null,
+            ImmutableDictionary<Type, IModuleState>.Empty.Add(typeof(Client110AccelerationRoster), roster));
+        Check.True(Client110AccelerationRoster.Enabled(snapshot, account, actor.Id));
+        var claim = new Client110GrowthSupportCommand(2, Client110GrowthSupportOperation.SongOfBlade851ClaimMission, Arg0: 15);
+        Check.Throws<InvalidDataException>(() => Client110GrowthSupportRules.Plan(
+            account, assets, assigned.Next, claim, catalog, templates, now));
+        Check.True(!Client110GrowthSupportRules.HasClaimableReward(assigned.Next, actor, catalog));
+
+        var capped = actor with { Level = 110 };
+        var atCap = account with { Selected = capped, Characters = [capped] };
+        Check.True(!Client110AccelerationRoster.Enabled(snapshot, atCap, actor.Id));
+        var sync = Client110GrowthSupportRules.Plan(atCap, assets, assigned.Next,
+            new(3, Client110GrowthSupportOperation.Sync, AutoClaimFirstLogin368: true), catalog, templates, now);
+        Check.True(sync.MailDelivered && sync.Next.Levelup368.ClaimedLevels.Contains((short)110));
+        atCap = atCap with { Selected = sync.Character, Characters = [sync.Character!] };
+        Check.True(Client110GrowthSupportRules.HasClaimableReward(sync.Next, sync.Character!, catalog));
+        var paid = Client110GrowthSupportRules.Plan(atCap, assets, sync.Next, claim, catalog, templates, now);
+        Check.Equal(3u, paid.Assets!.Items.Single(i => i.Template.TemplateId == CoinId).Count);
+        Check.True(paid.Next.SongOfBlade851.GetProgress(actor.Id).IsClaimed(15));
+        Check.True(!Client110GrowthSupportRules.HasClaimableReward(paid.Next, sync.Character!, catalog));
+        Check.Throws<InvalidDataException>(() => Client110GrowthSupportRules.Plan(
+            atCap, Materialize(paid.Assets!), paid.Next, claim, catalog, templates, now));
         return Task.CompletedTask;
     }
 
@@ -1321,6 +1368,7 @@ internal static class Client110GrowthSupportTests
         // 851: 最多 2 人，24 项成长任务，男鬼剑士 5 转职及黑暗武士，所有任务奖励全预热
         Check.True(catalog.SongOfBlade851 is not null, "SongOfBlade 851 must load from real PVF");
         Check.Equal(2, catalog.SongOfBlade851!.MaxCharacters);
+        Check.Equal((short)110, catalog.SongOfBlade851.RewardLevel);
         Check.Equal(24, catalog.SongOfBlade851.Missions.Length);
         Check.True(catalog.SongOfBlade851.BladeJobs.SetEquals(BuildSampleCatalog().SongOfBlade851!.BladeJobs));
         var stage2 = catalog.SongOfBlade851.Missions.Single(m => m.Index == 2);
