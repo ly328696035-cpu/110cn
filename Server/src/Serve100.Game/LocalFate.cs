@@ -30,6 +30,7 @@ public sealed record LocalFateDefinition(uint EventId,uint DungeonId,byte Minimu
     public int PointLimit { get; init; }
     public int SinPointLimit { get; init; }
     public int StoryCapacity { get; init; }
+    public Client110FateRewards? Client110Rewards { get; init; }
     public int DefaultGrid { get; init; }
     public ImmutableDictionary<(int Phase,int NodeType),uint> NodeMaps { get; init; }=ImmutableDictionary<(int,int),uint>.Empty;
     public uint ShopMapId { get; init; }
@@ -68,6 +69,7 @@ public sealed record LocalFateState(Guid Owner,long Epoch,ushort CharacterId,Gui
 {
     public static LocalFateState Empty { get; }=new(Guid.Empty,0,0,Guid.Empty,[]);
     public string ResourceHash { get; init; }="";
+    public byte Client110Tier { get; init; }
     public bool Authorized { get; init; }
     public LocalTownPoint? AuthorizationTown { get; init; }
     public bool ResultSent { get; init; }

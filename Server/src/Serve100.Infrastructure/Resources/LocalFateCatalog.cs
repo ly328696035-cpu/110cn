@@ -59,10 +59,44 @@ public sealed class LocalFateCatalog : ILocalFateCatalog
                 throw new InvalidDataException("Present activity root lacks its primary event definition");
             }
             var snapshot=Read(source,first);
-            LocalFateRules.ValidateDefinition(snapshot.Definition);
-            _definition=snapshot.Definition;_maps=snapshot.Maps;_probes=source.Probes;
+            var definition=snapshot.Definition;
+            if(source.IsClient110)
+            {
+                // Read() has already sealed the original run identity. New attachment
+                // resources must not invalidate runs started on the previous release.
+                definition=definition with {Client110Rewards=ReadClient110Rewards(source,_provider!)};
+                Client110FateDifficulty.ValidateLayouts(definition);
+            }
+            LocalFateRules.ValidateDefinition(definition);
+            _definition=definition;_maps=snapshot.Maps;_probes=source.Probes;
             _prepared=true;return 1;
         }
+    }
+
+    private static Client110FateRewards ReadClient110Rewards(Source source,PvfResourceProvider provider)
+    {
+        // This catalog loads in parallel with commerce. Keep its parser local and
+        // reconcile the six templates with the shared inventory after the join.
+        var items=new LocalPvfItemTemplates(provider);
+        LocalFatePhaseReward Reward(uint id,uint count)
+        {
+            string path=source.Resolve("stackable",id);
+            string text=source.Text(path);
+            var template=items.Get(id)??throw new InvalidDataException($"Missing 110CN Fate reward template {id}");
+            Require(template.TemplateId==id && template.ResourceHash==source.Hash(path)
+                && Quoted(Section(text,"attach type"))=="[trade]" && !template.InitialSealed
+                && !template.FatigueTimeMonthlyDeletion,
+                $"110CN Fate reward {id} must be an untradeable, permanent item");
+            return new(template,count);
+        }
+        var core=Reward(LocalClient110EpicDropCatalog.MistCoreTemplateId,36);
+        return new([
+            Reward(LocalClient110EpicDropCatalog.BerylTemplateId,12),
+            Reward(LocalClient110EpicDropCatalog.HarmoniousCrystalTemplateId,12),
+            Reward(LocalClient110EpicDropCatalog.UntradableGoldenBerylTemplateId,10),
+            Reward(LocalClient110EpicDropCatalog.DimMistTemplateId,10),
+            core
+        ],core with {Count=18},Reward(LocalClient110EpicDropCatalog.WarpedDimensionCubeTemplateId,1));
     }
 
     internal static bool HasClient110Entrance(IReadOnlyDictionary<long,string> towns,IReadOnlyDictionary<long,string> npcs,

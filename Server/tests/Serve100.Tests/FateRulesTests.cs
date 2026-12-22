@@ -7,7 +7,7 @@ using Serve100.Infrastructure.Storage;
 namespace Serve100.Tests;
 
 // Isolated MySQL fixtures use synthetic definitions unless the restored 110CN
-// archive is explicitly supplied for the two integration cases.
+// archive is explicitly supplied for the integration cases.
 internal static partial class FateRulesTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
@@ -22,6 +22,7 @@ internal static partial class FateRulesTests
         if(!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("DNF110_FATE_PVF_PATH")))
         {
             yield return ("110CN Fate MySQL follows both introductions, five stages, reward replay, card choice and 4B death exit",Client110RewardReplay);
+            yield return ("110CN Fate MySQL normal to challenge to extreme pays each daily bonus once across rollback and reconnect",Client110TierRewardReplay);
             yield return ("110CN Fate Host MySQL verifies authorization, layered loading, node selection and return",Client110HostReplay);
         }
         yield return("Fate actual owner entry collection pickup retries shared UID and scene high-water survive return",CollectionTransaction);

@@ -541,8 +541,14 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
                 if(adventureEconomy is not null)
                     TryRunLegacyCatalog(isClient110,log,"AdventureEconomyProducts",()=>LocalAdventureEconomyResources.PrepareProducts((PvfResourceProvider)resources,adventureEconomy,items!));
             }
+            var fate110=isClient110?fate?.Definition?.Client110Rewards:null;
+            var fateTemplates=fate110 is null?Array.Empty<LocalItemTemplate>():fate110.Stages.Append(fate110.Challenge)
+                .Append(fate110.Extreme).Select(reward=>reward.Template).DistinctBy(template=>template.TemplateId).ToArray();
             int itemCount=items!.Prepare(quests.RewardTemplateIds.Concat(quests.MaterialTemplateIds).Concat(commerce.TemplateIds).Concat(existingIds).Concat(LocalDungeonCatalog.TournamentRewardTemplates)
-                .Concat(dungeons?.RubyResources?.TreasureIds??[]).Concat(guildRewardItems));
+                .Concat(dungeons?.RubyResources?.TreasureIds??[]).Concat(guildRewardItems).Concat(fateTemplates.Select(t=>t.TemplateId)));
+            foreach(var template in fateTemplates)
+                if(items.Get(template.TemplateId)!=template)
+                    throw new InvalidDataException($"110CN Fate mail and inventory templates differ for {template.TemplateId}");
             Phase("ItemTemplates");
             if(!isClient110&&ghentSpecial is not null)
             {
@@ -824,6 +830,9 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
                         gap.Npc,gap.Shop,gap.Stage,gap.Path,gap.References,gap.Reason);
             }
             log.LogInformation("LocalFateReady Layouts={Layouts} Enabled={Enabled} ClientUI=NOT_OBSERVED",fateLayouts,fate?.Definition is not null);
+            if(fate110 is not null)
+                log.LogInformation("LocalFate110Ready Stages={Stages} Challenge={Challenge} Extreme={Extreme} ClientUI=NOT_OBSERVED",
+                    fate110.Stages.Length,fate110.Challenge.Template.TemplateId,fate110.Extreme.Template.TemplateId);
             log.LogInformation("LocalFateExchangeReady Enabled={Enabled} Products={Products} ClientUI=NOT_OBSERVED",fateExchangeCount!=0,fateExchange?.Definition?.Offers.Count??0);
             log.LogInformation("LocalFateRewardBoxesReady Enabled={Enabled} Products={Products} ClientUI=NOT_OBSERVED",fateRewardBoxCount!=0,fateRewardBoxes?.Definition?.Boxes.Count??0);
         }
