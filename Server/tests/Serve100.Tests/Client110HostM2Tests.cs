@@ -15,6 +15,7 @@ public static class Client110HostM2Tests
         if (Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is { Length: > 0 } pvf
             && Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is { Length: > 0 } profile)
         {
+            yield return ("110CN Saint Land level acceleration C36 validates both approaches at level 101", () => SaintLandEntrance(pvf, profile));
             yield return ("110CN Behemoth harbor stopped C35 opens gate 4 after Sky Tower", () => HarborEntrance(pvf, profile, 35));
             yield return ("110CN Behemoth harbor stopped C623 opens gate 4 and preserves the story", () => HarborEntrance(pvf, profile, 623));
             yield return ("110CN Behemoth harbor ordinary movement preserves level, roster and door boundaries", () => HarborEntrance(pvf, profile, 0));
@@ -133,6 +134,85 @@ public static class Client110HostM2Tests
         await h.DispatchAsync(120, []);
         Check.Equal(LocalEntryPhase.TownReady, h.Session.Snapshot.Get<LocalAccountSnapshot>()!.Phase);
         Check.True(h.Sent.Any(p => p.Class == 0 && p.Opcode == 2));
+    }
+
+    private static async Task SaintLandEntrance(string pvf, string profile)
+    {
+        using var provider = new PvfResourceProvider(pvf, profile, budgetPolicy: ResourceBudgetPolicy.Client110);
+        var ordinary = new LocalTownRoutes(provider) { RelaxedClient110QuestGates = true };
+        Check.True(ordinary.Prepare() > 0);
+        ILocalTownRoutes routes = new Client110NightmareTownRoutes(
+            new LocalFateTownRoutes(ordinary, new LocalFateCatalog(provider)), true);
+
+        foreach (var (from, to) in new (LocalTownPoint, LocalTownPoint)[]
+        {
+            (new(80, 0, 1518, 255, 5), new(97, 0, 63, 162, 5)),
+            (new(80, 3, 174, 93, 5), new(97, 0, 487, 463, 5))
+        })
+        {
+            var store = new InMemoryM2Store();
+            var executor = new LocalEntryExecutor(store, new LocalEntryTests.SyntheticTemplates(), routes);
+            await using var session = new GameSession(16, new SeedModuleStateExecutor(executor));
+            await session.SubmitAsync(new LocalLoginCommand());
+            var template = TownRouteCatalogTests.Character(101);
+            var actor = template with { Town = from.Town, Area = from.Area, X = from.X, Y = from.Y,
+                Direction = from.Direction, Gameplay = template.Gameplay with { Initialized = true } };
+            var valid = new Client110AccelerationRoster(store.Account.Account, session.Id, store.Account.Epoch, [actor.Id]);
+            var town = new LocalChannelState(LocalChannelKind.Town, true);
+            var move = new LocalTownChangeCommand(to.Town, checked((byte)to.Area), to.X, to.Y, to.Direction,
+                from.Town, checked((byte)from.Area));
+
+            async Task Attempt(LocalCharacter character, Client110AccelerationRoster? roster, bool allow,
+                LocalChannelState? channel = null)
+            {
+                var ready = store.Account with { Phase = LocalEntryPhase.TownReady, Characters = [character],
+                    Selected = character, LastSceneTransition = null };
+                using (var write = await store.PrepareSaveAsync(store.Account, ready, false, default))
+                    write.Commit();
+                await session.SubmitAsync(roster is null
+                    ? new SeedModuleStateCommand(ready, channel ?? town)
+                    : new SeedModuleStateCommand(ready, channel ?? town, roster));
+                var status = (await session.SubmitAsync(move)).Status;
+                Check.True(allow ? status == "TownAreaChanged" : status is "Invalid" or "InvalidPhase",
+                    $"Saint Land C36 from {from.Area}, level {character.Level}, allowed={allow}, got {status}");
+                var published = session.Snapshot.Get<LocalAccountSnapshot>()!;
+                foreach (var current in new[] { store.Account.Selected!, store.Account.Characters.Single(),
+                    published.Selected!, published.Characters.Single() })
+                {
+                    Check.Equal(allow ? to : from, LocalTownRules.Point(current));
+                    Check.Equal(character.Revision + (allow ? 1 : 0), current.Revision);
+                    Check.True(!current.Client110LevelAcceleration);
+                    Check.True(ReferenceEquals(character.Gameplay.Quests, current.Gameplay.Quests));
+                }
+                if (!allow)
+                {
+                    Check.True(published.LastSceneTransition is null);
+                    return;
+                }
+                Check.Equal(from, published.LastSceneTransition!.From);
+                Check.Equal(to, published.LastSceneTransition!.To);
+                Check.Equal("TownAreaReplay", (await session.SubmitAsync(move)).Status);
+                Check.Equal(character.Revision + 1, store.Account.Selected!.Revision);
+            }
+
+            // A missing designation must be tested before the first roster is published.
+            await Attempt(actor, null, false);
+            foreach (var invalid in new[] { valid with { Account = "other" }, valid with { Owner = Guid.NewGuid() },
+                valid with { Epoch = valid.Epoch + 1 }, valid with { CharacterIds = [] },
+                valid with { CharacterIds = [actor.Id + 1u] } })
+                await Attempt(actor, invalid, false);
+            await Attempt(actor, valid, false, town with { Ready = false });
+            await Attempt(actor, valid, false, new LocalChannelState(LocalChannelKind.Oculus, true));
+            await Attempt(actor with { Level = 100 }, valid, false);
+            await Attempt(actor with { Level = 102 }, valid, false);
+            var closed = actor.Gameplay.Quests with { Cleared = actor.Gameplay.Quests.Cleared.Add(12422, 1) };
+            await Attempt(actor with { Gameplay = actor.Gameplay with { Quests = closed } }, valid, false);
+
+            await Attempt(actor, valid, true);
+            var story = actor.Gameplay.Quests with { Cleared = actor.Gameplay.Quests.Cleared.Add(12411, 1) };
+            await Attempt(actor with { Level = 105, Gameplay = actor.Gameplay with { Quests = story } },
+                valid with { CharacterIds = [] }, true);
+        }
     }
 
     private static async Task HarborEntrance(string pvf, string profile, ushort opcode)

@@ -726,7 +726,18 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                     var requestedTownPoint = target;
                     if (!change.NativeNpc && change.TargetNpcId == 0 && change.TransitionKind == 0)
                     {
-                        if (towns.ResolveTransition(before.Selected!, origin, requestedTownPoint, before.LastSceneTransition) is not {} townArrival)
+                        var visitor = before.Selected!;
+                        if (origin is { Town: 80, Area: 0 or 3 } && target is { Town: 97, Area: 0 })
+                        {
+                            // Only the route lookup receives the live event designation. Save the original profile.
+                            bool accelerated = visitor.Level == 101 && channel is { Kind: LocalChannelKind.Town, Ready: true }
+                                && context.Snapshot.Get<LocalDungeonState>() is null or { Phase: LocalDungeonPhase.Idle }
+                                && context.Snapshot.Get<LocalTownRecovery>()?.Current(before) != true
+                                && !arcade && visitor.Gameplay.DungeonCheckpoint is null
+                                && Client110AccelerationRoster.Enabled(context.Snapshot, before, visitor.Id);
+                            visitor = visitor with { Client110LevelAcceleration = accelerated };
+                        }
+                        if (towns.ResolveTransition(visitor, origin, requestedTownPoint, before.LastSceneTransition) is not {} townArrival)
                             return Result(LocalEntryStatus.Invalid);
                         target = townArrival;
                     }

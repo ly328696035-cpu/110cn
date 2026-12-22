@@ -878,7 +878,10 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
     {
         if (source.Town != 80 || source.Area is not (0 or 3) || target != new AreaKey(97,0)
             || level < 101 || character is null || character.Town != source.Town || character.Area != source.Area
-            || character.Gameplay.Quests.Cleared.GetValueOrDefault((ushort)12411) == 0
+            || (character.Gameplay.Quests.Cleared.GetValueOrDefault((ushort)12411) == 0
+                  && !(level == 101 && character.Client110LevelAcceleration
+                      && snapshot.Areas.TryGetValue(target, out var saintLand)
+                      && saintLand is { DungeonGate: 197, Permission.ForceLevelMin: 101 }))
             || character.Gameplay.Quests.Cleared.GetValueOrDefault((ushort)12422) != 0
                && !character.Gameplay.Quests.Active.ContainsKey(12412)
             || !snapshot.Areas.TryGetValue(source,out var area)) return false;

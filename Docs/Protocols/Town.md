@@ -40,3 +40,5 @@ grid接受1..9，保留字段需满足当前规则；town宽度在进入Game前�
 S2C位置22、area23、town24、scene index376、scene complete124、actor9等布局由LocalEntryPackets定义；启动器分发可能转换scene opcode，必须查LauncherCompatibility。所有回复通知顺序由LocalEntryModule控制，不能把Frame Sending/Sent当客户端界面完成。
 
 当前使用PVF全town目录的普通/动画道路资格、移动及返回点保存/重连恢复；字段和36/1418包序保持本页合同。城镇范围、任务/phase条件及特殊传送缺口见[城镇规则](../Modules/Town.md)。并未据此证明全部城镇、碰撞、传送或NPC。格兰入口的选图与首房间加载见[Dungeon](Dungeon.md)。运行TEST.bat --group town并选择受影响用例；改帧或消费者补对应协议边界，实际PVF边界从full选择覆盖，原始回放须显式外部证据，完整套件按需要选择。
+
+110CN 圣者之地活动路线仅复用普通 C36 切区（kind 0、目标 NPC 0），不新增传送指令。普通城镇已就绪且当前活动名单有效时，101 级角色可按 80/0、80/3 通往 97/0 的资源条件切区。协议中的坐标和任务上报不能授予活动资格。
