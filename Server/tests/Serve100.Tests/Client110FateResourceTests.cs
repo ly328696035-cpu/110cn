@@ -131,8 +131,12 @@ internal static class Client110FateResourceTests
         }
         Check.Equal(1,boxes.Prepare(shop));
         var rewards=boxes.Definition!.Boxes;
-        Check.Equal(3,rewards.Count);
-        foreach(var (source,reward,count) in new (uint,uint,uint)[]{(490023504,490023505,1),(490023506,10319615,50),(490023507,490023508,1)})
+        (uint,uint,uint)[] expected=boxes.Definition.Client110?
+            [(490023504,10336286,10),(490023506,10345004,36),(490023507,10336286,2),(490023509,10327281,500),
+                (490023510,10334795,100),(490023514,10344910,200),(490023515,10327282,150)]:
+            [(490023504,490023505,1),(490023506,10319615,50),(490023507,490023508,1)];
+        Check.Equal(expected.Length,rewards.Count);
+        foreach(var (source,reward,count) in expected)
         {
             var rule=rewards[source];
             Check.Equal(shop.Offers[source].Product,rule.Source);

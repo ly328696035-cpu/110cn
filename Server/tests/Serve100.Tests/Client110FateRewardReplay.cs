@@ -201,6 +201,9 @@ internal static partial class FateRulesTests
         await retry.Expect(result,LocalFateStatus.Result);
         await retry.Expect(result,LocalFateStatus.ResultReplay);
         Check.True(retry.Character.Gameplay.Fate.Run!.DeliveredRewards.IsEmpty);
+        await retry.Expect(new LocalFateResultExitCommand(1,1,[1,1,1]),LocalFateStatus.Rejected);
+        await retry.Expect(new LocalFateResultExitCommand(1,2,[1,2,0]),LocalFateStatus.Rejected);
+        await retry.Expect(new LocalFateResultExitCommand(2,2,[2,2,0]),LocalFateStatus.ResultExitPreview);
         await retry.Expect(new LocalFateResultExitCommand(2,2,[2,2,1]),LocalFateStatus.ResultExitPreview);
         await retry.Expect(exit,LocalFateStatus.Returned);
         await retry.Expect(exit,LocalFateStatus.ReturnReplay);

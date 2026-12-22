@@ -23,6 +23,7 @@ internal static partial class FateRulesTests
         {
             yield return ("110CN Fate MySQL follows both introductions, five stages, reward replay, card choice and 4B death exit",Client110RewardReplay);
             yield return ("110CN Fate MySQL normal to challenge to extreme pays each daily bonus once across rollback and reconnect",Client110TierRewardReplay);
+            yield return ("110CN Fate MySQL verifies both NPCs, seals, quotas, legacy sources and opening on the restored PVF",Client110ExchangeReplay);
             yield return ("110CN Fate Host MySQL verifies authorization, layered loading, node selection and return",Client110HostReplay);
         }
         yield return("Fate actual owner entry collection pickup retries shared UID and scene high-water survive return",CollectionTransaction);

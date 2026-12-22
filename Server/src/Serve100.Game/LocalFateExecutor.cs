@@ -274,7 +274,8 @@ public sealed class LocalFateExecutor(ILocalAssetsStore store,ILocalFateCatalog 
                     status=LocalFateStatus.Dead;break;
                 case LocalFateResultExitCommand exit:
                     if(exit.CompleteBody.IsDefault || exit.CompleteBody.Length!=3 || exit.Action is not (1 or 2)
-                        || exit.Option>3 || exit.CompleteBody[0]!=exit.Action || exit.CompleteBody[1]!=exit.Option || exit.CompleteBody[2]!=1)
+                        || exit.Option!=2 || exit.CompleteBody[0]!=exit.Action || exit.CompleteBody[1]!=exit.Option
+                        || exit.CompleteBody[2]!=1 && !(definition.Client110Rewards is not null && exit.Action==2 && exit.CompleteBody[2]==0))
                         return Failure(LocalFateStatus.Rejected,"Activity result exit requires the proved native town-return selector");
                     if(fate.HasResultExit(account))
                     {

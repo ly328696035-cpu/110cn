@@ -79,10 +79,14 @@ public sealed class LocalFateExchangeCatalog : ILocalFateExchangeCatalog
         Require(fate.StageBoxes.Count==5 && fate.StageBoxes.Values.All(box=>box.Reward==material),
             "Exchange material differs from the already-frozen phase box template");
         var offers=ImmutableDictionary.CreateBuilder<uint,LocalFateExchangeOffer>();
+        bool client110Boxes=source.IsClient110 && LocalFateRewardBoxCatalog.HasClient110Boxes(
+            source.ResolveText("stackable",490023504,ItemPath(490023504)));
         foreach(var pair in LocalFateExchangeRules.Products.OrderBy(pair=>pair.Key))
         {
             string path=ItemPath(pair.Key),text=source.ResolveText("stackable",pair.Key,path);
-            LocalItemTemplate product=Item(source,pair.Key,text,path,common:false);
+            LocalItemTemplate product=Item(source,pair.Key,text,path,common:false,client110Boxes:client110Boxes);
+            if(source.IsClient110 && (client110Boxes || LocalFateRewardBoxRules.Products.ContainsKey(pair.Key)))
+                LocalFateRewardBoxCatalog.RequirePool(text,pair.Key,client110Boxes);
             uint[] cost=Integers(Block(text,"need material"));
             Require(cost.Length==2 && cost[0]==material.TemplateId && cost[1]==pair.Value.Cost,
                 "Exchange product has a different material cost");
@@ -94,12 +98,13 @@ public sealed class LocalFateExchangeCatalog : ILocalFateExchangeCatalog
         return new(shops,offers.ToImmutable(),source.RuleHash(),ArchivedEventReactivated:true);
     }
 
-    private static LocalItemTemplate Item(Source source,uint id,string text,string path,bool common)
+    private static LocalItemTemplate Item(Source source,uint id,string text,string path,bool common,bool client110Boxes=false)
     {
         if(source.IsClient110)LocalFateCatalog.ValidateClient110IconMarks(text);
         string[] commonTags=["name","explain","flavor text","grade","rarity","usable job","attach type","minimum level",
             "icon",source.IsClient110?"icon marks":"icon mark","stackable type","move wav","expiration date","item category","stack limit","weight","field image"];
         string[] acquisitionTags=common?["stack in account common item inventory"]
+            :client110Boxes?["booster info","etc","hide booster info"]
             :id switch
             {
                 490023504 or 490023506 or 490023507=>["booster info","etc","hide booster info","action usable place"],
@@ -109,9 +114,9 @@ public sealed class LocalFateExchangeCatalog : ILocalFateExchangeCatalog
                 490023515=>["action type","action expiration info","action usable place"],
                 _=>throw new InvalidDataException("Unreviewed exchange acquisition type")
             };
-        if(id==490023514)acquisitionTags=[..acquisitionTags,"booster category name","action usable place"];
+        if(!client110Boxes && id==490023514)acquisitionTags=[..acquisitionTags,"booster category name","action usable place"];
         KnownTags(text,commonTags.Concat(acquisitionTags).Concat(common?Array.Empty<string>():new[]{"purchase limit","need material"}));
-        string expectedType=common?"`[material]` 0":id switch
+        string expectedType=common?"`[material]` 0":client110Boxes?"`[booster]` 0":id switch
         {490023504 or 490023506 or 490023507=>"`[booster]` 0",490023510 or 490023514=>"`[booster selection]` 0",
             490023509=>"`[etc]` 1",490023515=>"`[waste]` 0",_=>""};
         Require(Section(text,"stackable type")==expectedType && Section(text,"attach type")=="`[account]`"
