@@ -176,10 +176,12 @@ internal static class BlackSquadEntryTests
         await using var f=await Party.Fixture.Create(1,73);
         var (owner,store)=await Setup(f);
         var p=f.Players.Single();
+        // A strict channel or dropped level can invalidate recapture. Exercise the already queued request.
+        var queued=f.Leader;
         async Task Rejected()
         {
-            var result=await owner.ExecuteAsync(f.Leader,new LocalBlackPurgatoryStartCommand());
-            Check.True(!result.Accepted&&owner.For(f.Leader) is null);
+            var result=await owner.ExecuteAsync(queued,new LocalBlackPurgatoryStartCommand());
+            Check.True(!result.Accepted&&owner.For(queued) is null);
             Check.Equal(0,store.Commits);
         }
         await Rejected();

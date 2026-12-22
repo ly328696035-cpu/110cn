@@ -97,6 +97,10 @@ internal static class Client110BlackGateTests
             var roster = new Client110AccelerationRoster(account.Account, session.Id,
                 role == Role.Expired ? account.Epoch - 1 : account.Epoch, role is Role.Designated or Role.Expired ? [actor.Id] : []);
             await session.SubmitAsync(new Seed(account, assets, roster, channel));
+            // A session may keep the previous immutable instance when the value is equal.
+            var before = session.Snapshot;
+            Check.True(assets == before.Get<LocalAssetsSnapshot>());
+            Check.True(account == before.Get<LocalAccountSnapshot>());
             sent.Clear();
             await Client110QuestsCommerceModule.ProjectQuestsInternalAsync(context, 7, actor, catalog, assets, default,
                 unlockSpecialChannelQuests: unlock);
@@ -111,8 +115,8 @@ internal static class Client110BlackGateTests
                 $"Lv{level} {role} {channel.Kind} ch{channel.SpecialChannelId} relaxed={channel.RelaxedClient110Admission} unlock={unlock} prerequisite={prerequisite} active={active} completed={completed}");
             Check.False(flags.Contains(12361u));
             Check.False(flags.Intersect(Client110QuestPackets.ProtectedSpecialChannelQuestIds.Where(id => id != 12392u)).Any());
-            Check.True(ReferenceEquals(account, session.Snapshot.Get<LocalAccountSnapshot>()));
-            Check.True(ReferenceEquals(assets, session.Snapshot.Get<LocalAssetsSnapshot>()));
+            Check.True(ReferenceEquals(before.Get<LocalAccountSnapshot>(), session.Snapshot.Get<LocalAccountSnapshot>()));
+            Check.True(ReferenceEquals(before.Get<LocalAssetsSnapshot>(), session.Snapshot.Get<LocalAssetsSnapshot>()));
             Check.True(ReferenceEquals(story, actor.Gameplay.Quests));
             Check.Equal(completed, actor.Gameplay.Quests.Cleared.ContainsKey(12392));
             Check.Equal(active, actor.Gameplay.Quests.Active.ContainsKey(12392));

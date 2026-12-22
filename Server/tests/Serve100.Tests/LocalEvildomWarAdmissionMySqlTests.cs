@@ -10,7 +10,8 @@ internal static class LocalEvildomWarAdmissionMySqlTests
 {
     public static IEnumerable<(string,Func<Task>)> MySqlCases()
     {
-        yield return("Evildom MySQL admission commits five strict one or four real member modes and cold reads complete shared limits",Commit);
+        yield return("Evildom MySQL admission commits five strict one or four real member modes and cold reads complete shared limits",()=>Commit(false));
+        yield return("110CN Evildom MySQL commits eight fatigue for two members and solo modes and verifies cold replay",()=>Commit(true));
         yield return("Evildom MySQL admission discards cancels and rolls back a late SQL failure for the entire group",Rollback);
         yield return("Evildom MySQL admission fences last member owner epoch revision and complete source asset conflicts",Conflicts);
         yield return("Evildom MySQL admission rejects forged partial groups and arbitrary character or asset plans before writing",InvalidPlans);
@@ -18,17 +19,17 @@ internal static class LocalEvildomWarAdmissionMySqlTests
         yield return("Evildom MySQL maintenance reset rolls back or commits one append and admits a new challenge without rewriting history",ResetAllowance);
         yield return("Evildom MySQL unlimited admissions preserve bounded and reset history while charging every fresh challenge",UnlimitedAdmissions);
     }
-    private static async Task Commit()
+    private static async Task Commit(bool client110)
     {
         foreach(ushort id in new ushort[]{0,1,2,4,6})
         {
-            await using var f=await Fixture.Create();var members=f.Plan(id);
+            await using var f=await Fixture.Create();var members=f.Plan(id,client110);
             using var write=await f.Store.PrepareAdmissionAsync(members,f.Token);
-            Check.Equal(id is 0 or 1?4:1,write.ProposedMembers.Length);
+            Check.Equal(id is 0 or 1?(client110?2:4):1,write.ProposedMembers.Length);
             for(int i=0;i<members.Length;i++)
             {
                 var source=members[i];var actual=write.ProposedMembers[i];
-                Check.Equal(LocalEntryPhase.Selected,actual.Account.Phase);Check.Equal((ushort)70,actual.Account.Selected!.Gameplay.Progression.Fatigue);
+                Check.Equal(LocalEntryPhase.Selected,actual.Account.Phase);Check.Equal((ushort)(client110?92:70),actual.Account.Selected!.Gameplay.Progression.Fatigue);
                 Check.Equal(source.Before.Revision+1,actual.Assets.Revision);Check.Equal(3,actual.Assets.Receipts.Count);
                 Check.Equal(source.Expected.Account,actual.Account.Account);
                 LocalEvildomWarAdmissionRules.ValidateCommitted(actual.Account,actual.Assets,source.Context,source.Mode);
@@ -204,9 +205,11 @@ internal static class LocalEvildomWarAdmissionMySqlTests
             }
             catch{if(lease is not null)await lease.DisposeAsync();await database.DisposeAsync();deadline.Dispose();throw;}
         }
-        public ImmutableArray<LocalEvildomWarAdmissionMember> Plan(ushort id=0)
+        public ImmutableArray<LocalEvildomWarAdmissionMember> Plan(ushort id=0,bool client110=false)
         {
-            var mode=LocalEvildomWarAdmissionTests.Mode(id);var selected=members.Take(mode.MemberCount).Reverse().ToImmutableArray();
+            var mode=LocalEvildomWarAdmissionTests.Mode(id);
+            if(client110)mode=mode with {MemberCount=(byte)(id is 0 or 1?2:1),Rules=mode.Rules with {Client110=true,NeedFatigue=8}};
+            var selected=members.Take(mode.MemberCount).Reverse().ToImmutableArray();
             var identities=selected.Select((m,i)=>new LocalEvildomWarAdmissionPartyMember(m.Account.Account,m.Account.OwnerGuid,m.Account.Epoch,m.Account.Selected!.Id,i+1)).ToImmutableArray();
             var common=LocalEvildomWarAdmissionTests.Context(selected[0].Account,mode,identities);
             return selected.Select((m,i)=>{var context=common with {SelectionGeneration=i+1};return new LocalEvildomWarAdmissionMember(m.Account,m.Assets!,context,mode,
