@@ -12,8 +12,12 @@ internal static class Client110MissedAwakeningTests
         var profile = Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH");
         if (!string.IsNullOrWhiteSpace(pvf) && !string.IsNullOrWhiteSpace(profile)
             && !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("S9A1_MYSQL_TEST_CONFIG")))
+        {
             yield return ("110CN actual PVF MySQL 851 and 368 missed first awakening only repairs the selected Lv56 Asura once",
                 () => RecoverOnSelection(pvf, profile));
+            yield return ("110CN actual PVF MySQL Host C4 commits missed awakening before ACK and projects skill 88 once per selection",
+                () => Client110MissedAwakeningHostTests.RecoverOnHostSelection(pvf, profile));
+        }
     }
 
     private static async Task RecoverOnSelection(string pvf, string profile)
