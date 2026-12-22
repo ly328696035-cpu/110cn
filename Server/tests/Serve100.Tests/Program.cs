@@ -93,6 +93,7 @@ internal static class Program
                 .Concat(suite=="full"?Group(nameof(Client110QuestClearedProjectionTests),Client110QuestClearedProjectionTests.FullCases()):[])
                 .Concat(suite=="full"?Group(nameof(Client110MainlineArrivalResourceTests),Client110MainlineArrivalResourceTests.Cases()):[])
                 .Concat(suite=="full"?Group(nameof(Client110AdvancedDungeonResourceFlowTests),Client110AdvancedDungeonResourceFlowTests.Cases()):[])
+                .Concat(Group(nameof(Client110LevelAccelerationResourceTests),Client110LevelAccelerationResourceTests.Cases(suite=="full")))
 .Concat(Group(nameof(Client110QuestStoryContinuationTests),Client110QuestStoryContinuationTests.Cases()))
 .Concat(Group(nameof(Client110QuestDropFlowTests),Client110QuestDropFlowTests.Cases()))
 .Concat(Group(nameof(Client110QuestClaimFlowTests),Client110QuestClaimFlowTests.Cases()))
