@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Text;
 using Serve100.Game;
 using Serve100.Host;
@@ -46,6 +47,55 @@ internal static partial class LocalDungeonSettlementTests
         f.Assets = session.Snapshot.Get<LocalAssetsSnapshot>()!;
         f.Run = session.Snapshot.Get<LocalDungeonState>()!;
         f.ActorSpace = session.Snapshot.Get<LocalDungeonActorSpace>();
+    }
+
+    private static async Task CheckMemorySelector(GameSession session, Fixture f, Client110AccelerationRoster roster,
+        ILocalQuestCatalog quests, bool designated)
+    {
+        const uint id = 100003275;
+        await session.SubmitAsync(new CoffinTown(f, designated ? roster : roster with { CharacterIds = [] }));
+        var frames = new List<WirePacket>();
+        var context = new RouteContext(session, (raw, _) =>
+        {
+            frames.Add(PacketCodec.Decode(raw, TransportKind.Game, PacketDirection.ServerToClient));
+            return ValueTask.CompletedTask;
+        }, (_, _) => ValueTask.CompletedTask) { ChannelId = 14, Client110Bridge = true, NativeChannelInformation = true };
+        var registry = new RouteRegistry(Client110DungeonModule.Routes([], quests));
+        async Task Select(uint target)
+        {
+            var request = PacketCodec.EncodeGame(PacketDirection.ClientToServer, LocalEntryPackets.RequestClass, 15, 1,
+                new PacketWriter().U32(target).Bytes());
+            var packet = PacketCodec.Decode(request, TransportKind.Game, PacketDirection.ClientToServer);
+            Check.True(registry.TryGet(packet.Key, out var handler));
+            await handler.HandleAsync(packet, context, default);
+        }
+        await Select(0);
+        byte[] permissions = frames.Single(p => p.Opcode == 5).Body;
+        var count = BinaryPrimitives.ReadUInt16LittleEndian(permissions);
+        Check.Equal(2 + count * 5, permissions.Length);
+        Check.Equal(designated ? 1 : 0, Enumerable.Range(0, count)
+            .Count(i => BinaryPrimitives.ReadUInt32LittleEndian(permissions.AsSpan(2 + 5 * i)) == id));
+        Check.Equal(1, frames.Count(p => p.Opcode == 27));
+        Check.True(frames.Any(p => p.Opcode == 1722) && frames.Any(p => p.Opcode == 1772));
+        Check.Equal((ushort)114, session.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay.Progression.Fatigue);
+        if (!designated)
+        {
+            Check.True(!frames.Any(p => p.Opcode == 2));
+            return;
+        }
+        Check.True(frames.Any(p => p.Opcode == 2), "Missing actor refresh for the single memory coffin slot");
+        byte[] actor = frames.Single(p => p.Opcode == 2).Body;
+        Check.Equal((byte)0, actor[0]);
+        Check.Equal(110, BinaryPrimitives.ReadInt32LittleEndian(actor.AsSpan(5 + 0x51)));
+        Check.Equal((byte)0, actor[5 + 0x21]);
+        Check.Equal(f.Account.Selected!.Id, BinaryPrimitives.ReadUInt16LittleEndian(actor.AsSpan(201)));
+        int job = 207 + BinaryPrimitives.ReadInt32LittleEndian(actor.AsSpan(203));
+        Check.Equal((byte)0x24, actor[job + 1]);
+        Check.Equal((byte)99, actor[job + 2]);
+        Check.True(frames.FindIndex(p => p.Opcode == 2) < frames.FindIndex(p => p.Opcode == 27));
+        frames.Clear();
+        await Select(id);
+        Check.True(frames.Select(p => p.Opcode).SequenceEqual(new ushort[] { 15 }));
     }
 
     private static async Task MemoryCoffin(string pvf, string profile)
@@ -119,6 +169,8 @@ internal static partial class LocalDungeonSettlementTests
         await Send(enter, LocalDungeonStatus.Rejected, false);
         f.Run = LocalDungeonState.Empty;
         bootstrap.Inner = owner;
+        await CheckMemorySelector(session, f, roster, quests, false);
+        await CheckMemorySelector(session, f, roster, quests, true);
         await EnterByChat(session, f, roster);
         await Send(shortcut, LocalDungeonStatus.Rejected);
         await Send(enter, LocalDungeonStatus.EntryReplay);

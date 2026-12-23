@@ -1,0 +1,21 @@
+{
+  "domain": "level_acceleration",
+  "functions": [
+    {
+      "rva": "0x21f1560",
+      "name": "LevelAcceleration_RefreshExtraMapCandidate",
+      "summary_cn": "选图候选刷新时，活动分支从当前地图取得候选，返回非零限制码会清空候选 ID 和有效标记。静态路径不能证明哪一项在玩家机器上触发。",
+      "related_opcodes": ["C15", "N2", "N27"],
+      "key_offsets": "0x21F15CD 调用 0x46DD460，0x21F15E0 E8CBD41F0085C0745F 调用 0x23EEAB0 并判断结果。非零路径 0x21F15F1 清 +0x29D4，0x21F1601 C787D829000000000000 清 +0x29D8。0x46DD4CE 调用 0x23F2A60，0x46DD513 取首条 ID。",
+      "verified_source": "110CN 47.0.16.0 SHA256 E33229FD15B3E331AC95D8ADD33F40BD8AAEFA9392C4BFB5173E51DE164DE22B，ImageBase 0x140000000。Capstone 5 x86-64 静态分析，函数名为人工标注。"
+    },
+    {
+      "rva": "0x23eeab0",
+      "name": "LevelAcceleration_SpecialDungeonRestriction",
+      "summary_cn": "记忆之棺对应特殊类型 6。检查多人状态及一觉、二觉阶段。不能仅从 N5 有副本编号断言客户端会显示图标。",
+      "related_opcodes": ["C15", "N2"],
+      "key_offsets": "0x23EEC76 取人数并比较 1。0x23EECF5 83FB06 分支对照 levelacceleration.etc 的 100003275 6。非多人分支 0x23EED12、0x23EED43 分别以索引 1、2 调用 0x23F1A90。0x23F1C70 跳表对应 0x23F1B75 与 0x23F1BA5，检查角色资料 +0x10 大于 0 与大于 1。0x23F1BBB 837810010F9FC3。N2 Mode0 0x4306584 C1E90483E107894DB0 取转职字节的觉醒阶段。未观察玩家运行时字段。",
+      "verified_source": "110CN 47.0.16.0 SHA256 E33229FD15B3E331AC95D8ADD33F40BD8AAEFA9392C4BFB5173E51DE164DE22B，ImageBase 0x140000000。Capstone 5 x86-64 静态分析，结合 WorldMap/Towers.wdm 和 Towers_lvacc.xui。"
+    }
+  ]
+}
