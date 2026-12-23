@@ -34,6 +34,8 @@ internal static partial class LocalDungeonSettlementTests
                 () => AwakeningStageAdmission(pvf, profile));
             yield return ("110CN level acceleration memory coffin gate 100 third awakening admission layer rollback and replay",
                 () => MemoryCoffin(pvf, profile));
+            yield return ("110CN level acceleration memory coffin cancel and reopen requires manual C16 before charging fatigue",
+                () => MemoryCoffin(pvf, profile, manualEntry: true));
         }
         yield return("110CN level acceleration MySQL clear grants once with rollback and cold replay",AccelerationSettlementStorage);
         yield return("Clear EXP MySQL atomic progression rollback cold replay and legacy receipts",ClearExperienceStorage);

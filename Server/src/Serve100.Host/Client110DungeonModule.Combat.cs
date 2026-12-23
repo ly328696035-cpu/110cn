@@ -1065,6 +1065,14 @@ public static partial class Client110DungeonModule
                     await SendReplyAsync(context, 41, sequence, Client110DungeonPackets.ReviveRejected(), token);
 
                 var actor = ResolveReturnedActor(character, context);
+                // Death Valley's left portal occupies [4,84) x [204,504). Restoring
+                // the last movement sample inside it immediately reopens the selector.
+                // Repeat the same landing on a retry until native town confirmation.
+                if (opcode == 132 && context.Client110Bridge
+                    && actor is { Town: 38, Area: 5, X: >= 4 and < 84, Y: >= 204 and < 504 }
+                    && context.Session.Snapshot.Get<LocalTownRecovery>() is { SelectorOnly: true } pending
+                    && pending.Current(outcome.Account))
+                    actor = actor with { X = 164 };
                 await SendNoticeAsync(context, 23, sequence, Client110EntryPackets.Area(actor), token);
                 await SendNoticeAsync(context, 24, sequence, Client110EntryPackets.Town(actor), token);
                 if (outcome.Assets is { } returnedAssets)

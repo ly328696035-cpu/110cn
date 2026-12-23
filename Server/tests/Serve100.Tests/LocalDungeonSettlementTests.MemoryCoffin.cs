@@ -50,7 +50,7 @@ internal static partial class LocalDungeonSettlementTests
     }
 
     private static async Task CheckMemorySelector(GameSession session, Fixture f, Client110AccelerationRoster roster,
-        ILocalQuestCatalog quests, bool designated)
+        ILocalQuestCatalog quests, bool designated, bool manualEntry = false)
     {
         const uint id = 100003275;
         await session.SubmitAsync(new CoffinTown(f, designated ? roster : roster with { CharacterIds = [] }));
@@ -61,9 +61,10 @@ internal static partial class LocalDungeonSettlementTests
             return ValueTask.CompletedTask;
         }, (_, _) => ValueTask.CompletedTask) { ChannelId = 14, Client110Bridge = true, NativeChannelInformation = true };
         var registry = new RouteRegistry(Client110DungeonModule.Routes([], quests));
+        ushort sequence = 0;
         async Task Select(uint target)
         {
-            var request = PacketCodec.EncodeGame(PacketDirection.ClientToServer, LocalEntryPackets.RequestClass, 15, 1,
+            var request = PacketCodec.EncodeGame(PacketDirection.ClientToServer, LocalEntryPackets.RequestClass, 15, ++sequence,
                 new PacketWriter().U32(target).Bytes());
             var packet = PacketCodec.Decode(request, TransportKind.Game, PacketDirection.ClientToServer);
             Check.True(registry.TryGet(packet.Key, out var handler));
@@ -80,7 +81,7 @@ internal static partial class LocalDungeonSettlementTests
         Check.Equal((ushort)114, session.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay.Progression.Fatigue);
         if (!designated)
         {
-            Check.True(!frames.Any(p => p.Opcode == 2));
+            Check.True(!frames.Any(p => p.Opcode is 2 or 1606));
             return;
         }
         Check.True(frames.Any(p => p.Opcode == 2), "Missing actor refresh for the single memory coffin slot");
@@ -92,13 +93,62 @@ internal static partial class LocalDungeonSettlementTests
         int job = 207 + BinaryPrimitives.ReadInt32LittleEndian(actor.AsSpan(203));
         Check.Equal((byte)0x24, actor[job + 1]);
         Check.Equal((byte)99, actor[job + 2]);
-        Check.True(frames.FindIndex(p => p.Opcode == 2) < frames.FindIndex(p => p.Opcode == 27));
+        int stageIndex = frames.FindIndex(p => p.Opcode == 1606);
+        Check.True(frames.FindIndex(p => p.Opcode == 2) < stageIndex && stageIndex < frames.FindIndex(p => p.Opcode == 27));
+        byte[] states = frames.Single(p => p.Opcode == 1606).Body;
+        Check.Equal(13, states.Length);
+        Check.Bytes([2, 2, 2], states[2..5]);
+        Check.Equal((byte)0, states[2 + 6]);
+        Check.Equal(0u, BinaryPrimitives.ReadUInt32LittleEndian(states.AsSpan(9)));
+        Check.Bytes([0, 0, 2, 2, 2, 2, 4, 2, 0, 0, 0, 0, 0], Client110DungeonPackets.MemoryCoffinSelectorInfo(0x11));
+        Check.True(!frames.Any(p => p.Opcode is 16 or 28 or 29));
         frames.Clear();
         await Select(id);
         Check.True(frames.Select(p => p.Opcode).SequenceEqual(new ushort[] { 15 }));
+        Check.Equal((ushort)114, session.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay.Progression.Fatigue);
+        // Cancel at the actual red gate, then repeat before the first town position report.
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            frames.Clear();
+            var cancel = PacketCodec.Decode(PacketCodec.EncodeGame(PacketDirection.ClientToServer,
+                LocalEntryPackets.RequestClass, 132, ++sequence, []), TransportKind.Game, PacketDirection.ClientToServer);
+            Check.True(registry.TryGet(cancel.Key, out var handler));
+            await handler.HandleAsync(cancel, context, default);
+            Check.True(frames.Select(p => p.Opcode).SequenceEqual(new ushort[] { 23, 24 }));
+            Check.Equal((ushort)164, BinaryPrimitives.ReadUInt16LittleEndian(frames[0].Body.AsSpan(10)));
+            Check.Equal((ushort)164, BinaryPrimitives.ReadUInt16LittleEndian(frames[1].Body.AsSpan(12)));
+            Check.Equal((ushort)271, BinaryPrimitives.ReadUInt16LittleEndian(frames[0].Body.AsSpan(12)));
+            Check.Equal((ushort)271, BinaryPrimitives.ReadUInt16LittleEndian(frames[1].Body.AsSpan(14)));
+            Check.True(session.Snapshot.Get<LocalTownRecovery>() is { SelectorOnly: true });
+            Check.Equal((ushort)114, session.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay.Progression.Fatigue);
+        }
+        Check.True((await session.SubmitAsync(new LocalTownRecoveryConfirmedCommand())).Outcome
+            is LocalTownRecoveryOutcome { Restored: true });
+        if (manualEntry)
+        {
+            frames.Clear();
+            await Select(0);
+            await Select(id);
+            Check.Equal(1, frames.Count(p => p.Opcode == 1606));
+            Check.True(!frames.Any(p => p.Opcode is 16 or 28 or 29));
+            Check.Equal((ushort)114, session.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay.Progression.Fatigue);
+            frames.Clear();
+            var body = new PacketWriter(25).U32(id).U8(2)
+                .U16(0).U8(0).U8(0).U16(0).U32(0).U8(0).U32(0).U8(0).U32(0).Bytes();
+            var enter = PacketCodec.Decode(PacketCodec.EncodeGame(PacketDirection.ClientToServer,
+                LocalEntryPackets.RequestClass, 16, ++sequence, body), TransportKind.Game, PacketDirection.ClientToServer);
+            Check.True(registry.TryGet(enter.Key, out var handler));
+            Check.Equal("LocalDungeonEntryStarted", (await handler.HandleAsync(enter, context, default)).Outcome);
+            Check.True(frames.Where(p => p.Opcode is 16 or 28 or 29).Select(p => p.Opcode)
+                .SequenceEqual(new ushort[] { 16, 28, 29 }));
+            Check.Equal((ushort)112, session.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay.Progression.Fatigue);
+        }
+        f.Account = session.Snapshot.Get<LocalAccountSnapshot>()!;
+        f.Assets = session.Snapshot.Get<LocalAssetsSnapshot>()!;
+        f.Run = session.Snapshot.Get<LocalDungeonState>()!;
     }
 
-    private static async Task MemoryCoffin(string pvf, string profile)
+    private static async Task MemoryCoffin(string pvf, string profile, bool manualEntry = false)
     {
         const uint id = 100003275;
         using var provider = new PvfResourceProvider(pvf, profile, budgetPolicy: ResourceBudgetPolicy.Client110);
@@ -115,7 +165,7 @@ internal static partial class LocalDungeonSettlementTests
         Check.Equal(100, towns.DungeonGate(38, 5)!.Value);
         var bootstrap = new CoffinSession();
         await using var session = new GameSession(8, bootstrap);
-        await using var f = await Seed("memory-coffin", owner: session.Id);
+        await using var f = await Seed(manualEntry ? "coffin-manual" : "memory-coffin", owner: session.Id);
         var original = f.Account.Selected!;
         var updated = original with { Level = 99, Gameplay = original.Gameplay with
         {
@@ -127,6 +177,7 @@ internal static partial class LocalDungeonSettlementTests
         { write.Commit(); f.Account = write.ProposedAccount; f.Assets = write.ProposedAssets; }
         var current = f.Account.Selected!;
         var gate = current with { Town = 38, Area = 5, X = 20, Y = 271, Revision = current.Revision + 1 };
+        Check.True(towns.AllowsPosition(gate with { Client110LevelAcceleration = true }, new(38, 5, 164, 271, 5)));
         using (var write = await f.Store.PrepareSaveAsync(f.Account, f.Account with { Selected = gate, Characters = [gate] }, false, default))
         { write.Commit(); f.Account = write.Proposed; }
         f.Assets = await f.Store.ReadAssetsAsync(f.Account, default);
@@ -170,8 +221,8 @@ internal static partial class LocalDungeonSettlementTests
         f.Run = LocalDungeonState.Empty;
         bootstrap.Inner = owner;
         await CheckMemorySelector(session, f, roster, quests, false);
-        await CheckMemorySelector(session, f, roster, quests, true);
-        await EnterByChat(session, f, roster);
+        await CheckMemorySelector(session, f, roster, quests, true, manualEntry);
+        if (!manualEntry) await EnterByChat(session, f, roster);
         await Send(shortcut, LocalDungeonStatus.Rejected);
         await Send(enter, LocalDungeonStatus.EntryReplay);
         Check.Equal((ushort)112, f.Account.Selected!.Gameplay.Progression.Fatigue);

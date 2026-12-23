@@ -133,6 +133,20 @@ public static class Client110DungeonPackets
     // Native ACK15 (0x3f5a490): success returns immediately with 1B [1].
     public static byte[] SelectAccepted() => [1];
 
+    // N1606 (0x23eda00): two bytes, seven indexed special-dungeon states,
+    // then a U32 count and that many U32 entries. No optional entries here.
+    public const ushort AccelerationDungeonInfoOpcode = 1606;
+    public static byte[] MemoryCoffinSelectorInfo(byte equipmentSlotMask)
+    {
+        // A second-awakened actor has passed job selection and both advancements.
+        // Unavailable slot tasks keep the client's missing-state value (0x23f051f).
+        // Index 6 must be pending (0) for the level-99 candidate at 0x23f1615.
+        byte Slot(int bit) => (equipmentSlotMask & bit) != 0 ? (byte)2 : (byte)4;
+        return new PacketWriter(13).U8(0).U8(0)
+            .U8(2).U8(2).U8(2).U8(Slot(1)).U8(Slot(2)).U8(Slot(16)).U8(0)
+            .U32(0).Bytes();
+    }
+
     // Native ACK15 (0x3f5a490): dispatcher reads U16(errorCode); only errorCode == 22 reads U8(memberSlot) (4B),
     // all other failure codes (including 4) are 3B [0, errLo, errHi].
     public static byte[] SelectRejected(ushort errorCode, byte slot = 0)

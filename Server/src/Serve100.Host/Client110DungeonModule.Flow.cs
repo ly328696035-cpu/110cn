@@ -251,13 +251,18 @@ public static partial class Client110DungeonModule
                 await SendReplyAsync(context, 15, packet.Sequence, Client110DungeonPackets.SelectAccepted(), token);
                 if (outcome.Run.Gate == LocalAbaddonRules.Gate)
                     await SendAbaddonView110Async(context, packet.Sequence, token);
-                // The 99-level event page has one slot. Its client-side filter also reads the
-                // current actor's awakening and acceleration fields, which N5 does not carry.
-                if (outcome.Run.Gate == 100 && selected is { Town: 38, Area: 5, Level: 99 }
+                // N2 identifies the actor. N1606 supplies the separate special-dungeon
+                // state used by the event guide. Neither packet grants admission.
+                if (context.Client110Bridge && outcome.Run.Gate == 100 && selected is { Town: 38, Area: 5, Level: 99 }
                     && selected.Gameplay.Progression.GrowType >> 4 == 2
                     && outcome.Run.Permissions.Contains(100003275u)
                     && Client110AccelerationRoster.Enabled(context.Session.Snapshot, outcome.Account, selected.Id))
+                {
                     await SendNoticeAsync(context, 2, packet.Sequence, LocalActorProjection.Mode0(ctx110, actor), token);
+                    await SendNoticeAsync(context, Client110DungeonPackets.AccelerationDungeonInfoOpcode, packet.Sequence,
+                        Client110DungeonPackets.MemoryCoffinSelectorInfo(actor.EquipmentSlotMask), token);
+                    await context.RecordResultAsync("Client110MemoryCoffinSelector", "Gate=100 Stage=6 Pending=true");
+                }
                 await SendNoticeAsync(context, 36, packet.Sequence, Client110EntryPackets.Fatigue(actor), token);
                 await SendNoticeAsync(context, 5, packet.Sequence, BuildPermissionsN5(selected, outcome.Run.Permissions), token);
                 if (outcome.Run.Gate == LocalWatcherRules.Gate)
