@@ -609,6 +609,9 @@ public sealed record LocalDungeonSelectCommand(uint Target) : SessionCommand
 public sealed record LocalOperationHopeSelectCommand : SessionCommand;
 public sealed record LocalDungeonEnterCommand(uint Dungeon, bool NormalOptions, uint QuestHint, bool TrainingOptions=false) : SessionCommand
 {
+    [JsonIgnore] internal (ushort Character, long Epoch)? MemoryCoffinOwner { get; private init; }
+    public static LocalDungeonEnterCommand MemoryCoffin(ushort character, long epoch) =>
+        new(100003275, true, 0) { Difficulty = 2, MemoryCoffinOwner = (character, epoch) };
     public byte Difficulty { get; init; }
     public ushort ChallengeStage { get; init; }
     public bool DirectMoveReplaceActive { get; init; }
@@ -1271,6 +1274,23 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 }
                 return await Selector(LocalDungeonStatus.SelectorOpened,selector,true);
             case LocalDungeonEnterCommand enter:
+                if(enter.MemoryCoffinOwner is {} requested)
+                {
+                    // A private town shortcut must pass the same selector and admission as the red gate.
+                    // Keep the selector local so a failed entry cannot strand the session in Selecting.
+                    if(requested!=(character.Id,account.Epoch)||account.Phase!=LocalEntryPhase.TownReady
+                        ||channel is not (null or {Kind:LocalChannelKind.Town,Ready:true})
+                        ||run.Phase!=LocalDungeonPhase.Idle||character is not {Town:38,Area:5,Level:99}
+                        ||character.Gameplay.Progression.GrowType>>4!=2||!admissionCharacter.Client110LevelAcceleration
+                        ||enter is not {Dungeon:100003275,Difficulty:2,DirectMoveReplaceActive:false,SharedIdentity:null})
+                        return Result(LocalDungeonStatus.Rejected,run,reason:"Memory coffin requires its designated solo town character");
+                    var selection=await ExecuteAsync(new LocalDungeonSelectCommand(enter.Dungeon){Client110Native=true},context,token);
+                    if(selection.Outcome is not LocalDungeonOutcome {Result:LocalDungeonStatus.SelectorOpened,
+                        Run:{Gate:100,Phase:LocalDungeonPhase.Selecting} granted}||!granted.Current(account))
+                        return Result(LocalDungeonStatus.Rejected,run,reason:"Memory coffin selector is unavailable");
+                    run=granted;
+                    current=true;
+                }
                 if(!current)
                     return Unavailable(enter.Dungeon,"No current selector owner or active run");
                 if(!enter.NormalOptions&&!enter.TrainingOptions)

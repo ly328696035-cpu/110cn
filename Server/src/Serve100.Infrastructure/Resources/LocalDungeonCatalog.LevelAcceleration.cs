@@ -15,7 +15,7 @@ public sealed partial class LocalDungeonCatalog
     {
         public bool Eligible(int gate, LocalCharacter character) =>
             character.Client110LevelAcceleration && character.Gameplay.Initialized &&
-            Gates.Contains(gate) && (Definition.Client110AccelerationAwakening == 0
+            Gates.Contains(gate) && (Definition.Client110AccelerationAwakening is 0 or 3
                 ? Levels.Contains(character.Level)
                 : Client110AccelerationAwakening.Eligible(character, Definition.Client110AccelerationAwakening));
     }
@@ -139,6 +139,19 @@ public sealed partial class LocalDungeonCatalog
                 throw new InvalidDataException($"Invalid level acceleration dungeon conditions {id}");
             if (awakening)
                 parsed = PrepareAccelerationAwakening(parsed, special.Stage, maps, monsters, objectTypes, budget);
+            if (id == 100003275)
+            {
+                // The third awakening is also the regular, paid level-99 stage. Its PVF kind is 6.
+                var kinds = Numbers(Block(text, "special dungeon info"));
+                if (Numbers(Section(text, "third awakening dungeon")) is not [100003275, 99]
+                    || kinds.Length % 2 != 0 || !kinds.Chunk(2).Where(pair => pair[0] == id).Select(pair => pair[1]).SequenceEqual([6L])
+                    || !string.IsNullOrWhiteSpace(Block(text, "third awakening dungeon need item"))
+                    || !gates.SetEquals([100]) || !stage.Levels.SetEquals([99]) || stage.Experience != 433698606
+                    || parsed is not { EntryFatigueCost: 2, MaximumPartyMembers: 1, Start.MapId: 100008312 }
+                    || !parsed.Rooms.Any(room => Client110AccelerationAwakening.MemoryLayer(parsed, room)))
+                    throw new InvalidDataException("Unexpected level acceleration memory coffin configuration");
+                parsed = parsed with { Client110AccelerationAwakening = 3 };
+            }
             LocalMainlineDungeonCatalog.RequireReachable(parsed);
 
             // 连战仅限同一入口的已登记活动图。两张觉醒专用图还须匹配其指定的前置关卡。

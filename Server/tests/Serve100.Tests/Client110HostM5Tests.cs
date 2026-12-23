@@ -552,6 +552,11 @@ public static class Client110HostM5Tests
         var inRoom2 = await fixture.AddPeerAsync(16, "房主F", town: 38, area: 1, channelId: 19);
 
         const string areaText = "你好110城镇";
+        var denied = await fixture.DispatchAsync(speaker, Client110SocialPackets.ChatOpcode, C17Body(3, "#进入记忆之棺"));
+        Check.Equal("Client110MemoryCoffinRejected", denied.Outcome);
+        Check.Equal(0, fixture.Frames[sameTown.Session].Count);
+        Check.Equal(LocalServerNoticePackets.Opcode, fixture.Frames[speaker.Session].Last().Opcode);
+        fixture.Frames[speaker.Session].Clear();
         var areaResult = await fixture.DispatchAsync(speaker, Client110SocialPackets.ChatOpcode, C17Body(3, areaText), sequence: 7);
         Check.Equal("Client110ChatDelivered", areaResult.Outcome);
         Check.True(fixture.Records[speaker.Session].Any(r => r.Outcome == "Client110ChatDelivered"), "Plain chat diagnostic record missing");

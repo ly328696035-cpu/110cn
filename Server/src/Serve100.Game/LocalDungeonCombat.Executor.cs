@@ -255,6 +255,10 @@ public sealed partial class LocalDungeonCombatExecutor(ILocalAssetsStore store,I
         if(index==0&&LocalDungeonSettlementRules.IsGraveyardTerminal(run))
             return Result(LocalDungeonCombatStatus.Rejected,actor,"The graveyard NPC survives the terminal movie");
         bool cinematic=LocalDungeonCinematicDestroy.Matches(report,run.Definition!,room,index,character.Id);
+        if(index==0&&Client110AccelerationAwakening.MemoryLayer(run.Definition,room)
+            &&(!LocalDungeonScriptTerminal.AwakeningLayerLoaded(run)||!LocalDungeonScriptTerminal.AwakeningBattleEnded(run,room)
+                ||!LocalDungeonScriptTerminal.ReportMatches(report,run)))
+            return Result(LocalDungeonCombatStatus.Rejected,actor,"Memory coffin requires the loaded terminal after all three APCs");
         if(run.Definition?.Id==LocalAventusStory.Dungeon&&room.MapId==100003323&&index is 1 or 2 or 3 or 4 or 6&&!cinematic)
             return Result(LocalDungeonCombatStatus.Rejected,actor,"Aventus companions require their zero-reward final movie destruction");
         if(run.Definition?.Id==400000186&&room.MapId==400000708&&!cinematic)

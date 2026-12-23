@@ -28,7 +28,8 @@ public static class LocalDungeonScriptTerminal
     // Both resource scenes declare the same logical terminal at monster index0.
     // Reproject its existing identity; it must retain one receipt across scenes.
     public static bool SharedAwakeningLayer(LocalDungeonDefinition? definition,LocalDungeonRoom room)
-        =>definition is {Id:100000194,MazeIndex:0}&&definition.QuestConnections.SetEquals([6422])
+        =>Client110AccelerationAwakening.MemoryLayer(definition,room)
+            ||definition is {Id:100000194,MazeIndex:0}&&definition.QuestConnections.SetEquals([6422])
             &&room is {MapId:100000355,X:1,Y:0}&&room.MapAliases.SetEquals([100000442])
             &&room.Monsters.Length>0&&room.Monsters[0] is {Code:107009972,Level:100,Type:3,Dummy:true,BlocksRoom:true,AiScriptIndex:null}
             &&room.CinematicLayer is {MapId:100000442,X:1,Y:0} layer&&layer.Companions.IsEmpty
@@ -36,7 +37,8 @@ public static class LocalDungeonScriptTerminal
     public static bool AwakeningLayerLoaded(LocalDungeonState run)=>run.InCinematicLayer&&run.Room is {} room
         &&SharedAwakeningLayer(run.Definition,room)&&run.InitializedLayers.Contains((room.X,room.Y));
     public static bool AwakeningBattleEnded(LocalDungeonState run,LocalDungeonRoom room)
-        =>room.Monsters.Length==4&&room.Monsters.Skip(1).Select(m=>m.Code).SequenceEqual(Prerequisites)
+        =>room.Monsters.Length==4&&(Client110AccelerationAwakening.MemoryLayer(run.Definition,room)
+            ||room.Monsters.Skip(1).Select(m=>m.Code).SequenceEqual(Prerequisites))
             &&Enumerable.Range(0,3).All(i=>room.Monsters[i+1].AiScriptIndex==(byte)i
                 &&run.DeadActors.Contains(checked((ushort)(LocalDungeonNavigation.ActorBase(run)+i+1))));
     public static bool IsTarget(LocalDungeonState run,LocalDungeonRoom room,LocalDungeonMonster monster)

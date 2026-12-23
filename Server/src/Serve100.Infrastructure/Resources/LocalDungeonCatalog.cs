@@ -1096,18 +1096,21 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                     {Companions=layerCompanions.Select(c=>c with {CreditsPlayerKills=false}).ToImmutableArray(),
                         PassiveObjectCodes=PassiveObjects(layerText,allowZero:true),NpcTemplates=UnconditionalNpcs(layerText)};
             }
-            if(id==100000194&&maze==0&&map==100000355&&x==1&&y==0)
+            bool memoryCoffin=isClient110&&id==100003275&&map==100008313;
+            if((id==100000194&&map==100000355||memoryCoffin)&&maze==0&&x==1&&y==0)
             {
-                if(!aliases.SetEquals([100000442])||actors.Count!=1
-                    ||actors[0] is not {Code:107009972,Level:100,Type:3,Dummy:true,BlocksRoom:true})
+                uint terminalMap=memoryCoffin?100008314u:100000442u;
+                if(!aliases.SetEquals([terminalMap])||actors.Count!=(memoryCoffin?4:1)
+                    ||actors[0] is not {Code:107009972,Type:3,Dummy:true,BlocksRoom:true}
+                    ||actors[0].Level!=(memoryCoffin?99:100))
                     throw new InvalidDataException("Awakening layer terminal declaration changed");
-                string layerText=readMap(100000442);
+                string layerText=readMap(terminalMap);
                 if(Regex.Matches(layerText,@"(?m)^\[/?monster\]\s*$").Count!=2
                     ||!Regex.IsMatch(Block(layerText,"monster"),@"\A\s*107009972\s+1\s+0\s+-?\d+\s+-?\d+\s+-?\d+\s+1\s+1\s+`\[fixed\]`\s+`\[dummy\]`\s+`\[boss\]`\s*\z")
                     ||!string.IsNullOrWhiteSpace(Block(layerText,"ai character",optional:true)))
                     throw new InvalidDataException("Awakening layer must contain only the shared script terminal");
-                hash.AppendData(BitConverter.GetBytes(100000442U));hash.AppendData(SHA256.HashData(Encoding.UTF8.GetBytes(layerText)));
-                cinematic=new(Width(x),Width(y),100000442,[actors[0]],0)
+                hash.AppendData(BitConverter.GetBytes(terminalMap));hash.AppendData(SHA256.HashData(Encoding.UTF8.GetBytes(layerText)));
+                cinematic=new(Width(x),Width(y),terminalMap,[actors[0]],0)
                     {PassiveObjectCodes=PassiveObjects(layerText,allowZero:true),NpcTemplates=UnconditionalNpcs(layerText)};
             }
             // Matched White Night quest3204: CHANGE MAP enters53501 then returns

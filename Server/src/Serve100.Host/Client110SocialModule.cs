@@ -1059,6 +1059,9 @@ public static class Client110SocialModule
             if (gmBridge is not null && req.Text.StartsWith("//", StringComparison.Ordinal))
                 return await HandleGmChatAsync(packet, req, speaker, context, gmBridge, token);
 
+            if (req is { Kind: 3, Text: "#进入记忆之棺" })
+                return await EnterMemoryCoffinAsync(packet, sender, token);
+
             context = BindSpeakerReplies(sender);
             // 1. Megaphone (standard consumable deduction + 188B N14 + N118 server/channel broadcast)
             if (LocalChatRules.MegaphoneItem(req.Kind) != 0)
@@ -1161,6 +1164,32 @@ public static class Client110SocialModule
                 "Client110ChatDelivered",
                 $"kind={req.Kind}; actor={speaker.Id}; recipients={recipients}; chars={req.Text.Length}");
             return new("Client110ChatDelivered", $"kind={req.Kind}");
+        }
+
+        private async ValueTask<RouteResult> EnterMemoryCoffinAsync(WirePacket packet, ChatPeer sender, CancellationToken token)
+        {
+            var context = BindSpeakerReplies(sender);
+            async ValueTask<RouteResult> Denied(string message)
+            {
+                await RejectChatAsync(context, packet.Opcode, packet.Sequence, message, token);
+                return new("Client110MemoryCoffinRejected");
+            }
+            if (ResolvePartyId(parties, context) is not null || ResolveBakalRaidId(bakalRaid, context) is not null)
+                return await Denied("记忆之棺仅限单人进入，请先退出队伍。");
+            if (sender.Character is not { Town: 38, Area: 5, Level: 99 }
+                || context.Session.Snapshot.Get<LocalChannelState>() is not { Kind: LocalChannelKind.Town, Ready: true }
+                || !sender.Current())
+                return await Denied("请使用99级二觉活动角色，在亡者峡谷城镇内输入指令。");
+
+            var result = await context.Session.SubmitAsync(LocalDungeonEnterCommand.MemoryCoffin(sender.Character.Id, sender.Epoch), token);
+            if (result.Outcome is not LocalDungeonOutcome { Result: LocalDungeonStatus.EntryStarted } entered)
+                return await Denied(result.Outcome is LocalDungeonOutcome { Rejection: LocalDungeonRejection.FatigueUnavailable }
+                    ? "疲劳值不足，无法进入记忆之棺。" : "请确认已指定活动角色、完成二觉并退出选图界面。");
+            await context.SendAsync(AckFrame(packet.Opcode, packet.Sequence, LocalChatPackets.Reply(true)), token);
+            await context.SendAsync(NoticeFrame(27, Client110DungeonPackets.EmptyN27(), packet.Sequence), token);
+            await Client110DungeonModule.SendEntryCoreAsync(entered, Client110DungeonModule.WithBridgeFlag(context),
+                packet.Sequence, acknowledgeEntry: false, token);
+            return new("Client110MemoryCoffinEntered");
         }
 
         private async ValueTask<RouteResult> HandleGmChatAsync(

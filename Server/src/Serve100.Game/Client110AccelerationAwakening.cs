@@ -4,12 +4,22 @@ namespace Serve100.Game;
 // A character who left the result menu may still enter at the original town gate.
 public static class Client110AccelerationAwakening
 {
+    public static bool MemoryLayer(LocalDungeonDefinition? definition, LocalDungeonRoom room) =>
+        definition is { Id: 100003275, MazeIndex: 0, BossX: 1, BossY: 0, QuestConnections.IsEmpty: true }
+        && room is { MapId: 100008313, X: 1, Y: 0, Monsters: [
+            { Code: 107009972, Level: 99, Type: 3, Dummy: true, BlocksRoom: true, AiScriptIndex: null },
+            { Code: 25537, AiScriptIndex: 0, BlocksRoom: true },
+            { Code: 5549, AiScriptIndex: 1, BlocksRoom: true },
+            { Code: 10556, AiScriptIndex: 2, BlocksRoom: true }],
+            CinematicLayer: { MapId: 100008314, X: 1, Y: 0, Companions.IsEmpty: true, Monsters: [var terminal] } }
+        && room.MapAliases.SetEquals([100008314]) && terminal == room.Monsters[0];
+
     public static bool Eligible(LocalCharacter character, byte stage)
     {
         byte packed = character.Gameplay.Progression.GrowType;
         int branch = packed & 15;
-        return stage is 1 or 2 && character.Gameplay.Initialized && character.Job <= 16
-            && character.Level >= (stage == 1 ? 51 : 75) && character.Level < 110
+        return stage is 1 or 2 or 3 && character.Gameplay.Initialized && character.Job <= 16
+            && character.Level >= (stage switch { 1 => 51, 2 => 75, _ => 100 }) && character.Level < 110
             && (packed >> 4) == stage - 1
             && (character.Job is 9 or 10 ? branch == 0 : branch is >= 1 and <= 5);
     }
@@ -57,8 +67,21 @@ public static class Client110AccelerationAwakening
     {
         var definition = run.Definition!;
         byte stage = definition.Client110AccelerationAwakening;
-        if (!designated || skills is null || !Eligible(character, stage)
-            || !run.DungeonCleared || run.CharacterId != character.Id || run.RunId == Guid.Empty
+        if (!designated || skills is null || !run.DungeonCleared || run.CharacterId != character.Id || run.RunId == Guid.Empty)
+            throw new InvalidDataException("Level acceleration awakening requires its designated character and cleared run");
+        if (stage == 3)
+        {
+            if (run is not { Gate: 100, RewardLevel: 99, Room: { } room }
+                || definition is not { Difficulty: 2, DisableExperience: true, DisableClearReward: true,
+                    EntryFatigueCost: 2, RoomFatigueCost: 0, Client110LevelAccelerationExperience: 433698606 }
+                || !MemoryLayer(definition, room) || !run.InitializedLayers.Contains((room.X, room.Y))
+                || !LocalDungeonScriptTerminal.AwakeningBattleEnded(run, room)
+                || !run.DeadActors.Contains(LocalDungeonNavigation.ActorBase(run)))
+                throw new InvalidDataException("Memory coffin requires the completed battle and terminal");
+            // Preserve the normal level-99 experience path without skipping a missing earlier advancement.
+            if (!Eligible(character, stage)) return character;
+        }
+        else if (!Eligible(character, stage)
             || definition is not { Difficulty: 2, DisableExperience: true, DisableClearReward: true,
                 DisableDrops: true, EntryFatigueCost: 0, RoomFatigueCost: 0, Client110LevelAccelerationExperience: 0 }
             || (stage, definition.Id, run.Gate) is not ((1, 9582, 7) or (2, 9583, 17))
