@@ -68,6 +68,10 @@ internal static class Client110WorldMapProjection
     {
         var shared = LocalAccountQuestRules.CollectClearedIds(account, quests);
         bool accelerated = Client110AccelerationRoster.Enabled(snapshot, account, actor.Id);
+        // Only postwar Ghent has the West Herring dock and the road to the
+        // Wahrheit. Choose this phase before evaluating the old palace road.
+        if (accelerated && actor.Level is >= 103 and <= 109)
+            Passage(13595, 94, 13594);
         foreach (var (id, level, closedBy) in Locations)
         {
             bool forced = id == 21046 && accelerated && actor.Level == 109;
@@ -106,6 +110,21 @@ internal static class Client110WorldMapProjection
         {
             ChestGate(12385, 12384);
             ChestGate(12395, 12394);
+        }
+
+        // Only the destroyed town has the gate to Sanctuary. Keep the same
+        // route for the departure after leveling up in either wing.
+        if (actor.Level == 102 || (actor.Level == 103 && town == 143))
+        {
+            if (!flags.Contains(12384) && !flags.Contains(12394))
+            {
+                ChestGate(12384, 12383);
+                ChestGate(12394, 12383);
+            }
+            if (flags.Contains(12384) || flags.Contains(12394))
+                Passage(12881, 100, 12880);
+            if (flags.Contains(12881) && !flags.Contains(12885) && !flags.Contains(12912))
+                Passage(12911, 101, 12909);
         }
 
         void ChestGate(ushort id, ushort prerequisite)
