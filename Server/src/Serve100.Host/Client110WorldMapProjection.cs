@@ -99,6 +99,23 @@ internal static class Client110WorldMapProjection
                 Passage(5935, 84, 5933); // Black Market and the road from Harlem to 35/2
         }
 
+        // Both Chest Town phases have the road to 80/3. Only the destination
+        // needs a branch-specific flag. Never project the phase switches.
+        if (actor.Level is 100 or 101 && !flags.Contains(12385) && !flags.Contains(12395)
+            && !actor.Gameplay.Quests.Active.ContainsKey(12385) && !actor.Gameplay.Quests.Active.ContainsKey(12395))
+        {
+            ChestGate(12385, 12384);
+            ChestGate(12395, 12394);
+        }
+
+        void ChestGate(ushort id, ushort prerequisite)
+        {
+            if (quests.Get(id) is { Targets.IsEmpty: false } quest
+                && quest.Targets.Any(target => target.Matches(actor))
+                && !quest.NonTargets.Any(target => target.Matches(actor)))
+                Passage(id, 98, prerequisite);
+        }
+
         void Passage(ushort id, byte level, ushort prerequisite)
         {
             if (!flags.Contains(id) && !flags.Contains(prerequisite) && !actor.Gameplay.Quests.Active.ContainsKey(id)

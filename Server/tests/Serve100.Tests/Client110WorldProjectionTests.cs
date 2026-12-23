@@ -15,6 +15,7 @@ internal static class Client110WorldProjectionTests
         yield return ("110CN world access refreshes designation and withdrawal without hiding accepting or active quests", Transitions);
         yield return ("110CN world access map levels, channel, phase and selection boundaries", Boundaries);
         yield return ("110CN Kronos Island from Slough after Anton and onwards to Metro Center", KronosIsland);
+        yield return ("110CN Dark Order Lv100 after memory coffin reaches Chest Town gate 162 without changing the story", DarkOrder);
         yield return ("110CN Central Park and Harlem roads, Lv104 Kronos return and exits after leveling", LaterPassages);
         yield return ("110CN world access before designated level30 West Coast and Alfheim without mainline", () => Projection(30, true, false));
         yield return ("110CN world access before capsule level100 retains locations after reentry", () => Projection(100, false, true));
@@ -200,6 +201,82 @@ internal static class Client110WorldProjectionTests
         Check.True(!(await Flags(active)).Contains(3779u) && !routes.AllowsTransition(active, airport, island));
         var cleared = WithStory(story with { Cleared = story.Cleared.Add(3779, 1) });
         Check.True((await Flags(cleared, roster with { CharacterIds = [] })).Contains(3779u));
+    }
+
+    private static async Task DarkOrder()
+    {
+        using var provider = new PvfResourceProvider(Environment.GetEnvironmentVariable("DNF110_PVF_PATH")!,
+            Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH")!, budgetPolicy: ResourceBudgetPolicy.Client110);
+        var quests = new LocalQuestCatalog(provider);
+        quests.Prepare();
+        var roads = new LocalTownRoutes(provider);
+        roads.Prepare();
+        var store = new Client110BakalRaidTests.InMemoryBakalMailStore();
+        var entry = new LocalEntryExecutor(store, new LocalEntryTests.SyntheticTemplates(), roads, quests);
+        var dungeons = new LocalDungeonExecutor(store, roads, new LocalDungeonCatalog(provider, quests), entry, store, quests);
+        await using var session = new GameSession(16, new Executor(dungeons));
+        var context = new RouteContext(session, (_, _) => ValueTask.CompletedTask, (_, _) => ValueTask.CompletedTask)
+            { Client110Bridge = true };
+        var original = TownRouteCatalogTests.Character(100);
+        var actor = original with { Town = 38, Area = 0, X = 2600, Y = 220, Gameplay = original.Gameplay with
+            { Initialized = true, Progression = new(0, 13, 0, 36, 55, 156,
+                LocalProgressionRules.DayKey(DateTimeOffset.UtcNow), 100, 80) { GrowType = 0x34 } } };
+        var account = new LocalAccountSnapshot(LocalAccountSnapshot.LocalAccount, session.Id, 2, LocalEntryPhase.TownReady, [actor], actor);
+        var roster = new Client110AccelerationRoster(account.Account, session.Id, account.Epoch, [actor.Id]);
+        var town = new LocalChannelState(LocalChannelKind.Town, true);
+        async Task<uint[]> Flags(LocalCharacter current, bool designated = true)
+        {
+            var selected = account with { Selected = current, Characters = [current] };
+            await session.SubmitAsync(new Seed(selected, designated ? roster : roster with { CharacterIds = [] }, town));
+            var flags = Client110QuestsCommerceModule.BuildClearedQuestIds(current, true, quests, selected, context);
+            Check.Bytes(Client110QuestPackets.ClearedQuests(flags), Client110DungeonModule.BuildClearedQuestsN342(current, true, quests, context));
+            Check.True(ReferenceEquals(current.Gameplay.Quests, session.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay.Quests));
+            return flags;
+        }
+        var chest = new LocalTownPoint(80, 0, 130, 220, 5);
+        var gate = new LocalTownPoint(80, 3, 180, 160, 5);
+        Check.True(roads.DungeonGate(80, 3) == 162);
+        Check.True(!roads.AllowsTransition(TownRouteCatalogTests.Character(100, 12124, 12126), chest, gate));
+        foreach (var current in new[] { actor with { Area = 1 }, actor, actor with { Town = 80, Area = 3, Level = 101 } })
+        {
+            var ids = await Flags(current);
+            Check.True(ids.Contains(12124u) && ids.Contains(12385u), $"Lv{current.Level} missing Chest Town 80/3 permission");
+            Check.True(!ids.Intersect(new uint[] { 12384, 12394, 12395, 12411, 12422 }).Any());
+            var view = TownRouteCatalogTests.Character(current.Level, ids.Select(id => checked((ushort)id)).ToArray());
+            Check.True(roads.AllowsTransition(view, LocalTownRules.Point(actor), chest));
+            Check.True(roads.AllowsTransition(view, chest, gate) && roads.AllowsTransition(view, gate, chest));
+        }
+        foreach (var ids in new[] { await Flags(actor, false), await Flags(actor with { Level = 99 }), await Flags(actor with { Level = 110 }) })
+            Check.True(!ids.Contains(12385u) && !ids.Contains(12395u));
+        var active = actor.Gameplay.Quests.Active.Add(12385, new(quests.Get(12385)!.Hash, [1], []));
+        var busy = actor with { Gameplay = actor.Gameplay with { Quests = actor.Gameplay.Quests with { Active = active } } };
+        Check.True(!(await Flags(busy)).Contains(12385u));
+        var available = actor with { Gameplay = actor.Gameplay with { Quests = actor.Gameplay.Quests with
+            { Cleared = actor.Gameplay.Quests.Cleared.Add(12384, 1) } } };
+        Check.True(!(await Flags(available)).Contains(12385u));
+        foreach (byte job in new byte[] { 4, 14 })
+        {
+            var alternate = await Flags(actor with { Job = job });
+            Check.True(alternate.Contains(12395u) && !alternate.Contains(12385u));
+        }
+
+        roads.RelaxedClient110QuestGates = true;
+        var assets = new LocalAssetsSnapshot(session.Id, account.Epoch, actor.Id, actor.Revision, []);
+        store.Seed(account, assets);
+        await session.SubmitAsync(new Seed(account, assets, roster, town, LocalDungeonState.Empty));
+        foreach (var destination in new[] { chest, gate })
+        {
+            var from = store.Account.Selected!;
+            var move = new LocalTownChangeCommand(destination.Town, (byte)destination.Area, destination.X, destination.Y,
+                destination.Direction, from.Town, (byte)from.Area);
+            Check.Equal("TownAreaChanged", (await session.SubmitAsync(move)).Status);
+        }
+        Check.Equal("SelectorOpened", (await session.SubmitAsync(new LocalDungeonSelectCommand(100003421) { Client110Native = true })).Status);
+        Check.Equal((ushort)55, store.Account.Selected!.Gameplay.Progression.Fatigue);
+        Check.Equal("EntryStarted", (await session.SubmitAsync(new LocalDungeonEnterCommand(100003421, true, 0) { Difficulty = 2 })).Status);
+        Check.True(session.Snapshot.Get<LocalDungeonState>() is { Gate: 162, Definition.Id: 100003421 });
+        Check.True(store.Account.Selected!.Gameplay.Quests.Cleared.IsEmpty);
+        Check.Equal((ushort)53, store.Account.Selected!.Gameplay.Progression.Fatigue);
     }
 
     private static async Task LaterPassages()
