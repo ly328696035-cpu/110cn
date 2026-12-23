@@ -406,7 +406,8 @@ public static partial class Client110DungeonModule
             var layer = drained.Outcome as LocalDungeonOutcome
                 ?? throw new ProtocolException("Unexpected 110CN deferred layer result");
             if (layer.Result == LocalDungeonStatus.RoomStarted)
-                await SendRoomAsync(layer, context, pendingLayer.Sequence, token);
+                await SendRoomAsync(layer, context, pendingLayer.Sequence, token,
+                    roomExtension: pendingLayer.MemoryRoomExtension.AsMemory());
         }
 
         if (outcome.Run.DungeonCleared && LocalDungeonSettlementRules.CinematicClearSupported(outcome.Run))

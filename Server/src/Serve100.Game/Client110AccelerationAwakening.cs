@@ -14,6 +14,28 @@ public static class Client110AccelerationAwakening
             CinematicLayer: { MapId: 100008314, X: 1, Y: 0, Companions.IsEmpty: true, Monsters: [var terminal] } }
         && room.MapAliases.SetEquals([100008314]) && terminal == room.Monsters[0];
 
+    // Only the three APCs in the bound base scene can unlock the movie layer.
+    // A delayed projection may lack a dead actor even after its receipt committed.
+    // Rebuild on a private copy and publish nothing until all three validate.
+    internal static LocalDungeonState? VerifyMemoryBattle(LocalAccountSnapshot account, LocalAssetsSnapshot assets,
+        LocalDungeonState run, LocalDungeonRoom room)
+    {
+        ushort first = LocalDungeonNavigation.ActorBase(run);
+        bool waiting = false;
+        for (int i = 1; i <= 3; i++)
+        {
+            ushort actor = checked((ushort)(first + i));
+            if (!run.DeadActors.Contains(actor) && !assets.Receipts.ContainsKey(LocalDungeonCombatRules.DeathKey(run, room, actor)))
+            {
+                waiting = true;
+                continue;
+            }
+            run = run with { DeadActors = run.DeadActors.Add(actor) };
+            LocalDungeonCombatRules.ReadCommittedDeath(account, assets, run, room, actor, allowScriptTerminal: false);
+        }
+        return waiting ? null : run;
+    }
+
     public static bool Eligible(LocalCharacter character, byte stage)
     {
         byte packed = character.Gameplay.Progression.GrowType;

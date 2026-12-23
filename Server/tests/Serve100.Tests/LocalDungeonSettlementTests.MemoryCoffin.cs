@@ -186,7 +186,7 @@ internal static partial class LocalDungeonSettlementTests
         var owner = new LocalDungeonSettlementExecutor(f.Store, f.Store, new LocalRevivalExecutor(f.Store,
             new LocalDungeonExecutor(f.Store, towns, catalog, new FoundationExecutor(), f.Store, quests,
                 clientDelegatedCombat: true)), progression: progression, skills: skills);
-        var combat = new LocalDungeonCombatExecutor(f.Store, f.Quests, progression, new Exp(), new FoundationExecutor(), true);
+        var combat = new LocalDungeonCombatExecutor(f.Store, f.Quests, progression, new Exp(), owner, true);
         async Task Defeat(ushort actor, bool allowed = true)
         {
             var effect = await combat.ExecuteAsync(Death(actor, gate.Id), f.Context, default);
@@ -233,13 +233,70 @@ internal static partial class LocalDungeonSettlementTests
         Check.Equal(100008313u, f.Run.Scene!.MapId);
         ushort first = LocalDungeonNavigation.SceneActorBase(f.Run);
         var layer = new LocalDungeonMoveCommand(1, 0) { Layer = true, Sequence = 20 };
+        await Send(layer with { X = 0 }, LocalDungeonStatus.Rejected);
+        await Defeat(first, false);
+        await Defeat(checked((ushort)(first + 1)));
+        var committed = f.Run;
+        f.Run = f.Run with { DeadActors = f.Run.DeadActors.Add(checked((ushort)(first + 2))) };
         await Send(layer, LocalDungeonStatus.Rejected);
-        await Defeat(first, false);
-        for (int n = 1; n <= 3; n++) await Defeat(checked((ushort)(first + n)));
-        await Defeat(first, false);
-        Check.True(!f.Run.DungeonCleared);
-        await Send(layer, LocalDungeonStatus.RoomStarted);
-        await Send(new LocalDungeonLoadedCommand(), LocalDungeonStatus.Loaded);
+        f.Run = committed;
+        if (manualEntry)
+        {
+            // The movie can request the next layer before the last death projects.
+            bootstrap.Inner = combat;
+            await session.SubmitAsync(new CoffinTown(f, roster));
+            var frames = new List<WirePacket>();
+            var context = new RouteContext(session, (raw, _) =>
+            {
+                frames.Add(PacketCodec.Decode(raw, TransportKind.Game, PacketDirection.ServerToClient));
+                return ValueTask.CompletedTask;
+            }, (_, _) => ValueTask.CompletedTask) { ChannelId = 14, Client110Bridge = true, NativeChannelInformation = true };
+            var registry = new RouteRegistry(Client110DungeonModule.Routes([], quests));
+            async Task Route(ushort op, ushort sequence, byte[] body, string expected)
+            {
+                var packet = PacketCodec.Decode(PacketCodec.EncodeGame(PacketDirection.ClientToServer,
+                    LocalEntryPackets.RequestClass, op, sequence, body), TransportKind.Game, PacketDirection.ClientToServer);
+                Check.True(registry.TryGet(packet.Key, out var handler));
+                Check.Equal(expected, (await handler.HandleAsync(packet, context, default)).Outcome);
+                f.Account = session.Snapshot.Get<LocalAccountSnapshot>()!;
+                f.Assets = session.Snapshot.Get<LocalAssetsSnapshot>()!;
+                f.Run = session.Snapshot.Get<LocalDungeonState>()!;
+            }
+            var move = new byte[118];
+            move[0] = move[10] = 1;
+            move[100] = 42;
+            await Route(45, 20, move, "LocalDungeonLayerDeferred");
+            move[100] = 24;
+            await Route(45, 21, move, "LocalDungeonLayerDeferred");
+            Check.Equal((ushort)20, f.Run.PendingWisdomLayer!.Sequence);
+            await Send(new LocalDungeonDrainWisdomLayerCommand(Guid.NewGuid(), 20), LocalDungeonStatus.LayerSkipped);
+            await Send(new LocalDungeonDrainWisdomLayerCommand(f.Run.RunId, 21), LocalDungeonStatus.LayerSkipped);
+            await Route(39, 22, Death((uint)first + 3, gate.Id).CompleteBody.ToArray(), "LocalDungeonCombatAccepted");
+            Check.True(!frames.Any(p => p.Opcode is 45 or 29) && !f.Run.InCinematicLayer && !f.Run.DungeonCleared);
+            await Route(39, 23, Death((uint)first + 2, gate.Id).CompleteBody.ToArray(), "LocalDungeonCombatAccepted");
+            Check.Bytes([1], frames.Single(p => p.Opcode == 45).Body);
+            Check.Equal((ushort)20, frames.Single(p => p.Opcode == 29).Sequence);
+            Check.Equal((byte)42, frames.Single(p => p.Opcode == 29).Body[13]);
+            Check.True(f.Run is { Phase: LocalDungeonPhase.Loading, InCinematicLayer: true,
+                PendingWisdomLayer: null, DungeonCleared: false });
+            // A report during loading is consumed without a write so it cannot interrupt the movie.
+            var early = await combat.ExecuteAsync(Death(first, gate.Id), f.Context, default);
+            Check.True(early.Prepared is null && early.Outcome is LocalDungeonCombatOutcome
+                { Result: LocalDungeonCombatStatus.Accepted, Apply: false, Run.DungeonCleared: false });
+            await Route(37, 24, new byte[8], "LocalDungeonLoaded");
+            await Send(new LocalDungeonDrainWisdomLayerCommand(f.Run.RunId, 20), LocalDungeonStatus.LayerSkipped);
+        }
+        else
+        {
+            await Defeat(checked((ushort)(first + 2)));
+            await Defeat(checked((ushort)(first + 3)));
+            await Defeat(first, false);
+            Check.True(!f.Run.DungeonCleared);
+            // A projected run can lag one committed receipt. Reconcile only this room.
+            f.Run = f.Run with { DeadActors = f.Run.DeadActors.Remove(checked((ushort)(first + 2))) };
+            await Send(layer, LocalDungeonStatus.RoomStarted);
+            await Send(new LocalDungeonLoadedCommand(), LocalDungeonStatus.Loaded);
+        }
         Check.Equal(100008314u, f.Run.Scene!.MapId);
         Check.Equal(first, LocalDungeonNavigation.SceneActorBase(f.Run));
         await Defeat(first);

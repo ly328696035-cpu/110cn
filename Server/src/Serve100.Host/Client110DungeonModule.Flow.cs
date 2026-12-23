@@ -102,6 +102,8 @@ public static partial class Client110DungeonModule
                     command = new LocalDungeonMoveCommand(move.X, move.Y)
                     {
                         Layer = move.Layer,
+                        MemoryRoomExtension = move.Layer && context.Session.Snapshot.Get<LocalDungeonState>()?.Definition?.Id == 100003275
+                            ? move.RoomExtension : [],
                         Sequence = packet.Sequence,
                         VillageLandingSentAt = context.Session.Snapshot.Get<LocalDungeonState>() is { Scene.MapId: 16408 } village
                             ? Client110VillageElevator.LandingSentAt(context.Session, village.RunId) : null,

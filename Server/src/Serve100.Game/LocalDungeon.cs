@@ -634,6 +634,7 @@ public sealed record LocalDungeonLoadedCommand : SessionCommand
 public sealed record LocalDungeonSceneControlCommand(byte State,byte Kind) : SessionCommand;
 public sealed record LocalDungeonMoveCommand(byte X,byte Y) : SessionCommand
 {
+    [JsonIgnore] public ImmutableArray<byte> MemoryRoomExtension { get; init; } = [];
     [JsonIgnore] public Guid? ExpectedPartyRunId { get; init; }
     // Shared movement plans must observe the same side of a landing boundary.
     internal DateTimeOffset ReceivedAt { get; init; } = DateTimeOffset.UtcNow;
@@ -1154,7 +1155,8 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
         {
             if(!current||run.RunId!=drain.RunId||run.PendingWisdomLayer is not {} pending||pending.Sequence!=drain.Sequence
                 ||run.Phase!=LocalDungeonPhase.Ready||run.Room is not {} source
-                ||(LocalAventusStory.Layer(run.Definition,source)?!LocalAventusStory.BattleEnded(run)
+                ||(Client110AccelerationAwakening.MemoryLayer(run.Definition,source)?run.InCinematicLayer
+                    :LocalAventusStory.Layer(run.Definition,source)?!LocalAventusStory.BattleEnded(run)
                     :run.InCinematicLayer||!(LocalWisdomStory.Layer(run.Definition,source)||LocalStormLaneStory.Layer(run.Definition,source)||LocalSkyTowerOpeningStory.Layer(run.Definition,source))
                         ||!run.ClearedRooms.Contains((source.X,source.Y))))
                 return Result(LocalDungeonStatus.LayerSkipped,run);
@@ -1770,7 +1772,21 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                             InCinematicInterlude=!run.InCinematicInterlude,TransitionMode=1,LastLayerSequence=move.Sequence,
                             Phase=LocalDungeonPhase.Loading},true);
                     }
-                    if(!run.InCinematicLayer&&LocalDungeonScriptTerminal.SharedAwakeningLayer(run.Definition,room)
+                    if(!run.InCinematicLayer&&Client110AccelerationAwakening.MemoryLayer(run.Definition,room))
+                    {
+                        if(assetsStore is null||run.RunId==Guid.Empty)
+                            return Result(LocalDungeonStatus.Rejected,run,reason:"Memory coffin requires its battle receipts");
+                        try
+                        {
+                            var verified=Client110AccelerationAwakening.VerifyMemoryBattle(account,await ReadAssets(),run,room);
+                            if(verified is null)
+                                return Result(LocalDungeonStatus.LayerDeferred,run with {PendingWisdomLayer=run.PendingWisdomLayer??move},
+                                    run.PendingWisdomLayer is null,reason:"Waiting for memory coffin APC death commits");
+                            run=verified;
+                        }
+                        catch(InvalidDataException error){return Result(LocalDungeonStatus.Rejected,run,reason:error.Message);}
+                    }
+                    else if(!run.InCinematicLayer&&LocalDungeonScriptTerminal.SharedAwakeningLayer(run.Definition,room)
                         &&!LocalDungeonScriptTerminal.AwakeningBattleEnded(run,room))
                         return Result(LocalDungeonStatus.Rejected,run,reason:"Awakening layer requires the three preceding APC deaths");
                     if(run.Definition?.Id==LocalAventusStory.Dungeon)
