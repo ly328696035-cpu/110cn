@@ -98,6 +98,8 @@ public static class Client110RuntimeFixesTests
             Client110ArbitratorBalanceGaugePersistenceAndPityE2E);
         yield return ("110CN player mail supports Weiyang odd(47)/compass(48), fresh [trade limit] beads (same-account & cross-account), and block-padded C324/C94/C315 while keeping 100-cap strict",
             Client110PlayerMailWeiyangFiniteTradeAndPaddingFixes);
+        yield return ("110CN emergency repair at Wahrheit charges five worn pieces and ignores the timed inventory weapon",
+            Client110WahrheitEmergencyRepair);
         yield return ("110CN equipment repair preheats runtime-upgraded gear on demand and preserves QuickRepairPercent=150 across disk cache hits",
             Client110EquipmentRepairLazyPreheatAndCachedQuickRepairPercent);
         yield return ("110CN C462 aura teleport supports world map, NPC, peer town, exact cooldown seconds, town visibility and at_avatar PVF auras",
@@ -6704,6 +6706,47 @@ public static class Client110RuntimeFixesTests
         var res324 = await wrapped[324].HandleAsync(c324Pkt, ctx110, default);
         Check.Equal("LocalPlayerMailRecipientFound", res324.Outcome);
         Check.Equal((byte)1, sentFrames.Single(f => f.Class == 1 && f.Opcode == 324).Body[0]);
+    }
+
+    private static Task Client110WahrheitEmergencyRepair()
+    {
+        using var provider = new PvfResourceProvider(Environment.GetEnvironmentVariable("DNF110_PVF_PATH")!,
+            Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH")!, budgetPolicy: ResourceBudgetPolicy.Client110);
+        var catalog = new LocalCommerceCatalog(provider);
+        catalog.Prepare();
+        var quick = new QuickRepairTestCatalog(catalog);
+        var templates = new LocalPvfItemTemplates(provider);
+        templates.Prepare([101011248, 400090189, 400190182, 400290189, 400240182, 401010139]);
+        var hero = TownRouteCatalogTests.Character(105) with { Town = 139, Area = 0,
+            Gameplay = LocalGameplayProfile.Empty with { Initialized = true, Progression = LocalProgressionState.Empty with { Hp = 1000 } } };
+        var owner = Guid.NewGuid();
+        var account = new LocalAccountSnapshot(LocalAccountSnapshot.LocalAccount, owner, 1, LocalEntryPhase.TownReady, [hero], hero);
+        LocalItemAsset Gear(uint id, ushort slot, ushort durability, byte list = 3)
+        {
+            var row = new LocalItemAsset(Guid.NewGuid(), templates.Get(id)!, 1, list, slot,
+                new LocalItemAttributes(123456, durability) { DisjointRestricted = true }, ImmutableArray.Create(new byte[119]), []);
+            return slot == 12 ? LocalEquipmentCraftRules.WithAttributes(row, row.Attributes with { Reinforcement = 10, Forge = 5 }) : row;
+        }
+        var bag = Gear(401010139, 10, 44, 0);
+        var expires = DateTimeOffset.UtcNow.AddDays(1).ToUnixTimeSeconds();
+        var raw = bag.Raw119.ToArray();
+        BinaryPrimitives.WriteInt32LittleEndian(raw.AsSpan(56), checked((int)expires));
+        bag = bag with { Raw119 = raw.ToImmutableArray(), Attributes = bag.Attributes with { ExpiresAt = expires } };
+        var before = LocalItemRules.WithItems(new LocalAssetsSnapshot(owner, 1, hero.Id, hero.Revision, []) { Gold = 228730 },
+            [Gear(101011248, 12, 7), Gear(400090189, 14, 59), Gear(400190182, 15, 47),
+             Gear(400290189, 17, 38), Gear(400240182, 18, 36), bag]);
+        var request = new LocalEquipmentRepairCommand(1, 0, ushort.MaxValue, ushort.MaxValue, 0, 1) { Client110Emergency = true };
+        Check.Throws<InvalidDataException>(() => LocalEquipmentRepairRules.Plan(account, before with { Gold = 228729 }, request, quick));
+        var after = LocalEquipmentRepairRules.Plan(account, before, request, quick);
+        Check.Equal(0L, after.Gold);
+        var worn = LocalItemRules.All(after).Where(row => row.Location == 3).ToArray();
+        Check.Equal(5, worn.Length);
+        Check.True(worn.All(row => row.Attributes.Durability == row.Template.MaximumDurability && row.Attributes.DisjointRestricted));
+        Check.True(worn.Single(row => row.Slot == 12).Attributes is { Reinforcement: 10, Forge: 5 });
+        var untouched = LocalItemRules.All(after).Single(row => row.InstanceId == bag.InstanceId);
+        Check.True(untouched.Attributes.Durability == 44 && untouched.Attributes.ExpiresAt == expires && untouched.Raw119.SequenceEqual(bag.Raw119));
+        Check.True(ReferenceEquals(after, LocalEquipmentRepairRules.Plan(account, after, request, quick)));
+        return Task.CompletedTask;
     }
 
     private static Task Client110EquipmentRepairLazyPreheatAndCachedQuickRepairPercent()

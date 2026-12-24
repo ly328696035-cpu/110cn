@@ -72,6 +72,10 @@ internal static class Client110WorldMapProjection
         // Wahrheit. Choose this phase before evaluating the old palace road.
         if (accelerated && actor.Level is >= 103 and <= 109)
             Passage(13595, 94, 13594);
+        // The level-acceleration override on town 156 does not unlock the
+        // Wahrheit portal button. Its Ispins destination checks Q13748.
+        if (accelerated && actor.Level is >= 105 and <= 108)
+            Passage(13748, 110, 13764);
         foreach (var (id, level, closedBy) in Locations)
         {
             bool forced = id == 21046 && accelerated && actor.Level == 109;

@@ -10,6 +10,8 @@ public sealed record LocalEquipmentRepairCommand(ushort Seq,byte List,ushort Slo
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool OneClick {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Client110Emergency {get;init;}
 }
 public sealed record LocalEquipmentRepairDefinition(uint TemplateId,string ResourceHash,int Grade,int RepairPrice,
     ushort MaximumDurability,float CostRate)
@@ -52,6 +54,7 @@ public static class LocalEquipmentRepairRules
     {
         if(request.List is not (0 or 3) || request.Npc!=ushort.MaxValue || request.Mode!=0 || request.Quick>1 || request.Quick==1 && (request.List!=0 || request.Slot!=ushort.MaxValue)
             || request.OneClick && (request.Slot!=ushort.MaxValue || request.Quick!=0)
+            || request.Client110Emergency && request.Quick!=1
             || request.Slot==ushort.MaxValue && request.List!=0)
             throw new InvalidDataException("Only ordinary NPC full-durability equipment repair is supported");
     }
@@ -90,11 +93,13 @@ public static class LocalEquipmentRepairRules
         }
         return false;
     }
-    private static bool InRepairRange(LocalItemAsset row,LocalAssetsSnapshot assets)
-        =>row.Location==3 || LocalItemQuickSlots.OpenInventory(row,assets);
-    private static void RequireSource(LocalItemAsset row,LocalAssetsSnapshot assets)
+    // 110CN emergency repair quotes only the worn set. Keep the same scope
+    // when reconstructing the charge from the transaction receipt.
+    private static bool InRepairRange(LocalItemAsset row,LocalAssetsSnapshot assets,LocalEquipmentRepairCommand request)
+        =>row.Location==3 || !request.Client110Emergency && LocalItemQuickSlots.OpenInventory(row,assets);
+    private static void RequireSource(LocalItemAsset row,LocalAssetsSnapshot assets,LocalEquipmentRepairCommand request)
     {
-        if(row.Template.Kind==LocalItemKind.Stackable || LocalItemRules.DurabilityFreeEquipment(row.Template) || row.Template.CharmEnergy || !InRepairRange(row,assets)
+        if(row.Template.Kind==LocalItemKind.Stackable || LocalItemRules.DurabilityFreeEquipment(row.Template) || row.Template.CharmEnergy || !InRepairRange(row,assets,request)
             || row.Attributes.Locked || row.Attributes.ExpiresAt is not null
                 && !(row.Template.RentalWeapon&&row.Attributes.ExpiresAt>DateTimeOffset.UtcNow.ToUnixTimeSeconds())
             || !Ordinary(row)&&!LocalWeaponRentalRules.SupportedNew(row))
@@ -107,12 +112,12 @@ public static class LocalEquipmentRepairRules
         RequireCharacter(account,catalog);
         RequireRequest(request);RequirePriceMode(request,catalog);catalog.RequireRepair(account.Selected!,request.Npc);
         var candidates=LocalItemRules.All(before).Where(row=>row.Template.Kind!=LocalItemKind.Stackable
-            && InRepairRange(row,before) && (request.Slot==ushort.MaxValue || row.Location==request.List && row.Slot==request.Slot)).ToArray();
+            && InRepairRange(row,before,request) && (request.Slot==ushort.MaxValue || row.Location==request.List && row.Slot==request.Slot)).ToArray();
         if(request.Slot!=ushort.MaxValue && candidates.Length!=1)throw new InvalidDataException("Equipment repair slot is empty");
         var lines=ImmutableArray.CreateBuilder<LocalEquipmentRepairLine>();long total=0;
         foreach(var row in candidates.Where(row=>!LocalItemRules.DurabilityFreeEquipment(row.Template)&&!row.Template.CharmEnergy&&row.Template.MaximumDurability>0&&row.Attributes.Durability<row.Template.MaximumDurability))
         {
-            RequireSource(row,before);
+            RequireSource(row,before,request);
             var definition=catalog.FindRepair(row.Template.TemplateId)??throw new InvalidDataException("Equipment repair definition is unavailable");
             if(!Ordinary(row) && !definition.SupportsCrafted)
                 throw new InvalidDataException("Modified equipment repair requires verified resource multipliers");
@@ -171,16 +176,16 @@ public static class LocalEquipmentRepairRules
             || input.Items.Select(line=>line.InstanceId).Distinct().Count()!=input.Items.Length)
             throw new InvalidDataException("Equipment repair receipt targets are invalid");
         var previous=LocalItemRules.All(before).ToDictionary(row=>row.InstanceId);var actual=LocalItemRules.All(next).ToDictionary(row=>row.InstanceId);
-        if(input.Request.Slot==ushort.MaxValue && !previous.Values.Where(row=>InRepairRange(row,before)
+        if(input.Request.Slot==ushort.MaxValue && !previous.Values.Where(row=>InRepairRange(row,before,input.Request)
                 && row.Template.Kind!=LocalItemKind.Stackable && !LocalItemRules.DurabilityFreeEquipment(row.Template) && !row.Template.CharmEnergy && row.Template.MaximumDurability>0 && row.Attributes.Durability<row.Template.MaximumDurability)
                 .Select(row=>row.InstanceId).ToHashSet().SetEquals(input.Items.Select(line=>line.InstanceId)))
-            throw new InvalidDataException("Full equipment repair must cover the entire damaged inventory and worn set");
+            throw new InvalidDataException("Full equipment repair must cover every damaged item in the requested scope");
         long total=0;
         foreach(var line in input.Items)
         {
             if(!previous.TryGetValue(line.InstanceId,out var old) || !actual.TryGetValue(line.InstanceId,out var row))
                 throw new InvalidDataException("Equipment repair cannot create or remove an instance");
-            RequireSource(old,before);
+            RequireSource(old,before,input.Request);
             if(catalog.FindRepair(old.Template.TemplateId)!=line.Definition)
                 throw new InvalidDataException("Equipment repair quote differs from the prepared resource catalog");
             if(!Ordinary(old) && !line.Definition.SupportsCrafted)

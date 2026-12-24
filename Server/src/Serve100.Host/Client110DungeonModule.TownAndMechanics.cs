@@ -423,7 +423,8 @@ public static partial class Client110DungeonModule
             }
 
             var command = new LocalEquipmentRepairCommand(
-                packet.Sequence, repair.List, repair.Slot, repair.Npc, repair.Mode, repair.Quick);
+                packet.Sequence, repair.List, repair.Slot, repair.Npc, repair.Mode, repair.Quick)
+                { Client110Emergency = repair.Quick == 1 };
             var beforeAssets = context.Session.Snapshot.Get<LocalAssetsSnapshot>();
             var result = await context.Session.SubmitAsync(command, token);
             var outcome = result.Outcome as LocalCommerceOutcome

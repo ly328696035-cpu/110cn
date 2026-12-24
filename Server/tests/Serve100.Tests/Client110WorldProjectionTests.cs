@@ -101,7 +101,8 @@ internal static class Client110WorldProjectionTests
                 await session.SubmitAsync(new Seed(account, roster, town), default);
                 uint[] Flags() => Client110QuestsCommerceModule.BuildClearedQuestIds(actor, true, quests, account, context);
                 Check.True(Flags().Contains((uint)id) == (level == threshold), $"Lv{level} Q{id}");
-                Check.True(!Flags().Intersect(new uint[] { 3779, 4832, 5935, 12394, 12950, 13748, 12422 }).Any());
+                Check.True(!Flags().Intersect(new uint[] { 3779, 4832, 5935, 12394, 12950, 12422 }).Any());
+                Check.True(Flags().Contains(13748u) == (level is >= 105 and <= 108));
                 Check.True(Flags().Contains(12384u) == (level is 100 or 101 or 102) && Flags().Contains(12881u) == (level == 102));
                 await session.SubmitAsync(new Seed(new LocalChannelState(LocalChannelKind.SpecialLobby, true)), default);
                 Check.True(!Flags().Contains((uint)id));
@@ -361,7 +362,8 @@ internal static class Client110WorldProjectionTests
             await session.SubmitAsync(new Seed(account, assets, roster, new LocalChannelState(LocalChannelKind.Town, true), LocalDungeonState.Empty));
             var flags = Client110QuestsCommerceModule.BuildClearedQuestIds(actor, true, quests, account, context);
             var view = TownRouteCatalogTests.Character(level, flags.Select(x => checked((ushort)x)).ToArray());
-            Check.True(!flags.Intersect(new uint[] { 12422, 12950, 13748 }).Any());
+            Check.True(!flags.Intersect(new uint[] { 12422, 12950 }).Any());
+            Check.True(flags.Contains(13748u) == (level is >= 105 and <= 108));
             if (level == 102)
                 Check.True(flags.Contains(12384u) && !flags.Contains(12394u) && flags.Contains(12881u) && flags.Contains(12911u));
             if (level >= 103)
@@ -369,15 +371,20 @@ internal static class Client110WorldProjectionTests
             foreach (var destination in path.Skip(1))
             {
                 var current = store.Account.Selected!;
-                var to = new LocalTownPoint(destination.Town, destination.Area, 230, 240, 5);
+                bool portal = current.Town == 139 && destination.Town is 156 or 166;
+                var to = portal ? new LocalTownPoint(destination.Town, destination.Area, 200, 320, 5)
+                    : new LocalTownPoint(destination.Town, destination.Area, 230, 240, 5);
                 string step = $"Lv{level} {current.Town}/{current.Area}->{to.Town}/{to.Area}";
                 // The Saint Land route uses an explicit event-only condition checked by the C36 owner.
                 roads.RelaxedClient110QuestGates = false;
+                if (portal)
+                    Check.True(roads.AllowsSeriaWarp(view, LocalTownRules.Point(current), to, 5),
+                        $"Missing Wahrheit warp button: {step}");
                 if (to.Town != 97 && !roads.AllowsTransition(view, LocalTownRules.Point(current), to))
                     gaps.Add(step);
                 roads.RelaxedClient110QuestGates = true;
                 var move = new LocalTownChangeCommand(to.Town, destination.Area, to.X, to.Y, to.Direction,
-                    current.Town, (byte)current.Area);
+                    current.Town, (byte)current.Area) { TransitionKind = portal ? (byte)5 : (byte)0, Client110WarpGateButton = true };
                 var status = (await session.SubmitAsync(move)).Status;
                 Check.True(status == "TownAreaChanged", $"{step} owner: {status}");
             }
@@ -424,7 +431,7 @@ internal static class Client110WorldProjectionTests
             var roster = new Client110AccelerationRoster(account.Account, session.Id, account.Epoch, designated ? [actor.Id] : []);
             await session.SubmitAsync(new Seed(account, roster, new LocalChannelState(LocalChannelKind.Town, true)));
             var ids = Client110QuestsCommerceModule.BuildClearedQuestIds(actor, true, quests, account, context);
-            Check.True(!ids.Intersect(new uint[] { 12950, 13748 }).Any());
+            Check.True(!ids.Contains(12950u));
             if (current.Level != 102 && current is not { Level: 103, Town: 143 }) Check.True(!ids.Contains(12881u));
             Check.True(ReferenceEquals(actor.Gameplay.Quests, session.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay.Quests));
             return ids;
@@ -459,7 +466,7 @@ internal static class Client110WorldProjectionTests
             Check.True(roads.AllowsTransition(leaving, new(143, 1, 230, 300, 5), new(80, 0, 230, 300, 5)));
         }
         foreach (var (level, id, prior) in new (byte, ushort, ushort)[] { (102,12384,12383), (102,12881,12880),
-            (102,12911,12909), (103,13595,13594) })
+            (102,12911,12909), (103,13595,13594), (105,13748,13764) })
         {
             var plain = TownRouteCatalogTests.Character(level);
             var active = plain.Gameplay.Quests.Active.Add(id, new(quests.Get(id)!.Hash, [1], []));

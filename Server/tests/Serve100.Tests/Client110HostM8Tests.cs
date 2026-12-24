@@ -307,7 +307,7 @@ public static class Client110HostM8Tests
         var repairCatalog = new TestCommerceCatalog(town: 38);
 
         // Part A: Ordinary 8B gold repair (mode=0) at town (38, 0) deducts gold (1000 -> 845) and emits 10B ACK23 + 188B N13 + 188B N14(list=3).
-        await using (var goldHost = await HostHarness.CreateAsync(
+        Task<HostHarness> DamagedGearAsync() => HostHarness.CreateAsync(
             enterGateArea: false,
             commerce: repairCatalog,
             now: () => now,
@@ -338,7 +338,24 @@ public static class Client110HostM8Tests
                     assets = w2.ProposedAssets;
                 }
                 return (account, assets);
-            }))
+            });
+        await using (var quickHost = await DamagedGearAsync())
+        {
+            // The emergency quote covers the worn armor only. A second click
+            // must leave the damaged inventory weapon and the wallet alone.
+            byte[] quick = Convert.FromHexString("00FFFFFFFF000001");
+            foreach (ushort seq in new ushort[] { 8, 9 })
+            {
+                var (result, sent) = await quickHost.SendAsync(23, quick, seq: seq);
+                Check.Equal("LocalCommerceEquipmentRepaired", result.Outcome);
+                Check.Bytes(LocalEquipmentRepairPackets.Repaired(899u, 0, ushort.MaxValue), sent[0].Body);
+                Check.Equal((ushort)50, BinaryPrimitives.ReadUInt16LittleEndian(sent[^1].Body.AsSpan(3 + 2 * 188 + 11, 2)));
+            }
+            var (ordinary, packets) = await quickHost.SendAsync(23, Convert.FromHexString("00FFFFFFFF000000"), seq: 10);
+            Check.Equal("LocalCommerceEquipmentRepaired", ordinary.Outcome);
+            Check.Bytes(LocalEquipmentRepairPackets.Repaired(811u, 0, ushort.MaxValue), packets[0].Body);
+        }
+        await using (var goldHost = await DamagedGearAsync())
         {
             // Repair-all 8B C23: list=0, slot=0xFFFF, npc=0xFFFF, mode=0, quick=0
             byte[] repairAll8 = Convert.FromHexString("00FFFFFFFF000000");
