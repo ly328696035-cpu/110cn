@@ -103,46 +103,56 @@ internal static class Client110WorldMapProjection
                 Passage(5935, 84, 5933); // Black Market and the road from Harlem to 35/2
         }
 
-        // Both Chest Town phases have the road to 80/3. Only the destination
-        // needs a branch-specific flag. Never project the phase switches.
-        if (actor.Level is 100 or 101 && !flags.Contains(12385) && !flags.Contains(12395)
-            && !actor.Gameplay.Quests.Active.ContainsKey(12385) && !actor.Gameplay.Quests.Active.ContainsKey(12395))
+        // The original street ends at Y=332, short of the 80/3 trigger at
+        // Y=347. Only the destroyed street has a connecting walk rectangle.
+        // Evaluate both requirements against real progress before adding either.
+        bool darkOrder = actor.Level is 100 or 101;
+        bool sanctuary = actor.Level == 102 || (actor.Level == 103 && town == 143);
+        if ((darkOrder || sanctuary) && !flags.Contains(12384) && !flags.Contains(12394))
         {
-            ChestGate(12385, 12384);
-            ChestGate(12395, 12394);
+            ProjectChestRoad(12384, 12385);
+            ProjectChestRoad(12394, 12395);
         }
 
         // Only the destroyed town has the gate to Sanctuary. Keep the same
         // route for the departure after leveling up in either wing.
-        if (actor.Level == 102 || (actor.Level == 103 && town == 143))
+        if (sanctuary)
         {
-            if (!flags.Contains(12384) && !flags.Contains(12394))
-            {
-                ChestGate(12384, 12383);
-                ChestGate(12394, 12383);
-            }
             if (flags.Contains(12384) || flags.Contains(12394))
                 Passage(12881, 100, 12880);
             if (flags.Contains(12881) && !flags.Contains(12885) && !flags.Contains(12912))
                 Passage(12911, 101, 12909);
         }
 
-        void ChestGate(ushort id, ushort prerequisite)
+        void ProjectChestRoad(ushort phase, ushort gate)
         {
-            if (quests.Get(id) is { Targets.IsEmpty: false } quest
-                && quest.Targets.Any(target => target.Matches(actor))
-                && !quest.NonTargets.Any(target => target.Matches(actor)))
-                Passage(id, 98, prerequisite);
+            if (!ChestGate(phase, 12383)) return;
+            if (darkOrder)
+            {
+                if (flags.Contains(12385) || flags.Contains(12395)
+                    || actor.Gameplay.Quests.Active.ContainsKey(12385) || actor.Gameplay.Quests.Active.ContainsKey(12395)
+                    || !ChestGate(gate, phase)) return;
+                flags.Add(gate);
+            }
+            flags.Add(phase);
         }
+
+        bool ChestGate(ushort id, ushort prerequisite) =>
+            quests.Get(id) is { Targets.IsEmpty: false } quest
+            && quest.Targets.Any(target => target.Matches(actor))
+            && !quest.NonTargets.Any(target => target.Matches(actor))
+            && CanProject(id, 98, prerequisite);
 
         void Passage(ushort id, byte level, ushort prerequisite)
         {
-            if (!flags.Contains(id) && !flags.Contains(prerequisite) && !actor.Gameplay.Quests.Active.ContainsKey(id)
-                && quests.Get(id) is { Client110Verified: true, Grade: "epic", Required: [[var required]] } quest
-                && quest.MinimumLevel == level && required == prerequisite
-                && LocalQuestsRules.AcceptanceIssue(actor, quest, quests, shared) is not null)
-                flags.Add(id);
+            if (CanProject(id, level, prerequisite)) flags.Add(id);
         }
+
+        bool CanProject(ushort id, byte level, ushort prerequisite) =>
+            !flags.Contains(id) && !flags.Contains(prerequisite) && !actor.Gameplay.Quests.Active.ContainsKey(id)
+            && quests.Get(id) is { Client110Verified: true, Grade: "epic", Required: [[var required]] } quest
+            && quest.MinimumLevel == level && required == prerequisite
+            && LocalQuestsRules.AcceptanceIssue(actor, quest, quests, shared) is not null;
     }
 
     // The native completed table is additive. Reset it before replaying real

@@ -102,7 +102,7 @@ internal static class Client110WorldProjectionTests
                 uint[] Flags() => Client110QuestsCommerceModule.BuildClearedQuestIds(actor, true, quests, account, context);
                 Check.True(Flags().Contains((uint)id) == (level == threshold), $"Lv{level} Q{id}");
                 Check.True(!Flags().Intersect(new uint[] { 3779, 4832, 5935, 12394, 12950, 13748, 12422 }).Any());
-                Check.True(Flags().Contains(12384u) == (level == 102) && Flags().Contains(12881u) == (level == 102));
+                Check.True(Flags().Contains(12384u) == (level is 100 or 101 or 102) && Flags().Contains(12881u) == (level == 102));
                 await session.SubmitAsync(new Seed(new LocalChannelState(LocalChannelKind.SpecialLobby, true)), default);
                 Check.True(!Flags().Contains((uint)id));
                 await session.SubmitAsync(new Seed(town, roster with { Epoch = 1 }), default);
@@ -238,28 +238,60 @@ internal static class Client110WorldProjectionTests
         var chest = new LocalTownPoint(80, 0, 130, 220, 5);
         var gate = new LocalTownPoint(80, 3, 180, 160, 5);
         Check.True(roads.DungeonGate(80, 3) == 162);
+        // A declared link alone is insufficient. The client must be able to
+        // walk from the street through the bottom edge into the trigger.
+        bool ReachesGate(string map)
+        {
+            string text = provider.ReadText("map/cataclysm/town/" + map, provider.BudgetPolicy.MaxScriptBytes);
+            int[][] Rows(string tag, int width) => text.Split($"[{tag}]")[1].Split('[')[0]
+                .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Select(int.Parse).Chunk(width).ToArray();
+            var door = Rows("town movable area", 6).Single(row => row[4] == 80 && row[5] == 3);
+            var walk = Rows("virtual movable area", 4);
+            bool Covers(int[] rect, int x, int y) =>
+                x >= rect[0] && x < rect[0] + rect[2] && y >= rect[1] && y < rect[1] + rect[3];
+            int center = door[0] + door[2] / 2;
+            return Enumerable.Range(280, door[1] - 280 + 1).All(y => walk.Any(rect => Covers(rect, center, y)));
+        }
+        Check.True(!ReachesGate("chesttown/chesttown_main.map"));
+        Check.True(ReachesGate("destroyed_chesttown/destroyed_chesttown_main.map"));
         Check.True(!roads.AllowsTransition(TownRouteCatalogTests.Character(100, 12124, 12126), chest, gate));
-        foreach (var current in new[] { actor with { Area = 1 }, actor, actor with { Town = 80, Area = 3, Level = 101 } })
+        foreach (var current in new[] { actor with { Area = 1 }, actor, actor with { Town = 80, X = 1278, Y = 280 },
+            actor with { Town = 80, Area = 3, Level = 101 } })
         {
             var ids = await Flags(current);
             Check.True(ids.Contains(12124u) && ids.Contains(12385u), $"Lv{current.Level} missing Chest Town 80/3 permission");
-            Check.True(!ids.Intersect(new uint[] { 12384, 12394, 12395, 12411, 12422 }).Any());
+            Check.True(ids.Contains(12384u), $"Lv{current.Level} gate 162 needs the walkable Chest Town phase");
+            Check.True(!ids.Intersect(new uint[] { 12394, 12395, 12411, 12422, 12881 }).Any());
             var view = TownRouteCatalogTests.Character(current.Level, ids.Select(id => checked((ushort)id)).ToArray());
             Check.True(roads.AllowsTransition(view, LocalTownRules.Point(actor), chest));
             Check.True(roads.AllowsTransition(view, chest, gate) && roads.AllowsTransition(view, gate, chest));
         }
         foreach (var ids in new[] { await Flags(actor, false), await Flags(actor with { Level = 99 }), await Flags(actor with { Level = 110 }) })
-            Check.True(!ids.Contains(12385u) && !ids.Contains(12395u));
-        var active = actor.Gameplay.Quests.Active.Add(12385, new(quests.Get(12385)!.Hash, [1], []));
-        var busy = actor with { Gameplay = actor.Gameplay with { Quests = actor.Gameplay.Quests with { Active = active } } };
-        Check.True(!(await Flags(busy)).Contains(12385u));
+            Check.True(!ids.Intersect(new uint[] { 12384, 12385, 12394, 12395 }).Any());
+        foreach (ushort id in new ushort[] { 12384, 12385, 12394, 12395 })
+        {
+            var active = actor.Gameplay.Quests.Active.Add(id, new(quests.Get(id)!.Hash, [1], []));
+            var busy = actor with { Job = (byte)(id >= 12394 ? 4 : 0),
+                Gameplay = actor.Gameplay with { Quests = actor.Gameplay.Quests with { Active = active } } };
+            Check.True(!(await Flags(busy)).Intersect(new uint[] { 12384, 12385, 12394, 12395 }).Any());
+        }
+        var story = actor.Gameplay.Quests;
+        var early = story with { Active = story.Active.Add(3170, new(quests.Get(3170)!.Hash, [1], []))
+            .Add(8885, new(quests.Get(8885)!.Hash, [1], [])), Cleared = story.Cleared.Add(21094, 1) };
+        var returning = actor with { Town = 80, X = 1278, Y = 280, Gameplay = actor.Gameplay with { Quests = early } };
+        var replay = await Flags(returning);
+        Check.True(replay.Contains(12384u) && replay.Contains(12385u)
+            && !replay.Contains(3170u) && !replay.Contains(8885u));
+        var next = actor with { Gameplay = actor.Gameplay with { Quests = story with { Cleared = story.Cleared.Add(12383, 1) } } };
+        Check.True(!(await Flags(next)).Intersect(new uint[] { 12384, 12385, 12394, 12395 }).Any());
         var available = actor with { Gameplay = actor.Gameplay with { Quests = actor.Gameplay.Quests with
             { Cleared = actor.Gameplay.Quests.Cleared.Add(12384, 1) } } };
         Check.True(!(await Flags(available)).Contains(12385u));
         foreach (byte job in new byte[] { 4, 14 })
         {
             var alternate = await Flags(actor with { Job = job });
-            Check.True(alternate.Contains(12395u) && !alternate.Contains(12385u));
+            Check.True(alternate.Contains(12394u) && alternate.Contains(12395u)
+                && !alternate.Contains(12384u) && !alternate.Contains(12385u));
         }
 
         roads.RelaxedClient110QuestGates = true;
