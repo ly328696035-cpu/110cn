@@ -254,6 +254,25 @@ internal static class Client110WorldProjectionTests
         }
         Check.True(!ReachesGate("chesttown/chesttown_main.map"));
         Check.True(ReachesGate("destroyed_chesttown/destroyed_chesttown_main.map"));
+
+        // The N map renders the road overlay and the dungeon icon separately.
+        // Area 80/3 permission by itself satisfies neither display condition.
+        var mapText = provider.ReadText("region/minimap/darkside.mm", provider.BudgetPolicy.MaxScriptBytes);
+        var region = string.Join(' ', mapText.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        string[] Blocks(string tag) => region.Split($"[{tag}]").Skip(1)
+            .Select(part => part.Split($"[/{tag}]")[0].Trim()).ToArray();
+        var icons = Blocks("world");
+        var overlays = Blocks("addonImage");
+        void CheckDarkOrderMap(uint[] ids, uint phase)
+        {
+            Check.True(ids.Contains(phase) && ids.Contains(12126u));
+            Check.True(icons.Any(icon => icon.StartsWith("[index] 162 ", StringComparison.Ordinal)
+                && icon.Contains($"[grid map] [quest] {phase} [level] 97 [/grid map]", StringComparison.Ordinal)),
+                $"Missing Black Purgatory icon for Q{phase}");
+            Check.True(overlays.Any(layer => layer.Contains($"[condition] `level` 97 [condition] `quest` {phase} "
+                + "[image] `Interface2/worldmap/Step_1(Town)/ChestTown.img` 3", StringComparison.Ordinal)),
+                $"Missing Chest Town road overlay for Q{phase}");
+        }
         Check.True(!roads.AllowsTransition(TownRouteCatalogTests.Character(100, 12124, 12126), chest, gate));
         foreach (var current in new[] { actor with { Area = 1 }, actor, actor with { Town = 80, X = 1278, Y = 280 },
             actor with { Town = 80, Area = 3, Level = 101 } })
@@ -280,8 +299,8 @@ internal static class Client110WorldProjectionTests
             .Add(8885, new(quests.Get(8885)!.Hash, [1], [])), Cleared = story.Cleared.Add(21094, 1) };
         var returning = actor with { Town = 80, X = 1278, Y = 280, Gameplay = actor.Gameplay with { Quests = early } };
         var replay = await Flags(returning);
-        Check.True(replay.Contains(12384u) && replay.Contains(12385u)
-            && !replay.Contains(3170u) && !replay.Contains(8885u));
+        CheckDarkOrderMap(replay, 12384);
+        Check.True(replay.Contains(12385u) && !replay.Contains(3170u) && !replay.Contains(8885u));
         var next = actor with { Gameplay = actor.Gameplay with { Quests = story with { Cleared = story.Cleared.Add(12383, 1) } } };
         Check.True(!(await Flags(next)).Intersect(new uint[] { 12384, 12385, 12394, 12395 }).Any());
         var available = actor with { Gameplay = actor.Gameplay with { Quests = actor.Gameplay.Quests with
@@ -290,8 +309,8 @@ internal static class Client110WorldProjectionTests
         foreach (byte job in new byte[] { 4, 14 })
         {
             var alternate = await Flags(actor with { Job = job });
-            Check.True(alternate.Contains(12394u) && alternate.Contains(12395u)
-                && !alternate.Contains(12384u) && !alternate.Contains(12385u));
+            CheckDarkOrderMap(alternate, 12394);
+            Check.True(alternate.Contains(12395u) && !alternate.Contains(12384u) && !alternate.Contains(12385u));
         }
 
         roads.RelaxedClient110QuestGates = true;
