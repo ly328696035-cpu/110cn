@@ -131,7 +131,9 @@ internal static partial class LocalAuctionMySqlTests
         await Verify(q with {ItemIds=[203u],Offset=60},72,85);
         await Verify(q with {Offset=72},72,97);
         await Verify(q with {EpicSelectors=[new(40002,2,0),new(40002,2,0)]},6,19);
-        await Verify(q with {EpicSelectors=[new(40003,1,48)]},84,7);
+        var includeGap=q with {EpicSelectors=[new(40003,1,48)]};
+        await Verify(includeGap,84,7,excludeDouble:true);
+        await Verify(includeGap with {Offset=60},84,73);
         await Verify(q with {EpicSelectors=[new(40003,1,49)]},0,97);
         await Verify(q with {EpicSelectors=[new(0,0,135),new(40002,2,0),new(40003,2,0)]},72,25);
         await Verify(q with {EpicSelectors=[]},96,1);
@@ -141,13 +143,14 @@ internal static partial class LocalAuctionMySqlTests
         await Verify(q with {UpgradeKind=2},0,97);
         catalog.Remodel=true;
         await Verify(q with {UpgradeKind=2},72,25);
-        async Task Verify(LocalAuctionQuery query,int total,int first)
+        async Task Verify(LocalAuctionQuery query,int total,int first,bool excludeDouble=false)
         {
             var plan=LocalAuctionQueryRules.Prepare(query,catalog);
             var page=await store.ReadAuctionPageAsync(plan,now,token);
             Check.Equal(total,page.Total);
             Check.True(page.Listings.Select(v=>v.Listing.Id).SequenceEqual(
-                lots.Skip(first-1).Take(Math.Min(60,total-query.Offset)).Select(l=>l.Id)));
+                lots.Skip(first-1).Where(l=>!excludeDouble||(uint)l.Id is <19 or >24)
+                    .Take(Math.Min(60,total-query.Offset)).Select(l=>l.Id)));
             Check.True(page.Listings.All(v=>plan.Matches(v.Listing,now)));
         }
     }

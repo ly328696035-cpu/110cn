@@ -37,6 +37,10 @@ public sealed partial class LocalAuctionModule
         "Mail visible/summary capacity exceeded"=>(0x99,"拍卖邮件无法投递，收件人的邮箱空间不足。"),
         "Auction requires a ready town"=>(0x99,"请在城镇就绪后使用拍卖行。"),
         "Auction is unavailable during player trade"=>(0x99,"请先结束当前玩家交易，再使用拍卖行。"),
+        "Invalid auction upgrade type" or "Unsupported auction equipment option range"
+            or "Invalid equipment option selector" or "Invalid title skill selector"
+            or "Invalid auction compass selector" or "Invalid auction jade selector"
+            =>(0x99,"拍卖筛选条件无效，请检查所选属性、数值和分类后重新搜索。"),
         "This auction selector requires unsupported advanced item attributes"=>(0x99,"暂不支持此高级筛选条件，请调整条件后重新搜索。"),
         "Auction purchase rolled back" or "Auction listing transaction rolled back"=>(0x99,"拍卖交易未保存，请稍后重试。"),
         _=>(0x99,null)

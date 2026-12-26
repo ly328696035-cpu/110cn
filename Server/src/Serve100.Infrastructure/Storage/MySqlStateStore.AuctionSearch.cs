@@ -175,7 +175,7 @@ internal sealed partial class MySqlStateStore
         while(await reader.ReadAsync(token))
         {
             if(plan.Query.HasUpgradeKind&&!LocalAuctionQueryRules.MatchesUpgrade(plan.Query,reader.GetFieldValue<uint>(2),
-                checked((byte)reader.GetFieldValue<ulong>(3)),plan.IsRemodel))continue;
+                Convert.ToByte(reader.GetValue(3)),plan.IsRemodel))continue;
             if(path.Length!=0)
             {
                 if(reader.IsDBNull(1))throw new InvalidDataException("Auction listing attributes are absent");
