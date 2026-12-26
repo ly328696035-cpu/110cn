@@ -18,10 +18,12 @@ internal static partial class MySqlRaidTests
         var items=new LocalPvfItemTemplates(provider);
         items.Prepare([10329184,10329185,10329186,10329187,10316307,490018347,100331922,100332213]);
         await using var f=await Fixture.Create(1,p=>new SirocoQuestRewards(p),twoStages:true,
-            client110Raid:id==7030?(byte)7:null);
+            client110Raid:id switch {7030=>7,8728=>6,_=>(byte?)null});
         var first=f.Request.Members.Single();var now=f.Request.InitializationImage.ActivatedAtUtc;
         var cursor=LocalQuestAcceptReplay.Empty;
-        var executor=new LocalQuestsExecutor(f.Store,quests,new LocalGameplayRulesTests.ProgressionCatalog(),
+        var progression=new LocalProgressionCatalog(provider);
+        progression.Prepare([first.ExpectedAccount.Selected!.Job]);
+        var executor=new LocalQuestsExecutor(f.Store,quests,progression,
             items.Get,new Idle(),clock:()=>now);
         async Task<LocalGameplayOutcome> Send(SessionCommand cmd,LocalGameplayStatus expected,params IModuleState[] extra)
         {
@@ -71,7 +73,9 @@ internal static partial class MySqlRaidTests
         await Send(trigger,LocalGameplayStatus.Rejected);
         if(title)
         {
-            byte type=(byte)(id==8728?6:7),other=(byte)(13-type);
+            byte type=(byte)(id==8728?6:7),other=(byte)(id==8728?7:6);
+            ushort otherId=(ushort)(id==8728?7030:8728);
+            await Send(new LocalQuestAcceptCommand(otherId),LocalGameplayStatus.Accepted);
             var initial=accepted.Account.Selected!.Gameplay.Quests.Active[id];
             Check.True(accepted.Remaining==30&&initial.RaidAcceptedAt==now&&initial.Receipts.IsEmpty);
             var town=await Refresh(f,first);
@@ -113,10 +117,12 @@ internal static partial class MySqlRaidTests
                     var refresh=await Send(new LocalDailyQuestRefreshCommand(true),LocalGameplayStatus.Initialized);
                     var progress=refresh.Account.Selected!.Gameplay.Quests.Active[id];
                     Check.True(progress.Remaining.Single()==30-index&&progress.Receipts.Count==index);
+                    Check.True(refresh.Account.Selected.Gameplay.Quests.Active[otherId].Remaining is [30]);
                     await Send(claim,LocalGameplayStatus.Rejected);
                 }
             }
             var paid=await Send(claim,LocalGameplayStatus.Completed);
+            await Send(new LocalQuestCompleteCommand(otherId),LocalGameplayStatus.Rejected);
             uint reward=id==8728?100331922u:100332213u;
             Check.Equal(1u,paid.Assets!.Items.Single(i=>i.Template.TemplateId==reward).Count);
             await Send(new LocalQuestAcceptCommand(id),LocalGameplayStatus.Rejected);

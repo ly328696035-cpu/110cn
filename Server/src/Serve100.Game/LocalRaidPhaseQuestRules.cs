@@ -30,28 +30,29 @@ public static class LocalRaidPhaseQuestRules
     internal static uint Required(LocalQuestDefinition q)=>Count(q.Id);
     internal static int ObjectiveCount(ushort id)=>id is Daily or Remnant?2:1;
     internal static ImmutableArray<uint> Initial(LocalQuestDefinition q)
-        =>Tracks(q)?[ ..Enumerable.Repeat(Required(q),ObjectiveCount(q.Id)) ]:[1u];
+        =>Tracks(q)?[..Enumerable.Repeat(Required(q),ObjectiveCount(q.Id))]:[1u];
     // A legacy one-step objective had no trustworthy acceptance time. Rebind it
     // once without inheriting ordinary clears or replaying past raids.
     internal static bool Legacy(LocalQuestDefinition q,LocalActiveQuest active)
         =>q.Id!=Daily&&Tracks(q)&&active is {RaidAcceptedAt:null,Remaining:[0 or 1]};
     // Stage 1 is the final settlement. Both title quests display one counter.
+    private static byte RaidType(ushort id)=>(byte)(id==OzmaTitle?7:6);
     private static int ObjectiveIndex(ushort id,byte raid,byte stage,LocalRaidMode mode)
     {
-        if(stage>1||raid!=(id==OzmaTitle?7:6))return -1;
+        if(stage>1||raid!=RaidType(id))return -1;
         if(id==Daily)return stage;
         if(mode!=LocalRaidMode.Normal&&(mode!=LocalRaidMode.Hard||id==OzmaTitle))return -1;
         if(id==Remnant)return stage;
         return stage==1?0:-1;
     }
-    internal static bool Admitted(SessionSnapshot snapshot,LocalAccountSnapshot account,LocalDungeonState? run)
+    internal static bool Admitted(ushort id,SessionSnapshot snapshot,LocalAccountSnapshot account,LocalDungeonState? run)
     {
         var projection=snapshot.Get<LocalRaidSharedPlayerProjection>();
         return run is {Phase:LocalDungeonPhase.Loading or LocalDungeonPhase.Ready,Death:null}&&run.Current(account)
             &&run.RunId!=Guid.Empty&&account.Selected is {Gameplay.Initialized:true,Gameplay.Progression.Hp:>0}
             &&snapshot.Get<LocalTownRecovery>()?.Current(account)!=true
             &&projection is {Runtime:{Phase:LocalRaidSharedRuntimePhase.Running,Admission:not null} runtime,
-                Raid:{RaidType:6,Phase:LocalRaidPhase.Running} raid,Run:{Entered:true} shared}
+                Raid:{Phase:LocalRaidPhase.Running} raid,Run:{Entered:true} shared}&&raid.RaidType==RaidType(id)
             &&projection.Current(account,snapshot.Get<LocalChannelState>())&&runtime.RaidId==raid.RaidId
             &&shared.RunId==run.RunId&&runtime.Runs.TryGetValue(shared.PartyId,out var published)&&ReferenceEquals(published,shared)
             &&shared.Members.Any(m=>m.Identity==projection.Identity&&m.Life is LocalRaidSharedMemberLife.Loading or LocalRaidSharedMemberLife.Ready);

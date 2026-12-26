@@ -1793,7 +1793,7 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
             &&(!duelDialogue||!LocalQuestDuelDialogue.AtNpc(definition!,channel!)))
             return Result(LocalGameplayStatus.Rejected,"Duel dialogue requires its NPC area in the ready ranked lobby");
         bool raidAccept=command is LocalQuestAcceptCommand&&definition?.Kind==LocalQuestKind.RaidPhaseClear
-            &&LocalRaidPhaseQuestRules.Admitted(context.Snapshot,account,run);
+            &&LocalRaidPhaseQuestRules.Admitted(definition.Id,context.Snapshot,account,run);
         bool specialLobby=LocalSpecialChannelRules.CanProjectAssets(account,channel)
             &&run is not {Phase:LocalDungeonPhase.Loading or LocalDungeonPhase.Ready}
             &&recovery?.Current(account)!=true;
