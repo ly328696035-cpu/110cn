@@ -24,8 +24,9 @@ internal static partial class MySqlRaidTests
         using(var stream=File.OpenRead(pvf))digest=Convert.ToHexString(SHA256.HashData(stream));
         using var provider=new PvfResourceProvider(pvf,Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH"),
             sourceSha256:digest,stableSource:true,budgetPolicy:ResourceBudgetPolicy.Client110);
-        var quests=new LocalQuestCatalog(provider);quests.Prepare(ids);
-        if(type==3)quests.Prepare([8921]);
+        var quests=new LocalQuestCatalog(provider);
+        ushort[] prepared=type==3?[..ids,8921]:ids;
+        quests.Prepare(prepared);
         var rows=ids.Select(id=>quests.Get(id)!).ToArray();
         int attempts=type switch {2=>10,3=>30,_=>15};
         var raids=new LocalRaidResourceCatalog(provider);raids.Prepare();
@@ -38,7 +39,7 @@ internal static partial class MySqlRaidTests
         var ticket=lobby.NormalEntryCosts.Single();
         Check.Equal(1u,ticket.Count);
         var items=new LocalPvfItemTemplates(provider);
-        items.Prepare(rows.Select(q=>q.Rewards.Single().Template).Append(ticket.Item));
+        items.Prepare(prepared.Select(id=>quests.Get(id)!.Rewards.Single().Template).Append(ticket.Item));
         var roster=new SourceRoster(lobby,program,kind,items.Get(ticket.Item)!,attempts);
         await using var f=await Fixture.Create(type<=1?2:1,_=>rewards,client110Raid:type,roster:roster);
         var now=f.Request.InitializationImage.ActivatedAtUtc;
@@ -76,8 +77,9 @@ internal static partial class MySqlRaidTests
             // defence must not turn this unverified title into an ordinary dungeon award.
             var accepted=await Send(0,new LocalQuestAcceptCommand(8921),LocalGameplayStatus.Accepted);
             var c=accepted.Account.Selected!;
+            var assets=(await Refresh(f,f.Request.Members[0])).BeforeAssets;
             for(int n=0;n<5;n++)
-                Check.True(ReferenceEquals(c,LocalQuestsRules.AdvanceDungeon(c,accepted.Assets!,
+                Check.True(ReferenceEquals(c,LocalQuestsRules.AdvanceDungeon(c,assets,
                     new($"defence-{n}",4988,LocalQuestDungeonEventKind.DungeonCleared),quests)));
             await Send(0,new LocalQuestCompleteCommand(8921),LocalGameplayStatus.Rejected);
         }
