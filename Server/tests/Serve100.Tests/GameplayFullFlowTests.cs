@@ -845,6 +845,9 @@ internal static partial class GameplayFullFlowTests
         AssertBag((await LocalEntryTests.ReadExpected(socket,0,13,seq)).Body,0,coin);
         foreach(ushort op in new ushort[]{14,53,413,13})
         {var packet=await LocalEntryTests.ReadExpected(socket,0,op,seq);if(op==413)Check.Bytes(new byte[13],packet.Body);}
+        // A full bag snapshot also clears the two character-specific Weiyang containers.
+        Check.Bytes([47,0,0],(await LocalEntryTests.ReadExpected(socket,0,13,seq)).Body);
+        Check.Bytes([48,0,0],(await LocalEntryTests.ReadExpected(socket,0,13,seq)).Body);
         Check.Equal(280U,f.Character.Gameplay.Progression.Experience);
     }
     private static async Task QuestProjection(Socket socket,ushort seq,ushort active,uint remaining,bool cleared)
