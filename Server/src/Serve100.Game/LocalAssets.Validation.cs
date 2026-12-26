@@ -9,7 +9,7 @@ public static partial class LocalAssetsRules
         LocalCashFreePurchaseProof? freePurchase=null,ILocalCommerceCatalog? freeCatalog=null,ILocalItemTemplates? freeTemplates=null,LocalSeriaExchangeProof? seriaPurchase=null,ILocalCommerceCatalog? seriaCatalog=null,LocalNpcTradeProof? npcPurchase=null,ILocalCommerceCatalog? npcCatalog=null,
         ImmutableHashSet<Guid>? socketedAvatars=null,ImmutableHashSet<Guid>? socketedItems=null,LocalContractGrantProof? contractGrant=null,bool rentalGrant=false,bool expertJobOperation=false,ImmutableHashSet<uint>? expertJobBeads=null,
         LocalChannelTownScene? townScene=null,bool allowSpecialRemoval=false,bool allowPetArtifactDisassembly=false,
-        ILocalItemTemplates? moveTemplates=null)
+        ILocalItemTemplates? moveTemplates=null,bool requireBead=false)
     {
         if(expertJobBeads is not null&&!expertJobOperation)throw new InvalidDataException("Expert bead products require a dedicated operation proof");
         LocalExpertJobRules.ValidateTransition(account,before,character,next,expertJobOperation);
@@ -58,7 +58,7 @@ public static partial class LocalAssetsRules
         LocalGoldExpansionRules.ValidateTransition(account,before,character,next);
         Guid unsealed=LocalMagicSealRules.ValidateTransition(account,before,character,next);
         var repaired=LocalEquipmentRepairRules.ValidateTransition(account,before,character,next,repairCatalog);
-        var crafted=LocalEquipmentCraftRules.ValidateTransition(account,before,character,next,craftCatalog,craftTemplates,townScene);
+        var crafted=LocalEquipmentCraftRules.ValidateTransition(account,before,character,next,craftCatalog,craftTemplates,townScene,requireBead);
         LocalSharedMaterialRules.ValidateImports(previous,character,before,next);
         LocalFateExchangeRules.ValidateTransition(account,before,character,next);
         LocalFateRules.ValidateCollectionTransition(account,before,character,next);

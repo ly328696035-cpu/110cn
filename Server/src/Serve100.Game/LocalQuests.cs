@@ -296,9 +296,29 @@ public static partial class LocalQuestsRules
     internal static int HuntStride(LocalQuestDefinition q)
         =>LocalDailyHuntQuestRules.Regional(q)||q.Kind==LocalQuestKind.HuntEnemy
             ||q.Client110Verified&&q.Kind==LocalQuestKind.HuntMonster&&q.Data.Length>=5&&q.Data.Length%5==0&&q.Data[0] is -2 or -4?5:4;
+    private const ushort EnchantGuideId=9173;
+    private const string EnchantReceipt="equipment-bead";
+    private static bool IsEnchantGuide(LocalQuestDefinition q)
+        =>q is {Id:EnchantGuideId,Client110Verified:true,Kind:LocalQuestKind.ClientAction,Grade:"guide",ObjectiveType:"enchant",Data.IsEmpty:true};
+
+    // Q9173 requires a successful equipment bead during this acceptance. An equipped
+    // enchant can predate the quest, or come from inheritance or another player.
+    public static LocalQuestDefinition? PendingEnchantGuide(LocalCharacter c,ILocalQuestCatalog? quests)
+        =>c.Gameplay.Quests.Active.TryGetValue(EnchantGuideId,out var active)
+            &&quests?.Get(EnchantGuideId) is {UnsupportedReason:null,HasUnsupportedEligibility:false} q
+            &&IsEnchantGuide(q)&&active.ObjectiveHash==q.Hash&&active.Remaining is [0 or 1]
+            &&!active.Receipts.Contains(EnchantReceipt)?q:null;
+
+    public static LocalCharacter RecordEquipmentEnchant(LocalCharacter c,LocalQuestDefinition q)
+    {
+        if(!IsEnchantGuide(q)||!c.Gameplay.Quests.Active.TryGetValue(q.Id,out var active)||active.ObjectiveHash!=q.Hash)
+            throw new InvalidDataException("The active equipment enchant guide changed");
+        return Set(c,q.Id,active with {Remaining=[0],Receipts=active.Receipts.Add(EnchantReceipt)});
+    }
+
     internal static bool ReadsCharacterProgress(LocalQuestDefinition q)
         =>q.Client110Verified&&q.Kind==LocalQuestKind.ClientAction
-            &&(q.ObjectiveType=="use stackable"
+            &&(q.ObjectiveType=="use stackable"||IsEnchantGuide(q)
                 ||q.Grade=="110lv growth guide"&&q.ObjectiveType is "new clear quest" or "awakening"
                 ||q.Grade=="title"&&q.ObjectiveType=="awakening"&&q.Data is [>=1 and <=3]);
 
@@ -312,6 +332,9 @@ public static partial class LocalQuestsRules
         if(q.ObjectiveType=="use stackable")
             return c.Gameplay.Quests.Active.TryGetValue(q.Id,out var active)&&active.ObjectiveHash==q.Hash
                 &&HasStackableUse(q,active);
+        if(IsEnchantGuide(q))
+            return c.Gameplay.Quests.Active.TryGetValue(q.Id,out var guide)&&guide.ObjectiveHash==q.Hash
+                &&guide.Receipts.Contains(EnchantReceipt);
         if(ReadsCharacterProgress(q)&&q.ObjectiveType=="new clear quest")
             return !q.Data.IsEmpty&&q.Data.All(id=>id is >0 and <40000&&catalog.Get((ushort)id) is not null
                 &&c.Gameplay.Quests.Cleared.GetValueOrDefault((ushort)id)!=0);
