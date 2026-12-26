@@ -25,26 +25,38 @@ internal sealed partial class MySqlStateStore : IClient110DungeonAndLifeStore
         }
     }
 
-    async Task<Client110DungeonAndLifeState> IClient110DungeonAndLifeStore.MutateAsync(
-        string account,
-        Func<Client110DungeonAndLifeState, Client110DungeonAndLifeState> mutate,
+    async Task<bool> IClient110DungeonAndLifeStore.TryMutateAsync(
+        LocalAccountSnapshot account,
+        Func<Client110DungeonAndLifeState, Client110DungeonAndLifeState?> mutate,
         CancellationToken token)
     {
+        if (account.Selected is not { } selected || !LocalEntryRules.Owns(account, account.OwnerGuid))
+            return false;
         MySqlWriteTransaction? write = null;
         try
         {
             write = await _lease.BeginWriteAsync(token, IsolationLevel.RepeatableRead);
-            await LockLocalAccountAsync(write, account, token);
-            var previous = await ReadReturnValueAsync<Client110DungeonAndLifeState>(
-                write.Connection, write.Transaction, DungeonAndLifeAccountKey(account), token)
-                ?? Client110DungeonAndLifeState.Empty;
-            var next = mutate(previous);
-            if (!ReferenceEquals(next, previous))
-                await SaveReturnValueAsync(write, DungeonAndLifeAccountKey(account), next, token);
+            using var owner = LocalCommand(write, """
+                SELECT 1 FROM local_entry_accounts WHERE account=@account AND owner=@owner
+                AND epoch=@epoch AND phase=@phase AND selected_id=@character FOR UPDATE
+                """);
+            AddLocalExpected(owner, account);
+            owner.Parameters.AddWithValue("@character", selected.Id);
+            bool accepted = await owner.ExecuteScalarAsync(token) is not null;
+            if (accepted)
+            {
+                string key = DungeonAndLifeAccountKey(account.Account);
+                var previous = await ReadReturnValueAsync<Client110DungeonAndLifeState>(
+                    write.Connection, write.Transaction, key, token) ?? Client110DungeonAndLifeState.Empty;
+                var next = mutate(previous);
+                accepted = next is not null;
+                if (next is not null && !ReferenceEquals(next, previous))
+                    await SaveReturnValueAsync(write, key, next, token);
+            }
             write.Commit();
             write.Dispose();
             write = null;
-            return next;
+            return accepted;
         }
         catch (Exception error)
         {

@@ -94,14 +94,23 @@ public static class Client110AttendanceEventCatalog
     public static bool TryParseFatigueMileageScript(string stkText, out uint points)
     {
         points = 0;
-        if (string.IsNullOrEmpty(stkText))
+        if (string.IsNullOrEmpty(stkText) || !stkText.Contains("`[add fatigue mileage]`", StringComparison.Ordinal))
             return false;
-        if (!stkText.Contains("`[add fatigue mileage]`", StringComparison.Ordinal)
-            || CommerceResourceTexts.Section(stkText, "action usable place").Trim() != "`[village]`"
-            || CommerceResourceTexts.Section(stkText, "stackable type").Trim() != "`[waste]` 0"
-            || Regex.IsMatch(stkText, @"(?m)^\[(cool time|need material|impossible contents|possible job and grow type|use action packet|total usable count|usable period)\]", RegexOptions.CultureInvariant))
+        var script = new GiftResourceScript(stkText);
+        if (script.Section("action usable place") != "`[village]`"
+            || script.Section("stackable type") != "`[waste]` 0"
+            || script.Fields.Any(f => f.Name is "cool time" or "need material" or "possible job and grow type"
+                or "use action packet" or "total usable count" or "usable period"))
             return false;
-        var action = CommerceResourceTexts.Section(stkText, "action type").Trim();
+
+        // A buyback ban does not restrict direct use of an owned voucher.
+        var limits = script.Fields.Where(f => f.Name is "impossible contents" or "/impossible contents").ToArray();
+        if (limits.Length != 0 && (limits is not [
+                { Name: "impossible contents", Value: "`ban redeemitem`" },
+                { Name: "/impossible contents", Value: "" }]
+            || limits[0].End != limits[1].Start))
+            return false;
+        var action = script.Section("action type");
         var match = Regex.Match(action, @"\A`\[add fatigue mileage\]`\s+(\d+)\z", RegexOptions.CultureInvariant);
         return match.Success
                && uint.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out points)

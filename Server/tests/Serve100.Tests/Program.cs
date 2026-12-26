@@ -100,6 +100,7 @@ internal static class Program
                 .Concat(suite=="full"?Group(nameof(Client110EvildomTests),Client110EvildomTests.FullCases()):[])
                 .Concat(suite=="full"?Group(nameof(Client110BlackGateTests),Client110BlackGateTests.FullCases()):[])
                 .Concat(suite=="full"?Group(nameof(EliteSquadStorageTests),EliteSquadStorageTests.FullCases()):[])
+                .Concat(suite=="full"?Group(nameof(Client110ActiveEventsFixTests),Client110ActiveEventsFixTests.FarmFullCases()):[])
                 .Concat(suite=="full"?Group(nameof(BlackSquadEntryTests),BlackSquadEntryTests.FullCases()):[])
                 .Concat(suite=="full"?Group(nameof(Client110WorldDungeonTests),Client110WorldDungeonTests.FullCases()):[])
                 .Concat(Group(nameof(Client110WorldAccessTests),Client110WorldAccessTests.Cases()))

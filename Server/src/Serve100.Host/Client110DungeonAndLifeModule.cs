@@ -78,35 +78,20 @@ public sealed class Client110DungeonAndLifeModule(IClient110DungeonAndLifeStore 
         {
             var req = Client110PreferencePackets.ReadDungeonAndLifeBuild(packet.Body);
             var account = context.Session.Snapshot.Get<LocalAccountSnapshot>();
-            if (account is null || string.IsNullOrEmpty(account.Account) || !LocalEntryRules.Owns(account, context.Session.Id))
+            byte isUpgradeFlag = 0;
+            bool accepted = account?.Selected is not null && LocalEntryRules.Owns(account, context.Session.Id)
+                && await store.TryMutateAsync(account, state => Client110DungeonAndLifeRules.TryApplyBuild(
+                    state, req.Action, req.BuildCategory, req.Slot0Id, req.Slot1Id, req.Slot2Id,
+                    req.ObjectId, req.PosX, req.PosY, req.OldPosX, req.OldPosY, out isUpgradeFlag), token);
+            if (!accepted)
             {
                 await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient, 1,
                     Client110DungeonAndLifePackets.BuildOpcode, packet.Sequence,
                     Client110PreferencePackets.DungeonAndLifeBuildRejected(1)), token);
-                await context.RecordResultAsync("Client110DungeonAndLifeBuildRejected", "unauthenticated");
-                return new("Client110DungeonAndLifeBuildRejected", "unauthenticated");
-            }
-
-            if (req.Action is < 1 or > 4 || req.BuildCategory is < 1 or > 3)
-            {
-                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient, 1,
-                    Client110DungeonAndLifePackets.BuildOpcode, packet.Sequence,
-                    Client110PreferencePackets.DungeonAndLifeBuildRejected(1)), token);
-                string rejected = $"action={req.Action}; cat={req.BuildCategory}";
+                string rejected = $"action={req.Action}; cat={req.BuildCategory}; obj={req.ObjectId}";
                 await context.RecordResultAsync("Client110DungeonAndLifeBuildRejected", rejected);
                 return new("Client110DungeonAndLifeBuildRejected", rejected);
             }
-
-            byte isUpgradeFlag = 0;
-            await store.MutateAsync(account.Account, state =>
-            {
-                var (next, flag) = Client110DungeonAndLifeRules.ApplyBuild(
-                    state, req.Action, req.BuildCategory,
-                    req.Slot0Id, req.Slot1Id, req.Slot2Id,
-                    req.ObjectId, req.PosX, req.PosY, req.OldPosX, req.OldPosY);
-                isUpgradeFlag = flag;
-                return next;
-            }, token);
 
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient, 1,
                 Client110DungeonAndLifePackets.BuildOpcode, packet.Sequence,
@@ -123,17 +108,18 @@ public sealed class Client110DungeonAndLifeModule(IClient110DungeonAndLifeStore 
         {
             byte treeId = Client110DungeonAndLifePackets.ReadRemoveTree(packet.Body);
             var account = context.Session.Snapshot.Get<LocalAccountSnapshot>();
-            if (account is null || string.IsNullOrEmpty(account.Account) || !LocalEntryRules.Owns(account, context.Session.Id))
+            bool accepted = account?.Selected is not null && LocalEntryRules.Owns(account, context.Session.Id)
+                && await store.TryMutateAsync(account,
+                    state => Client110DungeonAndLifeRules.TryApplyRemoveTree(state, treeId), token);
+            if (!accepted)
             {
                 await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient, 1,
                     Client110DungeonAndLifePackets.RemoveTreeOpcode, packet.Sequence,
                     Client110DungeonAndLifePackets.RemoveTreeRejected(1)), token);
-                await context.RecordResultAsync("Client110DungeonAndLifeRemoveTreeRejected", "unauthenticated");
-                return new("Client110DungeonAndLifeRemoveTreeRejected", "unauthenticated");
+                await context.RecordResultAsync("Client110DungeonAndLifeRemoveTreeRejected", $"tree={treeId}");
+                return new("Client110DungeonAndLifeRemoveTreeRejected", $"tree={treeId}");
             }
 
-            await store.MutateAsync(account.Account,
-                state => Client110DungeonAndLifeRules.ApplyRemoveTree(state, treeId), token);
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient, 1,
                 Client110DungeonAndLifePackets.RemoveTreeOpcode, packet.Sequence,
                 Client110DungeonAndLifePackets.RemoveTreeAccepted(treeId)), token);

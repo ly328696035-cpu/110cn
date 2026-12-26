@@ -985,7 +985,7 @@ public static partial class Client110FestivalItemsModule
             LocalEquipmentRemodelRequest req;
             try
             {
-                req = LocalEquipmentCraftPackets.ReadRemodel(packet.Body);
+                req = LocalEquipmentCraftPackets.ReadRemodel(packet.Body, client110: true);
             }
             catch (ProtocolException ex)
             {

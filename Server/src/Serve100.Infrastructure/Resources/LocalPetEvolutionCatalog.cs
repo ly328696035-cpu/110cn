@@ -194,7 +194,10 @@ public sealed class LocalPetEvolutionCatalog : ILocalPetEvolutionCatalog
                     return new(convSource, ImmutableDictionary<uint, uint>.Empty, true)
                     {
                         EquipmentInputs = eqInputs,
-                        EquipmentOutputs = eqOutputs.ToImmutable()
+                        EquipmentOutputs = eqOutputs.ToImmutable(),
+                        // 110CN 希洛克装备转换器、彩虹桥之力均明确允许抽回同款。
+                        // 其他券即使输入、输出有交集，也不能据此推断允许同款。
+                        CanRollInputTemplate = isClient110 && id is 490709184 or 490706212
                     };
                 }
             }

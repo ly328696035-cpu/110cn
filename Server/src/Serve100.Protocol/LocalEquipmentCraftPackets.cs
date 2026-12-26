@@ -61,9 +61,12 @@ public static class LocalEquipmentCraftPackets
     }
     // Native1734 reads space/slot/item/material and pads the plain body to the
     // cipher block with zero bytes. Both the unpadded and aligned forms occur.
-    public static LocalEquipmentRemodelRequest ReadRemodel(ReadOnlySpan<byte> body)
+    public static LocalEquipmentRemodelRequest ReadRemodel(ReadOnlySpan<byte> body,bool client110=false)
     {
         var r=new PacketReader(body);var space=r.U8();var slot=r.U16();var id=r.U32();var material=unchecked((short)r.U16());
+        // C1734 uses 1 for equipped gear on 110CN. Asset lookup, ACK80/1734
+        // and the subsequent N14 projection all use the native worn list 3.
+        if(client110 && space==1)space=3;
         if(space is not (0 or 3) || id==0)throw new ProtocolException("Unsupported equipment remodel request");
         if(r.Remaining>0 && r.Raw(r.Remaining).IndexOfAnyExcept((byte)0)>=0)
             throw new ProtocolException("Unexpected field tail");

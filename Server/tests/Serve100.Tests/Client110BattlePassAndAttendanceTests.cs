@@ -495,16 +495,33 @@ internal static partial class Client110BattlePassAndAttendanceTests
         var catalog = Client110AttendanceEventCatalog.Load(resources, templates);
         Check.Equal(30u, catalog.GetFatigueMileageAmount(490031252));
         Check.Equal(15u, catalog.GetFatigueMileageAmount(490031278));
+        Check.Equal(30u, catalog.GetFatigueMileageAmount(10334820)); // Face value only, expiry checked on use.
+        Check.Equal(30u, catalog.GetFatigueMileageAmount(10337321));
+        Check.Equal(0u, catalog.GetFatigueMileageAmount(490027959)); // Job and advancement restrictions.
         Check.Equal(0u, catalog.GetFatigueMileageAmount(490711151)); // Separate use counter and cooldown.
         Check.Equal(0u, catalog.GetFatigueMileageAmount(10329645)); // Requires a material exchange.
         var now = new DateTimeOffset(2026, 12, 6, 12, 0, 0, TimeSpan.FromHours(8));
         var (account, assets, _) = BuildSampleActor(now);
+        var path = resources.ReadIndex("stackable", resources.BudgetPolicy.MaxListBytes).Entries[10335622];
+        var voucher = resources.ReadText(path, resources.BudgetPolicy.MaxScriptBytes);
+        Check.True(Client110AttendanceEventCatalog.TryParseFatigueMileageScript(voucher, out uint points));
+        Check.Equal(10u, points);
+        foreach (string invalid in new[] { "`unknown`", "`ban redeemitem` `unknown`", "" })
+            Check.True(!Client110AttendanceEventCatalog.TryParseFatigueMileageScript(
+                voucher.Replace("`ban redeemitem`", invalid, StringComparison.Ordinal), out _));
+        Check.True(!Client110AttendanceEventCatalog.TryParseFatigueMileageScript(
+            voucher.Replace("[/impossible contents]", "", StringComparison.Ordinal), out _));
+
         var previous = Client110AttendanceEventsState.Empty with
         {
             CharacterFatigueMileage = ImmutableDictionary<string,uint>.Empty.Add("65534", 37)
         };
         uint total = 0;
-        foreach (var (id, amount) in new[] { (10341798u, 50u), (10341801u, 30u), (10341804u, 10u) })
+        foreach (var (id, amount) in new[]
+        {
+            (10341798u, 50u), (10341801u, 30u), (10341804u, 10u),
+            (10335622u, 10u), (490026619u, 1u), (490026620u, 2u), (490022773u, 30u)
+        })
         {
             var tpl = templates.Get(id)!;
             var before = Materialize(LocalAssetMutations.PlanGrant(account, assets, [LocalGiftBoxRules.Grant(tpl, 1, now)]));

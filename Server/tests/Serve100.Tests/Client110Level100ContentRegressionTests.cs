@@ -358,6 +358,40 @@ internal static class Client110Level100ContentRegressionTests
         Check.Equal("Client110EpicDesignRejected", r507Fail.Outcome);
         var ack507Fail = sent.Single(p => p.Class == 1 && p.Opcode == 507);
         Check.Equal(10, ack507Fail.Body.Length); // 10B failure ACK507!
+
+        // C1734 的穿戴标记 1 要在预热、提交之前统一成装备栏 3，不得回退到同槽背包物品。
+        var wornArmor = MakeItem(armorTpl, 3, 14);
+        var sameSlotBagWeapon = MakeItem(weaponTpl, 0, 14);
+        var wornHero = hero with { Worn = [wornArmor] };
+        var wornAccount = account with { Selected = wornHero, Characters = [wornHero] };
+        var wornBefore = LocalItemRules.WithItems(beforeAssets, [wornArmor, sameSlotBagWeapon, matItem]);
+        await session.SubmitAsync(new SeedOnlyCommand(wornAccount, wornBefore));
+        uint[] prepared = [];
+        handlers = Client110FestivalItemsModule.BuildCommandHandlers(
+            Client110FestivalCatalog.Empty, null, () => DateTimeOffset.UtcNow, prepareCraft: ids => prepared = ids.ToArray());
+        var upgraded = LocalEquipmentCraftRules.WithAttributes(wornArmor, wornArmor.Attributes with { Reinforcement = 1 });
+        var upgradedHero = wornHero with { Worn = [upgraded] };
+        var wornAfter = LocalItemRules.WithItems(wornBefore, [upgraded, sameSlotBagWeapon, afterRemodelMat]) with { Revision = 2 };
+        onCraft = cmd => new LocalEquipmentCraftOutcome(
+            wornAccount with { Selected = upgradedHero, Characters = [upgradedHero] }, wornAfter,
+            new LocalEquipmentCraftResult(true, 0, 1, 0, 121, 9, matTpl.TemplateId), Apply: true) { BeforeAssets = wornBefore };
+        var wornRequest = new PacketWriter(9).U8(1).U16(14).U32(armorTpl.TemplateId).U16(121).Bytes();
+        Check.Equal("Client110RemodelCrafted", (await DispatchAsync(1734, wornRequest, 32)).Outcome);
+        Check.True(prepared.SequenceEqual(new[] { armorTpl.TemplateId, matTpl.TemplateId }));
+        Check.Equal((byte)3, lastCraftCmd!.List);
+        Check.Equal((ushort)14, lastCraftCmd.Slot);
+        Check.Equal((ushort)1734, sent[0].Opcode);
+        Check.Equal(37, sent[0].Body.Length);
+        Check.Equal((byte)3, sent[0].Body[14]);
+        Check.Equal((ushort)14, sent[1].Opcode);
+        Check.Equal((byte)0, sent[1].Body[0]);
+        Check.True(sent.Skip(2).Any(p => p.Class == 0 && p.Opcode == 14 && p.Body[0] == 3));
+        wornRequest[0] = 2;
+        prepared = [];
+        lastCraftCmd = null;
+        Check.Equal("Client110RemodelRejected", (await DispatchAsync(1734, wornRequest, 33)).Outcome);
+        Check.True(lastCraftCmd is null && prepared.Length == 0);
+        Check.Equal(3, sent.Single().Body.Length);
     }
 
     // -------------------------------------------------------------------------

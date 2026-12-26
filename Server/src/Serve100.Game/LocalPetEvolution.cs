@@ -8,6 +8,7 @@ public sealed record LocalPetEvolutionDefinition(LocalItemTemplate Source, Immut
 {
     public ImmutableHashSet<uint> EquipmentInputs { get; init; } = [];
     public ImmutableArray<(uint TemplateId, uint Weight)> EquipmentOutputs { get; init; } = [];
+    public bool CanRollInputTemplate { get; init; }
     public bool IsEquipmentConverter => !EquipmentInputs.IsEmpty && !EquipmentOutputs.IsDefaultOrEmpty;
 }
 
@@ -135,7 +136,8 @@ public static class LocalPetEvolutionRules
                 throw new InvalidDataException("Equipment transformation target identity changed");
             if (equipTarget.Attributes.Locked || LocalFixedExpirationPolicy.IsExpired(equipTarget, now))
                 throw new InvalidDataException("Equipment converter target is locked or expired");
-            var candidates = definition.EquipmentOutputs.Where(x => x.TemplateId != equipTarget.Template.TemplateId && x.Weight > 0).ToArray();
+            var candidates = definition.EquipmentOutputs.Where(x => x.Weight > 0
+                && (definition.CanRollInputTemplate || x.TemplateId != equipTarget.Template.TemplateId)).ToArray();
             if (candidates.Length == 0) throw new InvalidDataException("Equipment converter output pool is empty");
             ulong seed = unchecked((ulong)HashCode.Combine(account.OwnerGuid, before.Revision, equipTarget.InstanceId, request.Sequence));
             long totalWeight = candidates.Sum(x => (long)x.Weight);
@@ -150,10 +152,10 @@ public static class LocalPetEvolutionRules
             var eqAssets = LocalAssetMutations.PlanChange(account, before,
                 [new(source.InstanceId, 1, source), new(equipTarget.InstanceId, 1, equipTarget)],
                 [grant], new());
-            // A one-item reward may merge into an existing stack. The first stack of
-            // that template can be full and is not necessarily the changed slot.
+            // Compare with counts after the debit. A same-template reward may
+            // merge back into the selected stack, leaving its net count unchanged.
             var previous = LocalItemRules.All(before).Where(row => row.Location == 0 && row.Template.TemplateId == chosenId)
-                .ToDictionary(row => row.InstanceId, row => row.Count);
+                .ToDictionary(row => row.InstanceId, row => row.InstanceId == equipTarget.InstanceId ? row.Count - 1u : row.Count);
             var received = LocalItemRules.All(eqAssets).SingleOrDefault(row => row.Location == 0
                 && row.Template.TemplateId == chosenId && row.Count > previous.GetValueOrDefault(row.InstanceId))
                 ?? throw new InvalidDataException("Transformation result has no ordinary inventory destination");

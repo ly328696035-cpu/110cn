@@ -61,8 +61,12 @@ internal static partial class PetEvolutionPersistenceTests
         yield return ("110CN B121 transformation accepts both slots after expansion", () => ConverterSlots(97, 153, allow: true, expansion: 8));
         if (Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is { Length: > 0 } pvf &&
             Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is { Length: > 0 } profile)
+        {
+            yield return ("110CN C874 same-template Sirocco and rainbow conversions respect PVF weights and consume once",
+                () => SameTemplateConversions(pvf, profile));
             yield return ("110CN C874 Autumn aura ticket consumes only the selected avatar and grants one box atomically",
                 () => AutumnAura(pvf, profile));
+        }
         yield return("Item transformation native C874 TCP SQLite rejection rollback replay result slot and cold restore",()=>NativeFlow(false));
         yield return("Item transformation native C874 shared scene refuses without disconnect or asset change",()=>NativeFlow(false,true));
         yield return("Pet evolution C507 SQLite rolls back atomically and refreshes worn pet on replay",()=>Flow(false));
@@ -202,6 +206,44 @@ internal static partial class PetEvolutionPersistenceTests
             source.Replace("1 400990575 1000", "1 400990575 0", StringComparison.Ordinal)
         })
             Check.Throws<InvalidDataException>(() => LocalPetEvolutionCatalog.ParseSource(Stone, ambiguous, hash, isClient110: true));
+        return Task.CompletedTask;
+    }
+
+    private static Task SameTemplateConversions(string pvf, string profile)
+    {
+        using var provider = new PvfResourceProvider(pvf, profile, budgetPolicy: ResourceBudgetPolicy.Client110);
+        var catalog = new LocalPetEvolutionCatalog(provider);
+        Check.True(catalog.IsCandidate(490708136));
+        Check.True(!catalog.GetEvolution(490708136)!.CanRollInputTemplate);
+        var now = DateTimeOffset.FromUnixTimeSeconds(1_580_000_000);
+        foreach (var (ticket, id, count, poolSize) in new[] { (490709184u, 100100843u, 1u, 15), (490706212u, 490706213u, 3u, 9) })
+        {
+            catalog.PrepareAny(ticket, id);
+            var definition = catalog.GetEvolution(ticket)!;
+            Check.True(definition.CanRollInputTemplate);
+            Check.Equal(poolSize, definition.EquipmentOutputs.Length);
+            Check.Equal(id, definition.EquipmentOutputs[0].TemplateId);
+            var (account, empty) = AvatarServiceTestSeed.Empty();
+            var before = LocalAssetsRules.PlanGrant(account, empty,
+                LocalGiftBoxRules.Grant(definition.Source, 1, now),
+                LocalGiftBoxRules.Grant(catalog.GetEquipmentTemplate(id)!, count, now, 12345));
+            var source = before.Items.Single(x => x.Template.TemplateId == ticket);
+            var target = before.Items.Single(x => x.Template.TemplateId == id);
+            // Pick a sequence in the first PVF weight interval before planning the single exchange.
+            ulong total = (ulong)definition.EquipmentOutputs.Sum(x => (long)x.Weight);
+            ushort sequence = Enumerable.Range(1, ushort.MaxValue).Select(x => (ushort)x).First(x =>
+                unchecked((ulong)HashCode.Combine(account.OwnerGuid, before.Revision, target.InstanceId, x)) % total
+                    < definition.EquipmentOutputs[0].Weight);
+            var request = new LocalPetEvolutionCommand(sequence, source.Slot, 0, 0, 146, 0, target.Slot)
+                { ExpectedTargetTemplate = id };
+            var plan = LocalPetEvolutionRules.Plan(account, before, request, catalog, now.ToUnixTimeSeconds());
+            LocalPetEvolutionRules.ValidatePlan(account, before, plan);
+            var result = plan.Assets.Items.Single();
+            Check.Equal(id, result.Template.TemplateId);
+            Check.Equal(count, result.Count);
+            Check.Equal(result.Slot, plan.TargetSlot);
+            Check.Equal(count > 1, result.InstanceId == target.InstanceId);
+        }
         return Task.CompletedTask;
     }
 

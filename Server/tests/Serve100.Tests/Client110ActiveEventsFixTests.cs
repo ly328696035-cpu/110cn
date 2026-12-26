@@ -44,6 +44,7 @@ internal static partial class Client110ActiveEventsFixTests
         yield return ("110CN cloud audit 2026-12-04 P0/P1: C19 occupied cargo relocate, C33 HuntMonster 0x10, C34 ClearMap layer & 110CN damage fonts", CloudAuditP0P1Fixes20261204);
         yield return ("110CN cloud audit 2026-12-04 batch 9 opcodes: C65/C209/C316/C404/C500/C798/C1526/C1676/C1921 wire & handlers", CloudAuditBatch9Opcodes20261204);
         yield return ("110CN TrainingRoom persistent E2E: C1528 chunk merge + C1529 stopwatch -> C1526/C1527 exact wire & storage", TrainingRoomPersistentEndToEnd);
+        yield return ("110CN A05 farm same-type instance identity, old layouts, storage and capacity", FarmLayout);
         yield return ("110CN DungeonAndLife persistent E2E: C1921 build/upgrade/move/deco + C1908 tree -> N2089/N2086/N2096", DungeonAndLifePersistentEndToEnd);
         yield return ("110CN TitleBook persistent E2E: C560 animation + C404 put + N344 5-cat + C405 get/direct-equip swap N14 + 11B unlock fail", TitleBookPersistentEndToEnd);
         yield return ("110CN B71 social add after relog leaves both request lists empty", () => FriendWriteLogin(1431));
@@ -907,7 +908,15 @@ internal static partial class Client110ActiveEventsFixTests
 
         // C1921 on Client110DungeonAndLifeModule -> 39B echoed success with isUpgradeFlag=1 for cat=2 action=2 oldPos=(0,0)
         sent.Clear();
-        var dnlRoutes = new Client110DungeonAndLifeModule(new InMemoryClient110DungeonAndLifeStore()).Routes().ToDictionary(kv => kv.Key, kv => kv.Value);
+        var farm = new InMemoryClient110DungeonAndLifeStore();
+        var dnlRoutes = new Client110DungeonAndLifeModule(farm).Routes().ToDictionary(kv => kv.Key, kv => kv.Value);
+        // An upgrade is only valid after placing this instance.
+        var placeBody = c1921Body.ToArray();
+        placeBody[0] = 1;
+        await dnlRoutes[new(TransportKind.Game, PacketDirection.ClientToServer, 1, 1921)]
+            .HandleAsync(new(TransportKind.Game, PacketDirection.ClientToServer, 1, 1921, 6, false, placeBody, []), MakeCtx(), CancellationToken.None);
+        Check.Equal((byte)1, sent.Single().Body[0]);
+        sent.Clear();
         var r1921 = await dnlRoutes[new(TransportKind.Game, PacketDirection.ClientToServer, 1, 1921)]
             .HandleAsync(new(TransportKind.Game, PacketDirection.ClientToServer, 1, 1921, 7, false, c1921Body, []), MakeCtx(), CancellationToken.None);
         Check.Equal("Client110DungeonAndLifeBuildAccepted", r1921.Outcome);
