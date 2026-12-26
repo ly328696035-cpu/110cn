@@ -9469,7 +9469,6 @@ public static class Client110RuntimeFixesTests
                 BuffCards: buffCards.ToImmutable(), GrowthRequiredPoints: [10], RankRewards: [new(1, 0, 0)],
                 MaxCardCount: 32, MaxStepLevel: 10, StepLevelUpExp: [1500], BookMissions: [], BookExpRewards: [],
                 RewardTemplates: ImmutableDictionary<uint, LocalItemTemplate>.Empty);
-            var registry = new Client110NightmareCloisterRunRegistry();
             var ownerGuid = Guid.NewGuid();
             var ch = new LocalCharacter(1, 0, "NmHero", 0, 110, 1, 1, new(ImmutableDictionary<string, long>.Empty), 181, 0, 100, 100, 5, 0, hash);
             var acc = new LocalAccountSnapshot("nm-acc", ownerGuid, 1, LocalEntryPhase.TownReady, [ch], ch);
@@ -9493,21 +9492,21 @@ public static class Client110RuntimeFixesTests
                     await c.Session.SubmitAsync(new SeedRunCommand(acc, assets, nmRun), t);
                     return new RouteResult("LocalDungeonStarted");
                 }),
-                nmCat, registry, () => now);
+                nmCat);
             await wrappedC16.HandleAsync(new WirePacket(TransportKind.Game, PacketDirection.ClientToServer, 1, 16, 1, false, [], []), nmCtx, default);
             Check.Equal(1, nmSent.Count(p => p.Class == 0 && p.Opcode == Client110NightmareCloisterPackets.DungeonInfoNoticeOpcode));
             var n2410 = nmSent.Single(p => p.Class == 0 && p.Opcode == Client110NightmareCloisterPackets.DungeonInfoNoticeOpcode);
             Check.Equal(12, n2410.Body.Length);
             Check.True(n2410.Body.Take(9).All(b => b > 0), "N2410 must contain 9 non-zero buff card ids");
-            var firstCards = registry.GetRun("nm-acc")!.OfferCards;
+            var firstCards = n2410.Body.Take(9).Select(b => (sbyte)b).ToArray();
 
             // 同一 RunId 下再次经过 WrapStartDungeon（模拟 C72 选择预览），不得重抽或重发 N2410
             var wrappedC72 = Client110NightmareCloisterModule.WrapStartDungeon(
                 new LambdaHandler((_, _, _) => ValueTask.FromResult(new RouteResult("ChoicePreview"))),
-                nmCat, registry, () => now);
+                nmCat);
             await wrappedC72.HandleAsync(new WirePacket(TransportKind.Game, PacketDirection.ClientToServer, 1, 72, 2, false, [], []), nmCtx, default);
             Check.Equal(1, nmSent.Count(p => p.Class == 0 && p.Opcode == Client110NightmareCloisterPackets.DungeonInfoNoticeOpcode));
-            Check.True(firstCards.SequenceEqual(registry.GetRun("nm-acc")!.OfferCards));
+            Check.True(firstCards.SequenceEqual(nmCat.OffersFor(nmRun.RunId)));
         }
 
         // 4) P1：C1395 target==0 在 110CN 桥接下回 3B 拒绝而不抛 ProtocolException，100 级保持原异常

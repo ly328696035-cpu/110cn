@@ -178,7 +178,7 @@ public static partial class Client110AdvancedDungeonModule
             return;
         var now = runtime.Clock();
         long currentWeek = Client110AdvancedDungeonWeeklyRules.CurrentWeek(now);
-        bool entryCommitted = !isRewardClear && scope.IsMultiMemberParty && scope.AdmissionDungeon != 0;
+        bool forestEntry = !isRewardClear && dungeonId is UnknownForestNormalDungeonId or UnknownForestEvilDungeonId;
         var visited = new HashSet<(string Account, ushort CharId)>();
 
         foreach (var member in scope.OnlineMembers)
@@ -189,8 +189,8 @@ public static partial class Client110AdvancedDungeonModule
                 || string.IsNullOrWhiteSpace(acc.Account) || !visited.Add((acc.Account, selected.Id)))
                 continue;
 
-            // The party admission already committed its weekly usage alongside the costs.
-            if (!entryCommitted)
+            // Paid solo and party admissions already committed usage. Unknown Forest has no admission charge.
+            if (isRewardClear || forestEntry)
             {
                 await store.MutateWeeklyAsync(
                     acc.Account,

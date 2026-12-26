@@ -273,6 +273,7 @@ public static partial class Client110BakalRaidModule
         95,  // 领取邮件附件（领门票后自动刷新全团 N585）
         117, // 领主击杀确认（多人小队归属归一化）
         120, // 进城同步
+        134, // 整理邮箱后再次投递满箱时保留的权益
         143, // 进城初始化
         160, // 开启随机/礼盒（开出不灭之火花意志后自动刷新全团 N585）
         510  // 开启选择礼盒（开出门票后自动刷新全团 N585）
@@ -648,6 +649,7 @@ public static partial class Client110BakalRaidModule
             }
 
             var beforeRun = context.Session.Snapshot.Get<LocalDungeonState>();
+            bool wasReady = packet.Opcode == 35 && Client110PendingMail.Ready(context.Session.Snapshot, context.Session.Id);
             bool hadTownRecoveryBefore = packet.Opcode == 35
                 && context.Session.Snapshot.Get<LocalAccountSnapshot>() is { } beforeAcc
                 && context.Session.Snapshot.Get<LocalTownRecovery>()?.Current(beforeAcc) == true;
@@ -664,6 +666,12 @@ public static partial class Client110BakalRaidModule
                 await coordinator.HandleCharacterExitOrSwitchAsync(context, token);
                 return result;
             }
+
+            // Pending rewards belong to the character, independently of the raid or channel.
+            // C35 also carries ordinary movement. Only a completed town transition needs recovery.
+            if (packet.Opcode is 120 or 143 or Client110SkillsMailPackets.ReceiveMailOpcode or Client110SkillsMailPackets.MailStateChangeOpcode
+                || packet.Opcode == 35 && !wasReady && Client110PendingMail.Ready(context.Session.Snapshot, context.Session.Id))
+                await coordinator.FlushPersistedMailAsync(context, packet.Sequence, token);
 
             // 非频道 83 且不在活跃巴卡尔攻坚团中：
             // - 频道 82（同属 RaidType=8 等待区）进城时仍须下发 N1220 + N577 避免攻坚列表卡“正在读取队伍栏信息...”；

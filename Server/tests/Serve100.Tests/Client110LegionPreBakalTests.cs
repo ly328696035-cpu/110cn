@@ -24,6 +24,9 @@ public static partial class Client110LegionPreBakalTests
 
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN legion strict weekly entries restore four channels and charge Pre-Bakal once", StrictWeeklyEntryRoutes);
+        yield return ("110CN legion pending lost commit reply restores strict usage and freezes cross-week replay", PendingLostCommitReply);
+        yield return ("110CN legion pending routes persist all four clears before announcing and restore strict progress", PendingRewardRoutes);
         yield return ("110CN B526 Legion foreign type cannot start a run", () => LegionTypeMatchesChannel(true));
         yield return ("110CN B526 Legion matching channel starts and opens cards", () => LegionTypeMatchesChannel(false));
         yield return ("110CN B527 Legion duplicate start preserves the locked card", () => LegionStartReplay(true));
@@ -3203,7 +3206,11 @@ public static partial class Client110LegionPreBakalTests
         bool strictGates,
         Func<RouteContext, Client110LegionRewardGrant, CancellationToken, ValueTask<bool>>? rewardGranter = null,
         Func<WirePacket, RouteContext, ValueTask<RouteResult>>? innerFallback = null,
-        Func<DateTimeOffset>? clock = null)
+        Func<DateTimeOffset>? clock = null,
+        IClient110PendingMailStore? pending = null,
+        ILocalItemTemplates? templates = null,
+        IClient110LegionEntryStore? entryStore = null,
+        int countdownMs = 0)
     {
         var session = new GameSession(64, new SeedExecutor());
         var character = MakeTestCharacter(level: 110, town: townId);
@@ -3245,7 +3252,8 @@ public static partial class Client110LegionPreBakalTests
                 inner.Add(new(new(TransportKind.Game, PacketDirection.ClientToServer, 1, op), fallbackHandler));
         }
 
-        var map = Client110LegionPreBakalModule.Routes(inner, catalog, strictGates, rewardGranter, clock: clock)
+        var map = Client110LegionPreBakalModule.Routes(inner, catalog, strictGates, rewardGranter, clock: clock,
+                pendingMail: pending, itemTemplates: templates, entryStore: entryStore, preBakalStartCountdownMs: countdownMs)
             .Where(kv => kv.Key is { Transport: TransportKind.Game, Direction: PacketDirection.ClientToServer, Class: 1 })
             .ToDictionary(kv => kv.Key.Opcode, kv => kv.Value);
 

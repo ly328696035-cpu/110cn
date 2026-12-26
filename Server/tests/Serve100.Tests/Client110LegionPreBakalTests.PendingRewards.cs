@@ -1,0 +1,225 @@
+using System.Buffers.Binary;
+using System.Collections.Immutable;
+using Serve100.Game;
+using Serve100.Host;
+using Serve100.Infrastructure.Resources;
+using Serve100.Infrastructure.Storage;
+using Serve100.Protocol;
+
+namespace Serve100.Tests;
+
+public static partial class Client110LegionPreBakalTests
+{
+    private sealed class PendingTemplates : ILocalItemTemplates
+    {
+        public LocalItemTemplate Get(uint template) => new(template, LocalItemKind.Stackable,
+            121, 176, ushort.MaxValue, 1000, 0, 1, ushort.MaxValue, SampleHash);
+    }
+
+    private sealed class PendingProbe : IClient110PendingMailStore
+    {
+        public List<Client110PendingMail> Rows { get; } = [];
+        public bool Fail { get; set; } = true;
+        public bool LoseReply { get; set; }
+        public Task AppendPendingMailAsync(IEnumerable<Client110PendingMail> rows, CancellationToken token)
+        {
+            if (Fail) throw new IOException("Synthetic batch failure before commit");
+            foreach (var row in rows)
+            {
+                if (Rows.SingleOrDefault(saved => saved.DeliveryKey == row.DeliveryKey) is { } previous)
+                    Check.Equal(previous.Fingerprint(), row.Fingerprint());
+                else
+                    Rows.Add(row);
+            }
+            if (LoseReply) throw new IOException("Synthetic lost COMMIT response");
+            return Task.CompletedTask;
+        }
+
+        public Task<ImmutableArray<Client110PendingMail>> ReadPendingMailAsync(string account, ushort characterId, CancellationToken token)
+            => Task.FromResult(Rows.Where(row => row.Account == account && row.CharacterId == characterId).ToImmutableArray());
+
+        public ValueTask<IPreparedLocalAssetsWrite> PreparePendingMailAsync(LocalAccountSnapshot account, LocalAssetsSnapshot before,
+            LocalCharacter character, LocalAssetsSnapshot next, LocalCommerceCommand command, LocalChannelTownScene? scene, CancellationToken token)
+            => throw new InvalidOperationException("A dungeon must not deliver pending rewards");
+    }
+
+    private static async Task PendingRewardRoutes()
+    {
+        var catalog = Client110LegionBakalCatalog.Default;
+        var templates = new PendingTemplates();
+        var now = new DateTimeOffset(2026, 12, 26, 9, 0, 0, TimeSpan.Zero);
+        foreach (var (channel, town, dungeon, key) in new[]
+        {
+            (81, catalog.Ispins.TownId, catalog.Ispins.Dragons[0].DungeonId, "ispins:"),
+            (84, catalog.DimensionCloister.TownId, catalog.DimensionCloister.Bosses[0].DungeonId, "cloister:"),
+            (91, catalog.DuskyIsland.TownId, catalog.DuskyIsland.Bosses[0].DungeonId, "dusky:"),
+            (83, (ushort)161, catalog.PreBakal.DungeonId, "prebakal:")
+        })
+        {
+            var store = new PendingProbe();
+            var runId = Guid.NewGuid();
+            async ValueTask<RouteResult> Clear(WirePacket packet, RouteContext ctx)
+            {
+                if (packet.Opcode == 39)
+                {
+                    var room = new LocalDungeonRoom(0, 0, dungeon, []);
+                    var def = new LocalDungeonDefinition(dungeon, 110, 0, 0, 0, room);
+                    await ctx.Session.SubmitAsync(new SeedStateCommand(
+                        new LocalDungeonState(ctx.Session.Id, 1, 1001, LocalDungeonPhase.Ready, -channel, [dungeon], def, 1)
+                        { RunId = runId, Room = room, DungeonCleared = true, ClearElapsedMilliseconds = 10000, Client110SpecialLobbyEntry = true }));
+                }
+                return new("Clear");
+            }
+
+            await using var harness = await CreateHarnessAsync(channel, (ushort)town, catalog, false,
+                innerFallback: Clear, clock: () => now, pending: store, templates: templates);
+            await Check.ThrowsAsync<IOException>(() => harness.SendAsync(39, new byte[4], 1));
+            Check.Equal(0, store.Rows.Count);
+            store.Fail = false;
+            var notices = await harness.SendAsync(70, [], 2);
+            Check.True(notices.Any(p => p.Opcode == (channel == 83 ? 2292 : 2260)), key);
+            Check.False(notices.Any(p => p.Opcode is 14 or 97));
+            var saved = store.Rows.Single();
+            Check.True(saved.DeliveryKey.StartsWith(key, StringComparison.Ordinal));
+            Check.True(saved.DeliveryKey.Contains(runId.ToString("N"), StringComparison.Ordinal));
+            Check.True(saved.PreferDirectBag && saved.Draft.Attachments.Length > 0);
+            Check.Equal((ushort)1001, saved.CharacterId);
+            await harness.SendAsync(70, [], 3);
+            Check.Equal(1, store.Rows.Count);
+
+            if (channel != 83) continue;
+            async Task<uint> Used(bool strict, bool delivered)
+            {
+                await using var rebuilt = await CreateHarnessAsync(channel, (ushort)town, catalog, strict,
+                    innerFallback: Clear, clock: () => now, pending: store, templates: templates);
+                var assets = new LocalAssetsSnapshot(rebuilt.Session.Id, 1, 1001, 1, []);
+                if (delivered)
+                {
+                    string receipt = $"direct-reward:{saved.DeliveryKey}";
+                    assets = LocalReceiptChanges.Add(assets, new(receipt, "{}", "{}"));
+                }
+                await rebuilt.Session.SubmitAsync(new SeedStateCommand(assets));
+                var sync = await rebuilt.SendAsync(120, [], 4);
+                var counts = sync.Single(p => p.Opcode == 1434);
+                return BinaryPrimitives.ReadUInt32LittleEndian(counts.Body.AsSpan(20, 4));
+            }
+
+            Check.Equal(1u, await Used(true, false));
+            Check.Equal(0u, await Used(false, false));
+            store.Rows.Clear();
+            Check.Equal(1u, await Used(true, true));
+            now = now.AddDays(7);
+            Check.Equal(0u, await Used(true, true));
+        }
+    }
+
+    private static async Task PendingLostCommitReply()
+    {
+        var catalog = Client110LegionBakalCatalog.Default;
+        uint dungeon = catalog.Ispins.Dragons[0].DungeonId;
+        foreach (bool crossWeek in new[] { false, true })
+        {
+            var now = new DateTimeOffset(2026, 12, 30, 21, 59, 59, TimeSpan.Zero);
+            var store = new PendingProbe { Fail = false, LoseReply = true };
+            Guid runId = Guid.NewGuid();
+            await using var harness = await CreateHarnessAsync(81, catalog.Ispins.TownId, catalog, true,
+                innerFallback: async (pkt, ctx) =>
+                {
+                    if (pkt.Opcode == 39)
+                    {
+                        var room = new LocalDungeonRoom(0, 0, dungeon, []);
+                        var def = new LocalDungeonDefinition(dungeon, 110, 0, 0, 0, room);
+                        await ctx.Session.SubmitAsync(new SeedStateCommand(
+                            new LocalDungeonState(ctx.Session.Id, 1, 1001, LocalDungeonPhase.Ready, -81, [dungeon], def, 1)
+                            { RunId = runId, Room = room, DungeonCleared = true, Client110SpecialLobbyEntry = true }));
+                    }
+                    return new("Clear");
+                }, clock: () => now, pending: store, templates: new PendingTemplates());
+
+            async Task<ushort> ReadUsed()
+            {
+                var sync = await harness.SendAsync(4, new byte[4], 1);
+                return BinaryPrimitives.ReadUInt16LittleEndian(sync.Single(p => p.Opcode == 2262).Body.AsSpan(2));
+            }
+
+            await harness.Session.SubmitAsync(new SeedStateCommand(new LocalAssetsSnapshot(harness.Session.Id, 1, 1001, 1, [])));
+            Check.Equal((ushort)0, await ReadUsed());
+            await Check.ThrowsAsync<IOException>(() => harness.SendAsync(39, new byte[4], 2));
+            var original = store.Rows.Single();
+            Check.Equal((ushort)1, await ReadUsed());
+            if (crossWeek) now = now.AddSeconds(1);
+            store.LoseReply = false;
+            await harness.SendAsync(70, [], 3);
+            await harness.SendAsync(70, [], 4);
+            Check.Equal(original.Fingerprint(), store.Rows.Single().Fingerprint());
+            Check.Equal((ushort)(crossWeek ? 0 : 1), await ReadUsed());
+
+            runId = Guid.NewGuid();
+            await harness.SendAsync(39, new byte[4], 5);
+            Check.Equal(crossWeek ? 2 : 1, store.Rows.Count);
+            Check.Equal((ushort)1, await ReadUsed());
+        }
+    }
+
+    public static IEnumerable<(string, Func<Task>)> PendingMySqlCases()
+    {
+        yield return ("110CN legion pending MySQL rollback cold delivery direct receipt and replay", PendingRewardMySql);
+    }
+
+    private static async Task PendingRewardMySql()
+    {
+        await using var f = await LocalGmGameTests.NewMySql();
+        var templates = new PendingTemplates();
+        var owner = f.Account.Account;
+        ushort id = f.Account.Selected!.Id;
+        var draft = new LocalSystemMailDraft("系统", "作战奖励", "通关奖励", 0,
+            [new(templates.Get(10332470), 3, new(0, 0))]);
+        var row = new Client110PendingMail(owner, id, $"ispins:1:0:{Guid.NewGuid():N}:{owner}:{id}", draft, PreferDirectBag: true);
+        var store = (IClient110PendingMailStore)f.AssetsStore;
+        var conflict = row with { Draft = draft with { Gold = 1 } };
+        await Check.ThrowsAsync<InvalidDataException>(() => store.AppendPendingMailAsync([row, conflict], default));
+        Check.True((await store.ReadPendingMailAsync(owner, id, default)).IsEmpty);
+        await store.AppendPendingMailAsync([row], default);
+        await store.AppendPendingMailAsync([row], default);
+
+        await f.Database!.Factory.ClearPoolAsync();
+        var cold = new MySqlStateStore(f.Lease!);
+        var saved = (await cold.ReadPendingMailAsync(owner, id, default)).Single();
+        Check.Equal(row.Fingerprint(), saved.Fingerprint());
+        Check.True((await cold.ReadPendingMailAsync(owner, (ushort)(id + 1), default)).IsEmpty);
+        var command = new LocalSystemMailCommand(saved.DeliveryKey, saved.Draft, 1800000000, PreferDirectBag: true)
+        {
+            ExpectedScope = new(owner, f.Account.OwnerGuid, f.Account.Epoch, id, 0),
+            PendingMail = saved
+        };
+        var commerce = new LocalCommerceExecutor(cold, new DummyCommerceCatalog(), templates, new FoundationExecutor());
+        async Task<LocalCommerceStatus> Deliver()
+            => ((LocalCommerceOutcome)f.Apply(await commerce.ExecuteAsync(command, f.Context, default)).Outcome!).Result;
+
+        var before = f.Assets;
+        await LocalGmGameTests.ExecuteMySql(f,
+            "CREATE TRIGGER fail_legion_reward BEFORE INSERT ON local_item_assets FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='rollback pending reward'");
+        try
+        {
+            Check.Equal(LocalCommerceStatus.PersistenceFailure, await Deliver());
+        }
+        finally
+        {
+            await LocalGmGameTests.ExecuteMySql(f, "DROP TRIGGER fail_legion_reward");
+        }
+
+        await f.ColdUnchanged(before);
+        Check.Equal(1, (await cold.ReadPendingMailAsync(owner, id, default)).Length);
+        Check.Equal(LocalCommerceStatus.MailDelivered, await Deliver());
+        Check.True((await cold.ReadPendingMailAsync(owner, id, default)).IsEmpty);
+        f.Account = await LocalGmGameTests.ColdAccount(f);
+        f.Assets = await f.ReadColdAssets(f.Account);
+        Check.True(f.Assets.Receipts.ContainsKey($"direct-reward:{row.DeliveryKey}"));
+        Check.Equal(3u, f.Assets.Items.Single(item => item.Template.TemplateId == 10332470).Count);
+        var delivered = f.Assets;
+        await cold.AppendPendingMailAsync([row], default);
+        Check.True((await cold.ReadPendingMailAsync(owner, id, default)).IsEmpty);
+        Check.Equal(LocalCommerceStatus.MailDelivered, await Deliver());
+        await f.ColdUnchanged(delivered);
+    }
+}

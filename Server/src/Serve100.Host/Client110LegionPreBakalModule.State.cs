@@ -33,6 +33,8 @@ public static partial class Client110LegionPreBakalModule
         Func<RouteContext, ushort, uint, CancellationToken, ValueTask>? onContentCleared = null,
         IClient110DumplingHouseStore? dumplings = null)
     {
+        public IClient110PendingMailStore? PendingMail { get; init; }
+        public IClient110LegionEntryStore? EntryStore { get; init; }
         public Client110ClearRewardCatalog? ClearRewards { get; init; }
         public LocalPartyDungeonCoordinator? PartyDungeons { get; init; }
         public IClient110DumplingHouseStore? Dumplings { get; } = dumplings;
@@ -116,20 +118,61 @@ public static partial class Client110LegionPreBakalModule
         public void InvalidateChannelSync(Guid sessionId)
             => _channelSyncStamps.TryRemove(sessionId, out _);
 
-        public long CurrentWeekKey()
+        public long CurrentWeekKey() => Client110LegionEntries.CurrentWeek(Clock());
+    }
+
+    private static async ValueTask<bool> RestoreWeeklyEntriesAsync(RuntimeState runtime, LegionPartyScope scope, CancellationToken token)
+    {
+        if (!runtime.StrictGates || runtime.EntryStore is null)
+            return true;
+        foreach (var member in scope.OnlineMembers)
         {
-            // DNF 周常刷新：UTC+8 周四 06:00（等价于 UTC 周三 22:00）
-            var shifted = Clock().ToUniversalTime().AddHours(2);
-            int daysSinceThursday = ((int)shifted.DayOfWeek - (int)DayOfWeek.Thursday + 7) % 7;
-            var weekStart = shifted.Date.AddDays(-daysSinceThursday);
-            return weekStart.Ticks;
+            if (!await RestoreWeeklyEntriesAsync(runtime, member.Context, member.Account, member.Character,
+                member.OwnState, token))
+                return false;
         }
+        return true;
+    }
+
+    private static async ValueTask<bool> RestoreWeeklyEntriesAsync(RuntimeState runtime, RouteContext context,
+        LocalAccountSnapshot account, LocalCharacter character, CharacterContentState own, CancellationToken token)
+    {
+        if (!runtime.StrictGates || runtime.EntryStore is not { } store)
+            return true;
+        var week = runtime.CurrentWeekKey();
+        var stamp = (account.OwnerGuid, account.Epoch, week);
+        lock (own.SyncRoot)
+        {
+            if (own.WeekKey != week) return false;
+            if (own.RestoredEntryStamp == stamp) return true;
+        }
+        var entries = await store.ReadLegionEntriesAsync(account.Account, character.Id, week, token);
+        if (entries.WeekKey != week || runtime.CurrentWeekKey() != week
+            || !TryGetCharacter(context, out var current, out var selected)
+            || current.Account != account.Account || current.OwnerGuid != account.OwnerGuid
+            || current.Epoch != account.Epoch || selected.Id != character.Id)
+            return false;
+
+        lock (own.SyncRoot)
+        {
+            if (own.WeekKey != week) return false;
+            if (own.RestoredEntryStamp == stamp) return true;
+            own.IspinsWeeklyEntryUsed = entries.Ispins;
+            own.CloisterWeeklyEntryUsed = entries.Cloister;
+            own.DuskyWeeklyEntryUsed = entries.Dusky;
+            own.PreBakalWeeklyEntryUsed = entries.PreBakal;
+            own.RestoredEntryStamp = stamp;
+        }
+        return true;
     }
 
     private sealed class CharacterContentState
     {
         public object SyncRoot { get; } = new();
         public long WeekKey { get; private set; }
+        public HashSet<string> IssuedWeeklyRewards { get; } = new(StringComparer.Ordinal);
+        public FrozenRewardBatch? UnconfirmedRewards { get; set; }
+        public (Guid Owner, long Epoch, long Week)? RestoredEntryStamp { get; set; }
 
         // --- Ispins (81, 0x65) ---
         public uint IspinsState { get; set; } = LegionContentStateIdle;
@@ -448,6 +491,7 @@ public static partial class Client110LegionPreBakalModule
                     return;
 
                 WeekKey = weekKey;
+                IssuedWeeklyRewards.Clear();
                 IspinsWeeklyEntryUsed = 0;
                 Array.Clear(IspinsPhaseRewardUsed);
                 ResetIspinsRun();

@@ -31,6 +31,59 @@ public static partial class Client110EndgameEntryCostTests
             TrySendBatch = (_, current) => current()
         };
 
+    private static async Task SoloNoblesseStart()
+    {
+        var assets = new Client110BakalRaidTests.InMemoryBakalMailStore();
+        var store = new InMemoryClient110AdvancedDungeonStore();
+        var templates = new SimpleItemTemplates();
+        var executor = new LocalCommerceExecutor(assets, new Client110BakalRaidTests.DummyCommerceCatalog(),
+            templates, new FoundationExecutor(), clock: () => AdvancedNow);
+        await using var session = new GameSession(32, new SeededExecutor(executor));
+        var (account, bag) = AdvancedMember(session.Id, 3001, 110);
+        var channel = new LocalChannelState(LocalChannelKind.SpecialLobby, Ready: true,
+            Position: new LocalTownPoint(141, 2, 25, 218, 0)) { SpecialChannelId = 80, SelectionGeneration = 1 };
+        var ctx = AdvancedContext(session, [], 80);
+        async Task Seed(ushort fatigue)
+        {
+            var hero = account.Selected! with
+            {
+                Town = 141, Area = 2, Gameplay = account.Selected!.Gameplay with
+                {
+                    Progression = account.Selected.Gameplay.Progression with { Fatigue = fatigue }
+                }
+            };
+            var current = account with { Selected = hero, Characters = [hero] };
+            assets.Seed(current, bag);
+            await session.SubmitAsync(new SeedSnapshotCommand(current, bag, channel));
+        }
+        Dictionary<ushort, IFrameHandler> Routes() => Client110NoblesseCodeModule.Routes(
+            [], () => AdvancedNow, itemTemplates: templates, advancedStore: store)
+            .ToDictionary(p => p.Key.Opcode, p => p.Value);
+        var routes = Routes();
+        ValueTask<RouteResult> Send(ushort op, ushort seq) => routes[op].HandleAsync(Packet(op, seq, []), ctx, default);
+        async Task<byte> Entries() => Client110AdvancedDungeonWeeklyRules.ReadUsage(
+            await store.ReadWeeklyAsync(account.Account, default), Client110AdvancedDungeonWeeklyRules.CurrentWeek(AdvancedNow),
+            account.Selected!.Id, Client110AdvancedDungeonWeeklyRules.NoblesseBoardFinalDungeonId).EntryUsed;
+
+        await Seed(0);
+        Check.Equal("Client110NoblesseStartRejected", (await Send(1996, 1)).Outcome);
+        Check.Equal("Client110NoblesseRejected", (await Send(1997, 2)).Outcome);
+        Check.False((await store.ReadNoblesseAsync(account.Account, default)).BoardInitialized);
+        Check.Equal((byte)0, await Entries());
+        Check.Equal(0, assets.CurrentAssets.Receipts.Count);
+        await Seed(156);
+        Check.Equal("Client110NoblesseStarted", (await Send(1996, 3)).Outcome);
+        var saved = await store.ReadNoblesseAsync(account.Account, default);
+        Check.True(saved.BoardInitialized && saved.RewardRunId != Guid.Empty && saved.Areas.Length == 48);
+        Check.Equal("Client110NoblesseRejected", (await Send(1996, 4)).Outcome);
+        routes = Routes();
+        Check.Equal("Client110NoblesseRejoined", (await Send(1997, 5)).Outcome);
+        Check.Equal(saved.RewardRunId, (await store.ReadNoblesseAsync(account.Account, default)).RewardRunId);
+        Check.Equal((byte)1, await Entries());
+        Check.Equal(1, assets.CurrentAssets.Receipts.Count);
+        Check.Equal((ushort)96, assets.Account.Selected!.Gameplay.Progression.Fatigue);
+    }
+
     private static async Task DuplicateAdvancedStart()
     {
         foreach (var (opcode, ticket) in new (ushort, uint)[]

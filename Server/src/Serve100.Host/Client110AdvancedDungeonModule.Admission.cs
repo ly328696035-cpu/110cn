@@ -57,6 +57,7 @@ public static partial class Client110AdvancedDungeonModule
                 member.Peer.Session.Id == context.Session.Id ? scope.AdmissionOwner : null));
         }
 
+        var now = runtime.Clock();
         var charge = await Client110EndgameEntryCostHelper.TryChargeMembersAsync(
             targets,
             deliveryKeyPrefix: $"adv:{contentCode}:{scope.AdmissionAttempt:N}",
@@ -66,10 +67,12 @@ public static partial class Client110AdvancedDungeonModule
             optionalTickets: optionalTickets,
             freeFatigueTickets: freeFatigueTickets,
             missingTicketAnnouncementSuffix: null,
-            now: runtime.Clock(),
+            now: now,
             token: token,
             isAdmissionCurrent: () => IsAdvancedManagedRosterCurrent(runtime, scope, context),
             priorityTickets: priorityTickets,
+            admission: !scope.IsMultiMemberParty && runtime.AdvancedStore is { } store
+                ? new(store, scope.AdmissionDungeon, now, runtime.Clock) : null,
             party: scope.IsMultiMemberParty
                 ? new(runtime.PartyDungeons, scope.Roster!, scope.AdmissionDungeon, scope.AdmissionFame, runtime.Clock) : null);
 

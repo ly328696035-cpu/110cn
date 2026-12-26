@@ -24,6 +24,7 @@ public static partial class Client110BakalRaidModule
         private readonly ImmutableArray<uint> _rewardPool;
         private readonly Client110LegionEquipmentRewardPool _equipmentRewards;
         private readonly LocalPartyWorld? _parties;
+        internal readonly IClient110PendingMailStore? PendingMail;
 
         private readonly Dictionary<uint, BakalRaidInstance> _raidsByWireId = [];
         private readonly Dictionary<Guid, uint> _sessionToRaidId = [];
@@ -36,7 +37,8 @@ public static partial class Client110BakalRaidModule
             ILocalItemTemplates? itemTemplates = null,
             Action<IEnumerable<uint>>? prepareItems = null,
             Func<RouteContext, Client110LegionRewardGrant, CancellationToken, ValueTask<bool>>? rewardGranter = null,
-            LocalPartyWorld? parties = null)
+            LocalPartyWorld? parties = null,
+            IClient110PendingMailStore? pendingMail = null)
         {
             _options = options ?? new Client110BakalRaidOptions();
             _clock = _options.Clock ?? TimeProvider.System;
@@ -44,6 +46,7 @@ public static partial class Client110BakalRaidModule
             _prepareItems = prepareItems ?? _options.PrepareItems;
             _rewardGranter = rewardGranter ?? _options.RewardGranter;
             _parties = parties;
+            PendingMail = pendingMail;
             _dungeons = (_options.CustomDungeons is { Count: > 0 } custom ? custom : DefaultDungeons).ToImmutableArray();
             _dungeonsById = _dungeons.ToDictionary(d => d.DungeonId);
             _dungeonsByLocation = _dungeons.GroupBy(d => d.MapLocationId).ToDictionary(g => g.Key, g => g.First());

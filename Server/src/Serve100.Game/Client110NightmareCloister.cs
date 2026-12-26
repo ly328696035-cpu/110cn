@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Collections.Immutable;
 using System.Globalization;
 
@@ -153,6 +153,9 @@ public sealed record Client110NightmareCloisterCatalogData(
         return offers;
     }
 
+    // 服务端入场时已分配 RunId，同一局的首次投影和选卡校验使用同一组候选。
+    public sbyte[] OffersFor(Guid runId) => DrawOfferBuffCards(new Random(runId.GetHashCode()));
+
     public bool IsNightmareDungeon(uint dungeonId)
         => !WeeklyDungeonIds.IsDefaultOrEmpty && WeeklyDungeonIds.Contains(dungeonId);
 
@@ -210,6 +213,9 @@ public sealed record Client110NightmareCloisterState(
     ImmutableDictionary<string, Client110NightmareMissionProgressRecord>? BookMissions = null,
     long OperationSequence = 0)
 {
+    // 账号同时只有一个受租约保护的在场角色。新局首次提交替换上一局，旧档缺省为空。
+    public Client110NightmareChallenge? Challenge { get; init; }
+
     public const int GrowthSlotCount = 7;
 
     public static Client110NightmareCloisterState Empty { get; } = new(
@@ -275,76 +281,9 @@ public sealed record Client110NightmareCloisterState(
     }
 }
 
-public sealed class Client110NightmareRunSession
-{
-    public uint DungeonId { get; init; }
-    public DateTimeOffset StartedAt { get; init; }
-    public sbyte[] OfferCards { get; init; } = new sbyte[9];
-    public List<sbyte> SelectedBuffCards { get; } = new(3);
-    public bool CompletedOrFailed { get; set; }
-}
-
-/// <summary>跟踪每个账号当前进行中的噩梦回廊局内挑战上下文（内存态，进图重置、退图/结算清理）。</summary>
-public sealed class Client110NightmareCloisterRunRegistry
-{
-    private readonly ConcurrentDictionary<string, Client110NightmareRunSession> _runs = new(StringComparer.OrdinalIgnoreCase);
-
-    public Client110NightmareRunSession StartRun(string account, uint dungeonId, DateTimeOffset now, sbyte[]? offerCards = null)
-    {
-        var normalizedOffers = new sbyte[9];
-        if (offerCards is not null)
-        {
-            Array.Copy(offerCards, normalizedOffers, Math.Min(9, offerCards.Length));
-        }
-        var session = new Client110NightmareRunSession
-        {
-            DungeonId = dungeonId,
-            StartedAt = now,
-            OfferCards = normalizedOffers
-        };
-        _runs[account] = session;
-        return session;
-    }
-
-    public Client110NightmareRunSession? GetRun(string account)
-        => _runs.TryGetValue(account, out var run) && !run.CompletedOrFailed ? run : null;
-
-    /// <summary>原子标记当前局已进入结算/撤退，防止重复点击 C2094 或 C2094/C2095 竞态重复发奖。</summary>
-    public bool TryBeginSettlement(string account, uint activeNightmareDungeonId, DateTimeOffset now, out Client110NightmareRunSession? run)
-    {
-        if (_runs.TryGetValue(account, out var existing))
-        {
-            if (existing.CompletedOrFailed)
-            {
-                run = null;
-                return false;
-            }
-            existing.CompletedOrFailed = true;
-            run = existing;
-            return true;
-        }
-        if (activeNightmareDungeonId != 0u)
-        {
-            var fallback = new Client110NightmareRunSession
-            {
-                DungeonId = activeNightmareDungeonId,
-                StartedAt = now.AddSeconds(-30),
-                CompletedOrFailed = true
-            };
-            _runs[account] = fallback;
-            run = fallback;
-            return true;
-        }
-        run = null;
-        return false;
-    }
-
-    public void EndRun(string account)
-    {
-        if (_runs.TryGetValue(account, out var run))
-            run.CompletedOrFailed = true;
-    }
-}
+public sealed record Client110NightmareChallenge(
+    Guid RunId, ushort CharacterId, uint DungeonId, ImmutableArray<sbyte> SelectedCards,
+    Client110NightmareResultSummary? Result = null);
 
 public enum Client110NightmareOperation : byte
 {
@@ -364,7 +303,8 @@ public sealed record Client110NightmareCloisterCommand(
     int CounterSuccessCount = 0,
     int CounterTotalCount = 0,
     ushort ClearFloor = 0,
-    int ElapsedSeconds = 0,
+    Guid RunId = default,
+    bool Retreat = false,
     int GrowthAction = 0,
     int[]? GrowthSlots = null,
     int MissionId = -1) : SessionCommand;
@@ -496,6 +436,8 @@ public static class Client110NightmareCloisterRules
         var x = a.Normalize();
         var y = b.Normalize();
         return x.OperationSequence == y.OperationSequence
+            && x.Challenge?.RunId == y.Challenge?.RunId
+            && x.Challenge?.Result == y.Challenge?.Result
             && x.DailyCycleId == y.DailyCycleId
             && x.WeeklyCycleId == y.WeeklyCycleId
             && x.TotalGrowthPoints == y.TotalGrowthPoints
@@ -512,7 +454,8 @@ public static class Client110NightmareCloisterRules
         Client110NightmareCloisterState currentRaw,
         Client110NightmareCloisterCatalogData catalog,
         ILocalItemTemplates? fallbackTemplates,
-        DateTimeOffset now)
+        DateTimeOffset now,
+        LocalDungeonState? run = null)
     {
         var previous = currentRaw.Normalize();
         var state = ApplyPeriodicResets(previous, catalog, now);
@@ -524,6 +467,28 @@ public static class Client110NightmareCloisterRules
         Client110NightmareResultSummary? summary = null;
         int ackValue0 = 0;
         var pendingRewards = new List<(Client110NightmareRewardGrant Grant, string MailTitle, string MailBody, string KeySuffix)>();
+
+        if (request.Operation is Client110NightmareOperation.SelectBuff or Client110NightmareOperation.FinishResult)
+        {
+            if (request.RunId == Guid.Empty || run is not { Definition: { } dungeon, Phase: LocalDungeonPhase.Loading or LocalDungeonPhase.Ready }
+                || run.RunId != request.RunId || !run.Current(account) || !catalog.IsNightmareDungeon(dungeon.Id))
+                return (null, "当前角色没有对应的噩梦回廊挑战");
+
+            var challenge = state.Challenge;
+            if (challenge is null || challenge.RunId != run.RunId)
+                challenge = new(run.RunId, run.CharacterId, dungeon.Id, []);
+            else if (challenge.CharacterId != run.CharacterId || challenge.DungeonId != dungeon.Id)
+                return (null, "挑战与当前角色或副本不匹配");
+
+            if (challenge.Result is { } settled)
+            {
+                // 结算后断线或回复中断，读回同一结果，不再累计成长点、卡牌或任务。
+                if (request.Operation != Client110NightmareOperation.FinishResult)
+                    return (null, "本局挑战已结算");
+                return (new(request, previous, previous, nextCharacter, before, nowSec, false, false, settled), "");
+            }
+            state = state with { Challenge = challenge };
+        }
 
         switch (request.Operation)
         {
@@ -537,20 +502,39 @@ public static class Client110NightmareCloisterRules
                 break;
 
             case Client110NightmareOperation.SelectBuff:
-                if (catalog.BuffCards.Count > 0 && !catalog.BuffCards.ContainsKey(request.BuffCardIndex))
-                    return (null, $"无效的噩梦回廊 Buff 卡编号: {request.BuffCardIndex}");
+            {
+                var challenge = state.Challenge!;
+                var selected = challenge.SelectedCards;
+                if (request.BuffCardIndex <= 0 || selected.Length >= 3 || selected.Contains(request.BuffCardIndex)
+                    || !catalog.OffersFor(challenge.RunId).Contains(request.BuffCardIndex))
+                    return (null, "无效的噩梦回廊增益卡");
+                state = state with { Challenge = challenge with { SelectedCards = selected.Add(request.BuffCardIndex) } };
                 state = AdvanceMissions(state, catalog, m =>
                     m.MissionType.Equals("Acquire Card Buff", StringComparison.OrdinalIgnoreCase), 1);
                 break;
+            }
 
             case Client110NightmareOperation.FinishResult:
             {
                 int maxFloor = catalog.EffectiveMaxClearFloor;
-                int clearFloor = Math.Clamp(request.ClearFloor, (ushort)0, (ushort)maxFloor);
+                // 准备房为第 0 层。未全通时只承认服务端已清房间，不用客户端上报补齐楼层。
+                int reached = run!.DungeonCleared ? maxFloor
+                    : run.ClearedRooms.Where(r => r.Y > 0 && r.Y <= maxFloor).Select(r => r.Y).Distinct().Count();
+                if (!request.Retreat && (request.ClearFloor > catalog.MaxClearFloorCount
+                    || Math.Min((int)request.ClearFloor, maxFloor) != reached))
+                    return (null, "通关层数与本局记录不符");
+                if (request.CounterSuccessCount < 0 || request.CounterSuccessCount > request.CounterTotalCount
+                    || request.CounterRatePermille > 1000)
+                    return (null, "反击统计不一致");
+                var timestamp = Stopwatch.GetTimestamp();
+                if (run.StartedAtTimestamp <= 0 || timestamp < run.StartedAtTimestamp)
+                    return (null, "本局入场时间不可用");
+
+                int clearFloor = reached;
                 int timeout = Math.Max(60, catalog.DungeonTimeoutSeconds);
-                int elapsed = Math.Clamp(request.ElapsedSeconds, 1, timeout);
-                ushort counterPermille = (ushort)Math.Min(1000, (int)request.CounterRatePermille);
-                int breakCount = Math.Max(0, request.CounterSuccessCount);
+                int elapsed = (int)Math.Clamp(Stopwatch.GetElapsedTime(run.StartedAtTimestamp, timestamp).TotalSeconds, 1, timeout);
+                ushort counterPermille = request.Retreat ? (ushort)0 : request.CounterRatePermille;
+                int breakCount = request.Retreat ? 0 : request.CounterSuccessCount;
 
                 int remainingSec = Math.Max(0, timeout - elapsed);
                 int score = clearFloor <= 0
@@ -625,6 +609,7 @@ public static class Client110NightmareCloisterRules
 
                 summary = new Client110NightmareResultSummary(
                     rank, clearFloor, elapsed, counterPermille, breakCount, score, gainedGrowth, isNewRecord);
+                state = state with { Challenge = state.Challenge! with { Result = summary } };
                 break;
             }
 
@@ -945,17 +930,17 @@ public sealed class Client110NightmareCloisterExecutor(
             currentState = await nightmareStore.ReadClient110NightmareCloisterAsync(account, token);
 
             var (plan, error) = Client110NightmareCloisterRules.Plan(
-                req, account, before, currentState ?? Client110NightmareCloisterState.Empty, catalog, fallbackTemplates, now);
+                req, account, before, currentState ?? Client110NightmareCloisterState.Empty, catalog, fallbackTemplates, now, context.Snapshot.Get<LocalDungeonState>());
             if (plan is null)
                 return Reject(error, currentState);
 
             if (Client110NightmareCloisterRules.SameState(plan.Previous, plan.Next)
-                && !plan.AssetsChanged && !plan.MailDelivered && plan.ResultSummary is null)
+                && !plan.AssetsChanged && !plan.MailDelivered)
             {
                 return new CommandEffect(
                     "Client110NightmareCloister",
                     new Client110NightmareCloisterOutcome(
-                        true, plan.Next, Account: account, Before: before, Assets: before, AckValue0: plan.AckValue0));
+                        true, plan.Next, Account: account, Before: before, Assets: before, ResultSummary: plan.ResultSummary, AckValue0: plan.AckValue0));
             }
 
             var write = await nightmareStore.PrepareClient110NightmareCloisterAsync(account, before, plan, token);

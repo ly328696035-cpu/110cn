@@ -27,6 +27,19 @@ public static partial class Client110LegionPreBakalModule
             throw new InvalidOperationException("Completed legion has no pending phase");
         }
 
+        // 同队成员可能在持久化期间也上报通关。清单按稳定键去重，进度和通知只由原局发布一次。
+        private static bool TryPublishSettlementLocked(CharacterContentState state, Guid key, Guid runId, long week)
+        {
+            if (state.WeekKey != week || (key != Guid.Empty && state.LastSettledRunId == key)
+                || (state.ActivePartyRunToken != Guid.Empty && state.ActivePartyRunToken != key))
+                return false;
+            if (state.UnconfirmedRewards is { } batch && batch.Key == key && batch.RunId == runId)
+                state.UnconfirmedRewards = null;
+            state.LastSettledRunId = key;
+            state.LastSettledDungeonRunId = runId;
+            return true;
+        }
+
         private async ValueTask HandleManagedDungeonClearedAsync(
             RouteContext context,
             ushort sequence,
@@ -48,6 +61,36 @@ public static partial class Client110LegionPreBakalModule
                 scope = scope with { OnlineMembers = participants };
             }
             var state = scope.AuthoritativeState;
+            var settledAt = runtime.Clock();
+            FrozenRewardBatch? replay;
+            lock (state.SyncRoot)
+            {
+                if ((settleKey != Guid.Empty && state.LastSettledRunId == settleKey)
+                    || (run.RunId != Guid.Empty && state.LastSettledDungeonRunId == run.RunId))
+                    return;
+                replay = state.UnconfirmedRewards;
+                if (replay is not null && replay.RunId == run.RunId && replay.Key != settleKey)
+                    return;
+                if (replay is null || replay.RunId != run.RunId || replay.Week == state.WeekKey)
+                    replay = null;
+            }
+
+            // 跨周已重置作战卡和阶段。只确认原局首次冻结的清单，不用新周的作战规则重抽或记次。
+            if (replay is not null && runtime.PendingMail is { } store)
+            {
+                await store.AppendPendingMailAsync(replay.Rows, token);
+                lock (state.SyncRoot)
+                {
+                    if (ReferenceEquals(state.UnconfirmedRewards, replay))
+                        TryPublishSettlementLocked(state, replay.Key, replay.RunId, state.WeekKey);
+                }
+                await context.RecordResultAsync("Client110LegionPreviousWeekRewardConfirmed", $"dungeon={dungeonId}");
+                return;
+            }
+            if (runtime.StrictGates)
+                foreach (var member in scope.OnlineMembers)
+                    await RestoreWeeklyRewardsAsync(runtime, member.Context, member.Account, member.Character, member.OwnState, token);
+            var rewards = new List<PlannedReward>(scope.OnlineMembers.Count);
             ulong clearMs = run.ClearElapsedMilliseconds > 0 ? run.ClearElapsedMilliseconds : 60_000ul;
 
             if (runtime.Catalog.Ispins.IsLegionDungeon(dungeonId))
@@ -62,8 +105,6 @@ public static partial class Client110LegionPreBakalModule
                 {
                     if (state.LastSettledRunId == settleKey && settleKey != Guid.Empty)
                         return;
-                    state.LastSettledRunId = settleKey;
-                    state.LastSettledDungeonRunId = run.RunId;
 
                     clearedPhase = runtime.Catalog.Ispins.TryGetDragonByDungeon(dungeonId, out var dragon)
                         ? dragon.DragonIndex
@@ -72,30 +113,7 @@ public static partial class Client110LegionPreBakalModule
                     tier = runtime.Catalog.Ispins.TryGetOperationTier(state.IspinsSelectedOper, out var found)
                         ? found
                         : runtime.Catalog.Ispins.OperationTiers[0];
-                    state.IspinsDragonStates[clearedPhase] = 2;
-                    allFourCleared = state.IspinsDragonStates.All(s => s >= 2);
-                    if (allFourCleared)
-                    {
-                        state.IspinsState = LegionContentStateFinished;
-                        state.IspinsSubState = 0;
-                        state.IspinsOperPromptArmed = false;
-                        state.IspinsOperSelectDeadlineUnix = 0;
-                        state.IspinsOperPromptDeliveredSessions.Clear();
-                    }
-                    else
-                    {
-                        state.IspinsPhaseIndex = NextPendingPhase(clearedPhase, state.IspinsDragonStates);
-                        state.IspinsDragonStates[state.IspinsPhaseIndex] = 1;
-                        state.IspinsSelectedOper = -1;
-                        state.IspinsSelectedCardId = -1;
-                        state.IspinsState = LegionContentStateWaitOperSelect;
-                        state.IspinsOperPromptArmed = true;
-                        state.IspinsOperSelectDeadlineUnix = 0;
-                        state.IspinsOperPromptDeliveredSessions.Clear();
-                        state.RollIspinsOperCards();
-                    }
-
-                    runSeq = ++state.IspinsRunCounter;
+                    runSeq = state.IspinsRunCounter + 1;
                     weekKey = state.WeekKey;
                 }
 
@@ -183,26 +201,58 @@ public static partial class Client110LegionPreBakalModule
                         additionalLists[slot] = memberAdditional;
                     }
 
+                    string deliveryKey = $"ispins:{weekKey}:{clearedPhase}:{ispinsRunToken}:{member.Account.Account}:{member.Character.Id}";
                     lock (member.OwnState.SyncRoot)
                     {
                         var usage = member.OwnState.IspinsPhaseRewardUsed;
-                        if (runtime.StrictGates && usage[clearedPhase] >= runtime.Catalog.Ispins.WeeklyPhaseRewardLimit)
+                        if (runtime.StrictGates && usage[clearedPhase] >= runtime.Catalog.Ispins.WeeklyPhaseRewardLimit
+                            && !member.OwnState.IssuedWeeklyRewards.Contains(deliveryKey))
                         {
                             noRewardFlags[slot] = 1;
                             basicLists[slot] = additionalLists[slot] = null;
                             goldCardFlags[slot] = false;
                             continue;
                         }
-                        usage[clearedPhase] = runtime.StrictGates ? checked((ushort)(usage[clearedPhase] + 1)) : (ushort)1;
-                        member.OwnState.PendingRewards.Enqueue(new Client110LegionRewardGrant(
-                            DeliveryKey: $"ispins:{weekKey}:{clearedPhase}:{ispinsRunToken}:{member.Account.Account}:{member.Character.Id}",
+                        rewards.Add(new(member, new Client110LegionRewardGrant(
+                            DeliveryKey: deliveryKey,
                             ContentCode: "ispins",
                             MailSender: "失落之地：伊斯大陆",
                             MailTitle: "伊斯大陆作战通关奖励",
                             MailBody: $"已完成伊斯大陆阶段 {clearedPhase + 1} 作战，请查收通关奖励。",
-                            Items: grantItems.ToImmutable()) { FlipRules = rules });
+                            Items: grantItems.ToImmutable()) { FlipRules = rules }, usage, clearedPhase));
                     }
                 }
+
+                await PersistRewardBatchAsync(rewards, runtime, state, settleKey, run.RunId, weekKey, settledAt, token);
+                lock (state.SyncRoot)
+                {
+                    if (!TryPublishSettlementLocked(state, settleKey, run.RunId, weekKey))
+                        return;
+                    state.IspinsRunCounter = runSeq;
+                    state.IspinsDragonStates[clearedPhase] = 2;
+                    allFourCleared = state.IspinsDragonStates.All(s => s >= 2);
+                    if (allFourCleared)
+                    {
+                        state.IspinsState = LegionContentStateFinished;
+                        state.IspinsSubState = 0;
+                        state.IspinsOperPromptArmed = false;
+                        state.IspinsOperSelectDeadlineUnix = 0;
+                        state.IspinsOperPromptDeliveredSessions.Clear();
+                    }
+                    else
+                    {
+                        state.IspinsPhaseIndex = NextPendingPhase(clearedPhase, state.IspinsDragonStates);
+                        state.IspinsDragonStates[state.IspinsPhaseIndex] = 1;
+                        state.IspinsSelectedOper = -1;
+                        state.IspinsSelectedCardId = -1;
+                        state.IspinsState = LegionContentStateWaitOperSelect;
+                        state.IspinsOperPromptArmed = true;
+                        state.IspinsOperSelectDeadlineUnix = 0;
+                        state.IspinsOperPromptDeliveredSessions.Clear();
+                        state.RollIspinsOperCards();
+                    }
+                }
+                PublishRewards(rewards, runtime, weekKey);
 
                 FinalizeLegionPopupMatrices(
                     basicLists,
@@ -238,6 +288,7 @@ public static partial class Client110LegionPreBakalModule
             if (runtime.Catalog.DimensionCloister.IsCloisterDungeon(dungeonId))
             {
                 Client110CloisterOperationTier tier;
+                int clearedBoss;
                 int clearedPhase;
                 bool allThreeCleared;
                 uint runSeq;
@@ -247,13 +298,11 @@ public static partial class Client110LegionPreBakalModule
                 {
                     if (state.LastSettledRunId == settleKey && settleKey != Guid.Empty)
                         return;
-                    state.LastSettledRunId = settleKey;
-                    state.LastSettledDungeonRunId = run.RunId;
 
                     clearedPhase = Math.Clamp(state.CloisterPhaseIndex, 0, 2);
                     if (runtime.Catalog.DimensionCloister.TryGetBossByDungeon(dungeonId, out var boss))
                     {
-                        state.CloisterBossStates[boss.BossIndex] = 2;
+                        clearedBoss = boss.BossIndex;
                         for (int i = 0; i < 3; i++)
                         {
                             if (state.CloisterWeeklyBossOrder[i] == boss.BossIndex)
@@ -268,37 +317,13 @@ public static partial class Client110LegionPreBakalModule
                         short fallbackBoss = state.CloisterWeeklyBossOrder[clearedPhase];
                         if (fallbackBoss is < 0 or >= 5)
                             fallbackBoss = (short)clearedPhase;
-                        state.CloisterBossStates[fallbackBoss] = 2;
+                        clearedBoss = fallbackBoss;
                     }
 
                     tier = runtime.Catalog.DimensionCloister.TryGetOperationTier(state.CloisterSelectedOper, out var found)
                         ? found
                         : runtime.Catalog.DimensionCloister.OperationTiers[0];
-                    allThreeCleared = state.AreAllCloisterBossesCleared();
-                    if (allThreeCleared)
-                    {
-                        state.CloisterState = LegionContentStateFinished;
-                        state.CloisterSubState = 0;
-                        state.CloisterOperPromptArmed = false;
-                        state.CloisterOperSelectDeadlineUnix = 0;
-                        state.CloisterOperPromptDeliveredSessions.Clear();
-                    }
-                    else
-                    {
-                        state.CloisterPhaseIndex = NextPendingPhase(clearedPhase, state.CloisterBossStates, state.CloisterWeeklyBossOrder);
-                        short nextBoss = state.CloisterWeeklyBossOrder[state.CloisterPhaseIndex];
-                        if (nextBoss is >= 0 and < 5)
-                            state.CloisterBossStates[nextBoss] = 1;
-                        state.CloisterSelectedOper = -1;
-                        state.CloisterSelectedCardId = -1;
-                        state.CloisterState = LegionContentStateWaitOperSelect;
-                        state.CloisterOperPromptArmed = true;
-                        state.CloisterOperSelectDeadlineUnix = 0;
-                        state.CloisterOperPromptDeliveredSessions.Clear();
-                        state.RollCloisterOperCards();
-                    }
-
-                    runSeq = ++state.CloisterRunCounter;
+                    runSeq = state.CloisterRunCounter + 1;
                     weekKey = state.WeekKey;
                 }
 
@@ -389,26 +414,60 @@ public static partial class Client110LegionPreBakalModule
                         operLists[slot] = memberOper;
                     }
 
+                    string deliveryKey = $"cloister:{weekKey}:{clearedPhase}:{cloisterRunToken}:{member.Account.Account}:{member.Character.Id}";
                     lock (member.OwnState.SyncRoot)
                     {
                         var usage = member.OwnState.CloisterPhaseRewardUsed;
-                        if (runtime.StrictGates && usage[clearedPhase] >= runtime.Catalog.DimensionCloister.WeeklyPhaseRewardLimit)
+                        if (runtime.StrictGates && usage[clearedPhase] >= runtime.Catalog.DimensionCloister.WeeklyPhaseRewardLimit
+                            && !member.OwnState.IssuedWeeklyRewards.Contains(deliveryKey))
                         {
                             noRewardFlags[slot] = 1;
                             basicLists[slot] = operLists[slot] = null;
                             goldCardFlags[slot] = false;
                             continue;
                         }
-                        usage[clearedPhase] = runtime.StrictGates ? checked((ushort)(usage[clearedPhase] + 1)) : (ushort)1;
-                        member.OwnState.PendingRewards.Enqueue(new Client110LegionRewardGrant(
-                            DeliveryKey: $"cloister:{weekKey}:{clearedPhase}:{cloisterRunToken}:{member.Account.Account}:{member.Character.Id}",
+                        rewards.Add(new(member, new Client110LegionRewardGrant(
+                            DeliveryKey: deliveryKey,
                             ContentCode: "dimension_cloister",
                             MailSender: "大魔法师的次元回廊",
                             MailTitle: tier.IsTranscendence ? "次元回廊超越难度通关奖励" : "次元回廊通关奖励",
                             MailBody: $"已完成大魔法师的次元回廊阶段 {clearedPhase + 1}（{tier.Name}），请查收奖励。",
-                            Items: grantItems.ToImmutable()) { FlipRules = rules });
+                            Items: grantItems.ToImmutable()) { FlipRules = rules }, usage, clearedPhase));
                     }
                 }
+
+                await PersistRewardBatchAsync(rewards, runtime, state, settleKey, run.RunId, weekKey, settledAt, token);
+                lock (state.SyncRoot)
+                {
+                    if (!TryPublishSettlementLocked(state, settleKey, run.RunId, weekKey))
+                        return;
+                    state.CloisterRunCounter = runSeq;
+                    state.CloisterBossStates[clearedBoss] = 2;
+                    allThreeCleared = state.AreAllCloisterBossesCleared();
+                    if (allThreeCleared)
+                    {
+                        state.CloisterState = LegionContentStateFinished;
+                        state.CloisterSubState = 0;
+                        state.CloisterOperPromptArmed = false;
+                        state.CloisterOperSelectDeadlineUnix = 0;
+                        state.CloisterOperPromptDeliveredSessions.Clear();
+                    }
+                    else
+                    {
+                        state.CloisterPhaseIndex = NextPendingPhase(clearedPhase, state.CloisterBossStates, state.CloisterWeeklyBossOrder);
+                        short nextBoss = state.CloisterWeeklyBossOrder[state.CloisterPhaseIndex];
+                        if (nextBoss is >= 0 and < 5)
+                            state.CloisterBossStates[nextBoss] = 1;
+                        state.CloisterSelectedOper = -1;
+                        state.CloisterSelectedCardId = -1;
+                        state.CloisterState = LegionContentStateWaitOperSelect;
+                        state.CloisterOperPromptArmed = true;
+                        state.CloisterOperSelectDeadlineUnix = 0;
+                        state.CloisterOperPromptDeliveredSessions.Clear();
+                        state.RollCloisterOperCards();
+                    }
+                }
+                PublishRewards(rewards, runtime, weekKey);
 
                 FinalizeLegionPopupMatrices(
                     basicLists,
@@ -453,8 +512,6 @@ public static partial class Client110LegionPreBakalModule
                 {
                     if (state.LastSettledRunId == settleKey && settleKey != Guid.Empty)
                         return;
-                    state.LastSettledRunId = settleKey;
-                    state.LastSettledDungeonRunId = run.RunId;
 
                     clearedPhase = runtime.Catalog.DuskyIsland.TryGetBossByDungeon(dungeonId, out var boss)
                         ? boss.BossIndex
@@ -463,31 +520,8 @@ public static partial class Client110LegionPreBakalModule
                     tier = runtime.Catalog.DuskyIsland.TryGetOperationTier(state.DuskySelectedOper, out var found)
                         ? found
                         : runtime.Catalog.DuskyIsland.OperationTiers[0];
-                    state.DuskyBossStates[clearedPhase] = 2;
-                    allThreeCleared = state.DuskyBossStates.All(s => s >= 2);
-                    if (allThreeCleared)
-                    {
-                        state.DuskyState = LegionContentStateFinished;
-                        state.DuskySubState = 0;
-                        state.DuskyOperPromptArmed = false;
-                        state.DuskyOperSelectDeadlineUnix = 0;
-                        state.DuskyOperPromptDeliveredSessions.Clear();
-                    }
-                    else
-                    {
-                        state.DuskyPhaseIndex = NextPendingPhase(clearedPhase, state.DuskyBossStates);
-                        state.DuskyBossStates[state.DuskyPhaseIndex] = 1;
-                        state.DuskyStageSelectedCards[state.DuskyPhaseIndex] = default;
-                        state.DuskySelectedOper = -1;
-                        state.DuskySelectedCardId = -1;
-                        state.DuskyState = LegionContentStateWaitOperSelect;
-                        state.DuskyOperPromptArmed = true;
-                        state.DuskyOperSelectDeadlineUnix = 0;
-                        state.DuskyOperPromptDeliveredSessions.Clear();
-                        state.RollDuskyOperCards(state.DuskyPhaseIndex);
-                    }
-
-                    runSeq = ++state.DuskyRunCounter;
+                    allThreeCleared = state.DuskyBossStates.Where((_, i) => i != clearedPhase).All(s => s >= 2);
+                    runSeq = state.DuskyRunCounter + 1;
                     weekKey = state.WeekKey;
                 }
 
@@ -587,26 +621,58 @@ public static partial class Client110LegionPreBakalModule
                         additionalLists[slot] = memberAdditional;
                     }
 
+                    string deliveryKey = $"dusky:{weekKey}:{clearedPhase}:{duskyRunToken}:{member.Account.Account}:{member.Character.Id}";
                     lock (member.OwnState.SyncRoot)
                     {
                         var usage = member.OwnState.DuskyPhaseRewardUsed;
-                        if (runtime.StrictGates && usage[clearedPhase] >= runtime.Catalog.DuskyIsland.WeeklyPhaseRewardLimit)
+                        if (runtime.StrictGates && usage[clearedPhase] >= runtime.Catalog.DuskyIsland.WeeklyPhaseRewardLimit
+                            && !member.OwnState.IssuedWeeklyRewards.Contains(deliveryKey))
                         {
                             noRewardFlags[slot] = 1;
                             basicLists[slot] = additionalLists[slot] = null;
                             goldCardFlags[slot] = false;
                             continue;
                         }
-                        usage[clearedPhase] = runtime.StrictGates ? checked((ushort)(usage[clearedPhase] + 1)) : (ushort)1;
-                        member.OwnState.PendingRewards.Enqueue(new Client110LegionRewardGrant(
-                            DeliveryKey: $"dusky:{weekKey}:{clearedPhase}:{duskyRunToken}:{member.Account.Account}:{member.Character.Id}",
+                        rewards.Add(new(member, new Client110LegionRewardGrant(
+                            DeliveryKey: deliveryKey,
                             ContentCode: "dusky_island",
                             MailSender: "幽暗岛",
                             MailTitle: tier.IsLiberation ? "幽暗岛因果毁灭通关奖励" : "幽暗岛作战通关奖励",
                             MailBody: $"已完成幽暗岛阶段 {clearedPhase + 1}（{tier.Name}），请查收奖励。",
-                            Items: grantItems.ToImmutable()) { FlipRules = rules });
+                            Items: grantItems.ToImmutable()) { FlipRules = rules }, usage, clearedPhase));
                     }
                 }
+
+                await PersistRewardBatchAsync(rewards, runtime, state, settleKey, run.RunId, weekKey, settledAt, token);
+                lock (state.SyncRoot)
+                {
+                    if (!TryPublishSettlementLocked(state, settleKey, run.RunId, weekKey))
+                        return;
+                    state.DuskyRunCounter = runSeq;
+                    state.DuskyBossStates[clearedPhase] = 2;
+                    if (allThreeCleared)
+                    {
+                        state.DuskyState = LegionContentStateFinished;
+                        state.DuskySubState = 0;
+                        state.DuskyOperPromptArmed = false;
+                        state.DuskyOperSelectDeadlineUnix = 0;
+                        state.DuskyOperPromptDeliveredSessions.Clear();
+                    }
+                    else
+                    {
+                        state.DuskyPhaseIndex = NextPendingPhase(clearedPhase, state.DuskyBossStates);
+                        state.DuskyBossStates[state.DuskyPhaseIndex] = 1;
+                        state.DuskyStageSelectedCards[state.DuskyPhaseIndex] = default;
+                        state.DuskySelectedOper = -1;
+                        state.DuskySelectedCardId = -1;
+                        state.DuskyState = LegionContentStateWaitOperSelect;
+                        state.DuskyOperPromptArmed = true;
+                        state.DuskyOperSelectDeadlineUnix = 0;
+                        state.DuskyOperPromptDeliveredSessions.Clear();
+                        state.RollDuskyOperCards(state.DuskyPhaseIndex);
+                    }
+                }
+                PublishRewards(rewards, runtime, weekKey);
 
                 FinalizeLegionPopupMatrices(
                     basicLists,
@@ -650,30 +716,12 @@ public static partial class Client110LegionPreBakalModule
                 {
                     if (state.LastSettledRunId == settleKey && settleKey != Guid.Empty)
                         return;
-                    state.LastSettledRunId = settleKey;
-                    state.LastSettledDungeonRunId = run.RunId;
 
-                    // 标记三龙全部击杀并清除三龙域（byte[0]=1），地域能量归零，进入胜利演出态 (state=3, subState=1)
-                    state.SyncPreBakalProgressFromRun(run, runtime.Catalog.PreBakal);
-                    for (int i = 0; i < 3; i++)
-                    {
-                        state.PreBakalDragonStates[i] = 2;
-                        state.PreBakalDragonHp[i] = 0;
-                        state.PreBakalLocalGauges[i] = 0;
-                        state.MarkPreBakalDragonZoneCleared(i);
-                    }
-
-                    state.PreBakalState = PreBakalStateCleared;
-                    state.PreBakalSubState = PreBakalSubStateVictory;
-                    runSeq = ++state.PreBakalRunCounter;
+                    runSeq = state.PreBakalRunCounter + 1;
                     weekKey = state.WeekKey;
-
-                    if (state.CountPreBakalDragonsKilled() >= runtime.Catalog.PreBakal.MinimumDragonKillsForReward
-                        && !state.PreBakalClearRewardSent)
-                    {
-                        state.PreBakalClearRewardSent = true;
-                        grantClearReward = true;
-                    }
+                    // The managed clear resolves all three dragons. Personal participation is checked below.
+                    grantClearReward = !state.PreBakalClearRewardSent
+                        && state.PreBakalDragonStates.Length >= runtime.Catalog.PreBakal.MinimumDragonKillsForReward;
                 }
 
                 byte[]? n2292 = null;
@@ -686,21 +734,25 @@ public static partial class Client110LegionPreBakalModule
                     {
                         string memberKey = BuildPreBakalMemberKey(member.Account, member.Character);
                         int memberDragonKills;
+                        bool hasKillHistory;
                         lock (state.SyncRoot)
                         {
                             memberDragonKills = state.PreBakalMemberDragonKills.GetValueOrDefault(memberKey);
+                            hasKillHistory = state.PreBakalMemberDragonKills.Count > 0;
                         }
 
+                        string deliveryKey = $"prebakal:{weekKey}:{preBakalRunToken}:{member.Account.Account}:{member.Character.Id}";
                         bool alreadyClaimedWeekly;
                         lock (member.OwnState.SyncRoot)
                         {
-                            alreadyClaimedWeekly = member.OwnState.PreBakalWeeklyRewardClaimed;
+                            alreadyClaimedWeekly = member.OwnState.PreBakalWeeklyRewardClaimed
+                                && !member.OwnState.IssuedWeeklyRewards.Contains(deliveryKey);
                         }
 
                         // 国服严格门禁：本周奖励已领（[max weekly reward count] 1）或个人未参与击杀 >= 2 条龙（[kill boss count for reward] 2）-> NoRewardFlag = 1 不发奖
                         bool ineligible = runtime.StrictGates
                             && (alreadyClaimedWeekly
-                                || (state.PreBakalMemberDragonKills.Count > 0
+                                || (hasKillHistory
                                     && memberDragonKills < runtime.Catalog.PreBakal.MinimumDragonKillsForReward));
 
                         if (ineligible)
@@ -735,17 +787,13 @@ public static partial class Client110LegionPreBakalModule
                                 grantItems.Add((equipId, 1u));
                         }
 
-                        lock (member.OwnState.SyncRoot)
-                        {
-                            member.OwnState.PreBakalWeeklyRewardClaimed = true;
-                            member.OwnState.PendingRewards.Enqueue(new Client110LegionRewardGrant(
-                                DeliveryKey: $"prebakal:{weekKey}:{preBakalRunToken}:{member.Account.Account}:{member.Character.Id}",
-                                ContentCode: "pre_bakal",
-                                MailSender: "机械崛起：开战",
-                                MailTitle: "机械崛起：开战通关奖励",
-                                MailBody: "已成功讨伐三龙并完成机械崛起：开战，请查收通关奖励。",
-                                Items: grantItems.ToImmutable()) { FlipRules = rules });
-                        }
+                        rewards.Add(new(member, new Client110LegionRewardGrant(
+                            DeliveryKey: deliveryKey,
+                            ContentCode: "pre_bakal",
+                            MailSender: "机械崛起：开战",
+                            MailTitle: "机械崛起：开战通关奖励",
+                            MailBody: "已成功讨伐三龙并完成机械崛起：开战，请查收通关奖励。",
+                            Items: grantItems.ToImmutable()) { FlipRules = rules }));
 
                         var display = grantItems.Select(i => new Client110PreBakalRewardItem(i.Item1, i.Item2)).ToArray();
                         memberRewards.Add(new Client110PreBakalMemberReward(
@@ -755,8 +803,29 @@ public static partial class Client110LegionPreBakalModule
                     }
 
                     n2292 = Client110LegionPreBakalPackets.Notice2292(clearSec, memberRewards);
-                    lock (state.SyncRoot)
+                }
+
+                await PersistRewardBatchAsync(rewards, runtime, state, settleKey, run.RunId, weekKey, settledAt, token);
+                lock (state.SyncRoot)
+                {
+                    if (!TryPublishSettlementLocked(state, settleKey, run.RunId, weekKey))
+                        return;
+                    state.PreBakalRunCounter = runSeq;
+                    // 标记三龙全部击杀并清除三龙域（byte[0]=1），地域能量归零，进入胜利演出态 (state=3, subState=1)
+                    state.SyncPreBakalProgressFromRun(run, runtime.Catalog.PreBakal);
+                    for (int i = 0; i < 3; i++)
                     {
+                        state.PreBakalDragonStates[i] = 2;
+                        state.PreBakalDragonHp[i] = 0;
+                        state.PreBakalLocalGauges[i] = 0;
+                        state.MarkPreBakalDragonZoneCleared(i);
+                    }
+
+                    state.PreBakalState = PreBakalStateCleared;
+                    state.PreBakalSubState = PreBakalSubStateVictory;
+                    if (grantClearReward)
+                    {
+                        state.PreBakalClearRewardSent = true;
                         state.LastClearNoticeRunId = settleKey;
                         state.LastBasicRewardNotice = null;
                         state.LastAdditionalRewardNotice = null;
@@ -765,6 +834,7 @@ public static partial class Client110LegionPreBakalModule
                     }
                 }
 
+                PublishRewards(rewards, runtime, weekKey);
                 await BroadcastPreBakalPanelsAsync(scope, context, sequence, runtime, token, includeCounts: true, clearRewardN2292: n2292);
                 await NotifyContentClearedToPartyAsync(scope, sequence, runtime.Catalog.PreBakal.DungeonId, settleKey, 60, token);
                 await context.RecordResultAsync("Client110PreBakalCleared", $"clearSec={clearSec}; rewarded={grantClearReward}; members={scope.OnlineMembers.Count}");

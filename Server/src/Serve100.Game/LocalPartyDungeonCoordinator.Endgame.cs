@@ -2,7 +2,7 @@ using System.Collections.Immutable;
 
 namespace Serve100.Game;
 
-/// <summary>The original roster, ticket pool and clock for one party entry. Legion owns its quota separately.</summary>
+/// <summary>The original roster, ticket pool and clock for one party entry. Strict legion entries share the same transaction.</summary>
 public sealed record Client110PartyEndgameAdmission(
     LocalPartyRoster Roster, uint? WeeklyDungeonId, long MinimumFame, DateTimeOffset At, LocalEndgameAdmissionCommand Cost)
 {
@@ -24,6 +24,8 @@ public sealed record Client110PartyEndgameAdmission(
                 or Client110AdvancedDungeonWeeklyRules.GaeBolgF1DungeonId)
             || WeeklyDungeonId is null && (!Cost.DeliveryKey.StartsWith("legion:",StringComparison.Ordinal)
                 || !Cost.OptionalTicketIds.IsDefaultOrEmpty || !Cost.RequiredTicketIds.IsDefaultOrEmpty)
+            || Cost.AdvancedEntry is { } entry && (WeeklyDungeonId.HasValue || entry.DungeonId != 0
+                || entry.Legion is null || entry.Board is not null || entry.At != At)
             || Cost.FatigueCost != 30)
             throw new InvalidDataException("Invalid advanced dungeon admission cohort");
         for (int i = 0; i < members.Length; ++i)
@@ -107,7 +109,8 @@ public sealed partial class LocalPartyDungeonCoordinator
             var now = admission.Clock();
             if (costs.Any(cost => cost.ItemExpiry is { } deadline && deadline <= now.ToUnixTimeSeconds()
                 || cost.FatigueDay is { } day && LocalProgressionRules.DayKey(now) != day)
-                || admission.WeeklyDungeonId.HasValue && Client110AdvancedDungeonWeeklyRules.CurrentWeek(now)
+                || (admission.WeeklyDungeonId.HasValue || admission.Cost.AdvancedEntry?.Legion is not null)
+                    && Client110AdvancedDungeonWeeklyRules.CurrentWeek(now)
                     != Client110AdvancedDungeonWeeklyRules.CurrentWeek(admission.At))
                 return Rejected(roster, "入场券已到期或入场结算日已变化。");
             if (!Publish(reservations, owner, state, changes, write, token))

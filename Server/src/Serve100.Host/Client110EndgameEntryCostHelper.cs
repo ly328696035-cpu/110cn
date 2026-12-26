@@ -62,9 +62,6 @@ internal static class Client110EndgameEntryCostHelper
     public static ImmutableArray<uint> NoblesseSemiFreeFatigueTickets
         => _ticketCatalog.ResolveAll(Client110HigherDungeonKind.NoblesseCodeSemiRaid).FreeFatigueTickets;
 
-    public static bool IsEnhancedNoblesseTicket(uint itemId)
-        => _ticketCatalog.IsEnhancedTicket(Client110HigherDungeonKind.NoblesseCode, itemId);
-
     public static bool IsEnhancedNoblesseSemiTicket(uint itemId)
         => _ticketCatalog.IsEnhancedTicket(Client110HigherDungeonKind.NoblesseCodeSemiRaid, itemId);
 
@@ -202,7 +199,8 @@ internal static class Client110EndgameEntryCostHelper
         Func<bool>? isAdmissionCurrent = null,
         Action<MemberTarget, LocalCommerceOutcome>? deferAdmissionSync = null,
         ImmutableArray<uint> priorityTickets = default,
-        PartyCost? party = null)
+        PartyCost? party = null,
+        Client110AdvancedAdmission? admission = null)
     {
         var chargedTickets = new List<(string Account, ushort CharacterId, uint ConsumedTicketId)>();
         if (party is not null && (members.Count != party.Roster.Members.Length
@@ -217,6 +215,7 @@ internal static class Client110EndgameEntryCostHelper
                 requiredTickets, optionalTickets, freeFatigueTickets)
             {
                 ExpectedScope = member.NoticeScope,
+                AdvancedEntry = admission,
                 PriorityTicketIds = priorityTickets
             };
 
@@ -267,7 +266,7 @@ internal static class Client110EndgameEntryCostHelper
                 return new(false, "组队入场服务不可用。", chargedTickets);
             }
             var cost = new LocalEndgameAdmissionCommand(deliveryKeyPrefix, contentName, fatigueCost,
-                requiredTickets, optionalTickets, freeFatigueTickets) { PriorityTicketIds = priorityTickets };
+                requiredTickets, optionalTickets, freeFatigueTickets) { PriorityTicketIds = priorityTickets, AdvancedEntry = admission };
             var leader = party.Roster.Members.Single(m => m.Identity.Session.Id == party.Roster.Leader).Identity;
             var result = await party.Coordinator.AdmitEndgamePartyAsync(leader,
                 new(party.Roster, party.WeeklyDungeonId, party.MinimumFame, now, cost) { Clock = party.Clock }, token);
@@ -297,6 +296,8 @@ internal static class Client110EndgameEntryCostHelper
                 {
                     if (outcome.Result != LocalCommerceStatus.EndgameAdmitted)
                     {
+                        if (admission is not null && outcome.Error is not (18 or 19))
+                            return new(false, $"未能确认{contentName}的入场资格和扣费，请重新查看入场状态。", chargedTickets);
                         string msg = outcome.Error == 19
                             ? $"成员「{member.CharacterName}」疲劳值不足，无法进入{contentName}（可在赛丽亚商店购买抗疲劳秘药）。"
                             : $"成员「{member.CharacterName}」{(string.IsNullOrWhiteSpace(missingTicketAnnouncementSuffix) ? $"进入{contentName}所需的入场门票不足。" : missingTicketAnnouncementSuffix)}";
@@ -309,11 +310,12 @@ internal static class Client110EndgameEntryCostHelper
                     else
                         await SyncAfterAdmissionAsync(member, outcome, token, bestEffort: member.ExpectedScope is not null);
                 }
-                // 纯协议单测桩（无 LocalCommerceExecutor）静默放行
+                else if (admission is not null)
+                    return new(false, null, chargedTickets);
             }
-            catch (NotSupportedException) when (member.ExpectedScope is null
+            catch (NotSupportedException) when (admission is null && (member.ExpectedScope is null
                 || (member.Context.Session.UncertainCommit is null
-                    && member.Context.Session.Snapshot.Get<LocalAssetsSnapshot>() is null))
+                    && member.Context.Session.Snapshot.Get<LocalAssetsSnapshot>() is null)))
             {
                 // 纯协议单测桩放行
             }

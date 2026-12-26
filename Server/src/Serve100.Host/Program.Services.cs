@@ -160,7 +160,6 @@ public static partial class Program
             builder.Services.AddSingleton<IClient110AttendanceEventsStore>(sp => sp.GetRequiredService<MySqlStateStore>());
             builder.Services.AddSingleton<IClient110GrowthSupportStore>(sp => sp.GetRequiredService<MySqlStateStore>());
             builder.Services.AddSingleton<IClient110NightmareCloisterStore>(sp => sp.GetRequiredService<MySqlStateStore>());
-            builder.Services.AddSingleton<Client110NightmareCloisterRunRegistry>();
             builder.Services.AddSingleton<IClient110ChnWeeklyMissionStore>(sp => sp.GetRequiredService<MySqlStateStore>());
             builder.Services.AddSingleton<IClient110DungeonAndLifeStore>(sp => sp.GetRequiredService<MySqlStateStore>());
             builder.Services.AddSingleton<IClient110AdvancedDungeonStore>(sp => sp.GetRequiredService<MySqlStateStore>());
@@ -216,7 +215,8 @@ public static partial class Program
         });
         builder.Services.AddSingleton(sp=>new Client110BakalRaidModule.Client110BakalRaidCoordinator(
             sp.GetRequiredService<Client110BakalRaidOptions>(),
-            parties:sp.GetService<LocalPartyWorld>()));
+            parties:sp.GetService<LocalPartyWorld>(),
+            pendingMail:bridge110 && gameplay.LocalAccountEnabled ? sp.GetRequiredService<MySqlStateStore>() : null));
         if (bridge110 && gameplay.LocalAccountEnabled)
             builder.Services.AddSingleton<IClient110GuildPersistence>(sp => sp.GetRequiredService<MySqlStateStore>());
         builder.Services.AddSingleton(sp => new Client110GuildStateStore(

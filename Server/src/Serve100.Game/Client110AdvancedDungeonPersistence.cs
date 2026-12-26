@@ -369,6 +369,10 @@ public interface IClient110AdvancedDungeonStore
     /// <summary>读取同账号下指定角色（含离线副角色）的资产快照，用于贵族机要 C2006 展示副角色装备。</summary>
     Task<LocalAssetsSnapshot?> ReadAccountCharacterAssetsAsync(string account, ushort characterId, CancellationToken token);
 
+    ValueTask<IPreparedLocalAssetsWrite> PrepareSoloEntryAsync(ILocalAssetsStore assetsStore,
+        LocalAccountSnapshot account, LocalAssetsSnapshot before, LocalCharacter character, LocalAssetsSnapshot next,
+        Client110AdvancedAdmission admission, LocalChannelTownScene? scene, CancellationToken token);
+
     /// <summary>同一事务投递全部角色的奖励，消费本局棋盘并登记结算次数。</summary>
     ValueTask<IPreparedLocalAssetsWrite> PrepareNoblesseRewardsAsync(LocalAccountSnapshot account,
         LocalAssetsSnapshot assets, Client110NoblesseDistribution distribution, CancellationToken token);
@@ -377,7 +381,7 @@ public interface IClient110AdvancedDungeonStore
 /// <summary>
 /// 纯内存实现（供无 MySQL 的单元测试或宿主降级模式使用）。
 /// </summary>
-public sealed class InMemoryClient110AdvancedDungeonStore : IClient110AdvancedDungeonStore
+public sealed partial class InMemoryClient110AdvancedDungeonStore : IClient110AdvancedDungeonStore
 {
     private readonly ConcurrentDictionary<string, Client110AdvancedDungeonWeeklyState> _weekly = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, Client110NoblessePersistedState> _noblesse = new(StringComparer.Ordinal);
@@ -452,6 +456,57 @@ public sealed class InMemoryClient110AdvancedDungeonStore : IClient110AdvancedDu
 
     public Task<LocalAssetsSnapshot?> ReadAccountCharacterAssetsAsync(string account, ushort characterId, CancellationToken token)
         => Task.FromResult(_characterAssets.TryGetValue((account, characterId), out var assets) ? assets : null);
+
+    public async ValueTask<IPreparedLocalAssetsWrite> PrepareSoloEntryAsync(ILocalAssetsStore assetsStore,
+        LocalAccountSnapshot account, LocalAssetsSnapshot before, LocalCharacter character, LocalAssetsSnapshot next,
+        Client110AdvancedAdmission admission, LocalChannelTownScene? scene, CancellationToken token)
+    {
+        Client110LegionEntries? priorLegion = null;
+        Client110LegionEntries? nextLegion = null;
+        Client110AdvancedDungeonWeeklyState? previous = null;
+        Client110AdvancedDungeonWeeklyState? weekly = null;
+        if (admission.Legion is { } quota)
+        {
+            lock (_gate)
+                priorLegion = _legion.GetValueOrDefault((account.Account, character.Id));
+            nextLegion = Client110LegionEntries.ForWeek(priorLegion, Client110LegionEntries.CurrentWeek(admission.At)).Enter(quota);
+        }
+        else
+        {
+            previous = await ReadWeeklyAsync(account.Account, token);
+            weekly = Client110AdvancedAdmission.Enter(previous, admission.Week, character.Id, admission.DungeonId);
+        }
+        var board = admission.Board is null ? null : await ReadNoblesseAsync(account.Account, token);
+        admission.ValidateBoard(account, board);
+        var paid = scene is null
+            ? await assetsStore.PrepareGameplayChangeAsync(account, before, character, next, token)
+            : await assetsStore.PrepareTownSceneGameplayChangeAsync(account, before, character, next, scene, token);
+        return new SoloWrite(paid, () =>
+        {
+            lock (_gate)
+            {
+                if (nextLegion is not null && !ReferenceEquals(_legion.GetValueOrDefault((account.Account, character.Id)), priorLegion)
+                    || previous is not null && !ReferenceEquals(_weekly.GetValueOrDefault(account.Account) ?? Client110AdvancedDungeonWeeklyState.Empty, previous)
+                    || board is not null && !ReferenceEquals(_noblesse.GetValueOrDefault(account.Account) ?? Client110NoblessePersistedState.Empty, board))
+                    throw new LocalEntryPersistenceException("AdvancedEntryChanged", new LocalEntryLeaseException());
+                paid.Commit();
+                if (nextLegion is not null)
+                    _legion[(account.Account, character.Id)] = nextLegion;
+                if (weekly is not null)
+                    _weekly[account.Account] = weekly;
+                if (admission.Board is { } started)
+                    _noblesse[account.Account] = started;
+            }
+        });
+    }
+
+    private sealed class SoloWrite(IPreparedLocalAssetsWrite paid, Action commit) : IPreparedLocalAssetsWrite
+    {
+        public LocalAccountSnapshot ProposedAccount => paid.ProposedAccount;
+        public LocalAssetsSnapshot ProposedAssets => paid.ProposedAssets;
+        public void Commit() => commit();
+        public void Dispose() => paid.Dispose();
+    }
 
     public ValueTask<IPreparedLocalAssetsWrite> PrepareNoblesseRewardsAsync(LocalAccountSnapshot account,
         LocalAssetsSnapshot assets, Client110NoblesseDistribution distribution, CancellationToken token)

@@ -772,6 +772,20 @@ public static partial class Client110AdvancedAndNoblesseTests
 
     private sealed class Audit20261205Executor(List<string> deliveredMailKeys) : ICommandExecutor
     {
+        // The audit harness simulates the payment. Exercise the same atomic board/week store as the real executor.
+        private static async ValueTask<CommandEffect> CommitAuditStart(Client110AdvancedAdmission start,
+            CommandContext context, CancellationToken token)
+        {
+            var account = context.Snapshot.Get<LocalAccountSnapshot>()!;
+            var assets = context.Snapshot.Get<LocalAssetsSnapshot>()!;
+            var payments = new Client110BakalRaidTests.InMemoryBakalMailStore();
+            payments.Seed(account, assets);
+            using var prepared = await start.Store.PrepareSoloEntryAsync(payments, account, assets, account.Selected!,
+                assets, start, null, token);
+            prepared.Commit();
+            return new("LocalCommerce", new LocalCommerceOutcome(LocalCommerceStatus.EndgameAdmitted, account, assets, Apply: true));
+        }
+
         private readonly SeedExecutor _inner = new();
 
         public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command, CommandContext context, CancellationToken token)
@@ -785,6 +799,8 @@ public static partial class Client110AdvancedAndNoblesseTests
                     "LocalCommerce",
                     new LocalCommerceOutcome(LocalCommerceStatus.MailDelivered, acc, assets, MailId: 1, Apply: true)));
             }
+            if (command is LocalEndgameAdmissionCommand { AdvancedEntry: { } start })
+                return CommitAuditStart(start, context, token);
             if (command is LocalEndgameAdmissionCommand)
             {
                 var acc = context.Snapshot.Get<LocalAccountSnapshot>()!;

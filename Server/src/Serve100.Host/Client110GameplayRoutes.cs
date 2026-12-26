@@ -37,8 +37,9 @@ internal static class Client110GameplayRoutes
                 StartCountdownSeconds: 3,
                 EndRaidOnPalaceClear: false,
                 EventDrivenEndingEnabled: true);
+        var pendingMail110 = services.GetService<MySqlStateStore>();
         var bakalCoordinator110 = services.GetService<Client110BakalRaidModule.Client110BakalRaidCoordinator>()
-            ?? new Client110BakalRaidModule.Client110BakalRaidCoordinator(bakalOptions110, parties: services.GetService<LocalPartyWorld>());
+            ?? new Client110BakalRaidModule.Client110BakalRaidCoordinator(bakalOptions110, parties: services.GetService<LocalPartyWorld>(), pendingMail: pendingMail110);
         Func<DateTimeOffset> clock110 = static () => DateTimeOffset.UtcNow;
         var seria = commerceConcrete110 is null ? null : new Client110SeriaShelf(commerceConcrete110, clock110);
         var daphne = commerceConcrete110 is null ? null : new Client110DaphneShelf(commerceConcrete110, clock110);
@@ -113,7 +114,6 @@ internal static class Client110GameplayRoutes
         var attendanceCatalog110 = services.GetService<Client110AttendanceEventsSupport>()?.Catalog;
         var growthSupportCatalog110 = services.GetService<Client110GrowthSupportSupport>()?.Catalog;
         var nightmareCloisterCatalog110 = services.GetService<Client110NightmareCloisterSupport>()?.Catalog;
-        var nightmareCloisterRuns110 = services.GetService<Client110NightmareCloisterRunRegistry>();
         var chnWeeklyMissionCatalog110 = services.GetService<Client110ChnWeeklyMissionSupport>()?.Catalog;
         var activeEvents = festival110.GetActiveEventIds();
         services.GetService<MySqlStateStore>()?.BindClient110PartyEvents(
@@ -318,7 +318,8 @@ internal static class Client110GameplayRoutes
                 partyDungeons: services.GetService<LocalPartyDungeonCoordinator>(),
                 preBakalStartCountdownMs: 6000,
                 battlePass: battlePass110,
-                onContentCleared: onGrowthContentCleared110, dumplings: restaurantStore),
+                onContentCleared: onGrowthContentCleared110, dumplings: restaurantStore,
+                pendingMail: pendingMail110, entryStore: pendingMail110),
             "Client110LegionPreBakal");
 
         // 8. Ruby Treasure, Weiyang, Oculus + 110CN M1 Advanced Dungeons (ch88) & M2 Noblesse Code (ch80)
@@ -493,17 +494,17 @@ internal static class Client110GameplayRoutes
             builder.WrapManyGame([Client110GrowthPackets.OptionGrowthOpcode, Client110MainMissionPackets.Command],
                 inner => Client110GrowthSupportModule.WrapGameplayAction(inner, growthSupportCatalog110, festival110, clock110));
         }
-        if (nightmareCloisterCatalog110 is { IsEnabled: true } && nightmareCloisterRuns110 is not null)
+        if (nightmareCloisterCatalog110 is { IsEnabled: true })
         {
             builder.AddRangeUnique(
-                Client110NightmareCloisterModule.Routes(nightmareCloisterCatalog110, nightmareCloisterRuns110, clock110),
+                Client110NightmareCloisterModule.Routes(nightmareCloisterCatalog110),
                 "Client110NightmareCloister");
             builder.WrapManyGame([LocalEntryPackets.SyncOpcode, LocalEntryPackets.BootstrapOpcode],
                 inner => Client110NightmareCloisterModule.WrapEntrySync(inner, nightmareCloisterCatalog110));
             builder.Wrap(RouteTableBuilder.GameKey(36),
                 inner => Client110NightmareCloisterModule.WrapTownMove(inner, nightmareCloisterCatalog110));
             builder.WrapManyGame([15, 16, 72],
-                inner => Client110NightmareCloisterModule.WrapStartDungeon(inner, nightmareCloisterCatalog110, nightmareCloisterRuns110, clock110));
+                inner => Client110NightmareCloisterModule.WrapStartDungeon(inner, nightmareCloisterCatalog110));
         }
         if (chnWeeklyMissionCatalog110 is { IsEnabled: true })
         {

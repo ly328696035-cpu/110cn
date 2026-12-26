@@ -158,6 +158,10 @@ public static partial class Client110AdvancedAndNoblesseTests
                 => inner.MutateElvenmereAsync(account, mutate, token);
             public Task<LocalAssetsSnapshot?> ReadAccountCharacterAssetsAsync(string account, ushort id, CancellationToken token)
                 => inner.ReadAccountCharacterAssetsAsync(account, id, token);
+            public ValueTask<IPreparedLocalAssetsWrite> PrepareSoloEntryAsync(ILocalAssetsStore assetsStore,
+                LocalAccountSnapshot account, LocalAssetsSnapshot before, LocalCharacter character, LocalAssetsSnapshot next,
+                Client110AdvancedAdmission admission, LocalChannelTownScene? scene, CancellationToken token)
+                => inner.PrepareSoloEntryAsync(assetsStore, account, before, character, next, admission, scene, token);
             public Client110NoblesseDistribution? Prepared;
             public bool StopBeforeCommit;
             public ValueTask<IPreparedLocalAssetsWrite> PrepareNoblesseRewardsAsync(LocalAccountSnapshot account,

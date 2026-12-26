@@ -39,6 +39,7 @@ internal sealed partial class MySqlStateStore(MySqlWriteLease lease,TimeProvider
             if (string.IsNullOrEmpty(value.Key))
                 throw new ArgumentException("A foundation state key cannot be empty.", nameof(values));
             if(value.Key.StartsWith("epic-book:v1:",StringComparison.Ordinal)
+                || value.Key.StartsWith(PendingMailPrefix, StringComparison.Ordinal)
                 || value.Key.StartsWith(Client110ReturnStorePrefix, StringComparison.Ordinal)
                 || value.Key.StartsWith(Client110DungeonAndLifePrefix, StringComparison.Ordinal)
                 || value.Key.StartsWith(Client110AccountFriendsPrefix, StringComparison.Ordinal))

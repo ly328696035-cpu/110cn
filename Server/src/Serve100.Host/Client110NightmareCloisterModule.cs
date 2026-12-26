@@ -35,19 +35,17 @@ public sealed record Client110NightmareCloisterSupport(Client110NightmareCloiste
 public static class Client110NightmareCloisterModule
 {
     public static IEnumerable<KeyValuePair<RouteKey, IFrameHandler>> Routes(
-        Client110NightmareCloisterCatalogData catalog,
-        Client110NightmareCloisterRunRegistry runRegistry,
-        Func<DateTimeOffset> clock)
+        Client110NightmareCloisterCatalogData catalog)
     {
         yield return new(
             RouteTableBuilder.GameKey(Client110NightmareCloisterPackets.SelectBuffOpcode),
-            LocalSessionProjectionGate.Serialize(new SelectBuff2093Handler(catalog, runRegistry)));
+            LocalSessionProjectionGate.Serialize(new SelectBuff2093Handler(catalog)));
         yield return new(
             RouteTableBuilder.GameKey(Client110NightmareCloisterPackets.FailOpcode),
-            LocalSessionProjectionGate.Serialize(new Fail2094Handler(catalog, runRegistry, clock)));
+            LocalSessionProjectionGate.Serialize(new FinishHandler(catalog, retreat: true)));
         yield return new(
             RouteTableBuilder.GameKey(Client110NightmareCloisterPackets.ResultOpcode),
-            LocalSessionProjectionGate.Serialize(new Result2095Handler(catalog, runRegistry, clock)));
+            LocalSessionProjectionGate.Serialize(new FinishHandler(catalog, retreat: false)));
         yield return new(
             RouteTableBuilder.GameKey(Client110NightmareCloisterPackets.GrowthPointOpcode),
             LocalSessionProjectionGate.Serialize(new GrowthPoint2096Handler(catalog)));
@@ -65,10 +63,8 @@ public static class Client110NightmareCloisterModule
 
     public static IFrameHandler WrapStartDungeon(
         IFrameHandler inner,
-        Client110NightmareCloisterCatalogData catalog,
-        Client110NightmareCloisterRunRegistry runRegistry,
-        Func<DateTimeOffset> clock)
-        => new StartDungeonHandler(inner, catalog, runRegistry, clock);
+        Client110NightmareCloisterCatalogData catalog)
+        => new StartDungeonHandler(inner, catalog);
 
     internal static async ValueTask<RouteResult> HandleEventReward680Async(
         Client110EventRewardRequest request,
@@ -229,9 +225,7 @@ public static class Client110NightmareCloisterModule
 
     private sealed class StartDungeonHandler(
         IFrameHandler inner,
-        Client110NightmareCloisterCatalogData catalog,
-        Client110NightmareCloisterRunRegistry runRegistry,
-        Func<DateTimeOffset> clock) : IFrameHandler
+        Client110NightmareCloisterCatalogData catalog) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)
         {
@@ -242,18 +236,15 @@ public static class Client110NightmareCloisterModule
 
             var account = context.Session.Snapshot.Get<LocalAccountSnapshot>();
             var dungeon = context.Session.Snapshot.Get<LocalDungeonState>();
-            uint dungeonId = dungeon?.Definition?.Id ?? 0u;
-            bool startedNewRun = dungeon is not null && dungeon.RunId != Guid.Empty && dungeon.RunId != beforeRunId;
-            if (account?.Selected is not null && dungeonId != 0u && catalog.IsNightmareDungeon(dungeonId)
-                && (startedNewRun || runRegistry.GetRun(account.Account) is null))
+            if (account?.Selected is not null && dungeon is { Definition: { } def }
+                && dungeon.Current(account) && catalog.IsNightmareDungeon(def.Id)
+                && dungeon.RunId != Guid.Empty && dungeon.RunId != beforeRunId)
             {
-                var offerCards = catalog.DrawOfferBuffCards();
-                var run = runRegistry.StartRun(account.Account, dungeonId, clock(), offerCards);
                 await Client110FestivalItemsModule.SendNoticeAsync(
                     context,
                     Client110NightmareCloisterPackets.DungeonInfoNoticeOpcode,
                     packet.Sequence,
-                    Client110NightmareCloisterPackets.DungeonInfoNotice(run.OfferCards, []),
+                    Client110NightmareCloisterPackets.DungeonInfoNotice(catalog.OffersFor(dungeon.RunId), []),
                     token);
             }
             return result;
@@ -261,8 +252,7 @@ public static class Client110NightmareCloisterModule
     }
 
     private sealed class SelectBuff2093Handler(
-        Client110NightmareCloisterCatalogData catalog,
-        Client110NightmareCloisterRunRegistry runRegistry) : IFrameHandler
+        Client110NightmareCloisterCatalogData catalog) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)
         {
@@ -279,53 +269,13 @@ public static class Client110NightmareCloisterModule
                 return new("Client110NightmareSelectBuffRejected", ex.Message);
             }
 
-            var account = context.Session.Snapshot.Get<LocalAccountSnapshot>();
-            if (account?.Selected is null)
-            {
-                await Client110FestivalItemsModule.SendAckAsync(
-                    context, Client110NightmareCloisterPackets.SelectBuffOpcode, packet.Sequence,
-                    Client110NightmareCloisterPackets.Reject(), token);
-                return new("Client110NightmareSelectBuffRejected", "Account unavailable");
-            }
-
-            var run = runRegistry.GetRun(account.Account);
-            if (run is null)
-            {
-                var dgn = context.Session.Snapshot.Get<LocalDungeonState>();
-                if (dgn?.Definition is { } def && catalog.IsNightmareDungeon(def.Id))
-                    run = runRegistry.StartRun(account.Account, def.Id, DateTimeOffset.UtcNow, catalog.DrawOfferBuffCards());
-            }
-
-            if (run is null || req.BuffCardIndex <= 0 || run.SelectedBuffCards.Count >= 3 || run.SelectedBuffCards.Contains(req.BuffCardIndex))
-            {
-                await Client110FestivalItemsModule.SendAckAsync(
-                    context, Client110NightmareCloisterPackets.SelectBuffOpcode, packet.Sequence,
-                    Client110NightmareCloisterPackets.Reject(), token);
-                return new("Client110NightmareSelectBuffRejected", $"Invalid buff selection {req.BuffCardIndex}");
-            }
-
-            // 若当前轮次已下发候选卡，优先校验所选卡属于本局候选池（容忍重启恢复场景下的合法卡）
-            int roundStart = run.SelectedBuffCards.Count * 3;
-            bool hasOffers = roundStart + 2 < run.OfferCards.Length
-                && (run.OfferCards[roundStart] > 0 || run.OfferCards[roundStart + 1] > 0 || run.OfferCards[roundStart + 2] > 0);
-            if (hasOffers
-                && run.OfferCards[roundStart] != req.BuffCardIndex
-                && run.OfferCards[roundStart + 1] != req.BuffCardIndex
-                && run.OfferCards[roundStart + 2] != req.BuffCardIndex
-                && Array.IndexOf(run.OfferCards, req.BuffCardIndex) < 0)
-            {
-                await Client110FestivalItemsModule.SendAckAsync(
-                    context, Client110NightmareCloisterPackets.SelectBuffOpcode, packet.Sequence,
-                    Client110NightmareCloisterPackets.Reject(), token);
-                return new("Client110NightmareSelectBuffRejected", $"Buff card {req.BuffCardIndex} not in active offers");
-            }
-
+            Guid runId = context.Session.Snapshot.Get<LocalDungeonState>()?.RunId ?? Guid.Empty;
             var outcome = await SubmitAsync(
                 context,
                 new Client110NightmareCloisterCommand(
                     packet.Sequence,
                     Client110NightmareOperation.SelectBuff,
-                    BuffCardIndex: req.BuffCardIndex),
+                    BuffCardIndex: req.BuffCardIndex, RunId: runId),
                 token);
             if (!outcome.Accepted)
             {
@@ -335,170 +285,63 @@ public static class Client110NightmareCloisterModule
                 return new("Client110NightmareSelectBuffRejected", outcome.Reason);
             }
 
-            run.SelectedBuffCards.Add(req.BuffCardIndex);
-            var selectedArr = run.SelectedBuffCards.ToArray();
+            var selectedArr = outcome.State.Challenge!.SelectedCards.ToArray();
             await Client110FestivalItemsModule.SendAllAsync(context, packet.Sequence,
             [
                 (1, Client110NightmareCloisterPackets.SelectBuffOpcode, Client110NightmareCloisterPackets.SelectBuffAck(req.BuffCardIndex)),
-                (0, Client110NightmareCloisterPackets.DungeonInfoNoticeOpcode, Client110NightmareCloisterPackets.DungeonInfoNotice(run.OfferCards, selectedArr)),
+                (0, Client110NightmareCloisterPackets.DungeonInfoNoticeOpcode, Client110NightmareCloisterPackets.DungeonInfoNotice(catalog.OffersFor(runId), selectedArr)),
                 (0, Client110NightmareCloisterPackets.BookInfoNoticeOpcode, BuildBookInfoNotice(outcome.State, catalog))
             ], token);
             return new("Client110NightmareSelectBuffAccepted", $"card={req.BuffCardIndex}");
         }
     }
 
-    private sealed class Fail2094Handler(
-        Client110NightmareCloisterCatalogData catalog,
-        Client110NightmareCloisterRunRegistry runRegistry,
-        Func<DateTimeOffset> clock) : IFrameHandler
+    private sealed class FinishHandler(Client110NightmareCloisterCatalogData catalog, bool retreat) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)
         {
+            var rejected = retreat ? "Client110NightmareFailRejected" : "Client110NightmareResultRejected";
+            async ValueTask<RouteResult> RejectAsync(string reason)
+            {
+                await Client110FestivalItemsModule.SendAckAsync(context, packet.Opcode, packet.Sequence,
+                    Client110NightmareCloisterPackets.Reject(), token);
+                return new(rejected, reason);
+            }
+
+            Client110NightmareResultRequest req = default;
             try
             {
-                Client110NightmareCloisterPackets.ReadFail(packet.Body);
+                if (retreat) Client110NightmareCloisterPackets.ReadFail(packet.Body);
+                else req = Client110NightmareCloisterPackets.ReadResult(packet.Body);
             }
             catch (ProtocolException ex)
             {
-                await Client110FestivalItemsModule.SendAckAsync(
-                    context, Client110NightmareCloisterPackets.FailOpcode, packet.Sequence,
-                    Client110NightmareCloisterPackets.Reject(), token);
-                return new("Client110NightmareFailRejected", ex.Message);
+                return await RejectAsync(ex.Message);
             }
 
-            var account = context.Session.Snapshot.Get<LocalAccountSnapshot>();
-            var dungeon = context.Session.Snapshot.Get<LocalDungeonState>();
-            uint activeDungeonId = dungeon?.Definition is { } def && catalog.IsNightmareDungeon(def.Id) ? def.Id : 0u;
-            Client110NightmareRunSession? activeRun = null;
-            bool shouldSettle = account?.Selected is not null
-                && runRegistry.TryBeginSettlement(account.Account, activeDungeonId, clock(), out activeRun)
-                && activeRun is not null;
-
-            // 110CN HUD 右上角“撤退/放弃挑战”按钮 (0x1404315d0) 仅发 C2094，而 N2412 (0x14043e4e0)
-            // 本身既不弹结算面板也不回城。首次收到 C2094 时按当前已通层数结算并推 N2409 -> N2411 -> N2413 -> N2412，
-            // 立刻弹出 0xe5 结算窗（倒计时/跳过后自动展开 0x9b 返回城镇菜单）；重复点击保持幂等不重复发奖。
-            if (shouldSettle && account?.Selected is not null)
-            {
-                int currentRoomY = dungeon?.Room?.Y ?? 0;
-                ushort clearedFloor = (ushort)Math.Clamp(currentRoomY - 1, 0, catalog.EffectiveMaxClearFloor);
-                int elapsed = Math.Max(1, (int)Math.Floor((clock() - activeRun!.StartedAt).TotalSeconds));
-
-                var outcome = await SubmitAsync(
-                    context,
-                    new Client110NightmareCloisterCommand(
-                        packet.Sequence,
-                        Client110NightmareOperation.FinishResult,
-                        CounterRatePermille: 0,
-                        CounterSuccessCount: 0,
-                        CounterTotalCount: 0,
-                        ClearFloor: clearedFloor,
-                        ElapsedSeconds: elapsed),
-                    token);
-
-                if (outcome.Accepted && outcome.ResultSummary is { } summary)
-                {
-                    var resultWire = new Client110NightmareResultWire(
-                        Rank: summary.Rank,
-                        ClearFloor: summary.ClearFloor,
-                        ElapsedSeconds: summary.ElapsedSeconds,
-                        CounterRatePermille: summary.CounterRatePermille,
-                        BreakCount: summary.BreakCount,
-                        GainedGrowthPoint: summary.GainedGrowthPoint,
-                        IsNewRecord: summary.IsNewRecord ? (byte)1 : (byte)0);
-
-                    await Client110FestivalItemsModule.SendAllAsync(context, packet.Sequence,
-                    [
-                        (1, Client110NightmareCloisterPackets.FailOpcode, Client110NightmareCloisterPackets.SimpleAck()),
-                        (0, Client110NightmareCloisterPackets.InfoNoticeOpcode, BuildInfoNotice(outcome.State, catalog)),
-                        (0, Client110NightmareCloisterPackets.DungeonResultNoticeOpcode, Client110NightmareCloisterPackets.DungeonResultNotice(resultWire)),
-                        (0, Client110NightmareCloisterPackets.BookInfoNoticeOpcode, BuildBookInfoNotice(outcome.State, catalog)),
-                        (0, Client110NightmareCloisterPackets.DungeonFailNoticeOpcode, Client110NightmareCloisterPackets.DungeonFailNotice())
-                    ], token);
-                    return new("Client110NightmareFailSettled", $"floor={summary.ClearFloor},rank={summary.Rank},growth={summary.GainedGrowthPoint}");
-                }
-            }
-
-            await Client110FestivalItemsModule.SendAllAsync(context, packet.Sequence,
-            [
-                (1, Client110NightmareCloisterPackets.FailOpcode, Client110NightmareCloisterPackets.SimpleAck()),
-                (0, Client110NightmareCloisterPackets.DungeonFailNoticeOpcode, Client110NightmareCloisterPackets.DungeonFailNotice())
-            ], token);
-            return new("Client110NightmareFailAccepted", "Failed");
-        }
-    }
-
-    private sealed class Result2095Handler(
-        Client110NightmareCloisterCatalogData catalog,
-        Client110NightmareCloisterRunRegistry runRegistry,
-        Func<DateTimeOffset> clock) : IFrameHandler
-    {
-        public async ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)
-        {
-            Client110NightmareResultRequest req;
-            try
-            {
-                req = Client110NightmareCloisterPackets.ReadResult(packet.Body);
-            }
-            catch (ProtocolException ex)
-            {
-                await Client110FestivalItemsModule.SendAckAsync(
-                    context, Client110NightmareCloisterPackets.ResultOpcode, packet.Sequence,
-                    Client110NightmareCloisterPackets.Reject(), token);
-                return new("Client110NightmareResultRejected", ex.Message);
-            }
-
-            var account = context.Session.Snapshot.Get<LocalAccountSnapshot>();
-            if (account?.Selected is null)
-            {
-                await Client110FestivalItemsModule.SendAckAsync(
-                    context, Client110NightmareCloisterPackets.ResultOpcode, packet.Sequence,
-                    Client110NightmareCloisterPackets.Reject(), token);
-                return new("Client110NightmareResultRejected", "Account unavailable");
-            }
-
-            var run = runRegistry.GetRun(account.Account);
-            int elapsed = run is not null
-                ? Math.Max(1, (int)Math.Floor((clock() - run.StartedAt).TotalSeconds))
-                : 60;
-            runRegistry.EndRun(account.Account);
-
-            var outcome = await SubmitAsync(
-                context,
-                new Client110NightmareCloisterCommand(
-                    packet.Sequence,
-                    Client110NightmareOperation.FinishResult,
-                    CounterRatePermille: req.CounterRatePermille,
-                    CounterSuccessCount: req.CounterSuccessCount,
-                    CounterTotalCount: req.CounterTotalCount,
-                    ClearFloor: req.ClearFloor,
-                    ElapsedSeconds: elapsed),
-                token);
+            var runId = context.Session.Snapshot.Get<LocalDungeonState>()?.RunId ?? Guid.Empty;
+            var outcome = await SubmitAsync(context, new(packet.Sequence, Client110NightmareOperation.FinishResult,
+                CounterRatePermille: req.CounterRatePermille, CounterSuccessCount: req.CounterSuccessCount,
+                CounterTotalCount: req.CounterTotalCount, ClearFloor: req.ClearFloor,
+                RunId: runId, Retreat: retreat), token);
             if (!outcome.Accepted || outcome.ResultSummary is not { } summary)
-            {
-                await Client110FestivalItemsModule.SendAckAsync(
-                    context, Client110NightmareCloisterPackets.ResultOpcode, packet.Sequence,
-                    Client110NightmareCloisterPackets.Reject(), token);
-                return new("Client110NightmareResultRejected", outcome.Reason);
-            }
+                return await RejectAsync(outcome.Reason);
 
-            var resultWire = new Client110NightmareResultWire(
-                Rank: summary.Rank,
-                ClearFloor: summary.ClearFloor,
-                ElapsedSeconds: summary.ElapsedSeconds,
-                CounterRatePermille: summary.CounterRatePermille,
-                BreakCount: summary.BreakCount,
-                GainedGrowthPoint: summary.GainedGrowthPoint,
-                IsNewRecord: summary.IsNewRecord ? (byte)1 : (byte)0);
-
-            // 先推 N2409 再推 N2411：110CN 结算窗口 0xe5 (0x14044994f) 打开瞬间立刻读 mgr+0x256 绘制每周精髓进度条。
-            await Client110FestivalItemsModule.SendAllAsync(context, packet.Sequence,
+            var result = new Client110NightmareResultWire(summary.Rank, summary.ClearFloor, summary.ElapsedSeconds,
+                summary.CounterRatePermille, summary.BreakCount, summary.GainedGrowthPoint, summary.IsNewRecord ? (byte)1 : (byte)0);
+            // 窗口打开前先推送周进度。撤退的 N2412 需在结算面板及任务同步之后发送。
+            List<(byte Class, ushort Opcode, byte[] Body)> frames =
             [
-                (1, Client110NightmareCloisterPackets.ResultOpcode, Client110NightmareCloisterPackets.SimpleAck()),
+                (1, packet.Opcode, Client110NightmareCloisterPackets.SimpleAck()),
                 (0, Client110NightmareCloisterPackets.InfoNoticeOpcode, BuildInfoNotice(outcome.State, catalog)),
-                (0, Client110NightmareCloisterPackets.DungeonResultNoticeOpcode, Client110NightmareCloisterPackets.DungeonResultNotice(resultWire)),
+                (0, Client110NightmareCloisterPackets.DungeonResultNoticeOpcode, Client110NightmareCloisterPackets.DungeonResultNotice(result)),
                 (0, Client110NightmareCloisterPackets.BookInfoNoticeOpcode, BuildBookInfoNotice(outcome.State, catalog))
-            ], token);
-            return new("Client110NightmareResultAccepted", $"floor={summary.ClearFloor},rank={summary.Rank},break={summary.BreakCount},score={summary.Score}");
+            ];
+            if (retreat)
+                frames.Add((0, Client110NightmareCloisterPackets.DungeonFailNoticeOpcode, Client110NightmareCloisterPackets.DungeonFailNotice()));
+            await Client110FestivalItemsModule.SendAllAsync(context, packet.Sequence, frames, token);
+            return new(retreat ? "Client110NightmareFailSettled" : "Client110NightmareResultAccepted",
+                $"floor={summary.ClearFloor},rank={summary.Rank},growth={summary.GainedGrowthPoint}");
         }
     }
 

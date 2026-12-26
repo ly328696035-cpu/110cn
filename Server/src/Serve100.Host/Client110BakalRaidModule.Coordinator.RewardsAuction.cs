@@ -584,7 +584,12 @@ public static partial class Client110BakalRaidModule
                             if (!TryReserveAuctionDebitLocked(auction, lot, payout))
                                 return false;
                         }
-                        var command = new LocalGoldDebitCommand(payout.DeliveryKey, payout.Price, "BakalRaidAuction") { ExpectedScope = scope };
+                        var mail = PendingMail is null ? ImmutableArray<Client110PendingMail>.Empty
+                            : await PrepareAuctionMailAsync(winnerCtx, payout);
+                        if (PendingMail is not null && mail.IsEmpty)
+                            return false;
+                        var command = new LocalGoldDebitCommand(payout.DeliveryKey, payout.Price, "BakalRaidAuction")
+                            { ExpectedScope = scope, AuctionMail = mail };
                         try
                         {
                             (won, debitedAssets) = await TryDebitBuyerGoldAsync(winnerCtx, command);
@@ -611,8 +616,9 @@ public static partial class Client110BakalRaidModule
 
                 lock (_gate)
                 {
-                    if (won)
-                        EnqueueAuctionPayoutLocked(payout);
+                    if (won && PendingMail is null)
+                        foreach (var (account, id, grant) in AuctionGrants(payout))
+                            EnqueueRewardLocked(account, id, grant);
 
                     lot.Settled = true;
                     RemovePendingAuctionDebitLocked(lot);
@@ -718,7 +724,7 @@ public static partial class Client110BakalRaidModule
                     if (peer is not null && peer.Session.Snapshot.Active)
                     {
                         ushort peerSeq = peer.Session == context.Session ? sequence : (ushort)0;
-                        mailTasks.Add(FlushQueuedRewardsIfReadyAsync(peer, peerSeq, CancellationToken.None).AsTask());
+                        mailTasks.Add(FlushAuctionRecipientAsync(peer, peerSeq).AsTask());
                     }
                 }
                 if (mailTasks.Count == 1)
@@ -729,9 +735,45 @@ public static partial class Client110BakalRaidModule
             return true;
         }
 
-        private void EnqueueAuctionPayoutLocked(BakalAuctionPayout payout)
+        private async ValueTask FlushAuctionRecipientAsync(RouteContext peer, ushort sequence)
         {
-            EnqueueRewardLocked(payout.WinnerAccount, payout.WinnerUid, new Client110LegionRewardGrant(
+            await FlushQueuedRewardsIfReadyAsync(peer, sequence, CancellationToken.None);
+            await FlushPersistedMailAsync(peer, sequence, CancellationToken.None);
+        }
+
+        internal async ValueTask FlushPersistedMailAsync(RouteContext peer, ushort sequence, CancellationToken token)
+        {
+            if (PendingMail is null) return;
+            try
+            {
+                await Client110PendingMailDelivery.FlushAsync(PendingMail, peer, sequence, token);
+            }
+            catch (Exception error) when (!token.IsCancellationRequested && peer.Session.UncertainCommit is null)
+            {
+                await RecordAuctionDiagnosticAsync(peer, "Client110PendingRewardDeliveryFailed", error.ToString());
+            }
+        }
+
+        private async ValueTask<ImmutableArray<Client110PendingMail>> PrepareAuctionMailAsync(RouteContext context, BakalAuctionPayout payout)
+        {
+            var templates = _itemTemplates ?? throw new InvalidDataException("Auction reward templates unavailable");
+            var rows = ImmutableArray.CreateBuilder<Client110PendingMail>();
+            foreach (var (account, id, grant) in AuctionGrants(payout))
+            {
+                var draft = await PrepareRewardDraftAsync(context, grant, templates);
+                if (draft is null) return [];
+                // Validate an empty destination before payment. The real recipient's
+                // capacity is checked later, in their own system-mail transaction.
+                LocalMailboxRules.Deliver(id, LocalMailboxState.Empty, grant.DeliveryKey, draft,
+                    checked((uint)_clock.GetUtcNow().ToUnixTimeSeconds()));
+                rows.Add(new Client110PendingMail(account, id, grant.DeliveryKey, draft));
+            }
+            return rows.ToImmutable();
+        }
+
+        private static IEnumerable<(string Account, ushort Id, Client110LegionRewardGrant Grant)> AuctionGrants(BakalAuctionPayout payout)
+        {
+            yield return (payout.WinnerAccount, payout.WinnerUid, new Client110LegionRewardGrant(
                 DeliveryKey: payout.DeliveryKey,
                 ContentCode: "bakal_raid_auction",
                 MailSender: "巴卡尔攻坚战竞拍",
@@ -740,16 +782,16 @@ public static partial class Client110BakalRaidModule
                 Items: [(payout.TemplateId, payout.Count)]));
 
             if (payout.DividendRecipients.Length == 0)
-                return;
+                yield break;
 
             // 成交金币平分给除中标者外的已冻结权益成员。
             uint share = payout.Price / (uint)payout.DividendRecipients.Length;
             if (share == 0)
-                return;
+                yield break;
 
             foreach (var recipient in payout.DividendRecipients)
             {
-                EnqueueRewardLocked(recipient.Account, recipient.CharacterId, new Client110LegionRewardGrant(
+                yield return (recipient.Account, recipient.CharacterId, new Client110LegionRewardGrant(
                     DeliveryKey: $"bakal-raid:{payout.WireRaidId}:{payout.RaidStartedAt}:auction-div:{payout.LotIndex}:{recipient.CharacterId}",
                     ContentCode: "bakal_raid_auction_dividend",
                     MailSender: "巴卡尔攻坚战竞拍",
@@ -1673,26 +1715,7 @@ public static partial class Client110BakalRaidModule
         }
 
         private static bool IsTownReadyForMail(RouteContext context)
-        {
-            var snap = context.Session.Snapshot;
-            var account = snap.Get<LocalAccountSnapshot>();
-            if (account is not { Selected.Gameplay.Initialized: true }
-                || !LocalEntryRules.Owns(account, context.Session.Id))
-                return false;
-
-            bool readyTown = account.Phase == LocalEntryPhase.TownReady;
-            var channel = snap.Get<LocalChannelState>();
-            bool readySpecialLobby = LocalSpecialChannelRules.CanProjectAssets(account, channel)
-                && channel is { PendingPlacement: false };
-            if (!readyTown && !readySpecialLobby)
-                return false;
-
-            if (snap.Get<LocalTownRecovery>()?.Current(account) == true)
-                return false;
-
-            var dungeon = snap.Get<LocalDungeonState>();
-            return dungeon is null || dungeon.Phase == LocalDungeonPhase.Idle;
-        }
+            => Client110PendingMail.Ready(context.Session.Snapshot, context.Session.Id);
 
         private async ValueTask<bool> TryDeliverSystemMailAsync(
             RouteContext context,
@@ -1701,6 +1724,35 @@ public static partial class Client110BakalRaidModule
             ILocalItemTemplates templates,
             LocalCommerceOwnerScope recipientScope,
             CancellationToken token)
+        {
+            if (grant.Gold == 0 && grant.Items.All(item => item.Item1 == 0 || item.Item2 == 0))
+                return true;
+            var draft = await PrepareRewardDraftAsync(context, grant, templates);
+            if (draft is null) return false;
+            try
+            {
+                var priorAssets = context.Session.Snapshot.Get<LocalAssetsSnapshot>();
+                uint createdUnix = checked((uint)Math.Clamp(_clock.GetUtcNow().ToUnixTimeSeconds(), 1, uint.MaxValue));
+                bool preferDirectBag = grant.Gold == 0 && !string.Equals(grant.MailSender, "巴卡尔攻坚战竞拍", StringComparison.Ordinal);
+                var result = await context.Session.SubmitAsync(
+                    new LocalSystemMailCommand(grant.DeliveryKey, draft, createdUnix, PreferDirectBag: preferDirectBag)
+                    { ExpectedScope = recipientScope },
+                    token);
+                if (result.Outcome is LocalCommerceOutcome { Result: LocalCommerceStatus.MailDelivered } deliveredOutcome)
+                {
+                    await Client110LegionPreBakalModule.ProjectDirectRewardDeliveryAsync(context, sequence, priorAssets, deliveredOutcome, token);
+                    return true;
+                }
+                return false;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        private async ValueTask<LocalSystemMailDraft?> PrepareRewardDraftAsync(RouteContext context,
+            Client110LegionRewardGrant grant, ILocalItemTemplates templates)
         {
             var requestedIds = new List<uint>(grant.Items.Length);
             for (int i = 0; i < grant.Items.Length; i++)
@@ -1711,7 +1763,7 @@ public static partial class Client110BakalRaidModule
             }
 
             if (requestedIds.Count == 0 && grant.Gold == 0)
-                return true;
+                return null;
 
             if (requestedIds.Count > 0 && _prepareItems is not null)
             {
@@ -1729,7 +1781,7 @@ public static partial class Client110BakalRaidModule
                         ItemIds = requestedIds,
                         Reason = ex.Message
                     }));
-                    return false;
+                    return null;
                 }
             }
 
@@ -1764,35 +1816,10 @@ public static partial class Client110BakalRaidModule
                     grant.ContentCode,
                     MissingItemIds = missingIds
                 }));
-                return false;
+                return null;
             }
 
-            try
-            {
-                var priorAssets = context.Session.Snapshot.Get<LocalAssetsSnapshot>();
-                var draft = new LocalSystemMailDraft(
-                    grant.MailSender,
-                    grant.MailTitle,
-                    grant.MailBody,
-                    Gold: grant.Gold,
-                    attachments.ToImmutable());
-                uint createdUnix = checked((uint)Math.Clamp(_clock.GetUtcNow().ToUnixTimeSeconds(), 1, uint.MaxValue));
-                bool preferDirectBag = grant.Gold == 0 && !string.Equals(grant.MailSender, "巴卡尔攻坚战竞拍", StringComparison.Ordinal);
-                var result = await context.Session.SubmitAsync(
-                    new LocalSystemMailCommand(grant.DeliveryKey, draft, createdUnix, PreferDirectBag: preferDirectBag)
-                    { ExpectedScope = recipientScope },
-                    token);
-                if (result.Outcome is LocalCommerceOutcome { Result: LocalCommerceStatus.MailDelivered } deliveredOutcome)
-                {
-                    await Client110LegionPreBakalModule.ProjectDirectRewardDeliveryAsync(context, sequence, priorAssets, deliveredOutcome, token);
-                    return true;
-                }
-                return false;
-            }
-            catch (Exception)
-            {
-                return false;
-            }
+            return new LocalSystemMailDraft(grant.MailSender, grant.MailTitle, grant.MailBody, grant.Gold, attachments.ToImmutable());
         }
 
         // ---------------------------------------------------------------------

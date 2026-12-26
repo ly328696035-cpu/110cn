@@ -33,6 +33,7 @@ public static partial class Client110LegionPreBakalModule
 
             var scope = ResolvePartyScope(runtime, context, account, character);
             var state = scope.AuthoritativeState;
+            bool current = await RestoreWeeklyEntriesAsync(runtime, scope, token);
             bool alreadyStarting;
             bool inProgress;
             lock (state.SyncRoot)
@@ -42,7 +43,8 @@ public static partial class Client110LegionPreBakalModule
             }
 
             uint[] memberErrors = new uint[4];
-            if (inProgress || !scope.IsSenderLeader || ResolveActiveChannelType(context) != runtime.Catalog.PreBakal.ChannelType)
+            if (!current || inProgress || !scope.IsSenderLeader || ResolveActiveChannelType(context) != runtime.Catalog.PreBakal.ChannelType
+                || (runtime.StrictGates && !IsManagedEntryRosterCurrent(runtime, scope, context)))
                 memberErrors[0] = LegionGateErrorCode;
             else if (!alreadyStarting)
                 CheckPreBakalEntryGates(scope, runtime, memberErrors);
@@ -73,7 +75,10 @@ public static partial class Client110LegionPreBakalModule
             uint countdownSeconds = useCountdown
                 ? (uint)Math.Max(1, (runtime.PreBakalStartCountdownMs + 999) / 1000)
                 : 0u;
-            Guid runToken;
+            Guid runToken = Guid.NewGuid();
+            if (!useCountdown && runtime.StrictGates)
+                await ChargePreBakalEntryCountsAsync(scope, runtime, runToken, token);
+
             lock (state.SyncRoot)
             {
                 state.ResetPreBakalBoard(runtime.Catalog.PreBakal, runtime.StrictGates);
@@ -85,12 +90,8 @@ public static partial class Client110LegionPreBakalModule
                 state.PreBakalStartedAtUtc = useCountdown ? null : runtime.Clock();
                 state.PreBakalReenterCooldownEndUnix = 0;
                 state.PreBakalRunCounter++;
-                runToken = Guid.NewGuid();
                 state.ActivePartyRunToken = runToken;
             }
-
-            if (!useCountdown)
-                ChargePreBakalEntryCounts(scope, runtime);
 
             try
             {
@@ -132,17 +133,39 @@ public static partial class Client110LegionPreBakalModule
             }
         }
 
-        private static void ChargePreBakalEntryCounts(LegionPartyScope scope, RuntimeState runtime)
+        private static async ValueTask ChargePreBakalEntryCountsAsync(
+            LegionPartyScope scope, RuntimeState runtime, Guid attempt, CancellationToken token)
         {
-            if (!runtime.StrictGates)
-                return;
+            long week = runtime.CurrentWeekKey();
+            ImmutableDictionary<ushort, Client110LegionEntries>? committed = null;
+            if (runtime.EntryStore is { } store)
+            {
+                var members = ImmutableArray.CreateBuilder<LocalAccountSnapshot>(scope.OnlineMembers.Count);
+                foreach (var member in scope.OnlineMembers)
+                {
+                    if (!TryGetCharacter(member.Context, out var current, out var selected)
+                        || current.Account != member.Account.Account || current.OwnerGuid != member.Account.OwnerGuid
+                        || current.Epoch != member.Account.Epoch || selected.Id != member.Character.Id)
+                        throw new LocalEntryLeaseException();
+                    lock (member.OwnState.SyncRoot)
+                    {
+                        if (member.OwnState.WeekKey != week)
+                            throw new InvalidDataException("Pre-Bakal weekly reset during admission");
+                    }
+                    members.Add(current);
+                }
+                committed = await store.EnterPreBakalAsync(members.MoveToImmutable(), attempt, week,
+                    runtime.Catalog.PreBakal.WeeklyEntryLimit, runtime.Clock, token);
+            }
 
             foreach (var member in scope.OnlineMembers)
             {
                 lock (member.OwnState.SyncRoot)
                 {
-                    if (member.OwnState.PreBakalWeeklyEntryUsed < runtime.Catalog.PreBakal.WeeklyEntryLimit)
-                        member.OwnState.PreBakalWeeklyEntryUsed++;
+                    if (member.OwnState.WeekKey == week)
+                        member.OwnState.PreBakalWeeklyEntryUsed = committed is not null
+                            ? committed[member.Character.Id].PreBakal
+                            : checked((ushort)(member.OwnState.PreBakalWeeklyEntryUsed + 1));
                 }
             }
         }
@@ -174,6 +197,11 @@ public static partial class Client110LegionPreBakalModule
                     (activeLeader, scope) = ResolveCountdownLeader(initialScope, leaderContext, runtime);
                     if (activeLeader is not null && scope is not null)
                     {
+                        if (!await RestoreWeeklyEntriesAsync(runtime, scope, ct))
+                        {
+                            reason = "Pre-Bakal admission owner or week changed";
+                            return;
+                        }
                         var errors = new uint[4];
                         CheckPreBakalEntryGates(scope, runtime, errors);
                         if (errors.Any(error => error != 0))
@@ -197,7 +225,10 @@ public static partial class Client110LegionPreBakalModule
 
                         var failure = await TryEnterManagedDungeonForPartyAsync(runtime, scope, activeLeader, 0,
                             runtime.Catalog.PreBakal.DungeonId, IsCurrent, entry => PublishManagedEntryAsync(entry, ct), ct,
-                            prepareFrames: PrepareFrames).ConfigureAwait(false);
+                            prepareFrames: PrepareFrames,
+                            commitAdmission: runtime.StrictGates
+                                ? () => ChargePreBakalEntryCountsAsync(scope, runtime, expectedRunToken, ct)
+                                : null).ConfigureAwait(false);
                         if (failure is not null)
                         {
                             reason = failure;
@@ -216,7 +247,6 @@ public static partial class Client110LegionPreBakalModule
                             state.PreBakalStartedAtUtc = runtime.Clock();
                         }
 
-                        ChargePreBakalEntryCounts(scope, runtime);
                         await activeLeader.RecordResultAsync("Client110PreBakalCountdownAutoEntered",
                             $"members={scope.OnlineMembers.Count}").ConfigureAwait(false);
                     }

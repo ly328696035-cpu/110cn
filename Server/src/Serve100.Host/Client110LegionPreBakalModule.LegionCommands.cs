@@ -95,38 +95,45 @@ public static partial class Client110LegionPreBakalModule
             uint legionType, uint errCode, CancellationToken token)
         {
             var state = scope.AuthoritativeState;
+            if (errCode == 0 && runtime.StrictGates && !await RestoreWeeklyEntriesAsync(runtime, scope, token))
+                errCode = LegionGateErrorCode;
+            var admissionTime = runtime.Clock();
+            var admissionWeek = Client110LegionEntries.CurrentWeek(admissionTime);
+            Client110AdvancedAdmission? admission = null;
+            int minimumFame = 0;
             if (errCode == 0 && runtime.StrictGates)
             {
+                (Client110LegionSlot slot, ushort limit, int fame) = (Client110LegionType)legionType switch
+                {
+                    Client110LegionType.Ispins => (Client110LegionSlot.Ispins, runtime.Catalog.Ispins.WeeklyEntryLimit,
+                        runtime.Catalog.Ispins.OperationTiers[0].RequiredFame),
+                    Client110LegionType.DimensionCloister => (Client110LegionSlot.Cloister, runtime.Catalog.DimensionCloister.WeeklyEntryLimit,
+                        runtime.Catalog.DimensionCloister.OperationTiers[0].RequiredFame),
+                    Client110LegionType.DuskyIsland => (Client110LegionSlot.Dusky, runtime.Catalog.DuskyIsland.WeeklyEntryLimit,
+                        runtime.Catalog.DuskyIsland.OperationTiers[0].RequiredFame),
+                    _ => throw new InvalidDataException("Unknown legion admission")
+                };
+                minimumFame = fame;
+                if (runtime.EntryStore is IClient110AdvancedDungeonStore store)
+                    admission = new(store, 0, admissionTime, runtime.Clock) { Legion = new(slot, limit) };
+                else if (scope.OnlineMembers.Any(m => m.Context.Session.Snapshot.Get<LocalAssetsSnapshot>() is not null))
+                    errCode = LegionGateErrorCode;
                 foreach (var member in scope.OnlineMembers)
                 {
-                    long fame = LocalFarmingDungeonRules.Fame(member.Character);
-                    lock (member.OwnState.SyncRoot)
+                    var own = member.OwnState;
+                    lock (own.SyncRoot)
                     {
-                        if (legionType == (uint)Client110LegionType.Ispins)
+                        ushort used = slot switch
                         {
-                            if (fame < runtime.Catalog.Ispins.OperationTiers[0].RequiredFame
-                                || member.OwnState.IspinsWeeklyEntryUsed >= runtime.Catalog.Ispins.WeeklyEntryLimit)
-                                errCode = LegionGateErrorCode;
-                        }
-                        else if (legionType == (uint)Client110LegionType.DimensionCloister)
-                        {
-                            if (fame < runtime.Catalog.DimensionCloister.OperationTiers[0].RequiredFame
-                                || member.OwnState.CloisterWeeklyEntryUsed >= runtime.Catalog.DimensionCloister.WeeklyEntryLimit)
-                                errCode = LegionGateErrorCode;
-                        }
-                        else if (legionType == (uint)Client110LegionType.DuskyIsland)
-                        {
-                            if (fame < runtime.Catalog.DuskyIsland.OperationTiers[0].RequiredFame
-                                || member.OwnState.DuskyWeeklyEntryUsed >= runtime.Catalog.DuskyIsland.WeeklyEntryLimit)
-                                errCode = LegionGateErrorCode;
-                        }
-                        else
-                        {
+                            Client110LegionSlot.Ispins => own.IspinsWeeklyEntryUsed,
+                            Client110LegionSlot.Cloister => own.CloisterWeeklyEntryUsed,
+                            _ => own.DuskyWeeklyEntryUsed
+                        };
+                        if (own.WeekKey != admissionWeek || used >= limit
+                            || LocalFarmingDungeonRules.Fame(member.Character) < minimumFame)
                             errCode = LegionGateErrorCode;
-                        }
                     }
-                    if (errCode != 0)
-                        break;
+                    if (errCode != 0) break;
                 }
             }
 
@@ -163,12 +170,6 @@ public static partial class Client110LegionPreBakalModule
                         new(member.Account.Account, member.Account.OwnerGuid, member.Account.Epoch, member.Character.Id,
                             member.Context.Session.Snapshot.Get<LocalChannelState>()?.SelectionGeneration ?? 0)));
                 }
-                int minimumFame = !runtime.StrictGates ? 0 : legionType switch
-                {
-                    (uint)Client110LegionType.Ispins => runtime.Catalog.Ispins.OperationTiers[0].RequiredFame,
-                    (uint)Client110LegionType.DimensionCloister => runtime.Catalog.DimensionCloister.OperationTiers[0].RequiredFame,
-                    _ => runtime.Catalog.DuskyIsland.OperationTiers[0].RequiredFame
-                };
                 var charge = await Client110EndgameEntryCostHelper.TryChargeMembersAsync(
                     targets,
                     deliveryKeyPrefix: $"legion:{legionType}:{nextRunCounter}:{Guid.NewGuid():N}",
@@ -178,10 +179,28 @@ public static partial class Client110LegionPreBakalModule
                     optionalTickets: default,
                     freeFatigueTickets: default,
                     missingTicketAnnouncementSuffix: null,
-                    now: runtime.Clock(),
+                    now: admissionTime,
                     token: token,
+                    admission: admission,
                     isAdmissionCurrent: () => IsManagedEntryRosterCurrent(runtime, scope, context),
                     party: scope.IsMultiMemberParty ? new(runtime.PartyDungeons, scope.Roster!, null, minimumFame, runtime.Clock) : null);
+                // These are projections of a confirmed payment, even if the roster changed during notification.
+                if (charge.Success && runtime.StrictGates)
+                {
+                    foreach (var member in scope.OnlineMembers)
+                    {
+                        lock (member.OwnState.SyncRoot)
+                        {
+                            if (member.OwnState.WeekKey != admissionWeek) continue;
+                            switch ((Client110LegionType)legionType)
+                            {
+                                case Client110LegionType.Ispins: member.OwnState.IspinsWeeklyEntryUsed++; break;
+                                case Client110LegionType.DimensionCloister: member.OwnState.CloisterWeeklyEntryUsed++; break;
+                                case Client110LegionType.DuskyIsland: member.OwnState.DuskyWeeklyEntryUsed++; break;
+                            }
+                        }
+                    }
+                }
                 if (!charge.Success || !IsManagedEntryRosterCurrent(runtime, scope, context))
                 {
                     errCode = LegionGateErrorCode;
@@ -264,32 +283,17 @@ public static partial class Client110LegionPreBakalModule
                 }
             }
 
-            if (errCode == 0)
+            if (errCode == 0 && !runtime.StrictGates)
             {
                 foreach (var member in scope.OnlineMembers)
                 {
                     lock (member.OwnState.SyncRoot)
                     {
-                        if (legionType == (uint)Client110LegionType.Ispins)
+                        switch ((Client110LegionType)legionType)
                         {
-                            if (runtime.StrictGates && member.OwnState.IspinsWeeklyEntryUsed < runtime.Catalog.Ispins.WeeklyEntryLimit)
-                                member.OwnState.IspinsWeeklyEntryUsed++;
-                            if (!runtime.StrictGates)
-                                Array.Clear(member.OwnState.IspinsPhaseRewardUsed);
-                        }
-                        else if (legionType == (uint)Client110LegionType.DimensionCloister)
-                        {
-                            if (runtime.StrictGates && member.OwnState.CloisterWeeklyEntryUsed < runtime.Catalog.DimensionCloister.WeeklyEntryLimit)
-                                member.OwnState.CloisterWeeklyEntryUsed++;
-                            if (!runtime.StrictGates)
-                                Array.Clear(member.OwnState.CloisterPhaseRewardUsed);
-                        }
-                        else if (legionType == (uint)Client110LegionType.DuskyIsland)
-                        {
-                            if (runtime.StrictGates && member.OwnState.DuskyWeeklyEntryUsed < runtime.Catalog.DuskyIsland.WeeklyEntryLimit)
-                                member.OwnState.DuskyWeeklyEntryUsed++;
-                            if (!runtime.StrictGates)
-                                Array.Clear(member.OwnState.DuskyPhaseRewardUsed);
+                            case Client110LegionType.Ispins: Array.Clear(member.OwnState.IspinsPhaseRewardUsed); break;
+                            case Client110LegionType.DimensionCloister: Array.Clear(member.OwnState.CloisterPhaseRewardUsed); break;
+                            case Client110LegionType.DuskyIsland: Array.Clear(member.OwnState.DuskyPhaseRewardUsed); break;
                         }
                     }
                 }

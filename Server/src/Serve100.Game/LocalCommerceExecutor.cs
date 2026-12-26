@@ -64,10 +64,12 @@ public sealed record LocalMailChangeCommand(ushort Seq,ImmutableArray<long> Ids,
 public sealed record LocalSystemMailCommand(string DeliveryKey,LocalSystemMailDraft Draft,uint Created,bool PreferDirectBag=false) : LocalCommerceCommand(0)
 {
     public LocalCommerceOwnerScope? ExpectedScope { get; init; }
+    public Client110PendingMail? PendingMail { get; init; }
 }
 public sealed record LocalGoldDebitCommand(string DeliveryKey,uint Amount,string Reason="") : LocalCommerceCommand(0)
 {
     public LocalCommerceOwnerScope? ExpectedScope { get; init; }
+    public ImmutableArray<Client110PendingMail> AuctionMail { get; init; } = [];
 }
 public sealed record LocalGoldDebitReceiptQuery(string DeliveryKey, LocalCommerceOwnerScope Scope) : SessionCommand
 {
@@ -89,6 +91,8 @@ public sealed record LocalEndgameAdmissionCommand(
     bool RequireFullFatigue=false) : LocalCommerceCommand(0)
 {
     public LocalCommerceOwnerScope? ExpectedScope { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public Client110AdvancedAdmission? AdvancedEntry { get; init; }
     /// <summary>高优先大类门票（如强化入场券），大类内再按限时优先 > 候选序 > 栏位序消耗。</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public ImmutableArray<uint> PriorityTicketIds { get; init; } = default;
@@ -105,14 +109,21 @@ public static partial class LocalEndgameAdmissionRules
     }
 
     internal static string Input(LocalEndgameAdmissionCommand request)
-        =>JsonSerializer.Serialize(new
+    {
+        var costs = new
         {
             request.ContentName,request.FatigueCost,request.RequireFullFatigue,
             Required=request.RequiredTicketIds.IsDefault?ImmutableArray<uint>.Empty:request.RequiredTicketIds,
             Optional=request.OptionalTicketIds.IsDefault?ImmutableArray<uint>.Empty:request.OptionalTicketIds,
             Free=request.FreeFatigueTicketIds.IsDefault?ImmutableArray<uint>.Empty:request.FreeFatigueTicketIds,
             Priority=request.PriorityTicketIds.IsDefault?ImmutableArray<uint>.Empty:request.PriorityTicketIds
-        });
+        };
+        if (request.AdvancedEntry is { Legion: { } quota } legion)
+            return JsonSerializer.Serialize(new { costs, legion.Week, quota.Slot });
+        return request.AdvancedEntry is { } start
+            ? JsonSerializer.Serialize(new { costs, start.DungeonId, start.Week, Run = start.Board?.RewardRunId })
+            : JsonSerializer.Serialize(costs);
+    }
 
     public static bool UsableTicket(LocalAssetsSnapshot assets,LocalItemAsset row,long nowUnix)
         =>row.Template.Kind==LocalItemKind.Stackable&&row.Count>0&&LocalItemQuickSlots.OpenInventory(row,assets)
@@ -474,6 +485,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
             (long Start,long End)? cashWindow=null;
             long? itemExpiry=null;
             long? fatigueDay=null;
+            Client110AdvancedAdmission? advanced=null;
             LocalPremiumPurchase? premiumPurchase=null;
             LocalSkillStylePurchase? skillStylePurchase=null;
             LocalCommerceStatus status;ImmutableArray<(long Mail,long Claim)> claims=[];long mailId=0;bool refreshPets=false;
@@ -953,6 +965,12 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     var mailbox=LocalMailboxRules.ChangeVisible(character.Gameplay.Mailbox,change.Ids,change.State,checked((uint)nowUnixSeconds));
                     nextCharacter=character with {Gameplay=character.Gameplay with {Mailbox=mailbox}};status=LocalCommerceStatus.MailChanged;break;
                 case LocalSystemMailCommand delivery:
+                    if (delivery.PendingMail is { } pending &&
+                        (delivery.ExpectedScope is null || !Client110PendingMail.Ready(context.Snapshot, context.SessionId)
+                            || pending.Account != account.Account || pending.CharacterId != character.Id
+                            || pending.DeliveryKey != delivery.DeliveryKey || pending.PreferDirectBag != delivery.PreferDirectBag
+                            || pending.Draft != delivery.Draft))
+                        return Failure(LocalCommerceStatus.LeaseLost, "Pending reward recipient or input changed");
                     string directReceiptKey=$"direct-reward:{delivery.DeliveryKey}";
                     if(before.Receipts.TryGetValue(directReceiptKey,out var direct))
                     {
@@ -981,13 +999,22 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     }
                     var currentAssets=before;
                     var overflowAttachments=ImmutableArray.CreateBuilder<LocalAssetGrant>();
+                    List<(uint TemplateId, uint Count, long Deadline)>? expiredRewards=null;
                     foreach(var grant in delivery.Draft.Attachments)
                     {
                         var incoming=new LocalItemAsset(Guid.Empty,grant.Template,grant.Count,0,grant.Template.FirstBagSlot,
                             grant.Attributes,grant.Raw119,grant.Detail);
                         if(LocalFixedExpirationPolicy.EffectiveDeadline(incoming) is {} cutoff)
                         {
-                            if(cutoff<=delivery.Created)throw new InvalidDataException("Direct reward has expired at delivery");
+                            if(cutoff<=delivery.Created)
+                            {
+                                if(delivery.PendingMail is null)
+                                    throw new InvalidDataException("Direct reward has expired at delivery");
+                                // A frozen grant can outlive its weekly item. Account for it in the
+                                // original receipt, without extending its lifetime or blocking the rest.
+                                (expiredRewards??=[]).Add((grant.Template.TemplateId,grant.Count,cutoff));
+                                continue;
+                            }
                             itemExpiry=Math.Min(itemExpiry??long.MaxValue,cutoff);
                         }
                         try
@@ -1020,29 +1047,41 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     }
                     (currentAssets,contractGrant)=LocalContractActivation.ActivateNewInventoryContracts(before,currentAssets,clock?.Invoke()??DateTimeOffset.UtcNow);
                     // Even complete overflow needs the original request, independent of regenerated attachment timestamps.
-                    currentAssets=LocalReceiptChanges.Add(currentAssets,new(directReceiptKey,DirectRewardInput(delivery.Draft),"{}"));
+                    string deliveredResult=expiredRewards is null?"{}":JsonSerializer.Serialize(new
+                    {
+                        Expired=expiredRewards.Select(x=>new { x.TemplateId,x.Count,x.Deadline })
+                    });
+                    currentAssets=LocalReceiptChanges.Add(currentAssets,new(directReceiptKey,DirectRewardInput(delivery.Draft),deliveredResult));
                     next=currentAssets;status=LocalCommerceStatus.MailDelivered;break;
                 case LocalGoldDebitCommand goldDebit:
                     if(string.IsNullOrWhiteSpace(goldDebit.DeliveryKey)||goldDebit.DeliveryKey.Length>200
                         ||goldDebit.DeliveryKey!=goldDebit.DeliveryKey.Trim()||goldDebit.DeliveryKey.Any(char.IsControl))
                         throw new InvalidDataException("Gold debit identity is invalid");
                     string debitKey=GoldDebitReceiptKey(goldDebit.DeliveryKey);
-                    if(before.Receipts.TryGetValue(debitKey,out var priorDebit)&&!MatchesAmount(priorDebit,goldDebit.Amount))
-                        throw new InvalidDataException("Gold debit amount differs from the original payment");
+                    string debitResult = goldDebit.AuctionMail.IsDefaultOrEmpty ? "{}" : Client110AuctionMail.Manifest(goldDebit, account);
+                    if (store is IClient110PendingMailStore && goldDebit.Reason == "BakalRaidAuction" && goldDebit.AuctionMail.IsDefaultOrEmpty)
+                        throw new InvalidDataException("Auction debit requires the frozen reward list");
+                    if(before.Receipts.TryGetValue(debitKey,out var priorDebit)
+                        && (!MatchesAmount(priorDebit,goldDebit.Amount) || priorDebit.Result != debitResult))
+                        throw new InvalidDataException("Gold debit amount or auction payout differs from the original payment");
                     if(goldDebit.Amount==0||priorDebit is not null)
                         return new("LocalCommerce",new LocalCommerceOutcome(LocalCommerceStatus.GoldDebited,account,before));
                     if(before.Gold<goldDebit.Amount)
                         return Failure(LocalCommerceStatus.Rejected,"Insufficient gold",18);
                     next=LocalAssetMutations.PlanChange(account,before,[],[],new(Gold:-(long)goldDebit.Amount),nextCharacter:nextCharacter);
-                    next=LocalReceiptChanges.Add(next,new(debitKey,GoldDebitInput(goldDebit.Amount),"{}"));
+                    next=LocalReceiptChanges.Add(next,new(debitKey,GoldDebitInput(goldDebit.Amount),debitResult));
                     status=LocalCommerceStatus.GoldDebited;break;
                 case LocalEndgameAdmissionCommand admission:
-                    var admissionPlan=LocalEndgameAdmissionRules.Plan(account,before,admission,clock?.Invoke()??_time.GetUtcNow());
+                    advanced=admission.AdvancedEntry;
+                    var admissionPlan=LocalEndgameAdmissionRules.Plan(account,before,admission,advanced?.At??clock?.Invoke()??_time.GetUtcNow());
                     if(admissionPlan.Error!=0)return Failure(LocalCommerceStatus.Rejected,admissionPlan.Reason,admissionPlan.Error);
                     consumedTicketId=admissionPlan.ConsumedTicketId;chargedFatigue=admissionPlan.ChargedFatigue;
                     if(admissionPlan.Replay)
                         return new("LocalCommerce",new LocalCommerceOutcome(LocalCommerceStatus.EndgameAdmitted,account,before)
                             {ConsumedTicketId=consumedTicketId,ChargedFatigue=chargedFatigue});
+                    if(advanced?.Board is {} board)
+                        advanced=advanced with { Board=board with { UsedEnhancedTicket=
+                            Client110AdvancedAdmission.IsEnhancedTicket(admission.PriorityTicketIds,consumedTicketId) } };
                     nextCharacter=admissionPlan.Character;next=admissionPlan.Assets;
                     itemExpiry=admissionPlan.ItemExpiry;fatigueDay=admissionPlan.FatigueDay;
                     status=LocalCommerceStatus.EndgameAdmitted;break;
@@ -1058,7 +1097,12 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                 LocalCommerceStatus.Disassembled=>LocalInventoryAction.Disassemble,
                 _=>null
             };
-            var write=commerce is LocalAccountCargoGoldCommand goldTransferCommand
+            var write=commerce is LocalSystemMailCommand { PendingMail: not null } or LocalGoldDebitCommand { AuctionMail.IsDefaultOrEmpty: false }
+                ?await (store as IClient110PendingMailStore ?? throw new InvalidDataException("Pending reward store is unavailable"))
+                    .PreparePendingMailAsync(account,before,nextCharacter,next,commerce,townScene,token)
+                :advanced is not null
+                ?await advanced.Store.PrepareSoloEntryAsync(store,account,before,nextCharacter,next,advanced,townScene,token)
+                :commerce is LocalAccountCargoGoldCommand goldTransferCommand
                 ?await store.PrepareAccountCargoGoldAsync(account,before,next,goldTransferCommand,catalog,token,townScene)
                 :commerce is LocalAccountCargoUpgradeCommand cargoUpgrade
                 ?await store.PrepareAccountCargoUpgradeAsync(account,before,next,cargoUpgrade.Open,catalog,token,townScene)
@@ -1082,7 +1126,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                 :await store.PrepareGameplayChangeAsync(account,before,nextCharacter,next,token);
             try{return new("LocalCommerce",Prepared:new Prepared(write,account,before,nextCharacter,next,status,claims,mailId,
                 commerce is LocalSystemMailCommand or LocalGoldDebitCommand or LocalEndgameAdmissionCommand?null:request,scene,refreshPets,openedBoxTemplate,giftAttachments,giftRewards,giftDebits,seriaPurchase,
-                clock??_time.GetUtcNow,catalog,consumedTicketId,chargedFatigue,cashWindow,repurchase,returnedItem,itemExpiry,fatigueDay));}catch{write.Dispose();throw;}
+                advanced?.Clock??clock??_time.GetUtcNow,catalog,consumedTicketId,chargedFatigue,cashWindow,repurchase,returnedItem,itemExpiry,fatigueDay,advanced?.Week));}catch{write.Dispose();throw;}
         }
         catch(LocalEntryLeaseException){return Failure(LocalCommerceStatus.LeaseLost);}
         catch(LocalEntryPersistenceException ex){return Failure(LocalCommerceStatus.PersistenceFailure,ex.Phase);}
@@ -1153,14 +1197,15 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
         private readonly (long Start,long End)? _cashWindow;
         private readonly long? _itemDeadline;
         private readonly long? _fatigueDay;
+        private readonly long? _entryWeek;
         public CommandEffect Success {get;}
         public Prepared(IPreparedLocalAssetsWrite write,LocalAccountSnapshot beforeAccount,LocalAssetsSnapshot before,LocalCharacter plannedCharacter,
             LocalAssetsSnapshot planned,LocalCommerceStatus status,ImmutableArray<(long Mail,long Claim)> claims,long mailId,string? request,string scene,bool refreshPets,
             uint openedBoxTemplate,ImmutableDictionary<uint,byte> giftAttachments,ImmutableArray<LocalGiftBoxReward> giftRewards,ImmutableArray<LocalAssetDebit> giftDebits,LocalSeriaExchangeProof? seria,Func<DateTimeOffset>? clock,ILocalCommerceCatalog catalog,uint consumedTicketId=0,ushort chargedFatigue=0,
-            (long Start,long End)? cashWindow=null,Client110RepurchaseLedger? repurchase=null,Client110RepurchaseEntry? returnedItem=null,long? itemExpiry=null,long? fatigueDay=null)
+            (long Start,long End)? cashWindow=null,Client110RepurchaseLedger? repurchase=null,Client110RepurchaseEntry? returnedItem=null,long? itemExpiry=null,long? fatigueDay=null,long? entryWeek=null)
         {
             _seria=seria;_clock=clock;_cashWindow=cashWindow;
-            _fatigueDay=fatigueDay;
+            _fatigueDay=fatigueDay;_entryWeek=entryWeek;
             _itemDeadline=returnedItem is null?itemExpiry:LocalFixedExpirationPolicy.EffectiveDeadline(returnedItem.Sold);
             _write=write;var account=write.ProposedAccount;var assets=write.ProposedAssets;
             planned=LocalBattlePassGameplayProgress.Normalize(write,beforeAccount,before,plannedCharacter,planned);
@@ -1199,11 +1244,12 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
         }
         public CommandEffect? Commit()
         {
-            if(_itemDeadline.HasValue||_fatigueDay.HasValue)
+            if(_itemDeadline.HasValue||_fatigueDay.HasValue||_entryWeek.HasValue)
             {
                 var now=_clock?.Invoke()??DateTimeOffset.UtcNow;
                 if(_itemDeadline is {} deadline&&deadline<=now.ToUnixTimeSeconds()
-                    ||_fatigueDay is {} day&&LocalProgressionRules.DayKey(now)!=day)
+                    ||_fatigueDay is {} day&&LocalProgressionRules.DayKey(now)!=day
+                    ||_entryWeek is {} week&&Client110AdvancedDungeonWeeklyRules.CurrentWeek(now)!=week)
                 {Dispose();return _failure;}
             }
             if(_cashWindow is {} window)

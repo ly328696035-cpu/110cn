@@ -58,7 +58,8 @@ public static partial class Client110LegionPreBakalModule
         byte[]? legionTimerN1474 = null,
         Action<ManagedDungeonEntry>? prepareFrames = null,
         ushort consumableLimit = Client110DungeonPackets.DefaultConsumableUseLimit,
-        short duskyOperation = 0)
+        short duskyOperation = 0,
+        Func<ValueTask>? commitAdmission = null)
     {
         if (!IsManagedEntryRosterCurrent(runtime, scope, leaderContext))
             return "Party roster changed or a member is offline";
@@ -221,6 +222,14 @@ public static partial class Client110LegionPreBakalModule
             entries[0].PublicationAttempted = true;
             if (!await publishLeader(entries[0]))
                 return "Leader entry frames could not be queued";
+
+            // 周次数只在全队真实准入及入场帧均成功后确认。失败仍走本局统一回城补偿。
+            if (commitAdmission is not null)
+            {
+                if (!CanPublish() || entries.Any(entry => !entry.IsCurrentRun()))
+                    return "Party or run changed before admission commit";
+                await commitAdmission();
+            }
 
             if (entries[0].Entered?.Run is { Definition.IndividualMapMovement: true, Room: { } startRoom } enteredRun)
             {

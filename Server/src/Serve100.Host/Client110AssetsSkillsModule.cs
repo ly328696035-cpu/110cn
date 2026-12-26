@@ -1808,7 +1808,7 @@ public static class Client110AssetsSkillsModule
         }
     }
 
-    private static RouteContext MailReplies(RouteContext context, LocalMailSelection owner,
+    internal static RouteContext MailReplies(RouteContext context, LocalMailSelection owner,
         LocalAssetsSnapshot? assets = null, Func<SessionSnapshot, bool>? currentPage = null, Action? skipped = null)
     {
         bool Current()

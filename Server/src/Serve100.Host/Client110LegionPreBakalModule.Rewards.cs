@@ -12,9 +12,110 @@ namespace Serve100.Host;
 
 public static partial class Client110LegionPreBakalModule
 {
-    // -------------------------------------------------------------------------
-    // Safe Reward Delivery (Optional Delegate or Transactional Town System Mail)
-    // -------------------------------------------------------------------------
+    // 只按本周本角色已有的奖励事实恢复严格模式。入场与通关并非一一对应，不由此推算入场次数。
+    private static async ValueTask RestoreWeeklyRewardsAsync(RuntimeState runtime, RouteContext context,
+        LocalAccountSnapshot account, LocalCharacter character, CharacterContentState own, CancellationToken token)
+    {
+        if (!runtime.StrictGates || runtime.PendingMail is not { } store)
+            return;
+        long week;
+        lock (own.SyncRoot)
+            week = own.WeekKey;
+
+        var pending = await store.ReadPendingMailAsync(account.Account, character.Id, token);
+        if (!TryGetCharacter(context, out var current, out var selected) || current.Account != account.Account
+            || current.OwnerGuid != account.OwnerGuid || current.Epoch != account.Epoch || selected.Id != character.Id)
+            return;
+
+        const string prefix = "direct-reward:";
+        var keys = pending.Where(row => row.PreferDirectBag).Select(row => row.DeliveryKey);
+        if (context.Session.Snapshot.Get<LocalAssetsSnapshot>() is { } assets
+            && assets.CharacterId == character.Id && assets.Owner == account.OwnerGuid && assets.Epoch == account.Epoch)
+            keys = keys.Concat(assets.Receipts.Keys.Where(k => k.StartsWith(prefix, StringComparison.Ordinal)).Select(k => k[prefix.Length..]));
+
+        string ispins = $"ispins:{week}:", cloister = $"cloister:{week}:", dusky = $"dusky:{week}:", preBakal = $"prebakal:{week}:";
+        var issued = keys.Where(k => k.StartsWith(ispins, StringComparison.Ordinal) || k.StartsWith(cloister, StringComparison.Ordinal)
+            || k.StartsWith(dusky, StringComparison.Ordinal) || k.StartsWith(preBakal, StringComparison.Ordinal)).ToArray();
+
+        void Restore(string content, ushort[] counts)
+        {
+            for (int i = 0; i < counts.Length; i++)
+            {
+                string phase = $"{content}{i}:";
+                int used = own.IssuedWeeklyRewards.Count(key => key.StartsWith(phase, StringComparison.Ordinal));
+                counts[i] = Math.Max(counts[i], (ushort)Math.Min(used, ushort.MaxValue));
+            }
+        }
+
+        lock (own.SyncRoot)
+        {
+            if (own.WeekKey != week) return;
+            own.IssuedWeeklyRewards.UnionWith(issued);
+            Restore(ispins, own.IspinsPhaseRewardUsed);
+            Restore(cloister, own.CloisterPhaseRewardUsed);
+            Restore(dusky, own.DuskyPhaseRewardUsed);
+            own.PreBakalWeeklyRewardClaimed |= own.IssuedWeeklyRewards.Any(k => k.StartsWith(preBakal, StringComparison.Ordinal));
+        }
+    }
+
+    private sealed record FrozenRewardBatch(Guid Key, Guid RunId, long Week, ImmutableArray<Client110PendingMail> Rows);
+
+    private sealed record PlannedReward(LegionPartyMemberContext Member, Client110LegionRewardGrant Grant,
+        ushort[]? PhaseUsage = null, int Phase = 0);
+
+    private static async ValueTask PersistRewardBatchAsync(
+        List<PlannedReward> rewards, RuntimeState runtime, CharacterContentState state,
+        Guid key, Guid runId, long week, DateTimeOffset settledAt, CancellationToken token)
+    {
+        if (runtime.PendingMail is not { } store || rewards.Count == 0)
+            return;
+
+        FrozenRewardBatch? cached;
+        lock (state.SyncRoot)
+            cached = state.UnconfirmedRewards;
+
+        if (cached is null || cached.Key != key || cached.RunId != runId)
+        {
+            var templates = runtime.ItemTemplates ?? throw new InvalidOperationException("Missing legion reward templates");
+            var rows = ImmutableArray.CreateBuilder<Client110PendingMail>(rewards.Count);
+            foreach (var reward in rewards)
+            {
+                var grant = reward.Grant;
+                var draft = CreateRewardDraft(grant, templates, runtime, settledAt, requireAll: true, out var missing)
+                    ?? throw new InvalidDataException($"Incomplete {grant.ContentCode} reward, missing templates: {string.Join(",", missing)}");
+                rows.Add(new(reward.Member.Account.Account, reward.Member.Character.Id, grant.DeliveryKey, draft, PreferDirectBag: true));
+            }
+
+            lock (state.SyncRoot)
+            {
+                if (state.UnconfirmedRewards is not { } prior || prior.Key != key || prior.RunId != runId)
+                    state.UnconfirmedRewards = new(key, runId, week, rows.MoveToImmutable());
+                cached = state.UnconfirmedRewards;
+            }
+        }
+        await store.AppendPendingMailAsync(cached.Rows, token);
+    }
+
+    // Only publish usage and the optional in-memory adapter after the whole party has committed.
+    private static void PublishRewards(List<PlannedReward> rewards, RuntimeState runtime, long week)
+    {
+        foreach (var reward in rewards)
+        {
+            var own = reward.Member.OwnState;
+            lock (own.SyncRoot)
+            {
+                if (runtime.PendingMail is null)
+                    own.PendingRewards.Enqueue(reward.Grant);
+                if (own.WeekKey != week || (runtime.StrictGates && runtime.PendingMail is not null
+                    && !own.IssuedWeeklyRewards.Add(reward.Grant.DeliveryKey)))
+                    continue;
+                if (reward.PhaseUsage is { } usage)
+                    usage[reward.Phase] = runtime.StrictGates ? checked((ushort)(usage[reward.Phase] + 1)) : (ushort)1;
+                else
+                    own.PreBakalWeeklyRewardClaimed = true;
+            }
+        }
+    }
 
     private static async ValueTask FlushPendingRewardsIfReadyAsync(
         RouteContext context,
@@ -23,54 +124,33 @@ public static partial class Client110LegionPreBakalModule
         RuntimeState runtime,
         CancellationToken token)
     {
-        List<Client110LegionRewardGrant>? batch = null;
-        lock (state.SyncRoot)
+        if (runtime.PendingMail is { } store)
         {
-            if (state.PendingRewards.Count == 0)
-                return;
-
-            // 若走外部回调，直接取走；若走内置系统邮件，需确保当前处于 TownReady 且不在副本内以免触犯事务场景约束。
-            bool canDeliverMail = runtime.RewardGranter is not null || IsTownReadyForMail(context);
-            if (!canDeliverMail)
-                return;
-
-            batch = new List<Client110LegionRewardGrant>(state.PendingRewards.Count);
-            while (state.PendingRewards.Count > 0)
-                batch.Add(state.PendingRewards.Dequeue());
+            await Client110PendingMailDelivery.FlushAsync(store, context, sequence, token);
+            return;
         }
 
-        for (int i = 0; i < batch.Count; i++)
+        // Standalone route adapters with no backing store keep the original deferred delivery contract.
+        if (runtime.RewardGranter is null && !Client110PendingMail.Ready(context.Session.Snapshot, context.Session.Id))
+            return;
+
+        while (true)
         {
-            var grant = batch[i];
-            bool delivered = false;
-
-            if (runtime.RewardGranter is { } granter)
+            Client110LegionRewardGrant grant;
+            lock (state.SyncRoot)
             {
-                delivered = await granter(context, grant, token);
+                if (state.PendingRewards.Count == 0) return;
+                grant = state.PendingRewards.Peek();
             }
-            else if (runtime.ItemTemplates is { } templates)
-            {
-                delivered = await TryDeliverSystemMailAsync(
-                    context,
-                    sequence,
-                    grant,
-                    templates,
-                    runtime.PrepareItems,
-                    runtime.PrepareLock,
-                    runtime.Clock(),
-                    token,
-                    runtime.Catalog.EquipmentRewards);
-            }
-            else
-            {
-                // 未提供发放器与模板库时，记录审计事件但不破坏状态或数据库事务。
-                delivered = true;
-            }
-
-            if (!delivered)
+            bool delivered = runtime.RewardGranter is { } granter
+                ? await granter(context, grant, token)
+                : runtime.ItemTemplates is not { } templates
+                    || await TryDeliverSystemMailAsync(context, sequence, grant, templates, runtime, token);
+            if (delivered)
             {
                 lock (state.SyncRoot)
-                    state.PendingRewards.Enqueue(grant);
+                    if (state.PendingRewards.TryPeek(out var current) && ReferenceEquals(current, grant))
+                        state.PendingRewards.Dequeue();
             }
 
             await context.RecordResultAsync("Client110LegionRewardDelivery", JsonSerializer.Serialize(new
@@ -80,74 +160,23 @@ public static partial class Client110LegionPreBakalModule
                 Delivered = delivered,
                 ItemCount = grant.Items.Length
             }));
+            if (!delivered) return;
         }
     }
 
-    private static bool IsTownReadyForMail(RouteContext context)
+    private static LocalSystemMailDraft? CreateRewardDraft(
+        Client110LegionRewardGrant grant, ILocalItemTemplates templates, RuntimeState runtime,
+        DateTimeOffset now, bool requireAll, out List<uint> missingIds)
     {
-        var snap = context.Session.Snapshot;
-        var account = snap.Get<LocalAccountSnapshot>();
-        if (account is not { Selected.Gameplay.Initialized: true }
-            || !LocalEntryRules.Owns(account, context.Session.Id))
-            return false;
-
-        bool readyTown = account.Phase == LocalEntryPhase.TownReady;
-        bool readySpecialLobby = LocalSpecialChannelRules.CanProjectAssets(account, snap.Get<LocalChannelState>())
-            && snap.Get<LocalChannelState>() is { PendingPlacement: false };
-        if (!readyTown && !readySpecialLobby)
-            return false;
-
-        if (snap.Get<LocalTownRecovery>()?.Current(account) == true)
-            return false;
-
-        var dungeon = snap.Get<LocalDungeonState>();
-        return dungeon is null || dungeon.Phase == LocalDungeonPhase.Idle;
-    }
-
-    private static async ValueTask<bool> TryDeliverSystemMailAsync(
-        RouteContext context,
-        ushort sequence,
-        Client110LegionRewardGrant grant,
-        ILocalItemTemplates templates,
-        Action<IEnumerable<uint>>? prepareItems,
-        object prepareLock,
-        DateTimeOffset now,
-        CancellationToken token,
-        Client110LegionEquipmentRewardPool? equipmentPool = null)
-    {
-        var requestedIds = new List<uint>(grant.Items.Length);
-        for (int i = 0; i < grant.Items.Length; i++)
+        if (runtime.PrepareItems is { } prepare)
         {
-            var (itemId, count) = grant.Items[i];
-            if (itemId != 0 && count != 0)
-                requestedIds.Add(itemId);
-        }
-
-        if (requestedIds.Count == 0)
-            return true;
-
-        if (prepareItems is not null)
-        {
-            try
-            {
-                lock (prepareLock)
-                    prepareItems(requestedIds.Distinct().ToArray());
-            }
-            catch (Exception ex)
-            {
-                await context.RecordResultAsync("Client110LegionRewardPrepareFailed", JsonSerializer.Serialize(new
-                {
-                    grant.DeliveryKey,
-                    grant.ContentCode,
-                    ItemIds = requestedIds,
-                    Reason = ex.Message
-                }));
-                return false;
-            }
+            var ids = grant.Items.Where(x => x.ItemId != 0 && x.Count != 0).Select(x => x.ItemId).Distinct().ToArray();
+            lock (runtime.PrepareLock)
+                prepare(ids);
         }
 
         var attachments = ImmutableArray.CreateBuilder<LocalAssetGrant>();
-        var missingIds = new List<uint>();
+        missingIds = [];
         for (int i = 0; i < grant.Items.Length; i++)
         {
             var (itemId, count) = grant.Items[i];
@@ -159,7 +188,7 @@ public static partial class Client110LegionPreBakalModule
                 continue;
             }
             uint equipmentQualitySeed = DeterministicQualitySeed(grant.DeliveryKey, i);
-            bool isCustomEpic = equipmentPool is not null && equipmentPool.CustomEpics.Contains(itemId);
+            bool isCustomEpic = runtime.Catalog.EquipmentRewards.CustomEpics.Contains(itemId);
             var optionRule = grant.FlipRules.IsDefault
                 ? ResolveContentOptionLevelRule(grant.ContentCode, grant.MailTitle, isCustomEpic)
                 : grant.FlipRules[i];
@@ -169,7 +198,18 @@ public static partial class Client110LegionPreBakalModule
             attachments.Add(BuildDirectRewardGrant(template, count, now, equipmentQualitySeed, optionRule, random: DeterministicOptionRoll));
         }
 
-        if (attachments.Count == 0 || (!grant.FlipRules.IsDefault && missingIds.Count != 0))
+        if (attachments.Count == 0 || ((requireAll || !grant.FlipRules.IsDefault) && attachments.Count != grant.Items.Length))
+            return null;
+        return new(grant.MailSender, grant.MailTitle, grant.MailBody, grant.Gold, attachments.ToImmutable());
+    }
+
+    private static async ValueTask<bool> TryDeliverSystemMailAsync(
+        RouteContext context, ushort sequence, Client110LegionRewardGrant grant,
+        ILocalItemTemplates templates, RuntimeState runtime, CancellationToken token)
+    {
+        var now = runtime.Clock();
+        var draft = CreateRewardDraft(grant, templates, runtime, now, requireAll: false, out var missingIds);
+        if (draft is null)
         {
             await context.RecordResultAsync("Client110LegionRewardTemplateMissing", JsonSerializer.Serialize(new
             {
@@ -180,31 +220,14 @@ public static partial class Client110LegionPreBakalModule
             return false;
         }
 
-        try
-        {
-            var priorAssets = context.Session.Snapshot.Get<LocalAssetsSnapshot>();
-            var draft = new LocalSystemMailDraft(
-                grant.MailSender,
-                grant.MailTitle,
-                grant.MailBody,
-                Gold: 0,
-                attachments.ToImmutable());
-            uint createdUnix = checked((uint)Math.Clamp(now.ToUnixTimeSeconds(), 1, uint.MaxValue));
-            var result = await context.Session.SubmitAsync(
-                new LocalSystemMailCommand(grant.DeliveryKey, draft, createdUnix, PreferDirectBag: true),
-                token);
-            if (result.Outcome is LocalCommerceOutcome { Result: LocalCommerceStatus.MailDelivered } deliveredOutcome)
-            {
-                await ProjectDirectRewardDeliveryAsync(context, sequence, priorAssets, deliveredOutcome, token);
-                return true;
-            }
+        var priorAssets = context.Session.Snapshot.Get<LocalAssetsSnapshot>();
+        uint createdUnix = checked((uint)Math.Clamp(now.ToUnixTimeSeconds(), 1, uint.MaxValue));
+        var result = await context.Session.SubmitAsync(
+            new LocalSystemMailCommand(grant.DeliveryKey, draft, createdUnix, PreferDirectBag: true), token);
+        if (result.Outcome is not LocalCommerceOutcome { Result: LocalCommerceStatus.MailDelivered } deliveredOutcome)
             return false;
-        }
-        catch (Exception ex)
-        {
-            await context.RecordResultAsync("Client110LegionRewardDeliveryError", $"{grant.DeliveryKey}: {ex.Message}");
-            return false;
-        }
+        await ProjectDirectRewardDeliveryAsync(context, sequence, priorAssets, deliveredOutcome, token);
+        return true;
     }
 
     internal static LocalClient110OptionLevelRule? ResolveContentOptionLevelRule(
@@ -245,23 +268,9 @@ public static partial class Client110LegionPreBakalModule
         Func<ulong, ulong>? random = null)
     {
         uint safeCount = Math.Min(count, Math.Max(1u, template.StackLimit));
-        LocalAssetGrant grant;
-        if (template.Kind is LocalItemKind.Weapon or LocalItemKind.Equipment && qualitySeed is > 0 and < 999_999_999)
-        {
-            grant = new LocalAssetGrant(template, 1u, new LocalItemAttributes(qualitySeed.Value, template.MaximumDurability));
-        }
-        else
-        {
-            try
-            {
-                grant = LocalGiftBoxRules.Grant(template, safeCount, now);
-            }
-            catch (InvalidDataException)
-            {
-                uint quality = template.Kind == LocalItemKind.Stackable ? 0u : (qualitySeed is > 0 and < 999_999_999 ? qualitySeed.Value : 500_000_000u);
-                grant = new LocalAssetGrant(template, safeCount, new LocalItemAttributes(quality, template.MaximumDurability));
-            }
-        }
+        // Preserve the original binding and expiry even for deterministic equipment rolls.
+        // A rejected template must never become a permanent item through a fallback grant.
+        var grant = LocalGiftBoxRules.Grant(template, safeCount, now, qualitySeed);
 
         if (optionLevelRule is { } rule
             && template.Kind is LocalItemKind.Weapon or LocalItemKind.Equipment

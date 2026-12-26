@@ -702,6 +702,9 @@ public static partial class Client110LegionPreBakalModule
                     && ordinaryAccount.Phase is LocalEntryPhase.Selected or LocalEntryPhase.TownLoading or LocalEntryPhase.TownReady)
                 {
                     var ordinaryState = runtime.GetOrCreateState(ordinaryAccount.Account, ordinaryCharacter.Id);
+                    if (!await RestoreWeeklyEntriesAsync(runtime, context, ordinaryAccount, ordinaryCharacter, ordinaryState, token))
+                        return result;
+                    await RestoreWeeklyRewardsAsync(runtime, context, ordinaryAccount, ordinaryCharacter, ordinaryState, token);
                     await SendPreBakalCountNoticesAsync(context, packet.Sequence, ordinaryState, runtime, token);
                 }
                 return result;
@@ -720,11 +723,17 @@ public static partial class Client110LegionPreBakalModule
                 if (packet.Opcode == 4)
                     runtime.InvalidateChannelSync(context.Session.Id);
 
+                if (!await RestoreWeeklyEntriesAsync(runtime, context, account, character, ownState, token))
+                    return result;
+                if (isPreBakalCountSyncOpcode)
+                    await RestoreWeeklyRewardsAsync(runtime, context, account, character, ownState, token);
                 bool pushedInitialSync = false;
                 if (runtime.Catalog.IsLegionOrPreBakalChannel(channelAfter)
                     && account.Phase is LocalEntryPhase.Selected or LocalEntryPhase.TownLoading or LocalEntryPhase.TownReady
                     && runtime.ShouldPushInitialChannelSync(context.Session.Id, character.Id, channelAfter))
                 {
+                    if (!isPreBakalCountSyncOpcode)
+                        await RestoreWeeklyRewardsAsync(runtime, context, account, character, ownState, token);
                     await SyncSpecialChannelAsync(context, packet.Sequence, channelAfter, scope, ownState, runtime, token);
                     pushedInitialSync = true;
                 }
@@ -802,7 +811,9 @@ public static partial class Client110LegionPreBakalModule
                         await SendAckFrameAsync(context, autoOperOpcode, sequence: 0, autoOperAckWire, token);
                 }
 
-                await FlushPendingRewardsIfReadyAsync(context, packet.Sequence, ownState, runtime, token);
+                // C35/120/143 由所有频道共用的待发奖励入口处理。
+                if (runtime.PendingMail is null || packet.Opcode is 4 or 36)
+                    await FlushPendingRewardsIfReadyAsync(context, packet.Sequence, ownState, runtime, token);
                 return result;
             }
 

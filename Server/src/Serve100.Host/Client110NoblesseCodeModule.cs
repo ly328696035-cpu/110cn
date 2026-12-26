@@ -807,7 +807,7 @@ public static partial class Client110NoblesseCodeModule
             }
 
             var state = runtime.GetOrCreate(character.Id);
-            // 费用和奖励跨越多次异步提交。并发重传应直接失败，不进入下一轮扣款或发奖。
+            // 同一棋盘的开局和分配互斥，提交前不允许其他操作改写棋盘。
             bool exclusive = packet.Opcode is Client110NoblesseCodePackets.StartOpcode or Client110NoblesseCodePackets.DivideRewardOpcode;
             bool busy = exclusive
                 ? Interlocked.CompareExchange(ref state.PendingOperation, packet.Opcode, 0) != 0
@@ -1065,7 +1065,8 @@ public static partial class Client110NoblesseCodeModule
                     }
 
                     // 2) 每周入场次数校验（上限 2 次，周四 06:00 重置，MySQL 落库）
-                    long currentWeek = Client110AdvancedDungeonWeeklyRules.CurrentWeek(runtime.Clock());
+                    var admissionTime = runtime.Clock();
+                    long currentWeek = Client110AdvancedDungeonWeeklyRules.CurrentWeek(admissionTime);
                     if (runtime.AdvancedStore is { } advStore && !string.IsNullOrWhiteSpace(noblesseAccount?.Account))
                     {
                         var weekly = await advStore.ReadWeeklyAsync(noblesseAccount.Account, token);
@@ -1081,6 +1082,25 @@ public static partial class Client110NoblesseCodeModule
                     var noblesseTickets = Client110EndgameEntryCostHelper.ResolveHigherDungeonTickets(
                         Client110HigherDungeonKind.NoblesseCode, selectedDiff);
                     var runId = Guid.NewGuid();
+                    // Build the candidate separately. A refused payment or failed write leaves the waiting room intact.
+                    var candidate = new BoardSessionState();
+                    Guid previousRunId;
+                    lock (state.SyncRoot)
+                    {
+                        previousRunId = state.RewardRunId;
+                        candidate.SelectedTeamIndex = state.SelectedTeamIndex;
+                        for (int i = 0; i < state.Teams.Length; i++)
+                            state.Teams[i].CopyTo(candidate.Teams[i], 0);
+                        candidate.Difficulty = selectedDiff;
+                        candidate.RewardDeliverySequence = state.RewardDeliverySequence;
+                        candidate.RunCounter = checked(state.RunCounter + 1);
+                    }
+                    candidate.InitializeRoomMembers(character.Id);
+                    candidate.GenerateBoard();
+                    candidate.RewardRunId = runId;
+                    candidate.RoomState = 1;
+                    candidate.StateTimestamp = now;
+                    var proposed = ExportPersistedStateLocked(candidate, character.Id);
                     var noblesseCharge = await Client110EndgameEntryCostHelper.TryChargeMembersAsync(
                         [new(context, noblesseAccount?.Account ?? "", character.Id, character.Name, packet.Sequence, new LocalCommerceOwnerScope(
                             owner.Account, owner.OwnerGuid, owner.Epoch, character.Id, atRequest.Get<LocalChannelState>()?.SelectionGeneration ?? 0))],
@@ -1091,9 +1111,11 @@ public static partial class Client110NoblesseCodeModule
                         optionalTickets: noblesseTickets.OptionalTickets,
                         freeFatigueTickets: noblesseTickets.FreeFatigueTickets,
                         missingTicketAnnouncementSuffix: null,
-                        now: DateTimeOffset.FromUnixTimeSeconds(now),
+                        now: admissionTime,
                         token: token,
-                        priorityTickets: noblesseTickets.EnhancedTickets);
+                        priorityTickets: noblesseTickets.EnhancedTickets,
+                        admission: runtime.AdvancedStore is { } boardStore
+                            ? new(boardStore, FinalBossDungeonId, admissionTime, runtime.Clock, proposed, previousRunId) : null);
                     if (!noblesseCharge.Success)
                     {
                         await SendReplyAsync(context, packet.Opcode, packet.Sequence,
@@ -1107,39 +1129,18 @@ public static partial class Client110NoblesseCodeModule
                     }
 
                     bool usedEnhanced = noblesseCharge.ChargedTickets.Any(t =>
-                        Client110EndgameEntryCostHelper.IsEnhancedNoblesseTicket(t.ConsumedTicketId));
-
+                        Client110AdvancedAdmission.IsEnhancedTicket(noblesseTickets.EnhancedTickets, t.ConsumedTicketId));
                     byte[] n2187, n2186, n2185;
                     lock (state.SyncRoot)
                     {
-                        state.InitializeRoomMembers(character.Id);
-                        state.GenerateBoard();
-                        state.UsedEnhancedTicket = usedEnhanced;
-                        state.RewardRunId = runId;
-                        state.RunCounter++;
-                        state.RoomState = 1; // 直接进入 PLAYING 展开棋盘 HUD，避免客户端未触发 C2003 导致卡死在开场动画
-                        state.StateTimestamp = now;
+                        ApplyPersistedStateLocked(state, proposed with { UsedEnhancedTicket = usedEnhanced });
                         n2187 = state.BuildN2187();
                         n2186 = state.BuildN2186All();
                         n2185 = state.BuildN2185();
                     }
-                    if (runtime.AdvancedStore is { } entryStore && !string.IsNullOrWhiteSpace(noblesseAccount?.Account))
-                    {
-                        try
-                        {
-                            await entryStore.MutateWeeklyAsync(
-                                noblesseAccount.Account,
-                                prev => Client110AdvancedDungeonWeeklyRules.RecordEntry(prev, currentWeek, character.Id, FinalBossDungeonId),
-                                token);
-                            await Client110DungeonModule.ProjectSpecialRewards110Async(
-                                context, packet.Sequence, token, advancedStoreOverride: entryStore, nowOverride: runtime.Clock());
-                        }
-                        catch
-                        {
-                            // 扣减异常不阻断已扣费开局
-                        }
-                    }
-                    await PersistNoblesseStateAsync(context, character.Id, state, runtime, token);
+                    if (runtime.AdvancedStore is { } entryStore)
+                        await Client110DungeonModule.ProjectSpecialRewards110Async(
+                            context, packet.Sequence, token, advancedStoreOverride: entryStore, nowOverride: runtime.Clock());
                     // 实证 (0x15d5120 / 0x15d79bd / 0x15da1e0)：
                     // 1) 棋盘全程必须留在 Town 141 Area 2 (等待区)，绝不能错切 Area 3..50；
                     // 2) 须先发 N1382 创建 ActiveSquadMap[0]，再按 N2187 -> N2186(加载覆层图) -> N2185(state=1, 展开0x972/0x973) -> 补发 N2186(刷新0x973节点高亮) 下发。

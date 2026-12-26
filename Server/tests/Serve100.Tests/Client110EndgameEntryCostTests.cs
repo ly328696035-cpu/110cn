@@ -19,6 +19,7 @@ public static partial class Client110EndgameEntryCostTests
 
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN Noblesse start rejects unpaid board and restores the paid one after reconnect", SoloNoblesseStart);
         yield return ("110CN advanced countdown duplicate start preserves one debit in five dungeons", DuplicateAdvancedStart);
         yield return ("110CN advanced countdown retires a reselected owner and releases the next attempt",
             () => CountdownDelivery(0, reselect: true));

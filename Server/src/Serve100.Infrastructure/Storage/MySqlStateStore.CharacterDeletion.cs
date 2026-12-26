@@ -31,7 +31,8 @@ internal sealed partial class MySqlStateStore
             if (persisted.Gameplay.Guild is not null ||
                 current.Adventure.Representatives.Values.Contains(persisted.Id) ||
                 persisted.Gameplay.Auction.Listings.Any(listing => listing.Status == LocalAuctionStatus.Active) ||
-                persisted.Gameplay.Mailbox.Mails.Any(mail => !mail.Deleted && !mail.FullyClaimed))
+                persisted.Gameplay.Mailbox.Mails.Any(mail => !mail.Deleted && !mail.FullyClaimed) ||
+                (await ReadPendingMailAsync(write.Connection, write.Transaction, expected.Account, target.Id, token)).Length != 0)
                 throw new LocalCharacterDeleteBlockedException();
 
             using var obligations = LocalCommand(write, """

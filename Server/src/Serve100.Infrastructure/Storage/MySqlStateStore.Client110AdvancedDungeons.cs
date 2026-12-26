@@ -15,6 +15,58 @@ internal sealed partial class MySqlStateStore : IClient110AdvancedDungeonStore
     private static string NoblesseKey(string account) => Client110NoblessePrefix + account;
     private static string ElvenmereKey(string account) => Client110ElvenmerePrefix + account;
 
+    // All callers hold the account and character locks in the admission transaction.
+    private static async Task EnterAdvancedWeekAsync(MySqlWriteTransaction write, string account,
+        long week, ushort characterId, uint dungeonId, CancellationToken token)
+    {
+        string key = AdvWeeklyKey(account);
+        var previous = await ReadReturnValueAsync<Client110AdvancedDungeonWeeklyState>(
+            write.Connection, write.Transaction, key, token) ?? Client110AdvancedDungeonWeeklyState.Empty;
+        var next = Client110AdvancedAdmission.Enter(previous, week, characterId, dungeonId);
+        await SaveReturnValueAsync(write, key, next, token);
+    }
+
+    async ValueTask<IPreparedLocalAssetsWrite> IClient110AdvancedDungeonStore.PrepareSoloEntryAsync(
+        ILocalAssetsStore assetsStore, LocalAccountSnapshot account, LocalAssetsSnapshot before, LocalCharacter character,
+        LocalAssetsSnapshot next, Client110AdvancedAdmission admission, LocalChannelTownScene? scene, CancellationToken token)
+    {
+        if (!ReferenceEquals(this, assetsStore) || account.Selected?.Id != character.Id)
+            throw new LocalEntryLeaseException();
+        MySqlWriteTransaction? write = null;
+        IPreparedLocalAssetsWrite? paid = null;
+        bool coreStarted = false;
+        try
+        {
+            write = await _lease.BeginWriteAsync(token, IsolationLevel.RepeatableRead);
+            await LockLocalAccountAsync(write, account.Account, token);
+            await LockAssetCharactersAsync(write, character.Id, null, token);
+            var saved = admission.Board is null ? null :
+                await ReadReturnValueAsync<Client110NoblessePersistedState>(write.Connection, write.Transaction,
+                    NoblesseKey(account.Account), token) ?? Client110NoblessePersistedState.Empty;
+            admission.ValidateBoard(account, saved);
+            coreStarted = true;
+            paid = await PrepareGameplayChangeCore(account, before, character, next, null, token,
+                sharedWrite: write, deathScope: DeathReadScope.Full, townScene: scene);
+            if (admission.Legion is not null)
+                await EnterLegionWeekAsync(write, account.Account, character.Id, admission, token);
+            else
+                await EnterAdvancedWeekAsync(write, account.Account, admission.Week, character.Id, admission.DungeonId, token);
+            if (admission.Board is { } board)
+                await SaveReturnValueAsync(write, NoblesseKey(account.Account), board, token);
+            token.ThrowIfCancellationRequested();
+            return paid;
+        }
+        catch (Exception error)
+        {
+            if (paid is not null) paid.Dispose();
+            else if (!coreStarted) DisposeFailedLocalWrite(write, error);
+            token.ThrowIfCancellationRequested();
+            if (error is MySqlException)
+                throw new LocalEntryPersistenceException("AdvancedSoloEntry", error);
+            throw;
+        }
+    }
+
     async Task<Client110AdvancedDungeonWeeklyState> IClient110AdvancedDungeonStore.ReadWeeklyAsync(string account, CancellationToken token)
     {
         try

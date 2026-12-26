@@ -146,7 +146,9 @@ public static partial class Client110LegionPreBakalModule
         Func<RouteContext, ushort, uint, CancellationToken, ValueTask>? onContentCleared = null,
         Client110ClearRewardCatalog? clearRewards = null,
         IClient110DumplingHouseStore? dumplings = null,
-        LocalPartyDungeonCoordinator? partyDungeons = null)
+        LocalPartyDungeonCoordinator? partyDungeons = null,
+        IClient110PendingMailStore? pendingMail = null,
+        IClient110LegionEntryStore? entryStore = null)
     {
         ArgumentNullException.ThrowIfNull(inner);
         ArgumentNullException.ThrowIfNull(catalog);
@@ -162,7 +164,11 @@ public static partial class Client110LegionPreBakalModule
             parties,
             Math.Max(0, preBakalStartCountdownMs),
             battlePass,
-            onContentCleared, dumplings) { ClearRewards = clearRewards, PartyDungeons = partyDungeons };
+            onContentCleared, dumplings)
+        {
+            ClearRewards = clearRewards, PartyDungeons = partyDungeons,
+            PendingMail = rewardGranter is null ? pendingMail : null, EntryStore = entryStore
+        };
 
         if (parties is not null) parties.ReadLegionProgress = runtime.ReadPartyProgress;
         return BuildRoutes(inner, runtime);

@@ -72,15 +72,13 @@ internal sealed partial class MySqlStateStore : ILocalPartyDungeonStore
                 // Weekly usage and every ticket/fatigue debit share the same rollback boundary.
                 long week=Client110AdvancedDungeonWeeklyRules.CurrentWeek(advanced.At);
                 foreach(var member in members)
-                {
-                    var key=AdvWeeklyKey(member.Expected.Account);
-                    var previous=await ReadReturnValueAsync<Client110AdvancedDungeonWeeklyState>(
-                        write.Connection,write.Transaction,key,token)??Client110AdvancedDungeonWeeklyState.Empty;
-                    if(!Client110AdvancedDungeonWeeklyRules.HasEntryRemaining(previous,week,member.Character.Id,dungeonId))
-                        throw new InvalidDataException("Advanced dungeon weekly quota exhausted");
-                    var next=Client110AdvancedDungeonWeeklyRules.RecordEntry(previous,week,member.Character.Id,dungeonId);
-                    if(!ReferenceEquals(previous,next))await SaveReturnValueAsync(write,key,next,token);
-                }
+                    await EnterAdvancedWeekAsync(write,member.Expected.Account,week,member.Character.Id,dungeonId,token);
+            }
+            else if(advanced?.Cost.AdvancedEntry is { Legion: not null } legion)
+            {
+                if (!ReferenceEquals(legion.Store, this)) throw new LocalEntryLeaseException();
+                foreach(var member in members)
+                    await EnterLegionWeekAsync(write,member.Expected.Account,member.Character.Id,legion,token);
             }
             var clearTime = _clock.GetUtcNow();
             var proposed=ImmutableArray.CreateBuilder<LocalPartyDungeonMemberResult>(members.Length);
