@@ -78,6 +78,24 @@ internal sealed class LocalPvfNpcShopCatalog(CommerceResourceTexts resources)
         }
     }
 
+    internal static uint[] ParseGoodmanSeedBags(string script)
+    {
+        // Only the single, unfiltered seed tab is supported. Keep the special store marker
+        // outside the ordinary NPC grammar so it cannot enable other Dungeon and Life shops.
+        var fields=new GiftResourceScript(script).Fields;
+        if(fields is not [
+            {Name:"NPC",Value:var owner}, {Name:"type",Value:"`[etc shop]`"},
+            {Name:"sell info",Value:""}, {Name:"tab",Value:"`种子`"}, {Name:"item list",Value:var items},
+            {Name:"/item list",Value:""}, {Name:"/tab",Value:""}, {Name:"/sell info",Value:""},
+            {Name:"dungeon and life shop",Value:""}]
+            ||!uint.TryParse(owner,NumberStyles.None,CultureInfo.InvariantCulture,out uint npc)||npc!=Client110FarmShop.Goodman)
+            throw new InvalidDataException("Goodman shop requires its original owner, seed tab and empty Dungeon and Life marker");
+        var ids=GiftResourceScript.Integers(items);
+        if(ids.Any(id=>!Client110FarmShop.IsSeedBag(id))||ids.Distinct().Count()!=ids.Length)
+            throw new InvalidDataException("Goodman shop contains a repeated or unsupported seed bag");
+        return ids;
+    }
+
     public static HashSet<long> ParseProducts(string script, int job,uint? textureTab=null,bool isClient110=false)
     {
         script=CompleteNativeEofSellInfo(script.Replace("\r\n","\n"));

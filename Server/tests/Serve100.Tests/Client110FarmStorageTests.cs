@@ -61,7 +61,7 @@ internal static class Client110FarmStorageTests
         }
         Check.True(await layout.TryMutateAsync(f.Account, state => state with
         {
-            Buildings = [new(field, 10, 5)], FarmGold = 73, RemovedTrees = [8]
+            Buildings = [new(2, 4, 4), new(field, 10, 5)], FarmGold = 73, RemovedTrees = [8]
         }, default));
         // Closing a prepared transaction must restore both the seed and the unplanted plot.
         var abandoned = await farm.PrepareFarmAsync(f.Account, f.Assets, plant, catalog, now, default)
@@ -106,7 +106,7 @@ internal static class Client110FarmStorageTests
         await f.Reconnect(Guid.NewGuid());
         var final = await Read();
         Check.True(final.Crops.IsEmpty && final.PlayPoint == 52 && final.FarmGold == 73);
-        Check.True(final.Buildings.Single() == new Client110DnlBuilding(field, 10, 5) && final.RemovedTrees.Single() == 8);
+        Check.True(final.Buildings.Single(x => x.BuildingId == field) == new Client110DnlBuilding(field, 10, 5) && final.RemovedTrees.Single() == 8);
         Check.Equal(1u, await Count(strawberry));
         Check.Equal(1u, await Count(fruit));
     }

@@ -39,6 +39,7 @@ public sealed record Client110DungeonAndLifeState
     public uint FarmGold { get; init; }
     public uint PlayPoint { get; init; }
     public int FarmDay { get; init; }
+    public bool TutorialSeedGranted { get; init; }
     public ImmutableArray<Client110FarmCrop> Crops { get; init; } = [];
 }
 

@@ -103,6 +103,8 @@ internal static class Program
                 .Concat(suite=="full"?Group(nameof(Client110TitleImprintHandlerTests),Client110TitleImprintHandlerTests.FullCases()):[])
                 .Concat(suite=="full"?Group(nameof(Client110RemodelUpgradeTests),Client110RemodelUpgradeTests.FullCases()):[])
                 .Concat(suite=="full"?Group(nameof(Client110FarmHandlerTests),Client110FarmHandlerTests.FullCases()):[])
+                .Concat(suite=="full"?Group(nameof(Client110FarmCycleTests),Client110FarmCycleTests.FullCases()):[])
+                .Concat(suite=="full"?Group(nameof(Client110FarmShopTests),Client110FarmShopTests.FullCases()):[])
                 .Concat(suite=="full"?Group(nameof(Client110FarmStorageTests),Client110FarmStorageTests.FullCases()):[])
                 .Concat(Group(nameof(Client110FarmWireTests),Client110FarmWireTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(Client110ActiveEventsFixTests),Client110ActiveEventsFixTests.FarmFullCases()):[])

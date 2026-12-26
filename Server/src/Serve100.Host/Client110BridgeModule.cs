@@ -131,13 +131,20 @@ public static class Client110BridgeModule
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)
         {
             var (tutorialId, step) = Client110PreferencePackets.ReadDungeonAndLifeTutorial(packet.Body);
+            bool seedLesson = tutorialId == Client110FarmRules.TutorialNpc && step == Client110FarmRules.SeedStep;
+            if (seedLesson && context.NativeRequestIsNew == false)
+                return await RejectSeedLesson("Replay");
             var effect = await context.Session.SubmitAsync(new LocalDungeonAndLifeTutorialCommand(tutorialId, step), token);
             if (effect.Outcome is not LocalGameplayOutcome outcome)
                 throw new ProtocolException("Unexpected dungeon-and-life tutorial owner result");
             if (outcome.Result == LocalGameplayStatus.LeaseLost)
                 throw new ProtocolException("Dungeon-and-life tutorial owner was retired");
+            if (seedLesson && outcome.Result is not (LocalGameplayStatus.ClientPreferenceSaved or LocalGameplayStatus.Unchanged))
+                return await RejectSeedLesson(outcome.Reason ?? outcome.Status);
             if (outcome.Result is LocalGameplayStatus.ClientPreferenceSaved or LocalGameplayStatus.Unchanged)
             {
+                if (seedLesson && outcome.Assets is { } assets)
+                    await Client110FestivalItemsModule.SendOrdinaryBag188Async(context, packet.Sequence, assets, token);
                 await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient, 1,
                     Client110PreferencePackets.DungeonAndLifeTutorialOpcode, packet.Sequence,
                     Client110PreferencePackets.DungeonAndLifeTutorialAccepted()), token);
@@ -150,6 +157,15 @@ public static class Client110BridgeModule
             string resultName = "Client110DungeonAndLifeTutorial" + outcome.Result;
             await context.RecordResultAsync(resultName, outcome.Reason ?? $"id={tutorialId}; step={step}");
             return new(resultName, outcome.Reason ?? $"id={tutorialId}; step={step}");
+
+            async ValueTask<RouteResult> RejectSeedLesson(string reason)
+            {
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient, 1,
+                    Client110PreferencePackets.DungeonAndLifeTutorialOpcode, packet.Sequence,
+                    Client110PreferencePackets.DungeonAndLifeTutorialRejected()), token);
+                await context.RecordResultAsync("Client110DungeonAndLifeTutorialRejected", reason);
+                return new("Client110DungeonAndLifeTutorialRejected", reason);
+            }
         }
     }
 

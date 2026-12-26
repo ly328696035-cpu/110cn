@@ -23,6 +23,15 @@ public sealed record LocalNpcBuyCommand(ushort Seq,uint Template,uint Count,uint
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public long? DisplayedWeek {get; init;}
 }
+
+public static class Client110FarmShop
+{
+    public const uint Goodman = 400001308;
+    public const uint Shop = 100000529;
+    public const uint Seal = 490023875;
+    public static bool IsSeedBag(uint template) => template is >= 10333134 and <= 10333145;
+}
+
 public sealed record LocalCashBuyCommand(ushort Seq,ImmutableArray<uint> Commodities) : LocalCommerceCommand(Seq)
 {
     public LocalCashBuyCommand(ushort seq,uint commodity) : this(seq,[commodity]) { }
@@ -637,13 +646,22 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     if(dungeonRoom is null&&challengeShop is null&&catalog.AllowsAccountCargoPurchaseMaterials)
                     {
                         uint ownerNpc=catalog.ResolveShopOwnerNpc(buy.Shop);
-                        if(ownerNpc!=0&&ownerNpc!=buy.Npc)buy=buy with {Npc=ownerNpc};
+                        // Goodman has no aggregate merchant. Keep an explicit wire NPC for catalog validation.
+                        if(ownerNpc!=0&&ownerNpc!=buy.Npc&&(buy.Shop!=Client110FarmShop.Shop||buy.Npc==0))
+                            buy=buy with {Npc=ownerNpc};
                     }
                     npcStage=LocalNpcPurchaseStage.ProductCatalog;
                     var offer=challengeShop is not null?LocalNpcPurchaseRules.Resolve(account,new(buy,clock?.Invoke()??DateTimeOffset.UtcNow,0){ChallengeShop=challengeShop},catalog)
                         :dungeonRoom is null?catalog.ResolveNpc(townCharacter!,buy.Npc,buy.Shop,buy.Template)
                         :summonedRoom is not null?catalog.ResolveSummonedDelilah(character,run!.Definition!,summonedRoom,buy.Template)
                         :catalog.ResolveDungeonNpc(character,run!.Definition!,dungeonRoom,buy.Npc,buy.Shop,buy.Template);
+                    if(buy.Shop==Client110FarmShop.Shop && Client110FarmShop.IsSeedBag(buy.Template))
+                    {
+                        npcStage=LocalNpcPurchaseStage.MerchantEligibility;
+                        if(dungeonRoom is not null || challengeShop is not null || store is not IClient110DungeonAndLifeStore farm
+                            || !(await farm.ReadAsync(account.Account,token)).Buildings.Any(b=>b.BuildingId==2 && b.IsStored==0))
+                            throw new InvalidDataException("Goodman requires a placed farm");
+                    }
                     npcStage=LocalNpcPurchaseStage.PurchaseRules;
                     if(offer.Purchase is not null)
                         return await new LocalNpcPurchaseExecutor(store,catalog,clock).ExecuteAsync(account,before,buy,context,

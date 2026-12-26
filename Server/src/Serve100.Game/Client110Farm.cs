@@ -4,16 +4,18 @@ namespace Serve100.Game;
 
 public sealed record Client110FarmCommand(byte Action, uint FieldId, uint SeedId) : SessionCommand;
 public sealed record Client110FarmCrop(uint FieldId, uint SeedId, uint ReadyAt);
-public sealed record Client110FarmResult(Client110DungeonAndLifeState Next, LocalAssetsSnapshot Assets);
+public sealed record Client110FarmResult(Client110DungeonAndLifeState Next, LocalAssetsSnapshot Assets, LocalCharacter Character);
 public sealed record Client110FarmCatalogSnapshot(
     IReadOnlyDictionary<uint, Client110FarmSeed> Seeds,
     IReadOnlyDictionary<uint, LocalItemTemplate> Items,
-    IReadOnlyDictionary<uint, (uint Faster, uint MorePoints)> Fountain);
+    IReadOnlyDictionary<uint, (uint Faster, uint MorePoints)> Fountain,
+    IReadOnlyDictionary<uint, uint> FieldLevels,
+    LocalItemTemplate TutorialBag);
 
 public interface IClient110FarmStore
 {
     ValueTask<(IPreparedLocalAssetsWrite Write, Client110FarmResult Result)?> PrepareFarmAsync(
-        LocalAccountSnapshot account, LocalAssetsSnapshot assets, Client110FarmCommand command,
+        LocalAccountSnapshot account, LocalAssetsSnapshot assets, SessionCommand command,
         Client110FarmCatalogSnapshot catalog, long now, CancellationToken token);
 }
 
@@ -38,16 +40,34 @@ public static class Client110FarmRules
         return 60 + Effects(state, catalog).MorePoints;
     }
 
+    public const uint TutorialNpc = 400001302;
+    public const byte SeedStep = 53;
+    public const byte PreviousStep = 40;
+
     public static Client110FarmResult? Plan(LocalAccountSnapshot account, LocalAssetsSnapshot assets,
-        Client110DungeonAndLifeState state, Client110FarmCommand command, Client110FarmCatalogSnapshot catalog, long now)
+        Client110DungeonAndLifeState state, SessionCommand request, Client110FarmCatalogSnapshot catalog, long now)
     {
         if (account.Phase != LocalEntryPhase.TownReady || account.Selected is not { Town: 136, Area: 0 } hero
             || !hero.Gameplay.Initialized || hero.Gameplay.Progression.Hp == 0 || now <= 0 || now > int.MaxValue
-            || !IsField(command.FieldId) || state.Buildings.IsDefaultOrEmpty
+            || state.Buildings.IsDefaultOrEmpty)
+            return null;
+        LocalAssetsRules.Validate(assets, account);
+        if (request is LocalDungeonAndLifeTutorialCommand { TutorialId: TutorialNpc, Step: SeedStep })
+        {
+            // The lesson ends only after placing the farm and its first field. Its ID
+            // is the NPC's cumulative save step, not the script's reward number.
+            if (hero.Gameplay.DungeonAndLifeTutorials?.GetValueOrDefault(TutorialNpc) != PreviousStep
+                || !state.Buildings.Any(b => b.BuildingId == 2 && b.IsStored == 0)
+                || state.Buildings.Count(b => b.BuildingId == 20 && b.IsStored == 0) != 1)
+                return null;
+            var profile = LocalClientPreferences.MarkDungeonAndLifeTutorial(hero.Gameplay, TutorialNpc, SeedStep);
+            var updated = state.TutorialSeedGranted ? assets : TryGrant(account, assets, catalog.TutorialBag, 1, now);
+            return updated is null ? null : new(state with { TutorialSeedGranted = true }, updated, hero with { Gameplay = profile });
+        }
+        if (request is not Client110FarmCommand command || !IsField(command.FieldId)
             || state.Buildings.Count(x => x.BuildingId == command.FieldId && x.IsStored == 0) != 1
             || !catalog.Seeds.TryGetValue(command.SeedId, out var seed))
             return null;
-        LocalAssetsRules.Validate(assets, account);
         var crops = state.Crops.IsDefault ? ImmutableArray<Client110FarmCrop>.Empty : state.Crops;
         if (crops.Select(x => x.FieldId).Distinct().Count() != crops.Length) return null;
         var previous = crops.FirstOrDefault(c => c.FieldId == command.FieldId);
@@ -55,7 +75,10 @@ public static class Client110FarmRules
         var nextAssets = assets;
         if (command.Action == 1)
         {
-            if (previous is not null || points < seed.PlayPoints) return null;
+            if (previous is not null || points < seed.PlayPoints
+                || !catalog.FieldLevels.TryGetValue(command.FieldId, out var need)
+                || !state.Buildings.Any(b => b.BuildingId == 2 && b.IsStored == 0 && b.Level >= need))
+                return null;
             var template = catalog.Items[seed.SeedId];
             var source = LocalItemRules.All(assets).Where(x => x.Location == 0 && x.Template.TemplateId == seed.SeedId
                 && LocalItemRules.SameBoxSourceTemplate(x.Template, template)
@@ -76,14 +99,21 @@ public static class Client110FarmRules
             if (previous is null || previous.SeedId != seed.SeedId || previous.ReadyAt == 0) return null;
             if (command.Action == 3 && now >= previous.ReadyAt)
             {
-                var reward = LocalGiftBoxRules.Grant(catalog.Items[seed.ProductId], seed.Yield, DateTimeOffset.FromUnixTimeSeconds(now));
-                try { nextAssets = LocalAssetMutations.PlanGrant(account, assets, [reward]); }
-                catch (InvalidDataException ex) when (ex.Message == LocalAssetMutations.DestinationFullReason) { return null; }
+                nextAssets = TryGrant(account, assets, catalog.Items[seed.ProductId], seed.Yield, now);
+                if (nextAssets is null) return null;
             }
             else if (command.Action != 2 || now >= previous.ReadyAt) return null;
             crops = crops.Remove(previous);
         }
-        return new(state with { FarmDay = Day(now), PlayPoint = points, Crops = crops }, nextAssets);
+        return new(state with { FarmDay = Day(now), PlayPoint = points, Crops = crops }, nextAssets, hero);
+    }
+
+    private static LocalAssetsSnapshot? TryGrant(LocalAccountSnapshot account, LocalAssetsSnapshot assets,
+        LocalItemTemplate template, uint count, long now)
+    {
+        var reward = LocalGiftBoxRules.Grant(template, count, DateTimeOffset.FromUnixTimeSeconds(now));
+        try { return LocalAssetMutations.PlanGrant(account, assets, [reward]); }
+        catch (InvalidDataException ex) when (ex.Message == LocalAssetMutations.DestinationFullReason) { return null; }
     }
 }
 
@@ -98,24 +128,33 @@ public sealed class Client110FarmExecutor(IClient110FarmStore store, Client110Fa
 {
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command, CommandContext context, CancellationToken token)
     {
-        if (command is not Client110FarmCommand use) return await inner.ExecuteAsync(command, context, token);
-        var account = context.Snapshot.Get<LocalAccountSnapshot>();
+        bool lesson = command is LocalDungeonAndLifeTutorialCommand
+            { TutorialId: Client110FarmRules.TutorialNpc, Step: Client110FarmRules.SeedStep };
+        if (!lesson && command is not Client110FarmCommand) return await inner.ExecuteAsync(command, context, token);
+        var account = context.Snapshot.Get<LocalAccountSnapshot>() ?? LocalAccountSnapshot.Empty(context.SessionId);
         var assets = context.Snapshot.Get<LocalAssetsSnapshot>();
-        static CommandEffect Reject(string reason) => new("Client110Farm", new Client110FarmOutcome(reason));
-        if (account is null || !LocalEntryRules.Owns(account, context.SessionId)) return Reject("LeaseLost");
+        CommandEffect Reject(string reason) => new("Client110Farm", lesson
+            ? new LocalGameplayOutcome(reason == "LeaseLost" ? LocalGameplayStatus.LeaseLost : LocalGameplayStatus.Rejected,
+                account, assets, Reason: reason)
+            : new Client110FarmOutcome(reason));
+        if (!LocalEntryRules.Owns(account, context.SessionId)) return Reject("LeaseLost");
+        if (lesson && account.Selected?.Gameplay.DungeonAndLifeTutorials?.GetValueOrDefault(Client110FarmRules.TutorialNpc)
+            >= Client110FarmRules.SeedStep)
+            return new("Client110Farm", new LocalGameplayOutcome(LocalGameplayStatus.Unchanged, account, assets));
         if (assets is null || LocalChannelTownScene.RequiresScene(context)
             || !LocalAssetsRules.CanMove(account, context.Snapshot.Get<LocalDungeonState>(), context.Snapshot.Get<LocalTownRecovery>()))
             return Reject("Unavailable");
         try
         {
-            var prepared = await store.PrepareFarmAsync(account, assets, use, catalog, clock.GetUtcNow().ToUnixTimeSeconds(), token);
+            var prepared = await store.PrepareFarmAsync(account, assets, command, catalog, clock.GetUtcNow().ToUnixTimeSeconds(), token);
             if (prepared is not { } farm) return Reject("Rejected");
             var write = farm.Write;
             try
             {
-                LocalPreparedGameplayProof.Validate(write, account, assets, account.Selected!, farm.Result.Assets);
-                var success = new CommandEffect("Client110Farm", new Client110FarmOutcome("Committed",
-                    write.ProposedAccount, write.ProposedAssets, farm.Result.Next));
+                LocalPreparedGameplayProof.Validate(write, account, assets, farm.Result.Character, farm.Result.Assets);
+                var success = new CommandEffect("Client110Farm", lesson
+                    ? new LocalGameplayOutcome(LocalGameplayStatus.ClientPreferenceSaved, write.ProposedAccount, write.ProposedAssets, Apply: true)
+                    : new Client110FarmOutcome("Committed", write.ProposedAccount, write.ProposedAssets, farm.Result.Next));
                 return new("Client110Farm", Prepared: new LocalDungeonPreparedEffect(write, success, Reject("RolledBack")));
             }
             catch { write.Dispose(); throw; }

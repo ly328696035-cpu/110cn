@@ -21,6 +21,12 @@ public sealed partial class LocalCommerceCatalog
     public ImmutableArray<LocalNpcOffer> NpcPurchaseOffers(LocalCharacter character,uint npc)
     {
         Ready();
+        if(_resources.BudgetPolicy.IsClient110&&npc==Client110FarmShop.Goodman)
+        {
+            RequireGoodman(character,npc,Client110FarmShop.Shop);
+            return _npc.Where(row=>row.Key.Npc==npc&&row.Key.Shop==Client110FarmShop.Shop&&row.Key.Job==character.Job)
+                .Select(row=>row.Value).OrderBy(offer=>offer.TemplateId).ToImmutableArray();
+        }
         var shops=_townShops.Where(row=>row.Key.Npc==npc
             && row.Value.Any(placed=>_townScenes!.HasNpc(character,placed)&&_visibility!.Allows(character,placed)))
             .Select(row=>row.Key.Shop).ToHashSet();

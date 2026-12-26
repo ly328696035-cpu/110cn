@@ -41,7 +41,46 @@ public static class Client110FarmCatalog
                 throw new InvalidDataException("Invalid 110CN fountain effects");
         }
         if (!effects.ContainsKey(1)) throw new InvalidDataException("Missing fountain levels");
-        return new(seeds, resolved, effects.ToImmutable());
+        // 110CN reserves twenty field indices but defines only a subset of them.
+        // A copied field inherits the first field's level-one farm requirement.
+        var fields = ImmutableDictionary.CreateBuilder<uint, uint>();
+        const string prefix = "[type] `farm field ";
+        foreach (string section in buildings.Split("[building info]").Skip(1))
+        {
+            var lines = section.Split("[/building info]")[0].Split('\n', StringSplitOptions.TrimEntries);
+            var field = lines.SingleOrDefault(line => line.StartsWith(prefix, StringComparison.Ordinal));
+            if (field is null) continue;
+            var required = lines.SingleOrDefault(line => line.StartsWith("[need level]", StringComparison.Ordinal));
+            if (GiftResourceScript.Integers(field[prefix.Length..].TrimEnd('`')) is not [var n] || n is < 1 or > 20
+                || GiftResourceScript.Integers(required is null ? "1" : required["[need level]".Length..].Trim()) is not [var rank]
+                || rank == 0 || !fields.TryAdd(19 + n, rank))
+                throw new InvalidDataException("Invalid 110CN farm field condition");
+        }
+        if (fields.GetValueOrDefault(20u) != 1) throw new InvalidDataException("Missing tutorial field");
+        var bag = ReadTutorialBag(provider);
+        templates.Prepare([bag]);
+        if (templates.Get(bag) is not { Kind: LocalItemKind.Stackable, FirstBagSlot: 65 } item || item.TemplateId != bag)
+            throw new InvalidDataException("Unresolved 110CN tutorial seed bag");
+        return new(seeds, resolved, effects.ToImmutable(), fields.ToImmutable(), item);
+    }
+
+    private static uint ReadTutorialBag(PvfResourceProvider provider)
+    {
+        var text = provider.ReadText("contents/2022/dungeonandlife/tutorial/tutorial.cos", provider.BudgetPolicy.MaxScriptBytes);
+        var units = text.TrimEnd('\0').Split("[tutorial]");
+        var rows = units[0].Split("[tutorial reward]").Last().Split("[/tutorial reward]")[0]
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var reward = rows.Select(s => GiftResourceScript.Integers(s)).Single(r => r is [3, _, _]);
+        var steps = units.Skip(1).Where(s => s.Split('\n', StringSplitOptions.TrimEntries)
+            .Contains($"[npc] {Client110FarmRules.TutorialNpc}"))
+            .SelectMany(s => s.Split("[step]").Skip(1)).Select(s => s.Split("[/step]")[0]).ToArray();
+        var prior = steps.Take(Client110FarmRules.SeedStep - 1).ToArray();
+        if (reward is not [3, 10333134, 1] || steps.Length < Client110FarmRules.SeedStep
+            || Array.FindLastIndex(prior, s => s.Contains("[save]")) + 1 != Client110FarmRules.PreviousStep
+            || !steps[Client110FarmRules.SeedStep - 1].Contains("[reward] 3")
+            || !steps[Client110FarmRules.SeedStep - 1].Contains("[save]"))
+            throw new InvalidDataException("110CN seed lesson does not match the tutorial script");
+        return reward[1];
     }
 
     // This COS is plain text with inline fields. The seed ID and product ID are

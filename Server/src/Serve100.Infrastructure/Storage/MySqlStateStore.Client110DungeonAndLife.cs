@@ -26,7 +26,7 @@ internal sealed partial class MySqlStateStore : IClient110DungeonAndLifeStore, I
     }
 
     public async ValueTask<(IPreparedLocalAssetsWrite Write, Client110FarmResult Result)?> PrepareFarmAsync(
-        LocalAccountSnapshot account, LocalAssetsSnapshot assets, Client110FarmCommand command,
+        LocalAccountSnapshot account, LocalAssetsSnapshot assets, SessionCommand command,
         Client110FarmCatalogSnapshot catalog, long now, CancellationToken token)
     {
         if (account.Selected is not { } character || !LocalEntryRules.Owns(account, account.OwnerGuid))
@@ -52,7 +52,7 @@ internal sealed partial class MySqlStateStore : IClient110DungeonAndLifeStore, I
             // Cancelling a crop is a validated asset no-op and keeps the bag revision.
             var shared = write;
             write = null;
-            prepared = await PrepareGameplayChangeCore(account, assets, character, plan.Assets,
+            prepared = await PrepareGameplayChangeCore(account, assets, plan.Character, plan.Assets,
                 null, token, sharedWrite: shared, deathScope: DeathReadScope.Full);
             if (!ReferenceEquals(previous, plan.Next))
                 await SaveReturnValueAsync(shared, key, plan.Next, token);

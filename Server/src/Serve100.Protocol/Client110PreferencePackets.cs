@@ -342,6 +342,7 @@ public static class Client110PreferencePackets
 
     // Native ACK 1907 (0x147e500): result==1 invokes 0x1476df0 and returns cleanly.
     public static byte[] DungeonAndLifeTutorialAccepted() => [1];
+    public static byte[] DungeonAndLifeTutorialRejected() => new PacketWriter(3).U8(0).U16(1).Bytes();
 
     // Native N2082 (0x1480700): U8(count) + count * (U32(id) + U8(0) + I16(0) + U8(0) + U32(0) + U32(0) + U8(0) + U32(0) + U8(0) + U8(0 subCount) + U8(tutorialStep)).
     // Calls SetTutorialStep (0x1478b00) to populate [DungeonAndLifeMgr + 0x148] tutorialMap[id] = step.

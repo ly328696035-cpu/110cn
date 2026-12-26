@@ -89,6 +89,7 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
         bool isClient110=_resources.BudgetPolicy.IsClient110;
         var supported=new HashSet<uint>();
         PrepareTownMerchants(supported);
+        if(isClient110)PrepareGoodman(supported);
         PrepareDaphne();
         PrepareSeriaShop();
         PrepareValorTraceTrade(supported);
@@ -504,6 +505,13 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
     public LocalNpcOffer ResolveNpc(LocalCharacter character,uint npc,uint shop,uint template)
     {
         Ready();
+        if(_resources.BudgetPolicy.IsClient110&&(shop==Client110FarmShop.Shop||npc==Client110FarmShop.Goodman
+            ||Client110FarmShop.IsSeedBag(template)))
+        {
+            RequireGoodman(character,npc,shop);
+            return _npc.GetValueOrDefault((Client110FarmShop.Goodman,shop,character.Job,template))
+                ??throw new InvalidDataException("Seed bag is absent from Goodman's active shop");
+        }
         if (_resources.BudgetPolicy.IsClient110 && Client110SeriaStore.Matches(npc, shop))
             return Client110SeriaStore.Resolve(SeriaOffers, character, template);
         if(shop==uint.MaxValue && ValorTraceTrade is not null) return ResolveValorTraceMedal(character,npc,template);
