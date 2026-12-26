@@ -485,7 +485,7 @@ public static class Client110GuildHallModule
             2 => ExecuteContractNpcLocked(rec, coreGuild, actor, membership, grade, req.NpcId, req.Arg0, unix),
             3 => ExecutePurchaseBenefitLocked(rec, member, coreGuild, actor, membership, grade, req.NpcId, req.Arg0, unix),
             4 => ExecuteCraftStartLocked(rec, member, coreGuild, actor, membership, grade, req.NpcId, req.Arg0, unix),
-            5 => ExecuteCraftCancelLocked(rec, member, grade, req.NpcId, req.Arg0),
+            5 => ExecuteCraftCancelLocked(rec, member, grade, req.NpcId, req.Arg0, unix),
             6 when req.NpcId is 0 or Client110GuildRules.TrainerNpcId
                 => ExecuteTrainerSaveSlotsLocked(member, req.TrainerActiveIds, unix),
             6 => RejectAction(6, 14, "训练官配置与目标大厅 NPC 不匹配。", "npc_trainer_mismatch"),
@@ -724,7 +724,7 @@ public static class Client110GuildHallModule
             if (grade is not (1 or 2))
                 return RejectAction(4, 14, "仅公会会长或副会长可以启动公会公共制作。", "permission_denied");
 
-            if (HasActiveCraftForNpc(rec.CommonBenefits, spec.NpcId, unix))
+            if (ActiveCraftForNpc(rec.CommonBenefits, spec.NpcId, unix) is not null)
                 return RejectAction(4, 23, "该大厅 NPC 当前已有进行中的制作任务。", "craft_already_in_progress");
 
             if (rec.PublicFunds < spec.PublicFundsCost)
@@ -748,7 +748,7 @@ public static class Client110GuildHallModule
         }
         else
         {
-            if (HasActiveCraftForNpc(member.IndividualBenefits, spec.NpcId, unix))
+            if (ActiveCraftForNpc(member.IndividualBenefits, spec.NpcId, unix) is not null)
                 return RejectAction(4, 23, "当前已存在进行中的个人制作任务。", "craft_already_in_progress");
 
             if (member.GuildCoin < spec.GuildCoinCost)
@@ -774,7 +774,8 @@ public static class Client110GuildHallModule
         Client110GuildMemberExtState member,
         byte grade,
         uint requestedNpcId,
-        uint benefitId)
+        uint benefitId,
+        long unix)
     {
         if (!Client110GuildRules.BenefitSpecs.TryGetValue(benefitId, out var spec) || !IsCraftBenefit(spec))
             return RejectAction(5, 14, "未找到对应的制作项目。", "unknown_craft_benefit");
@@ -782,27 +783,21 @@ public static class Client110GuildHallModule
         if (requestedNpcId != 0 && requestedNpcId != spec.NpcId)
             return RejectAction(5, 14, "制作配方与目标大厅 NPC 不匹配。", "npc_craft_mismatch");
 
-        int removed;
-        if (spec.IsCommon)
-        {
-            if (grade is not (1 or 2))
-                return RejectAction(5, 14, "仅公会会长或副会长可以取消公会公共制作。", "permission_denied");
-            removed = rec.CommonBenefits.RemoveAll(e => e.BenefitId == benefitId);
-        }
-        else
-        {
-            removed = member.IndividualBenefits.RemoveAll(e => e.BenefitId == benefitId);
-        }
+        if (spec.IsCommon && grade is not (1 or 2))
+            return RejectAction(5, 14, "仅公会会长或副会长可以取消公会公共制作。", "permission_denied");
 
-        if (removed == 0)
+        var entries = spec.IsCommon ? rec.CommonBenefits : member.IndividualBenefits;
+        var active = ActiveCraftForNpc(entries, spec.NpcId, unix);
+        if (active is null || !MatchesCraftRecipe(rec, spec, active))
             return RejectAction(5, 14, "当前没有正在进行的该项制作任务。", "craft_not_active");
 
+        entries.Remove(active);
         var notices = new List<(ushort Opcode, byte[] Body)>(2)
         {
-            (Client110GuildHallPackets.NpcBenefitNoticeOpcode, Client110GuildHallPackets.BenefitInfo(benefitId, 0, 0)),
+            (Client110GuildHallPackets.NpcBenefitNoticeOpcode, Client110GuildHallPackets.BenefitInfo(active.BenefitId, 0, 0)),
             (Client110GuildHallPackets.NpcBenefitAllNoticeOpcode, BuildBenefitInfoAll(rec, member))
         };
-        return new(true, 5, 0, null, $"craft_cancelled_{benefitId}", notices);
+        return new(true, 5, 0, null, $"craft_cancelled_{active.BenefitId}", notices);
     }
 
     private static HallActionOutcome ExecuteTrainerSaveSlotsLocked(
@@ -1037,10 +1032,24 @@ public static class Client110GuildHallModule
         return fallbackGrade;
     }
 
-    private static bool IsCraftBenefit(Client110GuildBenefitSpec spec)
-        => spec.Kind is "pure will crystal craft" or "purified teranium craft" or "crafting item";
+    private static bool IsTieredCraft(Client110GuildBenefitSpec spec)
+        => spec.Kind is "pure will crystal craft" or "purified teranium craft";
 
-    private static bool HasActiveCraftForNpc(List<Client110GuildBenefitEntry> entries, uint npcId, long unix)
+    private static bool IsCraftBenefit(Client110GuildBenefitSpec spec)
+        => IsTieredCraft(spec) || spec.Kind == "crafting item";
+
+    private static bool MatchesCraftRecipe(Client110GuildRecord rec, Client110GuildBenefitSpec requested,
+        Client110GuildBenefitEntry active)
+    {
+        if (active.BenefitId == requested.BenefitId) return true;
+        // 守护石、守护精灵升级后面板会改用当前等级的配方，已开工的项目仍保留原配方。
+        var started = Client110GuildRules.BenefitSpecs[active.BenefitId];
+        return IsTieredCraft(requested) && requested.Kind == started.Kind
+            && requested.RequiredNpcLevel == rec.Npcs[requested.NpcId].Level
+            && started.RequiredNpcLevel < requested.RequiredNpcLevel;
+    }
+
+    private static Client110GuildBenefitEntry? ActiveCraftForNpc(List<Client110GuildBenefitEntry> entries, uint npcId, long unix)
     {
         for (int i = 0; i < entries.Count; i++)
         {
@@ -1050,11 +1059,11 @@ public static class Client110GuildHallModule
                 && spec.NpcId == npcId
                 && IsCraftBenefit(spec))
             {
-                return true;
+                return entry;
             }
         }
 
-        return false;
+        return null;
     }
 
     private static void UpsertBenefit(
