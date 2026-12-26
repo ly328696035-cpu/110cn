@@ -628,6 +628,8 @@ public static partial class Client110BakalRaidModule
         {
             if (beforeRun?.Definition?.Id != BakalFinalStrikeDungeonId || !UsesLastBlowTransition)
                 return false;
+            if (await ResumeDeferredClearAsync(context, sequence, token, forRecipient: false) is { } resumed)
+                return resumed;
 
             var outbound = new List<(ushort Opcode, byte[] Body)>();
             List<Guid> memberSessions = [];

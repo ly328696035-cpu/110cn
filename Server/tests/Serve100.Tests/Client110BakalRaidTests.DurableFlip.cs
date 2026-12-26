@@ -92,7 +92,7 @@ public static partial class Client110BakalRaidTests
         {
             ICommandExecutor commerce = new LocalCommerceExecutor(store, new DummyCommerceCatalog(), templates, new SeedExecutor());
             var h = await CreateHarnessAsync(channel, Client110BakalRaidPackets.TownId,
-                Client110BakalRaidPackets.MainBaseAreaId, options, current,
+                checked((byte)Client110BakalRaidPackets.MainBaseAreaId), options, current,
                 innerFallback: (_, _) => ValueTask.FromResult(new RouteResult("Passthrough")),
                 observeOutbound: Observe, executor: new SeedChainExecutor(new LocalMailboxPresentationExecutor(commerce)));
             var session = h.Context.Session;
