@@ -36,7 +36,7 @@ internal sealed partial class MySqlStateStore:ILocalAuctionMarketStore
             await using(var reader=await hits.ExecuteReaderAsync(token))
                 while(await reader.ReadAsync(token))
                     fills.Add((checked((ushort)reader.GetInt64(0)),reader.GetInt64(1),reader.GetInt64(2),reader.GetUInt32(3),reader.GetInt64(4),reader.GetInt64(5)));
-            if(fills.Count==0)return [];
+            if(fills.Count==0){await tx.CommitAsync(token);return [];}
 
             // The sale index lacks Raw119. Reuse the original escrow, including closed listings,
             // from the same snapshot. A partial fill has its own quantity, independent of the remainder.
@@ -67,7 +67,8 @@ internal sealed partial class MySqlStateStore:ILocalAuctionMarketStore
                     ||sale.OccurredAt!=hit.Time||sale.UnitPrice!=hit.Price
                     ||!listings.TryGetValue(hit.Id,out var listing)||listing.Item is not {} item||listing.ItemId!=hit.Item
                     ||listing.UnitPrice!=hit.Price||listing.Revision<=hit.Revision||sale.OccurredAt<listing.CreatedAt||sale.OccurredAt>=listing.ExpiresAt
-                    ||item.Template.Kind!=LocalItemKind.Stackable&&sale.Quantity!=1)
+                    ||item.Template.Kind!=LocalItemKind.Stackable&&sale.Quantity!=1
+                    ||item.Attributes.QualitySeed!=sale.Attributes.QualitySeed||LocalAuctionPriceKey.From(listing)!=LocalAuctionPriceKey.From(sale))
                     throw new InvalidDataException("Auction history differs from the recorded fill");
                 rows.Add(new(item with {Count=sale.Quantity},sale.OccurredAt,sale.UnitPrice));
             }

@@ -13,6 +13,7 @@ internal static partial class LocalAuctionMySqlTests
         yield return("Auction MySQL shared crystal sale cancel and expiry conserve both account stacks and revisions",SharedCrystals);
         yield return("Auction MySQL expiry pages select only due active IDs across seller and cursor boundaries",ExpiryPages);
         yield return("110CN auction MySQL filters jobs before counting and paging old and new equipment",JobPages);
+        yield return("110CN C05 history MySQL distinguishes equipment quality and prices across sellers in existing saves",MarketEquipment);
         yield return("110CN C05 search MySQL filters virtual jade power before counting and paging",JadePowerPages);
         yield return("Auction MySQL fixed pages match all legacy filters and bound returned price samples",SearchPages);
         yield return("Auction MySQL count page and price samples retain one snapshot during a concurrent sale",SearchSnapshot);

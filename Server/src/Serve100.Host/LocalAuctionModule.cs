@@ -59,7 +59,9 @@ public sealed partial class LocalAuctionModule(ILocalAuctionStore auctions,ILoca
     }
     private async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
     {
-        LocalSocialOwners? owners=null;bool commitInvoked=false,sendingSuccess=false;byte subtype=packet.Opcode is 334 or Client110MarketPackets.ByItem or Client110MarketPackets.ByCategory?(byte)0:packet.Body.Length>0&&packet.Body[0]<=1?packet.Body[0]:(byte)0;
+        LocalSocialOwners? owners=null;bool commitInvoked=false,sendingSuccess=false;
+        bool noSubtype=packet.Opcode is 334 or Client110MarketPackets.ByItem or Client110MarketPackets.ByCategory;
+        byte subtype=!noSubtype&&packet.Body.Length>0&&packet.Body[0]<=1?packet.Body[0]:(byte)0;
         var action=new LocalAuctionAction(packet.Opcode,packet.Sequence,Convert.ToHexString(packet.Body)){NativeRequestPosition=context.NativeRequestPosition};
         try
         {
@@ -294,7 +296,7 @@ public sealed partial class LocalAuctionModule(ILocalAuctionStore auctions,ILoca
             var (code,notice)=FailureFeedback(packet.Opcode,reason);
             // The gold-dialog dispatch table has no message for generic error 0x99.
             if(subtype==1&&code==0x99&&notice is null)notice="金币寄售操作失败，请刷新后重试。";
-            var body=packet.Opcode is 334 or Client110MarketPackets.ByItem or Client110MarketPackets.ByCategory
+            var body=noSubtype
                 ?LocalAuctionPackets.PartialRejected(code):LocalAuctionPackets.Rejected(subtype,code);
             var ack=Frame(1,packet.Opcode==187?(ushort)186:packet.Opcode,packet.Sequence,body);
             await Send(context,notice is null?[ack]:[ack,Frame(0,LocalServerNoticePackets.Opcode,packet.Sequence,

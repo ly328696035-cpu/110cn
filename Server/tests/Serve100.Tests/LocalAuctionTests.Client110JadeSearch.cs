@@ -24,7 +24,7 @@ internal sealed class Client110JadeCatalog:ILocalAuctionCatalog
         bool real=id==102;
         var template=new LocalItemTemplate(id,LocalItemKind.WeiyangOdd,(ushort)(real?0:100),(ushort)(real?99:199),
             ushort.MaxValue,1,0,1,ushort.MaxValue,new('A',64))
-            {Weiyang=new(real?0:1,(byte)(id==203?3:2),"[trade]",MountingMask:(byte)(real?1:id==203?12:4))};
+            {WeaponQualification=LocalWeaponQualification.None,Weiyang=new(real?0:1,(byte)(id==203?3:2),"[trade]",MountingMask:(byte)(real?1:id==203?12:4))};
         Check.True(LocalWeiyangOddNativeTypes.TryGetTypeId("hp max",out byte hp));
         Check.True(LocalWeiyangOddNativeTypes.TryGetTypeId("super armor",out byte armor));
         // Blue hp max contributes half its value. Green super armor contributes its full value.

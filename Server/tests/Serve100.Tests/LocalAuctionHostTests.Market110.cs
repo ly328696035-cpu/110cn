@@ -137,3 +137,41 @@ internal static partial class LocalAuctionHostTests
         }
     }
 }
+
+internal static partial class LocalAuctionMySqlTests
+{
+    private static async Task MarketEquipment()
+    {
+        using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(90));var token=deadline.Token;
+        await using var database=await MySqlTestDatabase.CreateAsync(token);
+        await using var lease=await MySqlLocalEntryTests.Activate(database);
+        var store=new MySqlStateStore(lease);
+        var catalog=new SearchCatalog{Expanded=true};store.BindAssetCarryPolicy(catalog);
+        long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        foreach(int n in new[]{0,1})
+        {
+            var seller=await Create(store,"cloud:"+(81+n),"Equipment"+n,0,0,null,token);
+            ushort owner=seller.Account.Selected!.Id;
+            var original=SearchListing(owner,4,now);
+            var item=original.Item!;
+            var attrs=item.Attributes with {QualitySeed=(uint)(1234+n)};
+            var sold=original with {Item=item with {Attributes=attrs},Status=LocalAuctionStatus.Sold,Revision=1,UnitPrice=100+n};
+            var sale=new LocalAuctionSale(sold.Id,0,500,sold.ItemId,0,1,sold.UnitPrice,5,now-1+n,attrs);
+            var ledger=new LocalAuctionState(5,[SearchListing(owner,2,now),sold])
+                {Market=LocalAuctionMarketRules.Append(LocalAuctionMarketState.Empty,sale)};
+            await SeedSearchAuction(database,owner,ledger,token);
+        }
+        var plan=LocalAuctionQueryRules.Prepare(new(0,0,13006,2,10,10){Client110=true},catalog);
+        var rows=await store.ReadAuctionHistoryAsync(plan,now,token);
+        Check.Equal(2,rows.Length);
+        var display=Client110MarketPackets.Reply(rows.Select(r=>new Client110MarketEntry(
+            LocalAssetsModule.ItemView(r.Item),(uint)r.OccurredAt,(int)r.UnitPrice)).ToArray());
+        for(int n=0;n<2;n++)
+        {
+            int start=2+224*n;
+            Check.Equal(110U,BinaryPrimitives.ReadUInt32LittleEndian(display.AsSpan(start+2)));
+            Check.Equal((uint)(1235-n),BinaryPrimitives.ReadUInt32LittleEndian(display.AsSpan(start+7)));
+            Check.Equal(101-n,BinaryPrimitives.ReadInt32LittleEndian(display.AsSpan(start+220)));
+        }
+    }
+}
