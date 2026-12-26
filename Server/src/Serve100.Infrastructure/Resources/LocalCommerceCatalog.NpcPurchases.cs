@@ -166,7 +166,8 @@ public sealed partial class LocalCommerceCatalog
             Purchase=new(product,payments.ToImmutable(),limits.FirstOrDefault(),(byte)minimumLevel)
             {
                 AdditionalLimits=limits.Skip(1).ToImmutableArray(),RefundProduct=refundProduct,
-                SeparateEquipmentPurchaseLevel=_resources.BudgetPolicy.IsClient110 && equipment && !raidShop
+                SeparateEquipmentPurchaseLevel=_resources.BudgetPolicy.IsClient110 && !raidShop && payments.Count>0
+                    && product.Kind is LocalItemKind.Equipment or LocalItemKind.Weapon
             }
         };
 

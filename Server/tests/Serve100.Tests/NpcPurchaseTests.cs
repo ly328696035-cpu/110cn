@@ -131,6 +131,21 @@ internal static partial class NpcPurchaseTests
         Check.Equal(offer.TemplateId,item.Template.TemplateId);
         Check.Equal((byte)70,item.Template.MinimumLevel);
         Check.Equal((byte)0,item.Location);
+        // Purchase plans leave the new UID for persistence. Use the saved item
+        // for the next command and keep the same UID when the level changes.
+        Check.Equal(Guid.Empty,item.InstanceId);
+        var acquired=item with {InstanceId=Guid.NewGuid()};
+        var saved=plan.Assets with {Items=[acquired]};
+        var wear=new LocalAssetMove(2,0,item.Slot,offer.TemplateId,1,3,item.Template.WornSlot,0,0,uint.MaxValue,0,0)
+            {Client110WearMove=true};
+        Check.Throws<InvalidDataException>(()=>LocalAssetsRules.PlanContainerMove(account,saved,wear));
+        var eligible=plan.Character with {Level=70};
+        var worn=LocalAssetsRules.PlanContainerMove(account with {Selected=eligible,Characters=[eligible]},saved,wear);
+        var ring=LocalItemRules.All(worn.Next).Single();
+        Check.Equal((byte)3,ring.Location);
+        Check.Equal(acquired.InstanceId,ring.InstanceId);
+        var goldOnly=catalog.ResolveNpc(buyer,2,15,400330062).Purchase!;
+        Check.True(goldOnly.Payments.IsEmpty && !goldOnly.SeparateEquipmentPurchaseLevel);
         Check.Throws<InvalidDataException>(()=>LocalNpcPurchaseRules.Plan(account,before with {Gold=99},proof,catalog));
         Check.Throws<InvalidDataException>(()=>LocalNpcPurchaseRules.Plan(account,before with {Items=[stack with {Count=279}]},proof,catalog));
         var explicitLimit=rule with {MinimumLevel=70};
