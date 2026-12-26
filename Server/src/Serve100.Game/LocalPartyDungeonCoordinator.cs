@@ -424,17 +424,12 @@ public sealed partial class LocalPartyDungeonCoordinator(LocalPartyWorld world,I
         ushort partyId,
         Guid expectedGeneration,
         byte preferredSlot,
-        Guid expectedRunId,
-        Guid originalFactOwner,
-        long originalFactEpoch,
-        ImmutableDictionary<uint,LocalDungeonGroundDrop> originalGroundDrops,
+        LocalPartyRejoinState resume,
         CancellationToken token=default)
     {
         var captured=(world.Owner.Snapshot.Get<LocalPartyDungeonWorldState>()??LocalPartyDungeonWorldState.Empty)
             .Cohorts.GetValueOrDefault(expectedGeneration);
-        if(captured is null||captured.Run.RunId!=expectedRunId
-            ||!LocalOperationHopeAdmission.IsOrdinaryPartyRun(captured.Run)
-            ||captured.Run.Phase!=LocalDungeonPhase.Ready||captured.Run.DungeonCleared||captured.PendingGuildEvent is not null)
+        if(captured is null||!resume.CanResume(captured))
             return Rejected(captured?.Roster,"Target shared dungeon run is no longer open for rejoin");
 
         var reservations=new List<SessionReservation>();
@@ -452,18 +447,16 @@ public sealed partial class LocalPartyDungeonCoordinator(LocalPartyWorld world,I
             var topology=owner.Snapshot.Get<LocalPartyWorldState>();
             var current=state.Cohorts.GetValueOrDefault(expectedGeneration);
             if(topology is null||current is null||!SameRoster(current.Roster,captured.Roster)
-                ||current.Run.RunId!=expectedRunId||current.Run.Phase!=LocalDungeonPhase.Ready
-                ||current.Run.DungeonCleared||current.PendingGuildEvent is not null
-                ||!LocalOperationHopeAdmission.IsOrdinaryPartyRun(current.Run))
+                ||!resume.CanResume(current))
                 return Rejected(current?.Roster,"Shared dungeon state changed before rejoin");
 
-            if(!rejoining.IsCurrent(false)||!PeerReady(rejoining))
+            if(!rejoining.IsCurrent()||!PeerReady(rejoining))
                 return Rejected(current.Roster,"Rejoining player P2P endpoint is not ready");
 
             var rejoinReservation=reservations.Single(r=>r.Session==rejoining.Session);
             var rejoinAccount=rejoinReservation.Snapshot.Get<LocalAccountSnapshot>();
             var rejoinExistingRun=rejoinReservation.Snapshot.Get<LocalDungeonState>();
-            if(rejoinAccount?.Selected is not {} rejoinChar||rejoinChar.Id!=rejoining.Character
+            if(rejoinAccount?.Selected is not {} rejoinChar||rejoinChar.Id!=rejoining.Character||rejoinChar.Gameplay.Progression.Hp==0
                 ||(rejoinExistingRun is not null&&rejoinExistingRun.Phase!=LocalDungeonPhase.Idle))
                 return Rejected(current.Roster,"Rejoining character is not idle in town");
 
@@ -471,29 +464,15 @@ public sealed partial class LocalPartyDungeonCoordinator(LocalPartyWorld world,I
             var rejoinAssets=rejoinReservation.Snapshot.Get<LocalAssetsSnapshot>();
             if(rejoinAssets is null||!rejoinAssets.Current(rejoinAccount))
                 rejoinAssets=await assetsStore.ReadAssetsAsync(rejoinAccount,token);
-            var expectedMemberRun=Project(current.Run,rejoinAccount) with
-            {
-                ReceiptOwner=originalFactOwner==Guid.Empty?rejoinAccount.OwnerGuid:originalFactOwner,
-                ReceiptEpoch=originalFactEpoch==0?rejoinAccount.Epoch:originalFactEpoch
-            };
-            if(!current.Run.DeadActors.IsEmpty&&current.Run.Definition is {} def)
-            {
-                foreach(var combatRoom in LocalDungeonStoryLayers.CombatRooms(def))
-                {
-                    int actorOffset=LocalDungeonNavigation.ActorBase(expectedMemberRun with {Room=combatRoom});
-                    for(int mi=0;mi<combatRoom.Monsters.Length;mi++)
-                    {
-                        ushort deadActor=checked((ushort)(actorOffset+mi));
-                        if(current.Run.DeadActors.Contains(deadActor)
-                            &&!rejoinAssets.Receipts.ContainsKey(LocalDungeonCombatRules.DeathKey(expectedMemberRun,combatRoom,deadActor)))
-                            return Rejected(current.Roster,"Party progressed combat while member was offline");
-                    }
-                }
-            }
-
             var partyChange=world.AddDungeonMember(topology,rejoining,partyId,expectedGeneration,preferredSlot);
             if(!partyChange.Accepted||partyChange.Roster is not {} afterRoster||partyChange.Publication is not {} nextTopology)
                 return Rejected(current.Roster,partyChange.Reason??"Party topology rejected rejoin");
+
+            var leader=current.Roster.Members.Single(m=>m.Identity.Session.Id==current.Roster.Leader);
+            var leaderReservation=reservations.Single(r=>r.Session==leader.Identity.Session);
+            var returning=afterRoster.Members.Single(m=>m.Identity==rejoining);
+            if(!SameEntrance(new(leader,leaderReservation),new(returning,rejoinReservation),rejoinChar,false))
+                return Rejected(current.Roster,"Rejoining member must return to the original entrance");
 
             var characters=afterRoster.Members.Select(m=>m.Identity.Character).ToImmutableArray();
             var slots=afterRoster.Members.Select(m=>m.Slot).ToImmutableArray();
@@ -521,15 +500,14 @@ public sealed partial class LocalPartyDungeonCoordinator(LocalPartyWorld world,I
             }
             canonical??=WithUpdatedRoster(current.Run) with {Death=null,DeathCycle=0,LastRevived=false};
 
-            var rejoinedRun=Project(canonical,rejoinAccount) with
+            LocalDungeonState? rejoinedRun;
+            try
             {
-                ReceiptOwner=originalFactOwner==Guid.Empty?rejoinAccount.OwnerGuid:originalFactOwner,
-                ReceiptEpoch=originalFactEpoch==0?rejoinAccount.Epoch:originalFactEpoch,
-                GroundDrops=originalGroundDrops??ImmutableDictionary<uint,LocalDungeonGroundDrop>.Empty,
-                Death=null,
-                DeathCycle=0,
-                LastRevived=false
-            };
+                var peers=current.Roster.Members.Select(m=>reservations.Single(r=>r.Session==m.Identity.Session).Snapshot).ToArray();
+                rejoinedRun=resume.Restore(Project(canonical,rejoinAccount),rejoinAccount,rejoinAssets,peers);
+            }
+            catch(InvalidDataException ex){return Rejected(current.Roster,ex.Message);}
+            if(rejoinedRun is null)return Rejected(current.Roster,"Missing or mismatched party combat evidence");
             projections.Add(new(rejoining,new LocalDungeonOutcome(LocalDungeonStatus.EntryResumed,rejoinAccount,rejoinedRun,Apply:true){Assets=rejoinAssets}));
 
             var nextCohort=current with
@@ -865,6 +843,7 @@ public sealed partial class LocalPartyDungeonCoordinator(LocalPartyWorld world,I
         &&expected.Leader==actual.Leader&&expected.Members.SequenceEqual(actual.Members);
     private static LocalDungeonState Project(LocalDungeonState canonical,LocalAccountSnapshot account,LocalDungeonState? personal=null)=>canonical with
         {Owner=account.OwnerGuid,Epoch=account.Epoch,CharacterId=account.Selected!.Id,RewardLevel=account.Selected.Level,
+            OfflineDeaths=personal?.RunId==canonical.RunId?personal.OfflineDeaths:null,
             ReceiptOwner=personal is {ReceiptOwner:var ro}&&ro!=Guid.Empty&&personal.RunId==canonical.RunId?ro:Guid.Empty,
             ReceiptEpoch=personal is {ReceiptEpoch:var re}&&re!=0&&personal.RunId==canonical.RunId?re:0};
     private static bool SameProjection(LocalDungeonState canonical,LocalDungeonState projected,LocalAccountSnapshot account)

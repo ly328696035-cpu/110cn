@@ -137,6 +137,11 @@ public static class LocalDungeonSettlementRules
         }
         return room.Monsters[index];
     }
+    // Only presence in a committed party scene can establish an offline death.
+    // A missing personal receipt alone is still an error in every validation path.
+    private static bool PersonalDeath(LocalDungeonState run,ushort actor)
+        =>run.DeadActors.Contains(actor)&&run.OfflineDeaths?.Contains(run,actor)!=true;
+
     public static void ValidateConfirmationDeaths(LocalAccountSnapshot account,LocalAssetsSnapshot assets,LocalDungeonState run)
     {
         // 100000xxx 新副本及 110CN 剧情连接迷宫的层内/ACT 收尾死亡收据与普通房 actor 空间重叠，逐条回放会误判；
@@ -149,7 +154,7 @@ public static class LocalDungeonSettlementRules
             for(int i=0;i<room.Monsters.Length;i++)
             {
                 ushort actor=checked((ushort)(offset+i));known.Add(actor);
-                if(!run.DeadActors.Contains(actor))continue;
+                if(!PersonalDeath(run,actor))continue;
                 if(room.Monsters[i].Type>3)throw new InvalidDataException("Unknown category in the committed spawn");
                 LocalDungeonCombatRules.ReadCommittedDeath(account,assets,run,room,actor);
             }
@@ -170,7 +175,7 @@ public static class LocalDungeonSettlementRules
             for(int i=0;i<count;i++)
             {
                 ushort actor=checked((ushort)(offset+i));
-                if(!run.DeadActors.Contains(actor))continue;
+                if(!PersonalDeath(run,actor))continue;
                 var origin=room;
                 if(loadedLayer)
                 {
@@ -455,7 +460,7 @@ public static class LocalDungeonSettlementRules
             for(int i=0;i<candidate.Monsters.Length;i++)
             {
                 ushort actor=checked((ushort)(offset+i));known.Add(actor);
-                if(!run.DeadActors.Contains(actor))continue;
+                if(!PersonalDeath(run,actor))continue;
                 LocalDungeonDeathReceiptResult death;
                 try{death=LocalDungeonCombatRules.ReadCommittedDeath(account,assets,run,candidate,actor);}
                 catch(InvalidDataException ex){throw new InvalidDataException($"Settlement death proof map={candidate.MapId} actor={actor}: {ex.Message}",ex);}

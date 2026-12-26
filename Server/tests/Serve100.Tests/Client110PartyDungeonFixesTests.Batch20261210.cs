@@ -34,6 +34,20 @@ internal static partial class Client110PartyDungeonFixesTests
             TownRosterEmitsN26NonLeaderApplicationRedirectsAndCrossAreaGearSyncsMode0);
         yield return ("110CN Party 2026-12-10 P1-5: C166->N153 live HP% poll and N1662(13B)->C1646(4B)->ACK1646(1B/7B) mid-dungeon disconnect rejoin + clear",
             () => RealtimeC166AndDisconnectedMidDungeonRejoinFullLifecycle(DisconnectState.Current));
+        yield return ("110CN B03 rejoin renews a delivered dungeon prompt when the team returns to town",
+            () => RealtimeC166AndDisconnectedMidDungeonRejoinFullLifecycle(DisconnectState.OldOffer));
+        yield return ("110CN B03 rejoin never treats a lost personal death receipt as a teammate kill",
+            () => RealtimeC166AndDisconnectedMidDungeonRejoinFullLifecycle(DisconnectState.MissingProof));
+        yield return ("110CN B03 rejoin shares an offline kill without granting its experience or drops and settles once",
+            () => RealtimeC166AndDisconnectedMidDungeonRejoinFullLifecycle(DisconnectState.MissedKill));
+        yield return ("110CN B03 rejoin after a paid room transition retains the existing personal room charge",
+            () => RealtimeC166AndDisconnectedMidDungeonRejoinFullLifecycle(DisconnectState.PaidLoading));
+        yield return ("110CN B03 rejoin cannot import unpaid rooms and offers the original team in town",
+            () => RealtimeC166AndDisconnectedMidDungeonRejoinFullLifecycle(DisconnectState.LaterRoom));
+        yield return ("110CN B03 rejoin cannot revive a fallen actor by reconnecting",
+            () => RealtimeC166AndDisconnectedMidDungeonRejoinFullLifecycle(DisconnectState.Dead));
+        yield return ("110CN B03 rejoin does not enter a cleared run and offers the original team in town",
+            () => RealtimeC166AndDisconnectedMidDungeonRejoinFullLifecycle(DisconnectState.Cleared));
         yield return ("110CN Party disconnect rejoin excludes a retired owner after same-character reselection",
             () => RealtimeC166AndDisconnectedMidDungeonRejoinFullLifecycle(DisconnectState.Reselected));
         yield return ("110CN Party disconnect rejoin excludes an obsolete account epoch",
@@ -1048,7 +1062,7 @@ internal static partial class Client110PartyDungeonFixesTests
         Check.True(offers.All(offer => !offer.Current()));
     }
 
-    private enum DisconnectState { Current, Reselected, ChangedEpoch, ReselectedAfterOffer, AckFailure }
+    private enum DisconnectState { Current, Reselected, ChangedEpoch, ReselectedAfterOffer, AckFailure, MissedKill, PaidLoading, LaterRoom, Dead, Cleared, OldOffer, MissingProof }
 
     private static async Task RealtimeC166AndDisconnectedMidDungeonRejoinFullLifecycle(DisconnectState state)
     {
@@ -1105,6 +1119,34 @@ internal static partial class Client110PartyDungeonFixesTests
         Check.Equal((byte)100, n153[3]);
         Check.Equal((byte)45, n153[9]);
 
+        var firstRun = f.Coordinator.For(f.Leader)!.Run;
+        ushort mob0 = LocalDungeonNavigation.ActorBase(firstRun);
+        async Task Kill(ushort mob)
+        {
+            var result = await f.Coordinator.ExecuteAsync(f.Leader, LocalGuildPartyDungeonTests.Death(mob, f.Leader.Character));
+            Check.True(result.Accepted, result.Reason ?? "Shared combat failed");
+        }
+        async Task Move()
+        {
+            byte[] move = new byte[Client110DungeonPackets.MoveRoomRequestBytes];
+            move[0] = 1;
+            Check.Equal("LocalPartyDungeonRoomStarted", (await f.SendAsync(0, 45, move, seq: 1109)).Outcome);
+            await f.SendAsync(0, 37, new byte[8], seq: 1110);
+        }
+        if (state == DisconnectState.MissingProof) await Kill(mob0);
+        if (state == DisconnectState.PaidLoading)
+        {
+            await Kill(mob0);
+            await Move();
+            Check.Equal(LocalDungeonPhase.Loading, f.Coordinator.For(f.Leader)!.Run.Phase);
+        }
+        if (state == DisconnectState.Dead)
+        {
+            var down = new PacketWriter(6).U16(100).U16(100).U16(f.Players[1].Identity.Character).Bytes();
+            await SendThroughFullStackAsync(f, combatRoutes, 1, 40, down, seq: 1108);
+            Check.True(f.Players[1].Session.Snapshot.Get<LocalDungeonState>()!.Death is not null);
+        }
+        var originalRun = f.Players[1].Session.Snapshot.Get<LocalDungeonState>()!;
         // TcpServer cancels and joins the session before invoking party cleanup.
         f.ClearFrames();
         var guest = f.Players[1];
@@ -1125,6 +1167,8 @@ internal static partial class Client110PartyDungeonFixesTests
         await f.Module.ClosedAsync(f.Contexts[1], CancellationToken.None);
         Check.True(f.Core.World.ForDisconnectedSession(guest.Session, 19) is null);
         Check.Equal(1, f.Core.World.For(f.Leader)!.Members.Length);
+
+        if (state == DisconnectState.MissedKill) await Kill(mob0);
 
         // P1 使用新会话 (Epoch + 1) 重登进城，发 C2 + C35 -> 单播收到 13B N1662（老队友 P0 不收 N1662）
         var reconnectedExecutor = new PartySessionExecutor(f.Core.Store, new LocalPartyDungeonCoordinatorTests.Publisher());
@@ -1149,6 +1193,12 @@ internal static partial class Client110PartyDungeonFixesTests
             Selected = reconnectedChar
         };
         var reconnectedAssets = storedP1.Assets with { Owner = reconnectedSession.Id, Epoch = newEpoch };
+        if (state == DisconnectState.MissingProof)
+        {
+            var key = LocalDungeonCombatRules.DeathKey(originalRun,originalRun.Room!,mob0);
+            Check.True(reconnectedAssets.Receipts.ContainsKey(key));
+            reconnectedAssets=reconnectedAssets with {Receipts=reconnectedAssets.Receipts.Remove(key)};
+        }
         f.Core.Store.Accounts[reconnectedAcc.Account] = new(reconnectedAcc, reconnectedAssets);
         await reconnectedPlayer.Publish(
             reconnectedAcc,
@@ -1194,6 +1244,14 @@ internal static partial class Client110PartyDungeonFixesTests
         await f.Module.HandleAsync(ClientPacket(35, new byte[7], 1105), new StubInnerHandler(), reconnectedCtx, CancellationToken.None);
 
         byte[] c1646Ok = new PacketWriter(4).U32(partyId).Bytes();
+        if (state == DisconnectState.Dead)
+        {
+            Check.False(reconnectedSent.Any(p => p.Class == 0 && p.Opcode == Client110PartyPackets.DisconnInfoNoticeOpcode));
+            var denied = await f.Module.HandleAsync(ClientPacket(Client110PartyPackets.RejoinPartyOpcode, c1646Ok, 1106), null, reconnectedCtx, default);
+            Check.Equal("Client110PartyRejoinRejected", denied.Outcome);
+            Check.Equal(1, f.Core.World.For(f.Leader)!.Members.Length);
+            return;
+        }
         if (state is DisconnectState.Reselected or DisconnectState.ChangedEpoch)
         {
             Check.False(reconnectedSent.Any(p => p.Class == 0 && p.Opcode == Client110PartyPackets.DisconnInfoNoticeOpcode));
@@ -1240,6 +1298,48 @@ internal static partial class Client110PartyDungeonFixesTests
             Check.Equal((byte)2, sync.Body[9]);
             return;
         }
+        if (state == DisconnectState.MissingProof)
+        {
+            var denied = await f.Module.HandleAsync(ClientPacket(Client110PartyPackets.RejoinPartyOpcode, c1646Ok, 1106), null, reconnectedCtx, default);
+            Check.Equal("Client110PartyRejoinRejected",denied.Outcome);
+            Check.Equal(1,f.Core.World.For(f.Leader)!.Members.Length);
+            return;
+        }
+        if (state is DisconnectState.LaterRoom or DisconnectState.Cleared or DisconnectState.OldOffer)
+        {
+            await Kill(mob0);
+            await Move();
+            var advanced = f.Coordinator.For(f.Leader)!.Run;
+            Check.Equal(LocalDungeonPhase.Ready, advanced.Phase);
+            if (state == DisconnectState.Cleared)
+            {
+                await Kill(LocalDungeonNavigation.ActorBase(advanced));
+                Check.True(f.Coordinator.For(f.Leader)!.Run.DungeonCleared);
+            }
+            if (state != DisconnectState.OldOffer)
+            {
+                var denied = await f.Module.HandleAsync(ClientPacket(Client110PartyPackets.RejoinPartyOpcode, c1646Ok, 1107), null, reconnectedCtx, default);
+                Check.Equal("Client110PartyRejoinRejected", denied.Outcome);
+            }
+            Check.Equal(1, f.Core.World.For(f.Leader)!.Members.Length);
+            await f.Module.HandleAsync(ClientPacket(35, new byte[7], 1108), new StubInnerHandler(), reconnectedCtx, default);
+            Check.False(reconnectedSent.Any(p=>p.Opcode==Client110PartyPackets.DisconnInfoNoticeOpcode));
+            var leave=await f.Coordinator.ExecuteAsync(f.Leader,new LocalDungeonReturnCommand());
+            Check.True(leave.Accepted, leave.Reason??"Return to town failed");
+            // The return publishes a recovery barrier. Only completed town placement may accept the member.
+            var leaderSession=f.Players[0].Session;
+            var townRestore=await new LocalRevivalExecutor(f.Core.Store,new FoundationExecutor())
+                .ExecuteAsync(new LocalTownRecoveryConfirmedCommand(),new(leaderSession.Id,leaderSession.Snapshot),default);
+            var restored=(LocalTownRecoveryOutcome)townRestore.Outcome!;
+            Check.True(restored.Restored);
+            await f.Players[0].Publish(restored.StateChanges.ToArray());
+            await f.Module.HandleAsync(ClientPacket(35, new byte[7], 1109), new StubInnerHandler(), reconnectedCtx, default);
+            Check.Equal(1,reconnectedSent.Count(p=>p.Opcode==Client110PartyPackets.DisconnInfoNoticeOpcode));
+            var town = await f.Module.HandleAsync(ClientPacket(Client110PartyPackets.RejoinPartyOpcode, c1646Ok, 1110), null, reconnectedCtx, default);
+            Check.Equal("Client110PartyRejoinedInTown",town.Outcome);
+            Check.True(LocalItemRules.SameAssets(reconnectedAssets,reconnectedSession.Snapshot.Get<LocalAssetsSnapshot>()!));
+            return;
+        }
         var rejoinRes = await f.Module.HandleAsync(ClientPacket(Client110PartyPackets.RejoinPartyOpcode, c1646Ok, 1106), null, reconnectedCtx, CancellationToken.None);
         Check.Equal("Client110PartyRejoinedInDungeon", rejoinRes.Outcome);
         Check.True(offerCurrent?.Invoke() == false);
@@ -1275,16 +1375,22 @@ internal static partial class Client110PartyDungeonFixesTests
         Check.Equal((uint)partyId, BinaryPrimitives.ReadUInt32LittleEndian(ack1646Fail.AsSpan(3, 4)));
 
         // 重连归队后全队继续杀怪切 Boss 房通关并完成 C46 结算（验证跨新会话/新 Epoch 入场收据 100% 校验通过）
-        var room0 = f.Coordinator.For(f.Leader)!.Run;
-        ushort mob0 = LocalDungeonNavigation.ActorBase(room0);
-        Check.True((await f.Coordinator.ExecuteAsync(f.Leader, LocalGuildPartyDungeonTests.Death(mob0, f.Leader.Character))).Accepted);
-
-        byte[] moveBoss = new byte[Client110DungeonPackets.MoveRoomRequestBytes];
-        moveBoss[0] = 1;
-        moveBoss[1] = 0;
-        Check.Equal("LocalPartyDungeonRoomStarted", (await f.SendAsync(0, 45, moveBoss, seq: 1109)).Outcome);
-        await f.SendAsync(0, 37, new byte[8], seq: 1110);
-        await f.Module.HandleAsync(ClientPacket(37, new byte[8], 1111), null, reconnectedCtx, CancellationToken.None);
+        Check.True(LocalItemRules.SameAssets(reconnectedAssets,reconnectedSession.Snapshot.Get<LocalAssetsSnapshot>()!));
+        Check.True(originalRun.MonsterExperienceTotals.SequenceEqual(rejoinedRun.MonsterExperienceTotals));
+        Check.Equal(reconnectedChar.Gameplay.Progression.Fatigue,
+            reconnectedSession.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay.Progression.Fatigue);
+        if (state == DisconnectState.MissedKill)
+        {
+            Check.True(rejoinedRun.DeadActors.Contains(mob0));
+            Check.False(reconnectedAssets.Receipts.ContainsKey(LocalDungeonCombatRules.DeathKey(rejoinedRun, firstRun.Room!, mob0)));
+            Check.Equal(0u,LocalDungeonSettlementRules.RewardWeight(reconnectedAcc,reconnectedAssets,rejoinedRun));
+        }
+        else if(state!=DisconnectState.PaidLoading)await Kill(mob0);
+        if(state!=DisconnectState.PaidLoading)
+        {
+            await Move();
+            await f.Module.HandleAsync(ClientPacket(37, new byte[8], 1111), null, reconnectedCtx, CancellationToken.None);
+        }
 
         var bossRun = f.Coordinator.For(f.Leader)!.Run;
         ushort bossActor = LocalDungeonNavigation.ActorBase(bossRun);

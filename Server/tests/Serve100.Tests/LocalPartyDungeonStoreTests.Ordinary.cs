@@ -5,7 +5,7 @@ namespace Serve100.Tests;
 
 internal static partial class LocalPartyDungeonStoreTests
 {
-    private static async Task OrdinaryPartyDeath(bool checkpoint, uint dungeonId = 42, bool countsForBladeDaily = false)
+    private static async Task OrdinaryPartyDeath(bool checkpoint, uint dungeonId = 42, bool countsForBladeDaily = false, bool rejoin = false)
     {
         await using var first=new GameSession(16,new LocalPartyDungeonCoordinatorTests.Publisher());
         await using var second=new GameSession(16,new LocalPartyDungeonCoordinatorTests.Publisher());
@@ -115,30 +115,69 @@ internal static partial class LocalPartyDungeonStoreTests
         }
         foreach(var player in players)await Call(player.Identity,new LocalDungeonLoadedCommand());
         var run=coordinator.For(leader)!.Run;
-        var death=LocalGuildPartyDungeonTests.Death(run.ActorFirst,players[1].Identity.Character);
-        string before=await fixture.Facts();
-        await fixture.Sql($"CREATE TRIGGER fail_ordinary_member BEFORE UPDATE ON local_entry_characters FOR EACH ROW BEGIN IF OLD.id={players[1].Identity.Character} THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='ordinary rollback'; END IF; END");
-        try
+        await using var loginSession=rejoin?new GameSession(16,new LocalPartyDungeonCoordinatorTests.Publisher()):null;
+        if(rejoin)
         {
-            var failure=await coordinator.ExecuteAsync(players[1].Identity,death,fixture.Token);
-            Check.True(!failure.Accepted);
-            Check.Equal(before,await fixture.Facts());
-            Check.True(players.All(p=>p.Session.Snapshot.Get<LocalDungeonState>()!.DeadActors.IsEmpty));
+            var guest=players[1];
+            var party=world.For(leader)!;
+            var old=guest.Session.Snapshot.Get<LocalDungeonState>()!;
+            var resume=LocalPartyRejoinState.Capture(guest.Account,old)!;
+            var prior=guest.Account;
+            second.Cancel();
+            await second.Completion.WaitAsync(fixture.Token);
+            Check.True((await coordinator.CloseAsync(second.Id,fixture.Token)).Accepted);
+            await fixture.Store.ReleaseOwnerAsync(second.Id,fixture.Token);
+            await Call(leader,LocalGuildPartyDungeonTests.Death(run.ActorFirst,leader.Character));
+            LocalAccountSnapshot login;
+            using(var owner=await fixture.Store.PrepareLoginAsync(loginSession!.Id,prior.Account,fixture.Token))
+            {owner.Commit();login=owner.Proposed;}
+            using(var select=await fixture.Store.PrepareSaveAsync(login,login with
+                {Phase=LocalEntryPhase.TownReady,Selected=login.Characters.Single()},false,fixture.Token))
+            {select.Commit();login=select.Proposed;}
+            var bag=await fixture.Store.ReadAssetsAsync(login,fixture.Token);
+            Check.Equal(prior.Selected!.Id,login.Selected!.Id);
+            Check.True(login.Epoch>prior.Epoch);
+            var returned=players[1]=new LocalPartyDungeonCoordinatorTests.Player(loginSession);
+            await returned.Publish(login,bag,LocalDungeonState.Empty,new LocalChannelState(LocalChannelKind.Town){SelectionGeneration=2});
+            var facts=await fixture.Facts();
+            var rejoined=await coordinator.RejoinOrdinaryAsync(returned.Identity,party.Id,party.Generation,1,resume,fixture.Token);
+            Check.True(rejoined.Accepted,rejoined.Reason??"Missing rejoin");
+            Check.Equal(facts,await fixture.Facts());
+            var restored=loginSession.Snapshot.Get<LocalDungeonState>()!;
+            Check.Equal(old.FactOwner,restored.FactOwner);
+            Check.Equal(old.FactEpoch,restored.FactEpoch);
+            Check.True(restored.GroundDrops.IsEmpty&&restored.DeadActors.Contains(run.ActorFirst));
+            Check.True(first.Snapshot.Get<LocalDungeonState>()!.GroundDrops.Count>0);
+            Check.False(bag.Receipts.ContainsKey(LocalDungeonCombatRules.DeathKey(restored,run.Room!,run.ActorFirst)));
+            Check.Equal(0u,LocalDungeonSettlementRules.RewardWeight(login,bag,restored));
         }
-        finally{await fixture.Sql("DROP TRIGGER fail_ordinary_member");}
-        await Call(players[1].Identity,death);
-        string committed=await fixture.Facts();
-        await Call(leader,death);
-        Check.Equal(committed,await fixture.Facts());
-        foreach(var player in players)
+        else
         {
-            var cold=fixture.Cold();
-            var account=await cold.ReadLocalEntryAsync(player.Account.OwnerGuid,player.Account.Epoch,fixture.Token);
-            var assets=await cold.ReadAssetsAsync(account,fixture.Token);
-            var current=player.Session.Snapshot.Get<LocalDungeonState>()!;
-            var receipt=LocalDungeonCombatRules.ReadCommittedDeath(account,assets,current,current.Room!,run.ActorFirst);
-            Check.Equal(1,receipt.Drops.Length);
-            Check.True(current.DeadActors.Contains(run.ActorFirst));
+            var death=LocalGuildPartyDungeonTests.Death(run.ActorFirst,players[1].Identity.Character);
+            string before=await fixture.Facts();
+            await fixture.Sql($"CREATE TRIGGER fail_ordinary_member BEFORE UPDATE ON local_entry_characters FOR EACH ROW BEGIN IF OLD.id={players[1].Identity.Character} THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='ordinary rollback'; END IF; END");
+            try
+            {
+                var failure=await coordinator.ExecuteAsync(players[1].Identity,death,fixture.Token);
+                Check.True(!failure.Accepted);
+                Check.Equal(before,await fixture.Facts());
+                Check.True(players.All(p=>p.Session.Snapshot.Get<LocalDungeonState>()!.DeadActors.IsEmpty));
+            }
+            finally{await fixture.Sql("DROP TRIGGER fail_ordinary_member");}
+            await Call(players[1].Identity,death);
+            string committed=await fixture.Facts();
+            await Call(leader,death);
+            Check.Equal(committed,await fixture.Facts());
+            foreach(var player in players)
+            {
+                var cold=fixture.Cold();
+                var account=await cold.ReadLocalEntryAsync(player.Account.OwnerGuid,player.Account.Epoch,fixture.Token);
+                var assets=await cold.ReadAssetsAsync(account,fixture.Token);
+                var current=player.Session.Snapshot.Get<LocalDungeonState>()!;
+                var receipt=LocalDungeonCombatRules.ReadCommittedDeath(account,assets,current,current.Room!,run.ActorFirst);
+                Check.Equal(1,receipt.Drops.Length);
+                Check.True(current.DeadActors.Contains(run.ActorFirst));
+            }
         }
         if (checkpoint) return;
         async Task CheckProgress(int expected)
@@ -153,7 +192,7 @@ internal static partial class LocalPartyDungeonStoreTests
                 Check.Equal((ushort)expected, state.Slots[3].Progress);
                 var blade = (await cold.ReadClient110GrowthSupportAsync(p.Account, fixture.Token))!.SongOfBlade851.GetProgress(p.Identity.Character);
                 Check.Equal(countsForBladeDaily ? expected : 0, blade.GetProgress(17));
-                Check.Equal(dungeonId == 100002950 ? expected + 1 : 0, blade.GetProgress(22));
+                Check.Equal(dungeonId == 100002950 ? expected + (rejoin&&p==players[1]?0:1) : 0, blade.GetProgress(22));
             }
         }
         await Call(leader, new LocalDungeonMoveCommand(1, 0));
@@ -174,7 +213,7 @@ internal static partial class LocalPartyDungeonStoreTests
         Check.True(clear.Members.Length == 2 && clear.Members.All(m => m.ClearProgress is
             { Attendance.Weekly2208.DungeonClearCount: 1, Weekly: not null, Growth: not null }));
         foreach (var m in clear.Members)
-            Check.Equal(dungeonId == 100002950 ? 2 : 0, m.ClearProgress!.Growth!.SongOfBlade851.GetProgress(m.Identity.Character).GetProgress(22));
+            Check.Equal(dungeonId == 100002950 ? (rejoin&&m.Identity==players[1].Identity?1:2) : 0, m.ClearProgress!.Growth!.SongOfBlade851.GetProgress(m.Identity.Character).GetProgress(22));
         await CheckProgress(1);
         await Call(leader, boss);
         await CheckProgress(1);

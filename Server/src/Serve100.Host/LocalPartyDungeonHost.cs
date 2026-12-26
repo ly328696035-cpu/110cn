@@ -278,21 +278,16 @@ public sealed partial class LocalPartyDungeonHost(LocalPartyWorld world,LocalPar
 
     internal bool HasActiveCohort(Guid partyGeneration)=>coordinator.HasCohort(partyGeneration);
 
-    internal bool CanOfferRejoin(LocalPartyRoster roster,Guid runId)
-        =>runId!=Guid.Empty&&coordinator.For(roster.Members[0].Identity) is {PendingGuildEvent:null} cohort
-            &&cohort.Roster.Generation==roster.Generation&&cohort.Run.RunId==runId
-            &&cohort.Run.Phase==LocalDungeonPhase.Ready&&!cohort.Run.DungeonCleared
-            &&LocalOperationHopeAdmission.IsOrdinaryPartyRun(cohort.Run);
+    internal bool CanOfferRejoin(LocalPartyRoster roster,LocalPartyRejoinState? resume)
+        =>resume is not null&&coordinator.For(roster.Members[0].Identity) is {} cohort
+            &&cohort.Roster.Generation==roster.Generation&&resume.CanResume(cohort);
 
     internal async ValueTask<(bool Accepted,string? Reason)> TryRejoinOrdinaryDungeonAsync(
         LocalPartyIdentity rejoining,
         ushort partyId,
         Guid expectedGeneration,
         byte preferredSlot,
-        Guid expectedRunId,
-        Guid originalFactOwner,
-        long originalFactEpoch,
-        System.Collections.Immutable.ImmutableDictionary<uint,LocalDungeonGroundDrop> originalGroundDrops,
+        LocalPartyRejoinState resume,
         RouteContext source,
         ushort sequence,
         Action<LocalPartyChange,RouteContext> publishPartyToActivePeers,
@@ -304,7 +299,7 @@ public sealed partial class LocalPartyDungeonHost(LocalPartyWorld world,LocalPar
         try
         {
             var result=await coordinator.RejoinOrdinaryAsync(
-                rejoining,partyId,expectedGeneration,preferredSlot,expectedRunId,originalFactOwner,originalFactEpoch,originalGroundDrops,token);
+                rejoining,partyId,expectedGeneration,preferredSlot,resume,token);
             if(!result.Accepted||result.Roster is not {} afterRoster)
                 return (false,result.Reason);
 
@@ -351,7 +346,7 @@ public sealed partial class LocalPartyDungeonHost(LocalPartyWorld world,LocalPar
                 var synthetic=new WirePacket(TransportKind.Game,PacketDirection.ClientToServer,1,Client110PartyPackets.RejoinPartyOpcode,0,false,[],[]);
                 await SendClient110DungeonAsync(synthetic,resumed,capture,0,isRequester:false,partyChanged:true,afterRoster,source,token);
             }
-            Queue(source,rejoinFrames,()=>rejoining.IsCurrent(false)&&coordinator.For(rejoining)?.Run.RunId==expectedRunId);
+            Queue(source,rejoinFrames,()=>rejoining.IsCurrent(false)&&coordinator.For(rejoining)?.Run.RunId==resume.RunId);
             return (true,null);
         }
         finally

@@ -26,12 +26,12 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
     private static readonly TimeSpan DisconnectedTicketTtl=TimeSpan.FromMinutes(3);
     // A send completion belongs only to this offer. A late callback cannot mark a
     // replacement selection or a later attempt as delivered.
-    private sealed class RejoinOffer(long version)
+    private sealed class RejoinOffer(long version,bool dungeon)
     {
         public long RosterVersion {get;}=version;
         private const int Queued=0,Sent=1,Dropped=2;
         private int _state;
-        public bool Covers(long currentVersion)=>Volatile.Read(ref _state) switch
+        public bool Covers(long currentVersion,bool inDungeon)=>dungeon==inDungeon&&Volatile.Read(ref _state) switch
         {
             Sent=>true,Queued=>RosterVersion==currentVersion,_=>false
         };
@@ -54,10 +54,7 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
         Guid PartyGeneration,
         byte OriginalSlot,
         int ChannelId,
-        Guid OriginalRunId,
-        Guid OriginalFactOwner,
-        long OriginalFactEpoch,
-        ImmutableDictionary<uint,LocalDungeonGroundDrop> OriginalGroundDrops,
+        LocalPartyRejoinState? Resume,
         DateTimeOffset ExpiresAt)
     {
         // Retain the selection across retryable refusals even when the old prompt is released.
@@ -236,8 +233,6 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
             &&snapshot.Get<LocalAccountSnapshot>() is {Account:{Length:>0} accName,Selected:{Id:>0} selChar} account)
         {
             var beforeRun=snapshot.Get<LocalDungeonState>();
-            bool activeRun=beforeRun is {Phase:LocalDungeonPhase.Loading or LocalDungeonPhase.Ready}
-                &&beforeRun.RunId!=Guid.Empty&&beforeRun.Current(account);
             pendingTicket=new(
                 accName,
                 selChar.Id,
@@ -247,10 +242,7 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
                 beforeRoster.Generation,
                 closingMember.Slot,
                 context.ChannelId,
-                activeRun?beforeRun!.RunId:Guid.Empty,
-                activeRun?beforeRun!.FactOwner:Guid.Empty,
-                activeRun?beforeRun!.FactEpoch:0,
-                activeRun?beforeRun!.GroundDrops:ImmutableDictionary<uint,LocalDungeonGroundDrop>.Empty,
+                LocalPartyRejoinState.Capture(account,beforeRun),
                 DateTimeOffset.UtcNow.Add(DisconnectedTicketTtl));
         }
         if(raids is not null)await raids.CloseAsync(context,token);
@@ -801,13 +793,14 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
         }
         if(liveParty.Members.Length>=liveParty.Settings.Capacity||ticket.ChannelId!=context.ChannelId)return;
         var selection=(context.Session.Id,recipient.Epoch,recipient.SelectionGeneration);
-        if(ticket.Recipient==selection&&ticket.Offer is {} previous&&previous.Covers(liveParty.Version))return;
+        bool inDungeon=dungeons?.HasActiveCohort(liveParty.Generation)==true;
+        if(ticket.Recipient==selection&&ticket.Offer is {} previous&&previous.Covers(liveParty.Version,inDungeon))return;
         if(ticket.WaitForEndpoints&&!ReadyPeers(context,recipient,liveParty.Members[0].Identity))return;
-        bool CanOffer(LocalPartyRoster roster)=>dungeons is not null&&dungeons.HasActiveCohort(roster.Generation)
-            ?dungeons.CanOfferRejoin(roster,ticket.OriginalRunId)
-            :roster.Members.All(member=>member.Identity.IsCurrent());
+        bool CanOffer(LocalPartyRoster roster)=>inDungeon
+            ?dungeons!.CanOfferRejoin(roster,ticket.Resume)
+            :dungeons?.HasActiveCohort(roster.Generation)!=true&&roster.Members.All(member=>member.Identity.IsCurrent());
         if(!CanOffer(liveParty))return;
-        var offer=new RejoinOffer(liveParty.Version);
+        var offer=new RejoinOffer(liveParty.Version,inDungeon);
         // A queued retry may still be dropped. Keep its C2 requirement until confirmation.
         var queued=ticket with {Recipient=selection,Offer=offer};
         byte[] n1662=Frame(Client110PartyPackets.DisconnInfoNoticeOpcode,
@@ -893,23 +886,20 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
         // 分支 A：原队伍正在共享普通地下城战斗中 -> 原子归队并切入当前房间
         if(dungeons is not null&&dungeons.HasActiveCohort(liveParty.Generation))
         {
-            if(ticket.OriginalRunId==Guid.Empty)
+            if(ticket.Resume is not {} resume)
             {
                 ReleaseOffer();
                 await Reply(context,Client110PartyPackets.RejoinPartyOpcode,packet.Sequence,
                     Client110PartyPackets.RejoinPartyRejected110(21,partyKey),token);
-                await Notice(context,"队伍已开启新一局地下城，请等待队友返回城镇后再加入。",token);
-                return new("Client110PartyRejoinRejected","Party entered a new run without this member");
+                await Notice(context,"当前无法返回原副本，请等队友回城后再归队。",token);
+                return new("Client110PartyRejoinRejected","No resumable dungeon for this member");
             }
             var (rejoinedInDungeon,rejoinFailReason)=await dungeons.TryRejoinOrdinaryDungeonAsync(
                 identity,
                 ticket.PartyId,
                 ticket.PartyGeneration,
                 ticket.OriginalSlot,
-                ticket.OriginalRunId,
-                ticket.OriginalFactOwner,
-                ticket.OriginalFactEpoch,
-                ticket.OriginalGroundDrops,
+                resume,
                 context,
                 packet.Sequence,
                 Publish,
@@ -917,10 +907,10 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
                 token);
             if(!rejoinedInDungeon)
             {
-                if(!dungeons.CanOfferRejoin(liveParty,ticket.OriginalRunId))ReleaseOffer();
+                ReleaseOffer();
                 await Reply(context,Client110PartyPackets.RejoinPartyOpcode,packet.Sequence,
                     Client110PartyPackets.RejoinPartyRejected110(21,partyKey),token);
-                await Notice(context,"队伍当前正处于过图或结算阶段，请稍后再试。",token);
+                await Notice(context,"请等队友完成过图后再试。若已结算或错过需要疲劳的房间，请等队友回城后归队。",token);
                 return new("Client110PartyRejoinRejected",rejoinFailReason??"Active shared dungeon is transitioning or settling");
             }
             _disconnectedTickets.TryRemove(new(key,ticket));

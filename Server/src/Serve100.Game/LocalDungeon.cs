@@ -269,6 +269,7 @@ public sealed record LocalDungeonState(Guid Owner, long Epoch, ushort CharacterI
     [JsonIgnore] public LocalDungeonDamage? Damage { get; init; }
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public Guid ReceiptOwner {get;init;}
+    [JsonIgnore] internal LocalOfflinePartyDeaths? OfflineDeaths {get;init;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public long ReceiptEpoch {get;init;}
     [JsonIgnore] public Guid FactOwner=>ReceiptOwner==Guid.Empty?Owner:ReceiptOwner;

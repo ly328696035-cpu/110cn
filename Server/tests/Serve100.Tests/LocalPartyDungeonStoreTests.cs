@@ -19,6 +19,8 @@ internal static partial class LocalPartyDungeonStoreTests
         yield return("110CN Noblesse MySQL rolls back secondary mail and commits both recipients, board and reward count once", NoblesseRewardCosts);
         yield return("Ordinary party MySQL shared death rolls back every member and replays committed receipts after cold read",()=>OrdinaryPartyDeath(false, 100002950, countsForBladeDaily:true));
         yield return("Ordinary party MySQL unrelated clear preserves other counters without Song of Blade daily 17",()=>OrdinaryPartyDeath(false));
+        yield return("110CN B03 MySQL party rejoin after offline combat preserves personal loot and independent weekly kill credit",
+            ()=>OrdinaryPartyDeath(false,100002950,countsForBladeDaily:true,rejoin:true));
         yield return("Ordinary party MySQL formal entry retires old solo checkpoint atomically and rollback preserves it",()=>OrdinaryPartyDeath(checkpoint:true));
         yield return("Party dungeon MySQL checkpoint retirement requires frozen admission and rejects creation replacement and non-entry costs",CheckpointAdmission);
         yield return("Wisdom party MySQL rolls back last member failure and cold reads each admission once",WisdomPartyCosts);
