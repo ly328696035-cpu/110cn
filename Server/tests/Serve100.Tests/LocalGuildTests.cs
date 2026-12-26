@@ -94,6 +94,9 @@ internal static partial class LocalGuildTests
         yield return("110CN B256 guild queued packet count tolerates movement",()=>PacketNotice(false));
         yield return("110CN B257 guild cancel cannot remove another hall station craft",()=>StationCancel(false));
         yield return("110CN B257 guild cancel accepts the station that started the craft",()=>StationCancel(true));
+        yield return("110CN guild craft cancellation after guardian stone upgrade",()=>UpgradedCraftCancel(true));
+        yield return("110CN guild craft cancellation after guardian sprite upgrade",()=>UpgradedCraftCancel(false));
+        yield return("110CN guild craft cancellation preserves completed and unrelated recipes",CraftCancelBoundaries);
         yield return("110CN B258 guild hall refresh with another guild snapshot withholds member data",()=>RefreshHall(false));
         yield return("110CN B258 guild hall refresh with a current roster sends member data",()=>RefreshHall(true));
         yield return("110CN B259 guild a role switch during contribution lookup prevents stale rewards",()=>ClearCredit(true));
@@ -713,6 +716,64 @@ internal static partial class LocalGuildTests
         Check.Equal("Client110GuildHallChanged", (await Hall(player, 4, 1004, npc: stone)).Outcome);
         await Hall(player, 5, 1004, npc: same ? stone : Client110GuildRules.GuardianSpriteNpcId);
         Check.Equal(same ? 0 : 1, player.Store.Read(7, GuildNow, rec => rec.CommonBenefits.Count));
+    }
+
+    private static async Task UpgradedCraftCancel(bool common)
+    {
+        await using var player = new GuildClient();
+        await player.Select();
+        uint npc = common ? Client110GuildRules.GuardianStoneNpcId : Client110GuildRules.GuardianSpriteNpcId;
+        uint other = common ? Client110GuildRules.GuardianSpriteNpcId : Client110GuildRules.GuardianStoneNpcId;
+        uint original = common ? 1004u : 2001u, current = common ? 1009u : 2003u;
+        var upgraded = GuildNow.AddMinutes(1);
+        player.Store.Mutate(7, GuildNow, rec =>
+        {
+            rec.Npcs[npc].UpgradeEndsAt = upgraded.ToUnixTimeSeconds();
+            rec.PublicFunds = 50000;
+            return Client110GuildStateStore.EnsureMember(rec, 2, "Cinema", GuildNow).GuildCoin = 1000;
+        });
+        Check.Equal("Client110GuildHallChanged", (await Hall(player, 4, original, npc: npc)).Outcome);
+        Check.Equal("Client110GuildHallRejected", (await Hall(player, 5, current, npc: npc)).Outcome);
+        Check.Equal("Client110GuildHallRejected", (await Hall(player, 5, current, upgraded, npc: other)).Outcome);
+        if (common)
+        {
+            var demoted = player.Guild with { Members = [player.Guild.Members[0] with { Grade = 4 }] };
+            Check.Equal("Client110GuildHallRejected", (await Hall(player, 5, current, upgraded, demoted)).Outcome);
+        }
+        Check.Equal(original, player.Store.Read(7, upgraded, rec =>
+            (common ? rec.CommonBenefits : rec.Members[2].IndividualBenefits).Single().BenefitId));
+        player.Frames.Clear();
+        Check.Equal("Client110GuildHallChanged", (await Hall(player, 5, current, upgraded, npc: common ? npc : 0)).Outcome);
+        Check.Bytes(Client110GuildHallPackets.BenefitInfo(original, 0, 0), player.Frames.Single(f => f.Opcode == 1820).Body);
+        Check.True(player.Frames.Any(f => f.Opcode == 1821));
+        Check.Equal("Client110GuildHallRejected", (await Hall(player, 5, current, upgraded)).Outcome);
+        var after = player.Store.Read(7, upgraded, rec => rec);
+        Check.Equal(0, (common ? after.CommonBenefits : after.Members[2].IndividualBenefits).Count);
+        Check.Equal(common ? 40000u : 50000u, after.PublicFunds);
+        Check.Equal(common ? 1000u : 600u, after.Members[2].GuildCoin);
+        Check.Equal("Client110GuildHallChanged", (await Hall(player, 4, current, upgraded)).Outcome);
+        Check.Equal("Client110GuildHallRejected", (await Hall(player, 5, original, upgraded)).Outcome);
+        Check.Equal("Client110GuildHallChanged", (await Hall(player, 5, current, upgraded)).Outcome);
+    }
+
+    private static async Task CraftCancelBoundaries()
+    {
+        await using var player = new GuildClient();
+        await player.Select();
+        player.Store.Mutate(7, GuildNow, rec =>
+        {
+            rec.PublicFunds = 50000;
+            rec.Npcs[Client110GuildRules.GuardianStoneNpcId].Level = 2;
+            return Client110GuildStateStore.EnsureMember(rec, 2, "Cinema", GuildNow).GuildCoin = 500;
+        });
+        Check.Equal("Client110GuildHallChanged", (await Hall(player, 4, 7001)).Outcome);
+        Check.Equal("Client110GuildHallRejected", (await Hall(player, 5, 7002)).Outcome);
+        Check.Equal("Client110GuildHallChanged", (await Hall(player, 5, 7001)).Outcome);
+        Check.Equal("Client110GuildHallChanged", (await Hall(player, 4, 1004)).Outcome);
+        var end = GuildNow.AddDays(1);
+        Check.Equal("Client110GuildHallRejected", (await Hall(player, 5, 1009, end)).Outcome);
+        Check.Equal(1u, player.Store.Read(7, end, rec => rec.GuildCrystal));
+        Check.Equal(0, player.Store.Read(7, end, rec => rec.CommonBenefits.Count));
     }
 
     private static async Task RefreshHall(bool current)
