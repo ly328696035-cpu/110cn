@@ -53,7 +53,8 @@ internal static class Client110EntrySyncPipeline
         Client110GrowthSupportCatalogData? growthSupportCatalog = null,
         ILocalExpertJobCatalog? expertJobs = null,
         IClient110AdvancedDungeonStore? elvenmereStore = null,
-        Client110SocialModule.TownAudience? skinAudience = null)
+        Client110SocialModule.TownAudience? skinAudience = null,
+        Client110FarmCatalogSnapshot? farmCatalog = null)
     {
         ArgumentNullException.ThrowIfNull(builder);
         ArgumentNullException.ThrowIfNull(mallGiftProjector);
@@ -75,7 +76,7 @@ internal static class Client110EntrySyncPipeline
                         unlockSpecialChannelQuests,
                         enableAuctionState,
                         returnCatalog, achievementEnabled, stormCastleAdventureFame, adventureCollectionEnabled,
-                        dungeonAndLifeStore, monsterCollectionCatalog, itemDictionaryBookmarkEnabled, skinStorageEnabled,
+                        dungeonAndLifeStore, farmCatalog, monsterCollectionCatalog, itemDictionaryBookmarkEnabled, skinStorageEnabled,
                         attendanceCatalog, festivalCatalog, battlePass, clock, growthSupportCatalog, expertJobs, elvenmereStore, skinAudience));
                 IFrameHandler guildWrapped = guildLifecycle is null && guildExtStore is null
                     ? gatedCore
@@ -127,6 +128,7 @@ internal static class Client110EntrySyncPipeline
         Client110ReturnCatalog? returnCatalog, bool achievementEnabled,
         uint? stormCastleAdventureFame, bool adventureCollectionEnabled,
         IClient110DungeonAndLifeStore? dungeonAndLifeStore,
+        Client110FarmCatalogSnapshot? farmCatalog,
         Client110MonsterCollectionCatalog? monsterCollectionCatalog,
         bool itemDictionaryBookmarkEnabled,
         bool skinStorageEnabled,
@@ -236,7 +238,7 @@ internal static class Client110EntrySyncPipeline
                 await Client110ReturnModule.ProjectAsync(packet, effectiveContext, returnCatalog, token);
             if (dungeonAndLifeStore is not null && (LocalEntryModule.IsInitialTownProjection(result)
                 || beforeAccount?.Phase != LocalEntryPhase.TownReady))
-                await Client110DungeonAndLifeModule.ProjectEntryAsync(effectiveContext, packet.Sequence, dungeonAndLifeStore, token);
+                await Client110DungeonAndLifeModule.ProjectEntryAsync(effectiveContext, packet.Sequence, dungeonAndLifeStore, token, farmCatalog);
             if (skinStorageEnabled && (LocalEntryModule.IsInitialTownProjection(result)
                 || result.Outcome == "LocalEntrySpecialLobbyLoading"
                 || beforeAccount?.Phase != LocalEntryPhase.TownReady))

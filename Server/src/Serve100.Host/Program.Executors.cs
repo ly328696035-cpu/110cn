@@ -119,6 +119,8 @@ public static partial class Program
         executor=new LocalAuraSkinExecutor(assets,services.GetRequiredService<LocalAuraSkinCatalog>(),executor);
         executor=new LocalAvatarConversionExecutor(assets,services.GetRequiredService<LocalAvatarConversionCatalog>(),executor);
         executor=new LocalPetEvolutionExecutor(assets,services.GetRequiredService<LocalPetEvolutionCatalog>(),executor);
+        if (assets is IClient110FarmStore farm && services.GetService<Client110FarmCatalogSnapshot>() is { } farmCatalog)
+            executor = new Client110FarmExecutor(farm, farmCatalog, executor, TimeProvider.System);
         executor=new LocalAvatarCompoundExecutor(assets,services.GetRequiredService<LocalAvatarCompoundCatalog>(),executor);
         executor=new LocalAbsoluteAvatarExecutor(assets,services.GetRequiredService<LocalAbsoluteAvatarCatalog>(),executor);
         executor=new LocalAvatarDisassemblyExecutor(assets,services.GetRequiredService<LocalAvatarDisassemblyCatalog>(),executor);

@@ -87,7 +87,7 @@ public sealed partial class LocalEquipmentCraftCatalog : ILocalEquipmentSelectio
             return new(found.ToArray());
         }
         var batch=pending.Count>1
-            ?_resources.Cached("craft-selection-batch-v1",CommerceResourceTexts.KeyHash(pending.Select(row=>row.Id)),ParsePending,replaceCategory:pending.Count>=4096)
+            ?_resources.Cached(_resources.BudgetPolicy.IsClient110?"craft-selection-batch-110-v2":"craft-selection-batch-v1",CommerceResourceTexts.KeyHash(pending.Select(row=>row.Id)),ParsePending,replaceCategory:pending.Count>=4096)
             :ParsePending();
         if(batch.Definitions.Length>0)
         {
@@ -260,7 +260,12 @@ public sealed partial class LocalEquipmentCraftCatalog : ILocalEquipmentSelectio
             byte ordinal=(byte)lanes.Count;string family=equipment=="[weapon]"?"weapon":"armor";
             if(!rules.Pools.TryGetValue((ordinal,family),out var pool))throw new InvalidDataException("Equipment selection lane pool is missing");
             var abilities=SelectionReadList(_resources.Text(listPath),"etc/changeability/changeability/",255);
-            if(!abilities.ContainsKey(initial)||!pool.Any(row=>row.AbilityId==initial&&row.Weight==0))
+            // 110CN lanes 536/537/538 name the weighted top roll (3) as their
+            // default. The separate zero-weight row (100) is the range text.
+            var initialRow=pool.SingleOrDefault(row=>row.AbilityId==initial);
+            if(!abilities.ContainsKey(initial)||initialRow is null||
+                initialRow.Weight!=0&&(!_resources.BudgetPolicy.IsClient110||type!="remodel"||
+                !pool.Any(row=>row.Weight==0&&row.Group==initialRow.Group&&row.Grade==initialRow.Grade&&abilities.ContainsKey(row.AbilityId))))
                 throw new InvalidDataException("Equipment selection default ability is missing");
             var options=ImmutableArray.CreateBuilder<LocalEquipmentSelectionOption>();
             foreach(var row in pool)

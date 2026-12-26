@@ -497,6 +497,7 @@ public static class Client110PacketCodec
             Client110PreferencePackets.DungeonAndLifeTutorialOpcode => Client110PreferencePackets.DungeonAndLifeTutorialBytes,
             Client110DungeonAndLifePackets.RemoveTreeOpcode => Client110DungeonAndLifePackets.RemoveTreeRequestBytes,
             Client110PreferencePackets.DungeonAndLifeBuildOpcode => Client110PreferencePackets.DungeonAndLifeBuildBytes,
+            Client110DungeonAndLifePackets.FarmOpcode => Client110DungeonAndLifePackets.FarmRequestBytes,
             1927 or 1952 => 17,
             1931 => 9,
             1934 or 1935 => 21,

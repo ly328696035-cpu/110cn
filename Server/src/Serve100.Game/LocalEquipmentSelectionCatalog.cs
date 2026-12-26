@@ -5,7 +5,12 @@ namespace Serve100.Game;
 public sealed record LocalEquipmentSelectionOption(byte Group,byte Grade,byte AbilityId,int Weight,
     string ResourceHash,string BasicExplain,string DetailExplain);
 public sealed record LocalEquipmentSelectionLane(byte Ordinal,ushort ListId,byte DefaultAbilityId,
-    string? ConditionKind,int RequiredRemodelLevel,ImmutableArray<LocalEquipmentSelectionOption> Options);
+    string? ConditionKind,int RequiredRemodelLevel,ImmutableArray<LocalEquipmentSelectionOption> Options)
+{
+    // A zero-weight default is a range description. An actual roll can also
+    // be the default on 110CN remodel equipment. Keep non-default max-only rows.
+    internal bool CanApply(LocalEquipmentSelectionOption option)=>option.AbilityId!=DefaultAbilityId||option.Weight>0;
+}
 public sealed record LocalEquipmentSelectionDefinition(uint TemplateId,string ResourceHash,string Type,
     string EquipmentType,string WeaponType,int MinimumLevel,int Rarity,string AttachType,
     ImmutableArray<LocalEquipmentSelectionLane> Lanes);

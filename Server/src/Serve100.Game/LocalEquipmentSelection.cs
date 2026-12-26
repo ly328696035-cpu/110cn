@@ -90,7 +90,7 @@ public static partial class LocalEquipmentCraftRules
                 foreach(var lane in definition.Lanes.Where(lane=>SelectionLaneAvailable(source,lane)&&ids[lane.Ordinal]!=0))
                 {
                     var current=SelectionOption(lane,ids[lane.Ordinal]);
-                    var maximum=lane.Options.Where(option=>option.AbilityId!=lane.DefaultAbilityId&&option.Group==current.Group)
+                    var maximum=lane.Options.Where(option=>lane.CanApply(option)&&option.Group==current.Group)
                         .OrderByDescending(option=>option.Grade).FirstOrDefault()
                         ??throw new InvalidDataException("Selection maximum is unavailable");
                     // Several distinct abilities may share the highest grade.
@@ -140,7 +140,7 @@ public static partial class LocalEquipmentCraftRules
                 throw new InvalidDataException("Ability replacement requires a previously applied selection");
             var lane=definition.Lanes.Single(lane=>lane.Ordinal==0);var current=SelectionOption(lane,ids[0]);
             var selected=SelectionOption(lane,checked((byte)command.Selection));
-            if(selected.AbilityId==lane.DefaultAbilityId||selected.Grade!=current.Grade||selected.Group==current.Group)
+            if(!lane.CanApply(selected)||selected.Grade!=current.Grade||selected.Group==current.Group)
                 throw new InvalidDataException("Ability replacement must change the damage group while preserving the current grade");
             ids[0]=selected.AbilityId;candidate=active=SelectionState(source,ids);
         }
@@ -202,7 +202,7 @@ public static partial class LocalEquipmentCraftRules
         var selection=new LocalEquipmentSelectionResult(source.InstanceId,destination?.InstanceId??Guid.Empty,active,candidate,pending,notice)
         {
             AnnounceMaximum=!pending&&command.SelectionOperation is 0 or 1&&firstOption is not null
-                &&firstOption.Grade==firstLane.Options.Where(option=>option.Group==firstOption.Group&&option.AbilityId!=firstLane.DefaultAbilityId).Max(option=>option.Grade)
+                &&firstOption.Grade==firstLane.Options.Where(option=>option.Group==firstOption.Group&&firstLane.CanApply(option)).Max(option=>option.Grade)
         };
         var resultData=new LocalEquipmentCraftResult(true,0,0,0,-1,0,0){SelectionResult=selection};
         var quote=new LocalEquipmentCraftQuote(cost.Gold,0,0,0,0,0,cost.Materials){ResourceHash=cost.ResourceHash};
@@ -248,7 +248,7 @@ public static partial class LocalEquipmentCraftRules
     private static LocalEquipmentSelectionOption SelectionTransferOption(LocalEquipmentSelectionLane sourceLane,
         LocalEquipmentSelectionLane targetLane,LocalEquipmentSelectionOption source)
     {
-        var matches=targetLane.Options.Where(option=>option.AbilityId!=targetLane.DefaultAbilityId
+        var matches=targetLane.Options.Where(option=>targetLane.CanApply(option)
             &&option.Group==source.Group&&option.Grade==source.Grade).ToArray();
         // A shared global list gives each AbilityId its exact meaning. Eternal
         // lists deliberately contain several abilities at the same group/grade.
@@ -287,7 +287,7 @@ public static partial class LocalEquipmentCraftRules
             var lane=definition.Lanes.SingleOrDefault(lane=>lane.Ordinal==ordinal)
                 ??throw new InvalidDataException("Selection has an ability in an unavailable resource lane");
             var option=SelectionOption(lane,ids[ordinal]);
-            if(option.AbilityId==lane.DefaultAbilityId||option.ResourceHash is not {Length:64})
+            if(!lane.CanApply(option)||option.ResourceHash is not {Length:64})
                 throw new InvalidDataException("Selection cannot store a resource default as an applied outcome");
         }
         _=row;

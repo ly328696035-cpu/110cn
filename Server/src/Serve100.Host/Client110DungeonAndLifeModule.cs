@@ -10,6 +10,7 @@ public sealed class Client110DungeonAndLifeModule(IClient110DungeonAndLifeStore 
 {
     public IEnumerable<KeyValuePair<RouteKey, IFrameHandler>> Routes()
     {
+        yield return Route(Client110DungeonAndLifePackets.FarmOpcode, new FarmHandler());
         yield return Route(Client110DungeonAndLifePackets.BuildOpcode, new BuildHandler(store));
         yield return Route(Client110DungeonAndLifePackets.RemoveTreeOpcode, new RemoveTreeHandler(store));
     }
@@ -18,7 +19,7 @@ public sealed class Client110DungeonAndLifeModule(IClient110DungeonAndLifeStore 
         RouteContext context,
         ushort sequence,
         IClient110DungeonAndLifeStore store,
-        CancellationToken token)
+        CancellationToken token, Client110FarmCatalogSnapshot? farmCatalog = null)
     {
         var account = context.Session.Snapshot.Get<LocalAccountSnapshot>();
         if (account is null || string.IsNullOrEmpty(account.Account) || !LocalEntryRules.Owns(account, context.Session.Id))
@@ -29,9 +30,59 @@ public sealed class Client110DungeonAndLifeModule(IClient110DungeonAndLifeStore 
         await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient, 0,
             Client110DungeonAndLifePackets.GoldNoticeOpcode, sequence,
             Client110DungeonAndLifePackets.GoldNotice(state.FarmGold)), token);
-        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient, 0,
+        uint points = farmCatalog is null ? state.PlayPoint
+            : Client110FarmRules.AvailablePoints(state, farmCatalog, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        await SendPointsAsync(context, sequence, points, token);
+        if (farmCatalog is not null || !state.Crops.IsDefaultOrEmpty)
+            await SendFarmAsync(context, sequence, state, token);
+    }
+
+    private static ValueTask SendPointsAsync(RouteContext context, ushort sequence, uint points, CancellationToken token)
+        => context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient, 0,
             Client110DungeonAndLifePackets.PlayPointNoticeOpcode, sequence,
-            Client110DungeonAndLifePackets.PlayPointNotice(state.PlayPoint)), token);
+            Client110DungeonAndLifePackets.PlayPointNotice(points)), token);
+
+    private static ValueTask SendFarmAsync(RouteContext context, ushort sequence, Client110DungeonAndLifeState state, CancellationToken token)
+    {
+        var crops = state.Crops.ToDictionary(c => c.FieldId);
+        var rows = state.Buildings.Where(b => b.IsStored == 0 && Client110FarmRules.IsField(b.BuildingId))
+            .Select(b => b.BuildingId).Distinct().Order().Select(id => crops.TryGetValue(id, out var crop)
+                ? new Client110FarmWireRow(id, crop.SeedId, crop.ReadyAt, 0)
+                : new Client110FarmWireRow(id, uint.MaxValue, uint.MaxValue, 0)).ToArray();
+        return context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient, 0,
+            Client110DungeonAndLifePackets.FarmNoticeOpcode, sequence, Client110DungeonAndLifePackets.FarmNotice(rows)), token);
+    }
+
+    private sealed class FarmHandler : IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)
+        {
+            var request = Client110DungeonAndLifePackets.ReadFarm(packet.Body);
+            var effect = await context.Session.SubmitAsync(
+                new Client110FarmCommand(request.Action, request.FieldId, request.SeedId), token);
+            if (effect.Outcome is not Client110FarmOutcome result || result.Status == "LeaseLost")
+                throw new ProtocolException("Farm session owner unavailable");
+            if (result.Farm is not { } farm || result.Assets is not { } assets)
+            {
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient, 1,
+                    Client110DungeonAndLifePackets.FarmOpcode, packet.Sequence,
+                    Client110DungeonAndLifePackets.FarmRejected()), token);
+                await context.RecordResultAsync("Client110FarmRejected", result.Status);
+                return new("Client110FarmRejected", result.Status);
+            }
+
+            if (request.Action != 2)
+                await Client110FestivalItemsModule.SendOrdinaryBag188Async(context, packet.Sequence, assets, token);
+            await SendPointsAsync(context, packet.Sequence, farm.PlayPoint, token);
+            // Planting waits for N2090. Harvest uses the cached plot until ACK1924.
+            if (request.Action == 1) await SendFarmAsync(context, packet.Sequence, farm, token);
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient, 1,
+                Client110DungeonAndLifePackets.FarmOpcode, packet.Sequence, Client110DungeonAndLifePackets.FarmAccepted()), token);
+            if (request.Action != 1) await SendFarmAsync(context, packet.Sequence, farm, token);
+            string detail = $"action={request.Action}; field={request.FieldId}; seed={request.SeedId}";
+            await context.RecordResultAsync("Client110FarmCommitted", detail);
+            return new("Client110FarmCommitted", detail);
+        }
     }
 
     private static ValueTask SendBuildInfoAsync(

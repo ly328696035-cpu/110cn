@@ -162,6 +162,8 @@ public static partial class Program
             builder.Services.AddSingleton<IClient110NightmareCloisterStore>(sp => sp.GetRequiredService<MySqlStateStore>());
             builder.Services.AddSingleton<IClient110ChnWeeklyMissionStore>(sp => sp.GetRequiredService<MySqlStateStore>());
             builder.Services.AddSingleton<IClient110DungeonAndLifeStore>(sp => sp.GetRequiredService<MySqlStateStore>());
+            builder.Services.AddSingleton(sp => Client110FarmCatalog.Create(
+                sp.GetRequiredService<PvfResourceProvider>(), sp.GetRequiredService<LocalPvfItemTemplates>()));
             builder.Services.AddSingleton<IClient110AdvancedDungeonStore>(sp => sp.GetRequiredService<MySqlStateStore>());
             builder.Services.AddSingleton<IClient110AccountFriendStore>(sp => sp.GetRequiredService<MySqlStateStore>());
             builder.Services.AddSingleton(sp => Client110CardLotterySupport.Load(

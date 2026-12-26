@@ -166,7 +166,9 @@ public sealed class LocalPvfGiftBoxCatalog
                 catch(InvalidDataException ex){unavailable[id]=ex.Message;return;}
                 if(cachedTemplate.AttachType is byte resolvedAttach)attachTypes[id]=resolvedAttach;
                 else if(cachedTemplate.AttachError is not null)unavailable[id]=cachedTemplate.AttachError;
-                if(equipment||!cachedTemplate.NeedsScriptBody)return;
+                // Existing caches already contain the intact bag but predate its use recipe.
+                bool seedBag = _resources.BudgetPolicy.IsClient110 && id is >= 10333134 and <= 10333145;
+                if(equipment||(!cachedTemplate.NeedsScriptBody && !seedBag))return;
                 string text=loadedText??_resources.Text(path);
                 string hash=loadedHash??_resources.Hash(path);
                 var script=loadedScript??new GiftResourceScript(text);
@@ -230,7 +232,7 @@ public sealed class LocalPvfGiftBoxCatalog
                     catch(InvalidDataException error){unavailable[id]=error.Message;}
                     return;
                 }
-                if(!IsSelectionType(type) && type!="`[usable cera package]` 0"
+                if(!seedBag && !IsSelectionType(type) && type!="`[usable cera package]` 0"
                     && !LocalPvfRandomGiftPools.IsRandomType(type))return;
                 try
                 {
@@ -370,6 +372,26 @@ public sealed class LocalPvfGiftBoxCatalog
     {
         if(isClient110)definition=LocalPvfItemTemplates.NormalizeGmFields(definition);
         var script=new GiftResourceScript(definition);string type=script.Section("stackable type");
+        if(isClient110 && template.TemplateId is >= 10333134 and <= 10333145)
+        {
+            // The shop price in seals is paid on purchase. Only the bag is consumed on opening.
+            if(type!="`[dungeon and life booster]` 0" || template.FirstBagSlot!=65
+                || script.Section("attach type")!="`[account]`"
+                || !script.Fields.Select(f=>f.Name).SequenceEqual(new[] { "name","explain","flavor text","grade","rarity",
+                    "usable job","/usable job","attach type","value","cool time","icon","stackable type","move wav",
+                    "booster info","dungeon and life items","/dungeon and life items","/booster info",
+                    "need material","/need material","dungeon and life" })
+                || GiftResourceScript.Integers(script.Section("need material")) is not [490023875, > 0]
+                || GiftResourceScript.Integers(script.Section("dungeon and life items")) is not [1, var seed, 10000, 3]
+                || seed is < 10332626 or > 10332637)
+                throw new InvalidDataException("Unsupported Dungeon and Life seed bag recipe");
+            var reward=resolve(seed,3,null);
+            if(reward.Template is not { Kind:LocalItemKind.Stackable, FirstBagSlot:233 } || reward.AttachType!=5)
+                throw new InvalidDataException("Seed bag requires the account-bound seed material template");
+            return new(template,-1,[]) { RandomUse=true, Client110Verified=true,
+                Usage=LocalPvfGiftUsagePolicies.Parse(script.Fields,resolve,true),
+                RandomPools=[new(1,[new(10000,reward)])] };
+        }
         if(LocalPvfRandomGiftPools.IsRandomType(type))return ParseRandom(template,script,resolve,resolveSpecial,isClient110);
         if(!IsSelectionType(type) && type!="`[usable cera package]` 0")
             throw new InvalidDataException("Gift use requires an unsupported fixed or selection type");

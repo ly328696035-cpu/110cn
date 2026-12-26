@@ -1,3 +1,5 @@
+using System.Buffers.Binary;
+
 namespace Serve100.Protocol;
 
 public sealed record Client110DnlBuildingWireRow(
@@ -13,23 +15,57 @@ public sealed record Client110DnlDecorationWireRow(uint DecoId, uint PosX, uint 
 
 public sealed record Client110DnlPlotWireRow(byte PlotIndex, byte CropId, byte SubState);
 
+public readonly record struct Client110FarmRequest(byte Action, uint FieldId, uint SeedId);
+public sealed record Client110FarmWireRow(uint FieldId, uint SeedId, uint ReadyAt, byte Bonus);
+
 /// <summary>
 /// Native 110CN Dungeon & Life (魔界农场) build/layout packets verified against DNF.exe:
 ///   C1908 (0x148bff0, 1B) -> ACK1908 (0x147f430, 2B success / 3B fail)
 ///   C1921 (37B) -> ACK1921 (39B success / 3B fail) [codec in Client110PreferencePackets]
+///   C1924 (0x1442fd0, 9B) -> ACK1924 (0x1442090, 1B success / 3B fail)
 ///   N2086 (0x145a1c0, 4B): farm gold
 ///   N2089 (0x147ff70, min 35B): complete farm appearance/buildings/decorations/removed-trees/plots snapshot
+///   N2090 (0x14423f0): crop updates keyed by building ID, independent of the 3B rows in N2089
 ///   N2096 (0x145a4e0, 4B): farm play points
 /// </summary>
 public static class Client110DungeonAndLifePackets
 {
     public const ushort RemoveTreeOpcode = 1908;
     public const ushort BuildOpcode = Client110PreferencePackets.DungeonAndLifeBuildOpcode;
+    public const ushort FarmOpcode = 1924;
     public const ushort GoldNoticeOpcode = 2086;
     public const ushort BuildInfoNoticeOpcode = 2089;
+    public const ushort FarmNoticeOpcode = 2090;
     public const ushort PlayPointNoticeOpcode = 2096;
 
     public const int RemoveTreeRequestBytes = 1;
+    public const int FarmRequestBytes = 9;
+
+    // 0x1443066/75/85: action (plant, stop, harvest), building ID, seed template.
+    public static Client110FarmRequest ReadFarm(ReadOnlySpan<byte> body)
+    {
+        if (body.Length != FarmRequestBytes || body[0] is < 1 or > 3)
+            throw new ProtocolException("110CN farm operation requires a known action and two 32-bit identifiers");
+        return new(body[0], BinaryPrimitives.ReadUInt32LittleEndian(body[1..5]),
+            BinaryPrimitives.ReadUInt32LittleEndian(body[5..9]));
+    }
+
+    public static byte[] FarmAccepted() => [1];
+    public static byte[] FarmRejected(ushort code = 1) => new PacketWriter(3).U8(0).U16(code).Bytes();
+
+    public static byte[] FarmNotice(IReadOnlyList<Client110FarmWireRow> rows)
+    {
+        ArgumentNullException.ThrowIfNull(rows);
+        if (rows.Count > byte.MaxValue)
+            throw new ArgumentOutOfRangeException(nameof(rows), "Crop notice count must fit in one byte");
+        var writer = new PacketWriter(1 + 13 * rows.Count).U8((byte)rows.Count);
+        foreach (var row in rows)
+        {
+            // Empty fields carry uint.MaxValue in both the seed and expiry fields.
+            writer.U32(row.FieldId).U32(row.SeedId).U32(row.ReadyAt).U8(row.Bonus);
+        }
+        return writer.Bytes();
+    }
 
     public static byte ReadRemoveTree(ReadOnlySpan<byte> body)
     {

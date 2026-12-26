@@ -38,6 +38,8 @@ public sealed record Client110DungeonAndLifeState
     public uint FieldAttr34 { get; init; }
     public uint FarmGold { get; init; }
     public uint PlayPoint { get; init; }
+    public int FarmDay { get; init; }
+    public ImmutableArray<Client110FarmCrop> Crops { get; init; } = [];
 }
 
 public interface IClient110DungeonAndLifeStore
@@ -120,11 +122,16 @@ public static class Client110DungeonAndLifeRules
             int At(uint x, uint y) => Position(list, b =>
                 b.BuildingId == objectId && b.IsStored == 0 && b.PosX == x && b.PosY == y);
             int target = At(posX, posY);
+            // A crop belongs to the field ID, not its coordinates. Moving it is safe.
+            if (action == 3 && !state.Crops.IsDefaultOrEmpty && state.Crops.Any(c => c.FieldId == objectId))
+                return null;
             if (target == Ambiguous) return null;
             switch (action)
             {
                 case 1 or 4:
                     if (target >= 0) return state;
+                    if (Client110FarmRules.IsField(objectId) && list.Any(b => b.BuildingId == objectId && b.IsStored == 0))
+                        return null;
                     int stored = list.FindIndex(b => b.BuildingId == objectId && b.IsStored != 0);
                     if (stored >= 0)
                         list[stored] = list[stored] with { PosX = posX, PosY = posY, IsStored = 0 };

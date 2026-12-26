@@ -464,6 +464,7 @@ internal static class Client110GameplayRoutes
             stormCastleAdventureFame: services.GetService<ServerOptions>()?.Client110StormCastleAdventureFame,
             adventureCollectionEnabled: advCollectionStore is not null,
             dungeonAndLifeStore: dnlStore110,
+            farmCatalog: services.GetService<Client110FarmCatalogSnapshot>(),
             monsterCollectionCatalog: monsterCollectionStore110 is not null ? monsterCollectionCatalog110 : null,
             itemDictionaryBookmarkEnabled: itemDictBookmarkStore110 is not null,
             skinStorageEnabled: skinStorageStore110 is not null,

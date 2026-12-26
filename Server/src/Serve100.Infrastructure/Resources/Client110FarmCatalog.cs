@@ -17,6 +17,33 @@ public static class Client110FarmCatalog
         return Parse(text);
     }
 
+    public static Client110FarmCatalogSnapshot Create(PvfResourceProvider provider, LocalPvfItemTemplates templates)
+    {
+        var seeds = Load(provider);
+        var ids = seeds.Values.SelectMany(s => new[] { s.SeedId, s.ProductId }).Distinct().ToArray();
+        templates.Prepare(ids);
+        var resolved = ids.ToImmutableDictionary(id => id, id => templates.Get(id) is { Kind: LocalItemKind.Stackable } item
+            && item.TemplateId == id ? item : throw new InvalidDataException("Unresolved farm item " + id));
+
+        string buildings = provider.ReadText("contents/2022/dungeonandlife/town/building.cos", provider.BudgetPolicy.MaxScriptBytes);
+        var landmark = buildings.Split("[building info]", StringSplitOptions.None)
+            .Single(part => part.Contains("`landmark`", StringComparison.Ordinal) &&
+                part.Split("[/building info]")[0].Split('\n').Any(line => line.Trim() == "[type] `landmark`"));
+        var effects = ImmutableDictionary.CreateBuilder<uint, (uint Faster, uint MorePoints)>();
+        foreach (string upgrade in landmark.Split("[build up]").Skip(1))
+        {
+            var lines = upgrade.Split("[/build up]")[0].Split('\n', StringSplitOptions.TrimEntries);
+            var level = GiftResourceScript.Integers(lines.Single(l => l.StartsWith("[level]", StringComparison.Ordinal))["[level]".Length..]);
+            string? effect = lines.SingleOrDefault(l => l.StartsWith("[effects]", StringComparison.Ordinal));
+            var values = effect is null ? new uint[] { 0, 0, 0 } : GiftResourceScript.Integers(effect["[effects]".Length..]);
+            if (level is not [var tier] || tier == 0 || values.Length != 3 || values[0] >= 100 || values[1] > uint.MaxValue - 60
+                || !effects.TryAdd(tier, (values[0], values[1])))
+                throw new InvalidDataException("Invalid 110CN fountain effects");
+        }
+        if (!effects.ContainsKey(1)) throw new InvalidDataException("Missing fountain levels");
+        return new(seeds, resolved, effects.ToImmutable());
+    }
+
     // This COS is plain text with inline fields. The seed ID and product ID are
     // independent of shop order. The fourth variable has no confirmed effect.
     internal static IReadOnlyDictionary<uint, Client110FarmSeed> Parse(string text)
@@ -28,9 +55,10 @@ public static class Client110FarmCatalog
             throw new InvalidDataException("Unexpected farm catalog header");
         foreach (var item in items.Skip(1))
         {
-            if (!item.EndsWith("[/item]", StringComparison.Ordinal) || item.IndexOf("[/item]", StringComparison.Ordinal) != item.Length - 7)
-                throw new InvalidDataException("Incomplete farm item");
-            var lines = item.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+            // Recipes are independent top-level records between some of the items.
+            int end = item.IndexOf("[/item]", StringComparison.Ordinal);
+            if (end < 0) throw new InvalidDataException("Incomplete farm item");
+            var lines = item[..end].Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
             string Field(string tag)
             {
                 var matches = lines.Where(line => line.StartsWith(tag, StringComparison.Ordinal)).ToArray();

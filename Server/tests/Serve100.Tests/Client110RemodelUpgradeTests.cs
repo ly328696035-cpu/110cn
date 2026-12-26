@@ -137,6 +137,38 @@ internal static class Client110RemodelUpgradeTests
         Check.Throws<InvalidDataException>(()=>Plan(LocalItemRules.WithItems(before,[gear,mat with {Count=316}]),command));
         Check.Throws<InvalidDataException>(()=>Plan(LocalItemRules.WithItems(before,[gear with {Attributes=gear.Attributes with {Locked=true}},mat]),command));
         Check.Equal(2000000L,before.Gold);
+        // 110CN gives the shoulder's three lanes a real weighted default (3).
+        // Its ordinary zero-weight range text (100) still cannot be applied.
+        uint[] shoulders=[100170810,100190627,100150917,100180819,100160841];
+        foreach(uint shoulder in shoulders)
+        {
+            var lanes=c.FindSelection(shoulder)!.Lanes;
+            Check.True(lanes.Select(l=>l.ListId).SequenceEqual(new ushort[]{536,537,538}));
+            Check.True(lanes.All(l=>l.DefaultAbilityId==3&&l.Options.Single(o=>o.AbilityId==3).Weight==120000));
+        }
+        const uint originalShoulder=100170687;
+        templates.Prepare([originalShoulder,shoulders[0]]);
+        var shoulderTemplate=templates.Get(originalShoulder)!;
+        var first=LocalAssetMutations.PlanChange(account,assets,[],[new LocalAssetGrant(shoulderTemplate,1,new(123457,shoulderTemplate.MaximumDurability)),
+            new LocalAssetGrant(templates.Get(Material)!,330,new(0,0))],new(Gold:0));
+        var original=EquipmentSelectionTests.Item(first,originalShoulder) with {InstanceId=Guid.NewGuid()};
+        original=LocalEquipmentCraftRules.WithAttributes(original,original.Attributes with {Reinforcement=7});
+        var stock=EquipmentSelectionTests.Item(first,Material) with {InstanceId=Guid.NewGuid()};
+        var state=new EquipmentSelectionTests.State(account,LocalItemRules.WithItems(first,[original,stock]));
+        var upgraded=EquipmentSelectionTests.Commit(state,Plan(state.Assets,command with
+            {Slot=original.Slot,TemplateId=originalShoulder,Selection=(int)shoulders[0]}));
+        var roll=new LocalEquipmentCraftCommand(2,LocalEquipmentCraftMethod.Selection,0,original.Slot,shoulders[0])
+            {SelectionRolls=new(880000,880000,880000,0)};
+        var chosen=LocalEquipmentCraftRules.Plan(upgraded.Account,upgraded.Assets,roll,c,templates,880000);
+        Check.True(chosen.Result.SelectionResult is {Pending:true,AnnounceMaximum:false,Candidate:{First:3,Second:3,Third:3}});
+        var paid=EquipmentSelectionTests.Commit(upgraded,chosen);
+        var apply=roll with {Sequence=3,SelectionOperation=1,SelectionRolls=null,SelectionPending=EquipmentSelectionTests.Pending(paid,chosen)};
+        var applied=LocalEquipmentCraftRules.Plan(paid.Account,paid.Assets,apply,c,templates,0);
+        Check.True(EquipmentSelectionTests.Item(applied.Assets,shoulders[0]).Attributes.Selection is {First:3,Second:3,Third:3});
+        Check.True(applied.Result.SelectionResult!.AnnounceMaximum);
+        Check.Equal(paid.Assets.Gold,applied.Assets.Gold);
+        var fake=EquipmentSelectionTests.Active(upgraded,shoulders[0],100);
+        Check.Throws<InvalidDataException>(()=>LocalEquipmentCraftRules.Plan(fake.Account,fake.Assets,roll,c,templates,880000));
         return Task.CompletedTask;
     }
 }
