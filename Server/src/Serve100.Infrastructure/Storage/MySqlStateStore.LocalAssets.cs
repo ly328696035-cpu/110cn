@@ -444,6 +444,7 @@ internal sealed partial class MySqlStateStore : ILocalAssetsStore, ILocalMedalGe
         if(containerCoupon is not null)verifiedAssets=LocalContainerCouponRules.RestoreCapacity(before,verifiedAssets);
         if(cargoStageGift is not null)verifiedAssets=verifiedAssets with {PersonalCargoCapacity=before.PersonalCargoCapacity};
         if(qualityBox is not null)verifiedAssets=LocalQualityBoxRules.RestoreTarget(before,verifiedAssets,qualityBox);
+        if(petEvolution is not null)verifiedAssets=LocalPetEvolutionRules.RestoreImprintTarget(before,verifiedAssets,petEvolution);
         if(epicDesign is not null)verifiedAssets=LocalEpicDesignRules.RestoreTarget(before,verifiedAssets,epicDesign);
         if(workshop110 is not null)verifiedAssets=LocalClient110RecipeEnchantExecutor.RestoreEnchantTarget(before,verifiedAssets,workshop110);
         if(durability is not null)verifiedAssets=LocalEquipmentDurabilityRules.RestoreTarget(before,verifiedAssets,durability);

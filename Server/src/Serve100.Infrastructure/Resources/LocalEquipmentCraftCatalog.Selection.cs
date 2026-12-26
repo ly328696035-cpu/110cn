@@ -115,7 +115,7 @@ public sealed partial class LocalEquipmentCraftCatalog : ILocalEquipmentSelectio
                 throw new InvalidDataException("Equipment selection type is unknown or duplicated");
             var pools=ImmutableDictionary.CreateBuilder<(byte,string),ImmutableArray<SelectionPoolRow>>();
             var costs=ImmutableDictionary.CreateBuilder<(string,string,uint),LocalEquipmentSelectionCost>();
-            var costTags=new HashSet<string>(StringComparer.Ordinal);
+            var costFields=new Dictionary<string,string>(StringComparer.Ordinal);
             for(int at=0;at<fields.Count;at++)
             {
                 var field=fields[at];if(field.Name=="change ability type")continue;
@@ -146,8 +146,18 @@ public sealed partial class LocalEquipmentCraftCatalog : ILocalEquipmentSelectio
                 }
                 else
                 {
-                    if(tag is not ("material item" or "master material item" or "max ability material item" or "select material item" or "transfer material item")
-                        ||!costTags.Add(tag))throw new InvalidDataException("Equipment selection cost field is unknown or duplicated");
+                    if(tag is not ("material item" or "master material item" or "max ability material item" or "select material item" or "transfer material item"))
+                        throw new InvalidDataException("Equipment selection cost field is unknown");
+                    if(!costFields.TryAdd(tag,field.Value))
+                    {
+                        // 110CN splits maximum-ability vouchers across blocks and repeats the
+                        // same selection price. Every voucher still needs a unique slot/ID pair.
+                        if(!_resources.BudgetPolicy.IsClient110)
+                            throw new InvalidDataException("Equipment selection cost field is duplicated");
+                        if(tag=="select material item"&&costFields[tag]==field.Value)continue;
+                        if(tag!="max ability material item")
+                            throw new InvalidDataException("Equipment selection cost fields conflict");
+                    }
                     var tokens=CraftTokens(field.Value);if(tokens.Length==0||tokens.Length>4096)throw new InvalidDataException("Equipment selection costs are empty or excessive");
                     for(int i=0;i<tokens.Length;)
                     {

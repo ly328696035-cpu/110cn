@@ -45,7 +45,8 @@ public static class Client110AssetsSkillsModule
         ILocalQuestCatalog? quests = null,
         byte mailServerGroup = 1,
         Action<IEnumerable<uint>>? prepareClones = null,
-        bool unlockSpecialChannelQuests = false)
+        bool unlockSpecialChannelQuests = false,
+        Func<uint, LocalTitleImprintDefinition>? prepareTitleImprint = null)
     {
         // Inventory / equipment / special assets (avatar/pet/artifact/talisman/weiyang jade) / sort / discard / drop / item-lock
         yield return Route(Client110AssetsPackets.DiscardCommandOpcode, new DiscardHandler(quests, unlockSpecialChannelQuests));
@@ -59,7 +60,7 @@ public static class Client110AssetsSkillsModule
         yield return Route(Client110ItemLockPackets.ItemLockOpcode, itemLock);
         yield return Route(Client110ItemLockPackets.ItemUnlockOpcode, itemLock);
         yield return Route(Client110ItemLockPackets.ItemUnlockCancelOpcode, itemLock);
-        yield return Route(Client110ItemLockPackets.UseLimitCubeOpcode, new UseLimitCube338Handler());
+        yield return Route(Client110ItemLockPackets.UseLimitCubeOpcode, new UseLimitCube338Handler(prepareTitleImprint));
         var runeSocketHandler = new RuneSocketHandler110();
         yield return Route(1651, runeSocketHandler);
         yield return Route(1652, runeSocketHandler);
@@ -1224,29 +1225,67 @@ public static class Client110AssetsSkillsModule
         }
     }
 
-    private sealed class UseLimitCube338Handler : IFrameHandler
+    private sealed class UseLimitCube338Handler(Func<uint, LocalTitleImprintDefinition>? prepare) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)
         {
-            Client110UseLimitCubeRequest? parsed = null;
-            try
+            async ValueTask<RouteResult> Reject(string? reason)
             {
-                parsed = Client110ItemLockPackets.ReadUseLimitCube(packet.Body);
+                await ReplyAsync(context, Client110ItemLockPackets.UseLimitCubeOpcode, packet.Sequence,
+                    Client110ItemLockPackets.UseLimitCubeRejected3(), token);
+                return new("Client110UseLimitCubeRejected", reason);
             }
-            catch (ProtocolException) { }
 
-            await ReplyAsync(context, Client110ItemLockPackets.UseLimitCubeOpcode, packet.Sequence,
-                Client110ItemLockPackets.UseLimitCubeRejected3(0x16), token);
-            await NoticeAsync(context, packet.Sequence, LocalServerNoticePackets.Opcode,
-                LocalServerNoticePackets.Announcement("当前版本暂未开放该限次魔盒/装备转换功能。"), token);
-            await context.RecordResultAsync("Client110UseLimitCubeRejected", JsonSerializer.Serialize(new
+            Client110UseLimitCubeRequest req;
+            try { req = Client110ItemLockPackets.ReadUseLimitCube(packet.Body); }
+            catch (ProtocolException ex) { return await Reject(ex.Message); }
+            if (prepare is null || req.Flag != 0xff || req.SourceSlot == req.TargetSlot)
+                return await Reject("Unsupported title imprint request");
+
+            // The wire names the title first. The consumed item is the ticket in the second slot.
+            var snapshot = context.Session.Snapshot;
+            var command = new LocalPetEvolutionCommand(packet.Sequence, req.TargetSlot, 0, 0, 338, 0, req.SourceSlot)
+                { ExpectedTargetTemplate = req.SourceTemplateId };
+            var previous = snapshot.Get<LocalPetEvolutionReplay>()?.Request;
+            if (previous?.Imprint is { } imprint && imprint.Flag == req.Flag && previous == (command with { Imprint = imprint }))
             {
-                parsed?.SourceSlot,
-                parsed?.SourceTemplateId,
-                parsed?.TargetSlot,
-                parsed?.Flag
-            }));
-            return new("Client110UseLimitCubeRejected", "Unsupported limit cube operation");
+                // A committed exchange consumed the voucher. Keep both original identities
+                // for replay and let the executor check character, owner and asset revisions.
+                command = previous;
+            }
+            else
+            {
+                if (context.NativeRequestIsNew == false)
+                    return await Reject("Stale title imprint request");
+                if (snapshot.Get<LocalAssetsSnapshot>() is not { } assets)
+                    return await Reject("Title imprint inventory is unavailable");
+                var title = assets.Items.SingleOrDefault(x => x.Location == 0 && x.Slot == req.SourceSlot);
+                var ticket = assets.Items.SingleOrDefault(x => x.Location == 0 && x.Slot == req.TargetSlot);
+                if (title is null || title.Template.TemplateId != req.SourceTemplateId || ticket is null)
+                    return await Reject("Title imprint target changed");
+                LocalTitleImprintDefinition recipe;
+                try { recipe = prepare(ticket.Template.TemplateId); }
+                catch (InvalidDataException ex) { return await Reject(ex.Message); }
+                if (recipe.Title.TemplateId != req.SourceTemplateId)
+                    return await Reject("The ticket does not match this title");
+                command = command with { Imprint = new(ticket.Template.TemplateId, ticket.InstanceId, title.InstanceId, req.Flag) };
+            }
+
+            var effect = await context.Session.SubmitAsync(command, token);
+            var outcome = effect.Outcome as LocalPetEvolutionOutcome
+                ?? throw new ProtocolException("Title imprint owner omitted its result");
+            if (outcome.Result == LocalPetEvolutionStatus.LeaseLost)
+                throw new ProtocolException("Title imprint account owner is retired");
+            if (outcome.Result is not (LocalPetEvolutionStatus.Used or LocalPetEvolutionStatus.Replay)
+                || outcome.Assets is not { } saved)
+                return await Reject(outcome.Reason);
+            var result = saved.Items.SingleOrDefault(x => x.Location == 0 && x.Slot == outcome.TargetSlot
+                && x.InstanceId == command.Imprint!.TitleInstance)
+                ?? throw new ProtocolException("Title imprint result missing from committed inventory");
+            await NoticeAsync(context, packet.Sequence, Client110EntryPackets.CargoNoticeOpcode, OrdinaryBagPacket110(saved), token);
+            await ReplyAsync(context, Client110ItemLockPackets.UseLimitCubeOpcode, packet.Sequence,
+                Client110ItemLockPackets.UseLimitCubeAccepted(result.Template.TemplateId, result.Slot), token);
+            return new("Client110UseLimitCube" + outcome.Result);
         }
     }
 

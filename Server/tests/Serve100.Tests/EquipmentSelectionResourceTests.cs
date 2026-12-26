@@ -8,6 +8,7 @@ internal static class EquipmentSelectionResourceTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("110CN selection costs accept only distinct voucher groups and identical selection tables",()=>Run(Client110CostGroups));
         yield return("Equipment selection resource keeps native ability identities grades weights and complete cost recipes",()=>Run(DefinitionsAndCosts));
         yield return("Equipment selection resource preserves remodel lanes and the zero-weight eternal maximum identity",()=>Run(RemodelAndEternal));
         yield return("Equipment selection resource rejects malformed tables ambiguous lanes and stale quote definitions",()=>Run(Rejections));
@@ -17,8 +18,74 @@ internal static class EquipmentSelectionResourceTests
         yield return("Equipment selection imports reject ambiguous references cycles depth overflow and missing source IO",()=>Run(ImportRejections));
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
-    {yield return("Equipment selection actual100 reads four epic slots remodel lanes eternal maximum and three source blessings",()=>Run(ActualResources));}
+    {
+        if(Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is { Length: >0 } pvf
+            && Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is { Length: >0 } profile)
+            yield return("110CN selection costs load actual remodel lanes and seven independent max vouchers",()=>Run(()=>Client110Selection(pvf,profile)));
+        yield return("Equipment selection actual100 reads four epic slots remodel lanes eternal maximum and three source blessings",()=>Run(ActualResources));
+    }
     private static Task Run(Action action){action();return Task.CompletedTask;}
+
+    private static void Client110CostGroups()
+    {
+        const string path="etc/changeability/changeability.etc";
+        const string price="[select material item]\n`[weapon]` 2 10319635 2 0 100000\n[/select material item]\n";
+        const string coupon="[max ability material item]\n`[weapon]` 1 490709590 1\n[/max ability material item]\n";
+        LocalEquipmentCraftCatalog Parse(string extra)
+        {
+            var (texts,indices)=Fixture();
+            texts[path]=texts[path].Replace(price,price+extra,StringComparison.Ordinal);
+            var catalog=LocalEquipmentCraftCatalog.Parse(texts,indices,ResourceBudgetPolicy.Client110);
+            catalog.Prepare([100]);
+            return catalog;
+        }
+        var valid=Parse(price);
+        var quote=valid.QuoteSelection(valid.FindSelection(100)!,2,0);
+        Check.Equal(100000L,quote.Gold);
+        Check.Equal(2u,quote.Materials[10319635]);
+        foreach(string invalid in new[] { coupon,price.Replace("100000","100001",StringComparison.Ordinal),
+            price.Replace("10319635 2","10319635 3",StringComparison.Ordinal),
+            "[material item]\n`[weapon]` 2 10319615 165 0 20000\n[/material item]\n" })
+        {
+            var rejected=Parse(invalid);
+            Check.True(rejected.FindSelection(100) is null && rejected.FindSelectionBlessing(490709590) is null);
+        }
+    }
+
+    private static void Client110Selection(string pvf,string profile)
+    {
+        using var provider=new PvfResourceProvider(pvf,profile,budgetPolicy:ResourceBudgetPolicy.Client110);
+        var catalog=new LocalEquipmentCraftCatalog(provider);
+        catalog.Prepare([100051066,104000800,101000860,100100908]);
+        foreach(var (id,first) in new[] { (100051066u,119),(104000800u,110) })
+        {
+            var remodeled=catalog.FindSelection(id)!;
+            Check.Equal("remodel",remodeled.Type);
+            Check.True(remodeled.Lanes.Select(l=>(int)l.ListId).SequenceEqual([first,first+1,first+2]));
+            var cost=catalog.QuoteSelection(remodeled,0,0);
+            Check.Equal(20000L,cost.Gold);
+            Check.Equal(10u,cost.Materials[10319636]);
+        }
+        var weapon=catalog.FindSelection(101000860)!;
+        var pants=catalog.FindSelection(100100908)!;
+        Check.Equal("spring festival",pants.Type);
+        var price=catalog.QuoteSelection(weapon,2,0);
+        Check.Equal(100000L,price.Gold);
+        Check.Equal(2u,price.Materials[10319635]);
+        foreach(uint id in new uint[] { 10332519,490710371,490709590,490709415,490023505,490026379,490710935 })
+        {
+            Check.Equal(id,catalog.FindSelectionBlessing(id)!.TemplateId);
+            foreach(var target in new[] { weapon,pants })
+            {
+                var maximum=catalog.QuoteSelection(target,0,2,id);
+                Check.Equal(0L,maximum.Gold);
+                Check.Equal(1u,maximum.Materials.Single(m=>m.Key==id).Value);
+                Check.Equal(1,maximum.Materials.Count);
+            }
+        }
+        Check.Throws<InvalidDataException>(()=>catalog.QuoteSelection(weapon,0,2,10319636));
+        Check.Throws<InvalidDataException>(()=>catalog.QuoteSelection(catalog.FindSelection(100051066)!,0,2,10332519));
+    }
 
     private static void ActualResources()
     {

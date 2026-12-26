@@ -4,7 +4,7 @@ using System.Text.Json;
 
 namespace Serve100.Game;
 
-public enum LocalEquipmentCraftMethod { Reinforce,Amplify,Forge,Enchant,Ticket,Remodel,Texture,Selection,Amalgamation,AmalgamationReroll,AmalgamationSeparate,EpicExchange=20,Inheritance=21,MythologyTransform=22,RaidItemConvert=23 }
+public enum LocalEquipmentCraftMethod { Reinforce,Amplify,Forge,Enchant,Ticket,Remodel,Texture,Selection,Amalgamation,AmalgamationReroll,AmalgamationSeparate,EpicExchange=20,Inheritance=21,MythologyTransform=22,RaidItemConvert=23,RemodelUpgrade=24 }
 public enum LocalEquipmentTicketKind { Reinforce,Amplify,Book,Forge,Purify,PurifyClear }
 public sealed record LocalEquipmentPortableDefinition(uint TemplateId,LocalEquipmentCraftMethod Method,
     int MinimumTargetLevel,int MaximumTargetLevel,string ResourceHash)
@@ -76,6 +76,7 @@ public sealed record LocalEquipmentEnchantDefinition(uint BeadTemplateId,uint Ca
 public interface ILocalEquipmentCraftCatalog : ILocalEquipmentSelectionCatalog,ILocalAmalgamationCatalog
 {
     bool Client110ForgeModes=>false;
+    LocalRemodelUpgradeRecipe? FindRemodelUpgrade(uint source)=>null;
     LocalMythologyTransformDefinition? FindMythologyTransform(uint source)=>null;
     LocalEquipmentCraftQuote QuoteInheritance(LocalEquipmentCraftEquipmentDefinition source,LocalEquipmentCraftEquipmentDefinition target)
         =>throw new InvalidDataException("Equipment inheritance rules are unavailable");
@@ -239,6 +240,7 @@ public static partial class LocalEquipmentCraftRules
         ILocalEquipmentCraftCatalog catalog,ILocalItemTemplates templates,int draw,int rewardSeed=0,LocalChannelTownScene? townScene=null)
     {
         if(!before.Current(account))throw new LocalEntryLeaseException();RequireTown(account,townScene);
+        if(command.Method==LocalEquipmentCraftMethod.RemodelUpgrade)return PlanRemodelUpgrade(account,before,command,catalog,templates,townScene);
         if(command.Method==LocalEquipmentCraftMethod.AmalgamationSeparate)return PlanAmalgamationSeparate(account,before,command,catalog,templates,rewardSeed,townScene);
         if(command.Method==LocalEquipmentCraftMethod.MythologyTransform)return PlanMythologyTransform(account,before,command,catalog,draw,rewardSeed);
         if(command.Method==LocalEquipmentCraftMethod.Amalgamation)return PlanAmalgamation(account,before,command,catalog,templates,draw,rewardSeed,townScene);

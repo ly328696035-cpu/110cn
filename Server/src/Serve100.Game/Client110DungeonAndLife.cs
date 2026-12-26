@@ -18,6 +18,8 @@ public sealed record Client110DnlDecoration(
     uint PosY,
     uint ExtraParam = 0);
 
+public sealed record Client110FarmSeed(uint SeedId, uint Seconds, uint Yield, uint ProductId, uint PlayPoints, uint Extra);
+
 public sealed record Client110DnlPlot(byte PlotIndex, byte CropId, byte SubState = 0);
 
 public sealed record Client110DungeonAndLifeState

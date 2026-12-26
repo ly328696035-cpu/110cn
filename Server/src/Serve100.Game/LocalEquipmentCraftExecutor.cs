@@ -62,6 +62,7 @@ public sealed class LocalEquipmentCraftExecutor(ILocalAssetsStore store,ILocalEq
             if(craft.Method==LocalEquipmentCraftMethod.Inheritance&&craft.NativeRequestIsNew==false)
                 return Reject("Old inheritance request has no current committed result");
             if(craft.Method==LocalEquipmentCraftMethod.RaidItemConvert&&craft.NativeRequestIsNew==false)return Reject("Old raid converter request");
+            if(craft.Method==LocalEquipmentCraftMethod.RemodelUpgrade&&craft.NativeRequestIsNew==false)return Reject("Old remodel upgrade request");
             if(craft.Method==LocalEquipmentCraftMethod.EpicExchange&&craft.NativeRequestIsNew==false)
                 return Reject("Old soul exchange request has no current committed result");
             if(craft.Method==LocalEquipmentCraftMethod.AmalgamationReroll)

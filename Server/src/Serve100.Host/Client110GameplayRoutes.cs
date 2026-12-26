@@ -57,9 +57,11 @@ internal static class Client110GameplayRoutes
 
         // 2. 110CN assets, skills, special assets (avatar/pet/artifact/talisman/weiyang jade), and mailbox routes
         var cloneCatalog110 = services.GetService<LocalAvatarCloneCatalog>();
+        var petEvo110 = services.GetService<LocalPetEvolutionCatalog>();
         builder.AddRangeUnique(
             Client110AssetsSkillsModule.CommandRoutes(quests110, prepareClones: cloneCatalog110 is null ? null : cloneCatalog110.Prepare,
-                unlockSpecialChannelQuests: unlockSpecialChannelQuests110),
+                unlockSpecialChannelQuests: unlockSpecialChannelQuests110,
+                prepareTitleImprint: petEvo110 is null ? null : petEvo110.PrepareTitleImprint),
             "Client110AssetsSkills");
 
         // 3. 110CN quests, NPC shop, and class-change routes (explicitly replaces LocalEntry C31)
@@ -132,7 +134,7 @@ internal static class Client110GameplayRoutes
             monsterCollectionCatalog: monsterCollectionCatalog110,
             skinStorageEnabled: skinStorageStore110 is not null,
             attendanceCatalog: attendanceCatalog110,
-            preparePetEvolution: services.GetService<LocalPetEvolutionCatalog>() is { } petEvo110 ? petEvo110.PrepareAny : null,
+            preparePetEvolution: petEvo110 is null ? null : petEvo110.PrepareAny,
             growthSupportCatalog: growthSupportCatalog110,
             nightmareCloisterCatalog: nightmareCloisterCatalog110,
             chnWeeklyMissionCatalog: chnWeeklyMissionCatalog110,

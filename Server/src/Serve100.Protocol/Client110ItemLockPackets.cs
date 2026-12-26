@@ -108,6 +108,13 @@ public static class Client110ItemLockPackets
             body[8]);
     }
 
+    // 110CN 0x3fa6d40 mode 0 consumes both result groups. 0x19ecb7f
+    // resolves the third field of the first group as the new inventory slot.
+    // One title, normal icon, no second result. Publish the inventory first.
+    public static byte[] UseLimitCubeAccepted(uint resultTemplateId, ushort slot)
+        => new PacketWriter(23).U8(1).U8(0).U32(resultTemplateId).U16(1).U32(slot)
+            .U8(0).U32(0).U16(0).U32(0).Bytes();
+
     // ACK338 (0x3fa6d40): fail 3B = U8(0)+U16(err)
     public static byte[] UseLimitCubeRejected3(ushort errorCode = 0x16)
         => new PacketWriter(3).U8(0).U16(errorCode).Bytes();

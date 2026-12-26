@@ -17,11 +17,13 @@ public interface ILocalPetEvolutionCatalog
     LocalPetEvolutionDefinition? GetEvolution(uint id);
     LocalPetEvolutionTarget? GetTarget(uint id);
     LocalItemTemplate? GetEquipmentTemplate(uint id) => null;
+    LocalTitleImprintDefinition? GetTitleImprint(uint ticketId) => null;
 }
 
 public sealed record LocalPetEvolutionCommand(ushort Sequence, ushort SourceSlot, byte List, uint Reserved, uint Action, uint Argument0, uint Argument1) : SessionCommand
 {
     public uint? ExpectedTargetTemplate {get;init;}
+    public LocalTitleImprintSelection? Imprint { get; init; }
 }
 public sealed record LocalPetEvolutionPlan(LocalPetEvolutionCommand Request, long UsedAt, LocalCharacter Character, LocalAssetsSnapshot Assets,
     ILocalPetEvolutionCatalog Catalog, byte TargetLocation, ushort TargetSlot, LocalChannelTownScene? TownScene = null);
@@ -93,6 +95,8 @@ public static class LocalPetEvolutionRules
             throw new InvalidDataException("Pet evolution requires a living town character and ordinary source list");
         var source = LocalItemRules.All(before).SingleOrDefault(x => x.Location == 0 && x.Slot == request.SourceSlot)
             ?? throw new InvalidDataException("Pet evolution source slot is empty");
+        if (request.Imprint is { } imprint)
+            return LocalTitleImprintRules.Plan(account, before, request, imprint, source, character, catalog, now, townScene);
         var definition = catalog.GetEvolution(source.Template.TemplateId)
             ?? throw new InvalidDataException("Pet evolution source is unavailable");
         if (source.Template.Kind != LocalItemKind.Stackable || !LocalItemRules.SameBoxSourceTemplate(source.Template, definition.Source)
@@ -213,6 +217,17 @@ public static class LocalPetEvolutionRules
     public static LocalCharacter RestoreDetails(LocalCharacter changed, LocalCharacter original)
         => changed with { Gameplay = changed.Gameplay with { SpecialAssets = original.Gameplay.SpecialAssets } };
 
+    // Called only after the complete plan has been recomputed. The shared validator
+    // still checks the two material debits and every item outside this one title.
+    public static LocalAssetsSnapshot RestoreImprintTarget(LocalAssetsSnapshot before, LocalAssetsSnapshot next,
+        LocalPetEvolutionPlan plan)
+    {
+        if (plan.Request.Imprint is not { } imprint) return next;
+        var original = before.Items.Single(x => x.InstanceId == imprint.TitleInstance);
+        var updated = next.Items.Single(x => x.InstanceId == imprint.TitleInstance);
+        return next with { Items = next.Items.Replace(updated, original) };
+    }
+
     public static void ValidatePlan(LocalAccountSnapshot account, LocalAssetsSnapshot before, LocalPetEvolutionPlan plan)
     {
         var expected = Plan(account, before, plan.Request, plan.Catalog, plan.UsedAt, plan.TownScene);
@@ -220,7 +235,8 @@ public static class LocalPetEvolutionRules
             || !LocalItemRules.SameAssets(expected.Assets, plan.Assets)
             || !LocalAssetsRules.SameAccountFacts(account with { Selected = expected.Character }, account with { Selected = plan.Character }))
             throw new InvalidDataException("Pet evolution plan changes unrelated identities or character facts");
-        LocalAssetsRules.ValidateGameplayPlan(account, before, RestoreDetails(plan.Character, account.Selected!), plan.Assets, townScene: plan.TownScene);
+        LocalAssetsRules.ValidateGameplayPlan(account, before, RestoreDetails(plan.Character, account.Selected!),
+            RestoreImprintTarget(before, plan.Assets, plan), townScene: plan.TownScene);
     }
 }
 

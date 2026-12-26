@@ -189,7 +189,7 @@ internal static class Client110Level100ContentRegressionTests
 
         byte[] c1854 = new PacketWriter(11).U8(3).U16(12).U32(100100u).I32(0).Bytes();
         byte[] c1855 = new PacketWriter(6).U16(12).U32(100100u).Bytes();
-        byte[] c1856 = new PacketWriter(16).U8(0).U16(9).U32(100100u).U8(1).U16(121).U32(490001u).U16(0).Bytes();
+        byte[] c1856 = new PacketWriter(16).U16(9).U32(100200u).U8(0).U8(0).U8(2).U8(0).U8(1).U32(100201u).U8(0).Bytes();
         byte[] c1931 = new PacketWriter(9).U8(0).U16(9).U32(100200u).U16(122).Bytes();
         byte[] c1946 = new PacketWriter(6).U8(3).U16(12).U16(123).U8(2).Bytes();
         byte[] c1947 = new PacketWriter(6).U8(0).U16(9).U8(3).U16(12).Bytes();
@@ -271,6 +271,22 @@ internal static class Client110Level100ContentRegressionTests
         int n14RemodelIdx = sent.FindIndex(p => p.Class == 0 && p.Opcode == 14);
         Check.True(ack1734Idx >= 0 && n14RemodelIdx > ack1734Idx, "C1734 must emit 37B ACK1734 before 188B N14 delta");
         Check.Equal(37, sent[ack1734Idx].Body.Length);
+
+        var converted = MakeItem(armorTpl with { TemplateId = 100201u }, 0, 9);
+        var afterUpgrade = LocalItemRules.WithItems(afterRemodelAssets, [wornWeapon, converted, designItem, afterRemodelMat]);
+        onCraft = cmd => new LocalEquipmentCraftOutcome(account, afterUpgrade,
+            new LocalEquipmentCraftResult(true, 2, 2, 0, -1, 0, matTpl.TemplateId), Apply: true) { BeforeAssets = afterRemodelAssets };
+        Check.Equal("Client110RemodelUpgraded", (await DispatchAsync(1856, c1856, 14)).Outcome);
+        Check.Equal(LocalEquipmentCraftMethod.RemodelUpgrade, lastCraftCmd!.Method);
+        Check.Equal(100200u, lastCraftCmd.TemplateId);
+        Check.Equal(100201, lastCraftCmd.Selection);
+        int upgradeBag = sent.FindIndex(p => p.Class == 0 && p.Opcode == 13);
+        int upgradeAck = sent.FindIndex(p => p.Class == 1 && p.Opcode == 1856);
+        Check.True(upgradeBag >= 0 && upgradeAck > upgradeBag);
+        Check.Bytes(new PacketWriter().U8(1).U16(9).U32(100201u).Bytes(), sent[upgradeAck].Body);
+        onCraft = cmd => new LocalEquipmentCraftOutcome(account, afterRemodelAssets, Reason: "Missing material");
+        Check.Equal("Client110RemodelUpgradeRejected", (await DispatchAsync(1856, c1856, 15)).Outcome);
+        Check.Equal(3, sent.Single().Body.Length);
 
         // 2b) C1847 希洛克转换 / C1902 奥兹玛转换 / C1931 神话转换(100级为1908)：必须【先发 188B N13】，【再发 ACK】
         onCraft = cmd => new LocalEquipmentCraftOutcome(

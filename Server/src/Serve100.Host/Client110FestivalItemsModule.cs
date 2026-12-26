@@ -111,6 +111,7 @@ public static partial class Client110FestivalItemsModule
             [Client110FestivalItemsPackets.SirocoConvertOpcode] = new RaidConvert110Handler(Client110FestivalItemsPackets.SirocoConvertOpcode, prepareCraft),
             [Client110FestivalItemsPackets.BlackSelectionRandomOpcode] = new BlackSelection110Handler(Client110FestivalItemsPackets.BlackSelectionRandomOpcode, prepareCraft),
             [Client110FestivalItemsPackets.BlackSelectionApplyOpcode] = new BlackSelection110Handler(Client110FestivalItemsPackets.BlackSelectionApplyOpcode, prepareCraft),
+            [Client110RemodelUpgradePackets.Opcode] = new RemodelUpgrade1856Handler(prepareCraft),
             [Client110FestivalItemsPackets.OzmaConvertOpcode] = new RaidConvert110Handler(Client110FestivalItemsPackets.OzmaConvertOpcode, prepareCraft),
             [Client110FestivalItemsPackets.MythologyTransformOpcode] = new MythologyTransform1931Handler(prepareCraft),
             [Client110FestivalItemsPackets.FestivalLotteryOpcode] = new FestivalLottery1934Handler(),

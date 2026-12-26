@@ -44,7 +44,7 @@ public sealed partial class LocalEquipmentCraftCatalog : ILocalEquipmentCraftCat
     public static LocalEquipmentCraftCatalog Parse(IReadOnlyDictionary<string,string> texts,IReadOnlyDictionary<string,IReadOnlyDictionary<long,string>> indices,ResourceBudgetPolicy? budgetPolicy=null)
         =>new(new CommerceResourceTexts(texts,indices,budgetPolicy));
     public IEnumerable<uint> TemplateIds=>UpgradeResourceItems.Concat(DestructionTemplateIds).Concat(TextureTemplateIds).Concat(EpicExchangeTemplateIds).Concat(SelectionResourceItems).Concat(AmalgamationMaterialIds).Concat(InheritanceMaterialIds).Concat(_enchants.Keys)
-        .Concat(_protectionTickets.Keys)
+        .Concat(_protectionTickets.Keys).Concat(RemodelUpgradeTemplateIds)
         .Concat(_enchants.Values.Where(row=>row.RandomTitle is not null)
             .SelectMany(row=>row.TargetTemplateIds.Concat(row.LimitedTemplateIds))).Distinct();
     private string EquipmentCacheNamespace => _resources.BudgetPolicy.IsClient110 ? "craft-equipment-v3-110" : "craft-equipment";
@@ -106,6 +106,7 @@ public sealed partial class LocalEquipmentCraftCatalog : ILocalEquipmentCraftCat
         PrepareUpgradeRules();
         void Optional110(Action work){if(!isClient110){work();return;}try{work();}catch(InvalidDataException){}catch(FileNotFoundException){}}
         Optional110(PrepareTextureRules);Optional110(PrepareEpicExchangeRules);Optional110(PrepareAmalgamationRules);Optional110(PrepareInheritanceRules);
+        if(isClient110)PrepareRemodelUpgrades();
         var all=ids.Distinct().ToArray();var next=_equipment.ToBuilder();
         var pending=new List<(uint Id,string Path)>();
         foreach(uint id in all)
@@ -143,7 +144,9 @@ public sealed partial class LocalEquipmentCraftCatalog : ILocalEquipmentCraftCat
             },replaceCategory:pending.Count>=4096);
             foreach(var equipment in batch.Items)next[equipment.TemplateId]=equipment;
         }
-        _equipment=next.ToImmutable();Optional110(()=>PrepareTickets(all));Optional110(()=>PrepareEnchant(all));Optional110(()=>PrepareDestruction(_equipment.Keys));Optional110(()=>PrepareSelection(all));Optional110(()=>PrepareMythologyTransforms(all));return _equipment.Count;
+        _equipment=next.ToImmutable();Optional110(()=>PrepareTickets(all));Optional110(()=>PrepareEnchant(all));Optional110(()=>PrepareDestruction(_equipment.Keys));
+        Optional110(()=>PrepareSelection(_selectionTexturesPrepared?all:all.Concat(RemodelUpgradeTemplateIds)));
+        Optional110(()=>PrepareMythologyTransforms(all));return _equipment.Count;
         }
     }
 

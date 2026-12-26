@@ -32,6 +32,12 @@ internal static partial class PetEvolutionPersistenceTests
 
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN C338 title imprint result uses a single inventory item and no secondary result", () =>
+        {
+            Check.Bytes(Convert.FromHexString("01003D8FDC1701000D0000000000000000000000000000"),
+                Client110ItemLockPackets.UseLimitCubeAccepted(400330557, 13));
+            return Task.CompletedTask;
+        });
         yield return("110CN B570 equipment converter creates sealed deadline and finite trade state",()=>ConvertedGearFacts(true));
         yield return("110CN B570 equipment converter keeps plain output durability",()=>ConvertedGearFacts(false));
         yield return ("110CN B569 evolution preserves an earlier original resource cutoff",
@@ -345,6 +351,8 @@ internal static partial class PetEvolutionPersistenceTests
         if (Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is { Length: > 0 } pvf &&
             Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is { Length: > 0 } profile)
         {
+            yield return ("110CN C338 title imprint MySQL verifies both titles, materials, rollback and stale requests",
+                () => TitleImprint(pvf, profile));
             yield return ("110CN C874 same-template MySQL Sirocco and rainbow conversions respect PVF weights and consume once",
                 () => SameTemplateConversions(pvf, profile));
             yield return ("110CN C874 Autumn aura ticket MySQL rollback and bag verification",

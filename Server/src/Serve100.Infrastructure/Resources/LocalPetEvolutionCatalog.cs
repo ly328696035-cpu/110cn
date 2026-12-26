@@ -12,6 +12,7 @@ public sealed class LocalPetEvolutionCatalog : ILocalPetEvolutionCatalog
     private readonly Dictionary<uint, LocalPetEvolutionDefinition?> _sources = [];
     private readonly Dictionary<uint, LocalPetEvolutionTarget> _targets = [];
     private readonly Dictionary<uint, LocalItemTemplate> _equipTemplates = [];
+    private readonly Dictionary<uint, LocalTitleImprintDefinition> _imprints = [];
     private ImmutableDictionary<uint, ImmutableDictionary<byte, ushort>>? _avatarCases;
 
     public LocalPetEvolutionCatalog(PvfResourceProvider provider) => _resources = new(provider);
@@ -19,6 +20,39 @@ public sealed class LocalPetEvolutionCatalog : ILocalPetEvolutionCatalog
 
     public LocalPetEvolutionDefinition? GetEvolution(uint id) { lock (_gate) return _sources.GetValueOrDefault(id); }
     public LocalPetEvolutionTarget? GetTarget(uint id) { lock (_gate) return _targets.GetValueOrDefault(id); }
+    public LocalTitleImprintDefinition? GetTitleImprint(uint ticketId)
+    {
+        lock (_gate) return _imprints.GetValueOrDefault(ticketId);
+    }
+
+    // C338 is separate from item-change tickets. Never expose these recipes through
+    // IsCandidate, where C507 or C874 would omit the second material.
+    public LocalTitleImprintDefinition PrepareTitleImprint(uint ticketId)
+    {
+        if (!_resources.BudgetPolicy.IsClient110 || ticketId is not (490712340 or 490714328))
+            throw new InvalidDataException("Unsupported 110CN title imprint ticket");
+        lock (_gate)
+        {
+            if (_imprints.TryGetValue(ticketId, out var cached)) return cached;
+            var script = new GiftResourceScript(_resources.Text(_resources.Resolve("stackable", ticketId)));
+            var (input, output) = ticketId == 490714328 ? (400330549u, 400330557u) : (400330465u, 400330466u);
+            if (script.Section("stackable type") != "`[upgrade limit cube]` 0"
+                || script.Section("action type") != "`[limited cube]`"
+                || GiftResourceScript.Integers(script.Section("Inven Tab")) is not [0, 0]
+                || GiftResourceScript.Integers(script.Section("A condition item")) is not [var source, 1] || source != input
+                || GiftResourceScript.Integers(script.Section("B condition item")) is not [3037, 10]
+                || GiftResourceScript.Integers(script.Section("result item")) is not [var result, 1, 100] || result != output)
+                throw new InvalidDataException("Title imprint recipe differs from the verified exchange");
+            var targetScript = new GiftResourceScript(_resources.Text(_resources.Resolve("equipment", output)));
+            if (targetScript.Section("replace item name type") != "`equipped set to my name`"
+                || GetEquipmentTemplate(ticketId) is not { Kind: LocalItemKind.Stackable, FirstBagSlot: 65 } ticket
+                || GetEquipmentTemplate(input) is not { Kind: LocalItemKind.Equipment, WornSlot: 13, WornSlotIsNative: true } title
+                || GetEquipmentTemplate(output) is not { } upgraded
+                || (title with { TemplateId = output, ResourceHash = upgraded.ResourceHash }) != upgraded)
+                throw new InvalidDataException("Title imprint output is not equivalent to the input title");
+            return _imprints[ticketId] = new(ticket, title, upgraded, 3037, 10);
+        }
+    }
     public LocalItemTemplate? GetEquipmentTemplate(uint id)
     {
         lock (_gate)
