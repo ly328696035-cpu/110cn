@@ -886,9 +886,13 @@ public static partial class Client110BakalRaidTests
         ILocalItemTemplates templates = native is null ? synthetic : native;
         var preparedIds = new List<uint>();
 
-        // The compatibility draw can include a warped cube outside DefaultRewardPool.
+        // The compatibility draw uses the material pool, optional warped cube,
+        // and a separate equipment pool. Missing templates must block the entire award.
         foreach (uint id in Client110BakalRaidModule.DefaultRewardPool.Append(10336286u))
             synthetic.Add(new LocalItemTemplate(id, LocalItemKind.Stackable, 121, 176, ushort.MaxValue, 1000, 0, 1, 0xFFFF, SampleHash));
+        var pool = Client110LegionEquipmentRewardPool.Default;
+        foreach (uint id in pool.FixedEpics.Concat(pool.CustomEpics).Concat(pool.BakalFusions))
+            synthetic.Add(new LocalItemTemplate(id, LocalItemKind.Equipment, 9, 64, 13, 1, 35, 105, 0xFFFF, SampleHash));
 
         ICommandExecutor chain = new LocalEntryExecutor(store, new LocalEntryTests.SyntheticTemplates());
         chain = new LocalAssetsExecutor(store, chain, templates);
@@ -1015,6 +1019,7 @@ public static partial class Client110BakalRaidTests
             await coordinator.FlushPendingRewardsIfReadyAsync(town, 0, CancellationToken.None);
             Check.True(outbound.Any(frame => frame.Class == 0 && frame.Opcode == 14));
             Check.True(!coordinator.HasPendingRewards(town));
+            Check.True(LocalItemRules.All(store.CurrentAssets).Count(item => item.Template.Kind == LocalItemKind.Equipment) >= 4);
             if (preparedIds.Contains(10336286u))
                 Check.True(LocalItemRules.All(store.CurrentAssets).Any(item => item.Template.TemplateId == 10336286u));
             await coordinator.FlushPendingRewardsIfReadyAsync(town, 0, CancellationToken.None);
@@ -1031,11 +1036,9 @@ public static partial class Client110BakalRaidTests
         var guide = store.Account.Selected!.Gameplay.Quests.Active[21390];
         Check.True(guide.Remaining is [0] && store.CurrentAssets.Receipts.ContainsKey(guide.Receipts.Single()));
         var bagAfterFlip = LocalItemRules.All(store.CurrentAssets);
+        Check.True(bagAfterFlip.Count(r => r.Template.Kind is LocalItemKind.Weapon or LocalItemKind.Equipment) >= 4);
         if (native is not null)
-        {
-            Check.True(bagAfterFlip.Count(r => r.Template.Kind is LocalItemKind.Weapon or LocalItemKind.Equipment) >= 4);
             Check.True(preparedIds.All(id => id is not (10337809 or 10337810 or 490000001)));
-        }
         Check.Equal(197u, bagAfterFlip.Single(r => r.Template.TemplateId == 10336284u).Count);
         Check.Equal(66u, bagAfterFlip.Single(r => r.Template.TemplateId == 10337789u).Count);
         Check.Equal(31u, bagAfterFlip.Single(r => r.Template.TemplateId == 10336285u).Count);
