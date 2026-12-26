@@ -15,6 +15,8 @@ internal static partial class LocalAuctionMySqlTests
         yield return("110CN auction MySQL filters jobs before counting and paging old and new equipment",JobPages);
         yield return("110CN C05 compass MySQL matches all groups before ordering and pagination",CompassPages);
         yield return("110CN C05 history MySQL distinguishes equipment quality and prices across sellers in existing saves",MarketEquipment);
+        yield return("110CN C05 title MySQL counts both enchantment slots before paging",TitleSearchPages);
+        yield return("110CN C05 epic auction MySQL matches all six slots before paging",EpicSearchPages);
         yield return("110CN C05 jade MySQL applies real jade and virtual jade options before paging",JadeOptionPages);
         yield return("110CN C05 search MySQL filters virtual jade power before counting and paging",JadePowerPages);
         yield return("Auction MySQL fixed pages match all legacy filters and bound returned price samples",SearchPages);

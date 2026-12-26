@@ -452,16 +452,17 @@ public sealed partial class LocalPlayerTradeModule(ILocalSocialTransferStore sto
     }
     private static byte[] Preview(LocalPlayerTradeOffer offer,bool client110Bridge)
     {
-        if(LocalWeiyangAssetRules.IsWeiyang(offer.Source.Template))
+        var source=client110Bridge?offer.ItemForPeer():offer.Source;
+        if(LocalWeiyangAssetRules.IsWeiyang(source.Template))
         {
-            var row=offer.Source with {Slot=offer.TradeSlot};
+            var row=source with {Slot=offer.TradeSlot};
             var raw153=(row.Template.Kind==LocalItemKind.WeiyangOdd
                 ?LocalWeiyangProjection.OddRow(row):LocalWeiyangProjection.CompassRow(row)).Raw.AsSpan();
             return client110Bridge
                 ?LocalPlayerTradePackets.OfferChanged110(Client110WeiyangPackets.ExpandItemRow(raw153))
                 :LocalPlayerTradePackets.OfferChanged(raw153);
         }
-        var view=LocalAssetsModule.ItemView(client110Bridge?offer.ItemForPeer():offer.Source) with {Slot=offer.TradeSlot};
+        var view=LocalAssetsModule.ItemView(source) with {Slot=offer.TradeSlot};
         if(offer.Source.Template.Kind==LocalItemKind.Stackable)view=view with {CountOrQuality=offer.Count};
         return client110Bridge
             ?LocalPlayerTradePackets.OfferChanged110(Client110AssetsPackets.ItemRow(view))

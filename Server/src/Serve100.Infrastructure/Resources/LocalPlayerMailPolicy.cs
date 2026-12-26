@@ -62,10 +62,11 @@ public sealed class LocalPlayerMailPolicy : ILocalPlayerMailPolicy
                 long weight=owner._resources.Cached("mail-weight",path,()=>new MailItemWeight(ParseWeight(resource.Script))).Value;
                 return new(id,weight,null);
             }
-            var metadata=owner._resources.Cached("mail-attachment",template.PvfGiftItem?"gift:"+path:path,()=>owner.ReadItemMetadata(resource,template.PvfGiftItem));
+            string category=owner.AllowClient110ExtendedMail&&resource.Equipment?"mail-attachment-110-equipment-v2":"mail-attachment";
+            var metadata=owner._resources.Cached(category,template.PvfGiftItem?"gift:"+path:path,()=>owner.ReadItemMetadata(resource,template.PvfGiftItem));
             if(metadata.ResourceHash!=template.ResourceHash)
                 throw new InvalidDataException("Mail attachment and ordinary template resource identities differ");
-            var trade=ExtendedTradeTemplate(resource,template);
+            var trade=owner.ExtendedTradeTemplate(resource,template);
             var attachment=new LocalPlayerMailAttachmentPolicy(id,metadata.ResourceHash,metadata.Rule,metadata.LifetimeRestricted)
             {
                 TradeOnlyAuction=metadata.TradeOnlyAuction,
@@ -99,19 +100,21 @@ public sealed class LocalPlayerMailPolicy : ILocalPlayerMailPolicy
         catch(InvalidDataException){return [];}
     }
 
-    private static LocalItemTemplate? ExtendedTradeTemplate(ResourceItemFacts resource,LocalItemTemplate template)
+    private LocalItemTemplate? ExtendedTradeTemplate(ResourceItemFacts resource,LocalItemTemplate template)
     {
         if(template.Kind is not (LocalItemKind.Stackable or LocalItemKind.Equipment or LocalItemKind.Weapon)
             ||template.TradePolicy is null&&template.ResourceExpiration is null
             &&template.RelativeLifetimeSeconds==0&&!template.DailyDeletion&&template.WeeklyDeletionDay is null&&!template.FatigueTimeMonthlyDeletion)return null;
         try
         {
-            var permission=LocalAuctionItemCatalog.ParsePermission(resource.Id,resource.Text,resource.Hash);
+            bool equipment=AllowClient110ExtendedMail&&resource.Equipment;
+            var permission=LocalAuctionItemCatalog.ParsePermission(resource.Id,resource.Text,resource.Hash,equipment,resource.Script);
             if(permission.Rule is not (LocalMailAttachmentRule.Free or LocalMailAttachmentRule.TradeLimit)
                 ||permission.TradeLimit!=(template.TradePolicy?.Limit??0)||permission.AccountAfterTrade!=(template.TradePolicy?.AccountAfterTrade??false))return null;
             bool timed=template.ResourceExpiration is not null||template.RelativeLifetimeSeconds>0||template.DailyDeletion
                 ||template.WeeklyDeletionDay is not null||template.FatigueTimeMonthlyDeletion;
-            if(permission.LifetimeRestricted!=timed||resource.Script.Fields.Any(f=>f.Name is "period" or "expire time" or "lifetime" or "equipment duration"
+            if(permission.LifetimeRestricted!=timed||timed&&CommerceItemLifetime.HasInstanceDuration(resource.Script.Fields,equipment)
+                ||resource.Script.Fields.Any(f=>f.Name is "period" or "expire time" or "lifetime"
                 or "monthly delete item" or "usable datetime" or "usable period after unsealing" or "title expiry date"))return null;
             if(timed)
             {
@@ -160,13 +163,16 @@ public sealed class LocalPlayerMailPolicy : ILocalPlayerMailPolicy
         // Fresh zero-trade acquisition does not authorize a transfer that must update a finite trade counter.
         if(script.Fields.Any(field=>field.Name is "trade limit" or "trade limit max"))
             rule=LocalMailAttachmentRule.TradeLimit;
-        string timedPattern=LocalFixedExpirationPolicy.DisableFixedExpirations
-            ?@"(?im)^\[(?:usable period|period|expire time|lifetime|equipment duration|daily delete item|weekly delete item|monthly delete item)\][ \t]*$"
-            :@"(?im)^\[(?:expiration date|usable period|period|expire time|lifetime|equipment duration|daily delete item|weekly delete item|monthly delete item)\][ \t]*$";
-        bool timed=Regex.IsMatch(text,timedPattern,RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
+        bool timed=LifetimeRestricted(script,AllowClient110ExtendedMail&&resource.Equipment);
         bool tradeOnlyAuction=script.Fields.Any(field=>field.Name=="trade only auction"&&field.Value.Length==0);
         return new(weight,hash,rule,timed,tradeOnlyAuction);
     }
+    private static readonly HashSet<string> LifetimeTags=new(StringComparer.OrdinalIgnoreCase)
+        {"usable period","period","expire time","lifetime","daily delete item","weekly delete item","monthly delete item"};
+    internal static bool LifetimeRestricted(GiftResourceScript script,bool client110Equipment)
+        =>script.Fields.Any(f=>LifetimeTags.Contains(f.Name)
+                ||!LocalFixedExpirationPolicy.DisableFixedExpirations&&f.Name.Equals("expiration date",StringComparison.OrdinalIgnoreCase))
+            ||CommerceItemLifetime.HasInstanceDuration(script.Fields,client110Equipment);
     public long GoldCarryLimit(byte level)=>_gold.TryGetValue(level,out long value)?value:throw new InvalidDataException("Asset gold limit requires a prepared actual level 0..100");
     public long ItemWeight(uint templateId)
     {

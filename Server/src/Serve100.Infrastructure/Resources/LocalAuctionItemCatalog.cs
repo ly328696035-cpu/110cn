@@ -8,10 +8,13 @@ namespace Serve100.Infrastructure.Resources;
 public static class LocalAuctionItemCatalog
 {
     public static LocalAuctionItemPermission ParsePermission(uint id,string text,string resourceHash)
+        =>ParsePermission(id,text,resourceHash,false);
+    internal static LocalAuctionItemPermission ParsePermission(uint id,string text,string resourceHash,bool client110Equipment,
+        GiftResourceScript? script=null)
     {
         if(id is 0 or >int.MaxValue||resourceHash is not {Length:64}||!resourceHash.All(Uri.IsHexDigit))
             throw new InvalidDataException("Auction resource identity is invalid");
-        var fields=Fields(text);
+        var fields=Fields(text,script);
         string Read(string name)
         {
             var rows=fields.Where(f=>f.Name==name).ToArray();
@@ -49,14 +52,15 @@ public static class LocalAuctionItemCatalog
         if(attach.Length==0&&limit==1&&account)rule=LocalMailAttachmentRule.Free;
         var lifetimes=fields.Where(f=>!(LocalFixedExpirationPolicy.DisableFixedExpirations && f.Name is "expiration date" or "fatiguetime monthly delete")
             && f.Name is "expiration date" or "usable period" or "period" or "expire time" or "lifetime"
-            or "equipment duration" or "daily delete item" or "weekly delete item" or "monthly delete item" or "fatiguetime monthly delete"
+            or "daily delete item" or "weekly delete item" or "monthly delete item" or "fatiguetime monthly delete"
             or "usable datetime" or "usable period after unsealing" or "title expiry date").ToArray();
         bool daily=LocalAuctionItemRules.DailyTicket(id)&&lifetimes is [{Name:"daily delete item",Value:"1"}];
         bool tradeOnlyAuction=fields.Any(f=>f.Name=="trade only auction"&&f.Value.Length==0);
         if(fields.Any(f=>Regex.IsMatch(f.Name,@"(?i)trade|sealing|seal count|packagable",RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1))
             &&f.Name is not ("attach type" or "trade limit" or "trade limit max")
             &&!(f.Name=="trade only auction"&&f.Value.Length==0)))rule=LocalMailAttachmentRule.Unsupported;
-        return new(id,resourceHash,rule,lifetimes.Length!=0,limit,account,daily,tradeOnlyAuction);
+        bool duration=CommerceItemLifetime.HasInstanceDuration(fields,client110Equipment);
+        return new(id,resourceHash,rule,lifetimes.Length!=0||duration,limit,account,daily&&!duration,tradeOnlyAuction);
     }
     public static ImmutableDictionary<ushort,ImmutableHashSet<byte>> ParseOptionCategories(string text)
     {
@@ -86,22 +90,9 @@ public static class LocalAuctionItemCatalog
         }
         return result.ToImmutable();
     }
-    private static (string Name,string Value)[] Fields(string text)
+    private static IReadOnlyList<GiftResourceScript.Field> Fields(string text,GiftResourceScript? script=null)
     {
         if(text.Length>1024*1024)throw new InvalidDataException("Auction item metadata exceeds its bounded text size");
-        text=text.Replace("\r","");var tags=new List<(string Name,int Start,int End)>();
-        for(int at=0;at<text.Length;at++)
-        {
-            if(text[at]=='`')
-            {
-                int end=text.IndexOf('`',at+1);if(end<0)throw new InvalidDataException("Auction resource has an unterminated string");
-                at=end;continue;
-            }
-            if(text[at]!='['||at>0&&text[at-1]!='\n')continue;
-            int line=text.IndexOf('\n',at),close=text.IndexOf(']',at+1);if(line<0)line=text.Length;
-            if(close<0||close>=line||!text.AsSpan(close+1,line-close-1).Trim().IsEmpty)continue;
-            tags.Add((text[(at+1)..close],at,line<text.Length?line+1:line));at=line-1;
-        }
-        return tags.Select((tag,index)=>(tag.Name,text[tag.End..(index+1<tags.Count?tags[index+1].Start:text.Length)].Trim())).ToArray();
+        return (script??new GiftResourceScript(text)).Fields;
     }
 }

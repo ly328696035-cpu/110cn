@@ -11,6 +11,12 @@ public sealed record LocalAuctionQuery(byte Subtype,int Offset,ushort Category=0
     public ImmutableArray<ushort> OptionKeys {get;init;}=[];
     public bool Client110 {get;init;}
     public byte JobFilter {get;init;}=byte.MaxValue;
+    public ImmutableArray<ushort> EpicOptionIds {get;init;}=[];
+    public bool HasEpicFilter=>!EpicOptionIds.IsDefaultOrEmpty;
+    public int TitleSkillId {get;init;}
+    public byte TitleJob=>!Client110||Category is <12500 or >12517?byte.MaxValue:
+        Category==12500?JobFilter:LocalAuctionTitleOptions.CategoryJob(Category);
+    public bool HasTitleFilter=>TitleJob!=byte.MaxValue;
     public int MinimumOddPower {get;init;}
     public ImmutableArray<LocalAuctionOddSelector> OddSelectors {get;init;}=[];
     public ImmutableArray<ImmutableArray<byte>> CompassSelectors {get;init;}=[];
@@ -27,17 +33,20 @@ public interface ILocalAuctionCatalog : ILocalAuctionPolicy
     IEnumerable<KeyValuePair<uint,LocalAuctionSearchItem>> SearchItems();
     ImmutableHashSet<byte>? OptionIds(ushort key)=>null;
     ILocalWeiyangOddCatalog? OddCatalog=>null;
+    LocalAuctionTitleOptions? TitleOptions=>null;
+    bool HasEpicOption(ushort id)=>false;
 }
 public sealed record LocalAuctionSearchResult(int Total,ImmutableArray<LocalAuctionListingView> Listings);
 public sealed record LocalAuctionSearchPlan(LocalAuctionQuery Query,ImmutableArray<uint> TemplateIds,
     ImmutableArray<ImmutableArray<byte>> OptionIds,bool AllTemplates)
 {
     public ILocalWeiyangOddCatalog? OddCatalog {get;init;}
+    public LocalAuctionTitleOptions? TitleOptions {get;init;}
     // Prepare freezes sorted template IDs after applying name, category, rarity and level.
     // Reuse those IDs for the returned page without rereading the catalog.
     public bool Matches(LocalAuctionListing listing,long now)
         =>(AllTemplates||TemplateIds.BinarySearch(listing.ItemId)>=0)
-            &&LocalAuctionQueryRules.MatchesInstance(Query,listing,OptionIds,now,OddCatalog);
+            &&LocalAuctionQueryRules.MatchesInstance(Query,listing,OptionIds,now,OddCatalog,TitleOptions);
 }
 public sealed record LocalAuctionSearchPage(int Total,ImmutableArray<LocalAuctionListingView> Listings,ImmutableArray<LocalAuctionSale> Sales);
 public static class LocalAuctionQueryRules
@@ -45,21 +54,29 @@ public static class LocalAuctionQueryRules
     public const int PageSize=60;
     public static LocalAuctionSearchPlan Prepare(LocalAuctionQuery query,ILocalAuctionCatalog catalog)
     {
-        var selectors=Selectors(query,catalog.OptionIds,catalog.OddCatalog);
+        if(query.EpicOptionIds.IsDefault||query.HasEpicFilter&&(!query.Client110||query.Subtype!=0
+            ||query.HasTitleFilter||query.HasOddFilter||query.HasCompassFilter||query.EpicOptionIds.Length>6
+            ||query.EpicOptionIds.Any(id=>id==0||!catalog.HasEpicOption(id))))
+            throw new InvalidDataException("Invalid equipment option selector");
+        var titles=query.HasTitleFilter?catalog.TitleOptions:null;
+        var selectors=Selectors(query,catalog.OptionIds,catalog.OddCatalog,titles);
         var keys=query.ItemIds.ToHashSet();
         if(query.Subtype==1)return new(query,keys.Order().ToImmutableArray(),[],keys.Count==0);
         var candidates=keys.Count>0?keys.Where(id=>catalog.ItemInfo(id) is {} info&&MatchesMetadata(query,info))
             :catalog.SearchItems().Where(pair=>MatchesMetadata(query,pair.Value)).Select(pair=>pair.Key);
         var templates=candidates.Distinct().Order().ToImmutableArray();
-        return new(query,templates,selectors,false){OddCatalog=query.MinimumOddPower>0?catalog.OddCatalog:null};
+        return new(query,templates,selectors,false){OddCatalog=query.MinimumOddPower>0?catalog.OddCatalog:null,TitleOptions=titles};
     }
     private static bool MatchesMetadata(LocalAuctionQuery query,LocalAuctionSearchItem info)
-        =>(query.Client110?LocalAuctionCategories.Matches110(query.Category,info.Category):LocalAuctionCategories.Matches(query.Category,info.Category))
+        =>(query.Client110?LocalAuctionCategories.Matches110(query.HasTitleFilter?(ushort)12500:query.Category,info.Category):LocalAuctionCategories.Matches(query.Category,info.Category))
             &&(query.Rarity==8||query.Rarity==info.Rarity)
             &&info.Level>=query.MinimumLevel&&(query.MaximumLevel==0||info.Level<=query.MaximumLevel);
     private static ImmutableArray<ImmutableArray<byte>> Selectors(LocalAuctionQuery query,Func<ushort,ImmutableHashSet<byte>?>? optionIds,
-        ILocalWeiyangOddCatalog? oddCatalog)
+        ILocalWeiyangOddCatalog? oddCatalog,LocalAuctionTitleOptions? titles)
     {
+        if(query.TitleSkillId is <0 or >511||query.TitleSkillId!=0&&!query.HasTitleFilter
+            ||query.HasTitleFilter&&(query.Subtype!=0||titles is null||query.JobFilter!=byte.MaxValue&&query.JobFilter!=query.TitleJob))
+            throw new InvalidDataException("Invalid title skill selector");
         if(query.MinimumOddPower<0||query.OddSelectors.IsDefault||query.CompassSelectors.IsDefault
             ||(query.HasOddFilter||query.HasCompassFilter)&&(!query.Client110||query.Subtype!=0))
             throw new InvalidDataException("Invalid Weiyang auction selector");
@@ -86,13 +103,17 @@ public static class LocalAuctionQueryRules
             .Order().ToImmutableArray()).ToImmutableArray();
     }
     internal static bool MatchesInstance(LocalAuctionQuery query,LocalAuctionListing listing,
-        ImmutableArray<ImmutableArray<byte>> selectors,long now,ILocalWeiyangOddCatalog? oddCatalog)
+        ImmutableArray<ImmutableArray<byte>> selectors,long now,ILocalWeiyangOddCatalog? oddCatalog,LocalAuctionTitleOptions? titles=null)
     {
         if(listing.Status!=LocalAuctionStatus.Active||listing.Subtype!=query.Subtype
             ||listing.CreatedAt>now||listing.ExpiresAt<=now)return false;
         if(query.Subtype==1)return true;
         if(listing.UnitPrice<query.MinimumPrice||listing.UnitPrice>query.MaximumPrice||listing.Item is not {} item
-            ||query.JobFilter!=byte.MaxValue&&!LocalItemRules.PermitsJob(item.Template,query.JobFilter))return false;
+            ||!query.HasTitleFilter&&query.JobFilter!=byte.MaxValue&&!LocalItemRules.PermitsJob(item.Template,query.JobFilter))return false;
+        if(query.HasTitleFilter&&(item.Template.Kind!=LocalItemKind.Equipment||!item.Template.WornSlotIsNative||item.Template.WornSlot!=13
+            ||item.Attributes.TitleEnchant is not {} title||titles?.Matches(query,title)!=true))return false;
+        if(query.HasEpicFilter&&(item.Template.Kind is not (LocalItemKind.Weapon or LocalItemKind.Equipment)
+            ||item.Attributes.Epic110Options is not {} epic||!MatchesEpic(query,epic)))return false;
         int upgrade=item.Attributes.Reinforcement&31;
         if(upgrade<query.MinimumUpgrade||upgrade>query.MaximumUpgrade
             ||item.Attributes.Forge<query.MinimumForge||item.Attributes.Forge>query.MaximumForge)return false;
@@ -104,6 +125,18 @@ public static class LocalAuctionQueryRules
         if(selectors.IsEmpty)return true;
         var actual=LocalAuctionItemRules.MagicOptionIds(item);
         return selectors.All(selector=>actual.Overlaps(selector));
+    }
+    public static bool MatchesEpic(LocalAuctionQuery query,LocalEpic110OptionState state)
+    {
+        int used=0;
+        foreach(ushort id in query.EpicOptionIds)
+        {
+            int slot=0;
+            while(slot<6&&((used&(1<<slot))!=0||state.GetOption(slot)!=id))slot++;
+            if(slot==6)return false;
+            used|=1<<slot;
+        }
+        return true;
     }
     public static bool MatchesOdd(LocalAuctionQuery query,LocalWeiyangOddState odd,ILocalWeiyangOddCatalog? catalog)
     {
@@ -130,14 +163,14 @@ public static class LocalAuctionQueryRules
             >=query.MinimumOddPower;
     public static LocalAuctionSearchResult Search(IEnumerable<LocalAuctionListingView> listings,LocalAuctionQuery query,
         Func<uint,LocalAuctionSearchItem?> metadata,long now,Func<ushort,ImmutableHashSet<byte>?>? optionIds=null,
-        ILocalWeiyangOddCatalog? oddCatalog=null)
+        ILocalWeiyangOddCatalog? oddCatalog=null,LocalAuctionTitleOptions? titles=null)
     {
-        var selectors=Selectors(query,optionIds,oddCatalog);
+        var selectors=Selectors(query,optionIds,oddCatalog,titles);
         var keys=query.ItemIds.ToHashSet();
         bool Match(LocalAuctionListingView view)
         {
             var listing=view.Listing;
-            if(keys.Count>0&&!keys.Contains(listing.ItemId)||!MatchesInstance(query,listing,selectors,now,oddCatalog))return false;
+            if(keys.Count>0&&!keys.Contains(listing.ItemId)||!MatchesInstance(query,listing,selectors,now,oddCatalog,titles))return false;
             if(query.Subtype==1)return true;
             var info=metadata(listing.ItemId);
             if(info is null)return false;

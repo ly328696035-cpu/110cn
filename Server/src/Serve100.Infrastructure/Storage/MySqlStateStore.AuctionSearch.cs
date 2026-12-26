@@ -47,7 +47,7 @@ internal sealed partial class MySqlStateStore
                 // Use the frozen listing template before COUNT and LIMIT. Archer has a
                 // separate flag because the original mask stores only jobs 0 through 15.
                 byte job=plan.Query.JobFilter;
-                if(job!=byte.MaxValue)
+                if(!plan.Query.HasTitleFilter&&job!=byte.MaxValue)
                 {
                     const string jobs="CAST(JSON_EXTRACT(CONVERT(l.payload USING utf8mb4),'$.Item.Template.UsableJobs') AS UNSIGNED)";
                     if(job==16)
@@ -66,9 +66,9 @@ internal sealed partial class MySqlStateStore
             }
             // Fetch full payloads and character names only for the final page.
             int total=0;
-            if(plan.Query.HasOddFilter||plan.Query.HasCompassFilter)
+            if(plan.Query.HasOddFilter||plan.Query.HasCompassFilter||plan.Query.HasTitleFilter||plan.Query.HasEpicFilter)
             {
-                var pageIds=await ReadWeiyangPageIdsAsync(query,source,plan,token);
+                var pageIds=await ReadAttributePageIdsAsync(query,source,plan,token);
                 total=pageIds.Total;
                 if(pageIds.Ids.Count==0){await tx.CommitAsync(token);return new(total,[],[]);}
                 query.Parameters.Clear();
@@ -118,19 +118,49 @@ internal sealed partial class MySqlStateStore
         catch(MySqlException error){token.ThrowIfCancellationRequested();throw new LocalEntryPersistenceException("AuctionSearch",error);}
     }
 
-    private static async Task<(int Total,List<long> Ids)> ReadWeiyangPageIdsAsync(MySqlCommand query,string source,
+    private static async Task<(int Total,List<long> Ids)> ReadAttributePageIdsAsync(MySqlCommand query,string source,
         LocalAuctionSearchPlan plan,CancellationToken token)
     {
         // Use the same slot matching as the purchase quote. Only read the typed
         // attributes until the page is known, in the same read-only snapshot.
-        bool compass=plan.Query.HasCompassFilter;
-        string path=compass?"$.Item.Attributes.WeiyangCompass":"$.Item.Attributes.WeiyangOdd";
-        source+=" AND JSON_EXTRACT(CONVERT(l.payload USING utf8mb4),'$.Item.Template.Kind')=@kind";
-        query.Parameters.AddWithValue("@kind",(int)(compass?LocalItemKind.WeiyangCompass:LocalItemKind.WeiyangOdd));
-        if(!compass)
+        string path;
+        bool Matches(string attributes)
         {
-            source+=" AND JSON_EXTRACT(CONVERT(l.payload USING utf8mb4),'$.Item.Template.Weiyang.NativeSubType')=@oddSubtype";
-            query.Parameters.AddWithValue("@oddSubtype",plan.Query.Category==60001?0:1);
+            static T Read<T>(string json) where T:class=>JsonSerializer.Deserialize<T>(json)
+                ??throw new InvalidDataException("Auction attribute state is absent");
+            if(plan.Query.HasEpicFilter)return LocalAuctionQueryRules.MatchesEpic(plan.Query,Read<LocalEpic110OptionState>(attributes));
+            if(plan.Query.HasTitleFilter)return (plan.TitleOptions??throw new InvalidDataException("Auction title catalog unavailable"))
+                .Matches(plan.Query,Read<LocalTitleEnchantState>(attributes));
+            if(plan.Query.HasCompassFilter)return LocalAuctionCompassFilter.Matches(plan.Query.CompassSelectors,Read<LocalWeiyangCompassState>(attributes));
+            return LocalAuctionQueryRules.MatchesOdd(plan.Query,Read<LocalWeiyangOddState>(attributes),plan.OddCatalog);
+        }
+        const string kind="JSON_EXTRACT(CONVERT(l.payload USING utf8mb4),'$.Item.Template.Kind')";
+        if(plan.Query.HasEpicFilter)
+        {
+            path="$.Item.Attributes.Epic110Options";
+            source+=$" AND {kind} IN (@weapon,@equipment) AND JSON_TYPE(JSON_EXTRACT(CONVERT(l.payload USING utf8mb4),'{path}'))='OBJECT'";
+            query.Parameters.AddWithValue("@weapon",(int)LocalItemKind.Weapon);
+            query.Parameters.AddWithValue("@equipment",(int)LocalItemKind.Equipment);
+        }
+        else if(plan.Query.HasTitleFilter)
+        {
+            path="$.Item.Attributes.TitleEnchant";
+            source+=$" AND {kind}=@kind AND JSON_EXTRACT(CONVERT(l.payload USING utf8mb4),'$.Item.Template.WornSlot')=13"
+                +" AND JSON_EXTRACT(CONVERT(l.payload USING utf8mb4),'$.Item.Template.WornSlotIsNative')=CAST('true' AS JSON)"
+                +$" AND JSON_TYPE(JSON_EXTRACT(CONVERT(l.payload USING utf8mb4),'{path}'))='OBJECT'";
+            query.Parameters.AddWithValue("@kind",(int)LocalItemKind.Equipment);
+        }
+        else
+        {
+            bool compass=plan.Query.HasCompassFilter;
+            path=compass?"$.Item.Attributes.WeiyangCompass":"$.Item.Attributes.WeiyangOdd";
+            source+=$" AND {kind}=@kind";
+            query.Parameters.AddWithValue("@kind",(int)(compass?LocalItemKind.WeiyangCompass:LocalItemKind.WeiyangOdd));
+            if(!compass)
+            {
+                source+=" AND JSON_EXTRACT(CONVERT(l.payload USING utf8mb4),'$.Item.Template.Weiyang.NativeSubType')=@oddSubtype";
+                query.Parameters.AddWithValue("@oddSubtype",plan.Query.Category==60001?0:1);
+            }
         }
         query.CommandText=$"SELECT l.listing_id,JSON_EXTRACT(CONVERT(l.payload USING utf8mb4),'{path}') "
             +source+" ORDER BY l.unit_price,l.listing_id";
@@ -139,14 +169,8 @@ internal sealed partial class MySqlStateStore
         await using var reader=await query.ExecuteReaderAsync(token);
         while(await reader.ReadAsync(token))
         {
-            if(reader.IsDBNull(1))throw new InvalidDataException("Auction Weiyang attributes are absent");
-            string attributes=reader.GetString(1);
-            bool matches=compass
-                ?LocalAuctionCompassFilter.Matches(plan.Query.CompassSelectors,JsonSerializer.Deserialize<LocalWeiyangCompassState>(attributes)
-                    ??throw new InvalidDataException("Auction compass state is absent"))
-                :LocalAuctionQueryRules.MatchesOdd(plan.Query,JsonSerializer.Deserialize<LocalWeiyangOddState>(attributes)
-                    ??throw new InvalidDataException("Auction jade state is absent"),plan.OddCatalog);
-            if(!matches)continue;
+            if(reader.IsDBNull(1))throw new InvalidDataException("Auction listing attributes are absent");
+            if(!Matches(reader.GetString(1)))continue;
             if(total>=plan.Query.Offset&&ids.Count<LocalAuctionQueryRules.PageSize)ids.Add(reader.GetInt64(0));
             total=checked(total+1);
         }

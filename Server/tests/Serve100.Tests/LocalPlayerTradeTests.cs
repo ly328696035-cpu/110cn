@@ -15,6 +15,8 @@ internal static partial class LocalPlayerTradeTests
             yield return ("110CN wisdom product trade validates sealed PVF identity and rejects opaque or changed offers",()=>Run(()=>WisdomTrade(path,profile)));
             yield return ("110CN C05 special trade real sealed weapon and title retain native and saved attributes",()=>Run(()=>SpecialTrade(path,profile)));
         }
+        yield return ("110CN C05 special trade refuses pending unlock across jade jewel and compass offers",()=>Run(WeiyangUnlock));
+        yield return ("110CN C05 special trade separates equipment triggers from item lifetimes in direct and auction trades",()=>Run(EquipmentDuration));
         yield return ("110CN B335 trade sealed gear checks missing or mismatching expiry",()=>Run(()=>SealedDeadline(true)));
         yield return ("110CN B335 trade sealed gear preserves the verified expiry and seal",()=>Run(()=>SealedDeadline(false)));
         yield return ("110CN B334 trade can fill the only matching sorted stack without unlocking it",()=>Run(()=>SortedCapacity(false)));

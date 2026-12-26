@@ -24,11 +24,56 @@ internal static partial class LocalPlayerTradeTests
             {Forge=8,Enchantment=123456,EnchantUpgradeCount=2,AmplificationType=3,AmplificationValue=321}};
     }
 
+    private static void WeiyangUnlock()
+    {
+        const long now=1770000000;
+        foreach(int kind in new[]{0,1,2})
+        {
+            var row=WeiyangItem(kind);
+            var policy=new WeiyangPolicy(row);
+            LocalPlayerTradeRules.RequireOffer(row,1,policy,now);
+            var unlocking=row with {Attributes=row.Attributes with {UnlockAt=now+300}};
+            Check.Throws<InvalidDataException>(()=>LocalPlayerTradeRules.RequireOffer(unlocking,1,policy,now));
+            var proof=new LocalPlayerTradeProof(Guid.NewGuid(),[],[new(3,unlocking,1)],0,0,now);
+            Check.Throws<InvalidDataException>(()=>LocalPlayerTradeRules.Plan(Participant(1,"cloud:1",0),
+                Participant(2,"cloud:2",0,unlocking),proof,policy));
+        }
+    }
+
+    private static void EquipmentDuration()
+    {
+        const string effect="[then]\n[target]\n`myself` -1\n[equipment duration]\n15000\n[/then]\n";
+        const string multi="[multiple then]\n"+effect+"[/multiple then]\n";
+        void Verify(string portion,bool timed,bool equipment=true)
+        {
+            string text="[attach type]\n`[sealing]`\n"+portion;
+            var script=new GiftResourceScript(text);
+            Check.Equal(timed,LocalPlayerMailPolicy.LifetimeRestricted(script,equipment));
+            var permission=LocalAuctionItemCatalog.ParsePermission(WisdomSword,text,new string('A',64),equipment);
+            Check.Equal(timed,permission.LifetimeRestricted);
+            Check.Equal(LocalMailAttachmentRule.Sealed,permission.Rule);
+        }
+        Verify(effect+multi,false);
+        Verify(effect.Replace("15000","0"),false);
+        Verify(effect,true,false);
+        foreach(string restricted in new[]{"[equipment duration]\n5000",effect+"[equipment duration]\n1",
+            effect.Replace("[/then]",""),effect.Replace("[/then]","[/if]"),effect.Replace("15000","-1"),
+            "[other]\n"+effect+"[/other]",effect+"[usable period]\n1",effect.Replace("equipment duration","daily delete item")})
+            Verify(restricted,true);
+    }
+
     private static void SpecialTrade(string path,string profile)
     {
         using var resources=new PvfResourceProvider(path,profile,budgetPolicy:ResourceBudgetPolicy.Client110);
         var templates=new LocalPvfItemTemplates(resources);templates.Prepare([WisdomSword,SealedTitle]);
         var policy=new LocalPlayerMailPolicy(resources,templates);policy.Prepare([WisdomSword,SealedTitle]);
+        foreach(var id in new[]{WisdomSword,SealedTitle})
+        {
+            Check.True(policy.Attachment(id) is {Rule:LocalMailAttachmentRule.Sealed,LifetimeRestricted:false,TradeOnlyAuction:false});
+            var text=resources.ReadText(resources.ReadIndex("equipment",1048576).Entries[id],resources.BudgetPolicy.MaxScriptBytes);
+            Check.True(LocalAuctionItemCatalog.ParsePermission(id,text,templates.Get(id)!.ResourceHash,true)
+                is {Rule:LocalMailAttachmentRule.Sealed,LifetimeRestricted:false,TradeOnlyAuction:false});
+        }
         var sword=SpecialWeapon(templates.Get(WisdomSword)!,Guid.NewGuid());
         var titleTemplate=templates.Get(SealedTitle)!;
         var titleRaw=new byte[119];titleRaw[13]=1;

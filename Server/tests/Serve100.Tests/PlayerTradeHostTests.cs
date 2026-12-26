@@ -9,6 +9,7 @@ internal static partial class PlayerTradeHostTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN C05 special trade jade jewel and compass sort preference stays with the seller",WeiyangSortTrade);
         yield return ("110CN C05 special trade title preview and committed bag agree on every attribute",()=>SpecialTitleTrade(0));
         yield return ("110CN C05 special trade cancellation keeps the offered title and the seller sort preference",()=>SpecialTitleTrade(1));
         yield return ("110CN C05 special trade disconnect keeps the offered title and the seller sort preference",()=>SpecialTitleTrade(2));

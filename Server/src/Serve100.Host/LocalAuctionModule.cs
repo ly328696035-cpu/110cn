@@ -214,9 +214,7 @@ public sealed partial class LocalAuctionModule(ILocalAuctionStore auctions,ILoca
                     bool unsupportedExtra=context.Client110Bridge
                         ?wire.ExtraFlags3.Length>0&&wire.ExtraFlags3[2] is not (0 or 3)
                         :wire.ExtraFlags3.Length>0&&wire.ExtraFlags3[2]!=0;
-                    bool unsupportedTail=context.Client110Bridge
-                        ?HasUnsupportedClient110RawTail(wire.RawTail48)
-                        :wire.RawTail48.Any(v=>v!=0);
+                    bool unsupportedTail=!context.Client110Bridge&&wire.RawTail48.Any(v=>v!=0);
                     if(wire.HasUnsupportedAdvancedFilter||unsupportedExtra||unsupportedTail)
                         throw new InvalidDataException("This auction selector requires unsupported advanced item attributes");
                     var query=new LocalAuctionQuery(subtype,wire.Offset,wire.Category,
@@ -226,7 +224,8 @@ public sealed partial class LocalAuctionModule(ILocalAuctionStore auctions,ILoca
                         wire.ExtraFlags3.Length>0&&wire.ExtraFlags3[1]!=0?wire.ExtraFlags3[1]:(byte)31)
                         {ItemIds=wire.Keys.Select(k=>checked((uint)k.TemplateId)).ToImmutableArray(),OptionKeys=wire.Options.ToImmutableArray(),
                             Client110=context.Client110Bridge,JobFilter=wire.JobFilter,MinimumPrice=wire.MinPrice,MaximumPrice=wire.MaxPrice,
-                            MinimumOddPower=wire.MinimumOddPower,
+                            EpicOptionIds=wire.EpicOptionIds.ToImmutableArray(),
+                            TitleSkillId=wire.TitleSkillId,MinimumOddPower=wire.MinimumOddPower,
                             OddSelectors=wire.OddSelectors.Select(s=>new LocalAuctionOddSelector(s.TypeId,s.Minimum)).ToImmutableArray(),
                             CompassSelectors=wire.CompassSelectors.Select(group=>group.ToImmutableArray()).ToImmutableArray()};
                     var plan=LocalAuctionQueryRules.Prepare(query,catalog);long now=Now;
@@ -382,20 +381,6 @@ public sealed partial class LocalAuctionModule(ILocalAuctionStore auctions,ILoca
         if(participant.Account.Selected is {} selected&&selected.Id==mailCharacter)
             frames.Add(Frame(0,99,sequence,LocalMailPackets.AlarmCount(LocalMailboxRules.Project(selected.Gameplay.Mailbox).Unread)));
         return frames.ToArray();
-    }
-    /// <summary>110CN 客户端 C186/C187 在未勾选高级筛选时，默认于 RawTail48 前 12B 填充 6 个 U16(2) 且后 36B 全 0。</summary>
-    private static bool HasUnsupportedClient110RawTail(byte[] rawTail48)
-    {
-        if(rawTail48.Length==0)return false;
-        int head=Math.Min(12,rawTail48.Length);
-        for(int i=0;i+1<head;i+=2)
-        {
-            ushort v=(ushort)(rawTail48[i]|(rawTail48[i+1]<<8));
-            if(v is not (0 or 2))return true;
-        }
-        for(int i=head;i<rawTail48.Length;i++)
-            if(rawTail48[i]!=0)return true;
-        return false;
     }
     private static byte[] Frame(byte cls,ushort opcode,ushort sequence,byte[] body)=>PacketCodec.EncodeGame(PacketDirection.ServerToClient,cls,opcode,sequence,body);
     private static ValueTask Send(RouteContext context,IReadOnlyList<byte[]> frames,CancellationToken token)=>LocalSocialDelivery.SendFramesAsync(context,frames,token);

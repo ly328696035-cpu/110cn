@@ -7,6 +7,32 @@ namespace Serve100.Tests;
 
 internal static partial class PlayerTradeHostTests
 {
+    private static async Task WeiyangSortTrade()
+    {
+        foreach(int kind in new[]{0,1,2})
+        {
+            var original=LocalPlayerTradeTests.WeiyangItem(kind);
+            var offered=original with {Raw119=original.Raw119.SetItem(0x60,1)};
+            await using var f=await Fixture.Create(item:offered,client110:true);
+            await f.Accept();
+            await f.Move(f.Left,offered.Location,offered.Slot,offered.Template.TemplateId,1,4,0);
+            var peer=f.Frames[f.Right.Session.Id];
+            var preview=peer.Last(p=>p.Opcode==15).Body;
+            Check.Equal(188,preview.Length);Check.Equal((byte)0,preview[0x60]);
+            Check.True(LocalItemRules.Same(offered,f.State(f.Left)!.Offers.Single().Source));
+            foreach(byte stage in new byte[]{5,1,3}){await f.StateRequest(f.Left,stage);await f.StateRequest(f.Right,stage);}
+            Check.Equal(1,f.Store.Commits);
+            var buyer=f.Store.Participants["cloud:2"];
+            var received=buyer.Assets!.Items.Single();
+            Check.True(LocalItemRules.Same(LocalItemTradeRules.AdvanceTransfer(original),received));
+            Check.True(LocalItemRules.Same(offered,buyer.Account.Selected!.Gameplay.PlayerTradeReceipts.Single().Value.Received.Single().Source));
+            var sync=peer.Last(p=>p.Opcode==13&&p.Body[0]==offered.Location).Body;
+            Check.Equal(191,sync.Length);Check.Equal((byte)0,sync[3+0x60]);
+            Check.True(sync.AsSpan(3+128,16).SequenceEqual(preview.AsSpan(128,16)));
+            if(kind==2)Check.Equal((byte)1,sync[3+120]);
+        }
+    }
+
     private static async Task SpecialTitleTrade(int scenario)
     {
         const uint id=10040001;

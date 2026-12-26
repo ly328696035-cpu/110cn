@@ -19,6 +19,8 @@ public sealed record LocalAuctionWireSearchRequest(byte Subtype,int Offset,byte 
     public int MaxPrice { get; init; } = int.MaxValue;
     public byte[] RawTail48 { get; init; } = [];
     public byte JobFilter { get; init; } = byte.MaxValue;
+    public ushort[] EpicOptionIds {get;init;}=[];
+    public int TitleSkillId { get; init; }
     public int MinimumOddPower { get; init; }
     public LocalAuctionWireOddSelector[] OddSelectors {get;init;}=[];
     public byte[][] CompassSelectors {get;init;}=[];
@@ -263,6 +265,23 @@ public static class LocalAuctionPackets
         r.End();
         return new(subtype,list,slot,item,quantity,bid,buyout,unit,hours,options);
     }
+    // The second panel is column-major, separate from the 168-byte Weiyang panel.
+    // 00C10882 / 00C10886 / 00C1088D. 00C17729 resolves the ID at +36.
+    private static ushort[] ReadEpicOptionIds(ReadOnlySpan<byte> tail)
+    {
+        if(tail.IsEmpty)return [];
+        var ids=new List<ushort>(6);
+        for(int slot=0;slot<6;slot++)
+        {
+            ushort mode=BinaryPrimitives.ReadUInt16LittleEndian(tail[(2*slot)..]);
+            int value=BinaryPrimitives.ReadInt32LittleEndian(tail[(12+4*slot)..]);
+            ushort id=BinaryPrimitives.ReadUInt16LittleEndian(tail[(36+2*slot)..]);
+            if(mode>2||value!=0||mode==1&&id==0)
+                throw new ProtocolException("Unsupported auction equipment option range");
+            if(id!=0)ids.Add(id);
+        }
+        return [..ids];
+    }
     private static LocalAuctionWireOddSelector[] ReadOddSelectors(ReadOnlySpan<byte> advanced,bool real)
     {
         // 05298360..052985C5 packs selected rows, omitting unselected dropdowns.
@@ -304,7 +323,7 @@ public static class LocalAuctionPackets
             category=r.U16();filters=r.Raw(5).ToArray();min=filters[1];max=filters[2];
         }
         ushort[] options=[];byte[] extra=[],advanced=[],rawTail48=[];
-        int minPrice=0,maxPrice=int.MaxValue,minOddPower=0;
+        int minPrice=0,maxPrice=int.MaxValue,minOddPower=0,titleSkillId=0;
         LocalAuctionWireOddSelector[] oddSelectors=[];
         byte[][] compassSelectors=[];
         byte jobFilter=byte.MaxValue;
@@ -329,7 +348,7 @@ public static class LocalAuctionPackets
             // 05281CC6 / 05285E82 initialize a fresh query to 17. The single-key
             // shortcut at 0528E630 can send it before the dropdown returns 99.
             if(jobFilter is 17 or 99)jobFilter=byte.MaxValue;
-            _=r.U32();
+            titleSkillId=r.I32();
             _=r.U8();
             if(opcode==SearchOpcode)
             {
@@ -347,8 +366,9 @@ public static class LocalAuctionPackets
             MinPrice=minPrice,
             MaxPrice=maxPrice==0?int.MaxValue:maxPrice,
             RawTail48=rawTail48,
+            EpicOptionIds=ReadEpicOptionIds(rawTail48),
             JobFilter=jobFilter,
-            MinimumOddPower=minOddPower,
+            TitleSkillId=titleSkillId,MinimumOddPower=minOddPower,
             OddSelectors=oddSelectors,
             CompassSelectors=compassSelectors,
             Keyword=keyword

@@ -7,7 +7,8 @@ public sealed record LocalPlayerTradeOffer(ushort TradeSlot,LocalItemAsset Sourc
 {
     // The sort lock belongs to the seller's slot, including any residual stack.
     // Keep the exact source in the proof and receipts, never in the peer's bag view.
-    public LocalItemAsset ItemForPeer()=>Source.Location==0?LocalInventorySortRules.WithoutBagSortLock(Source):Source;
+    public LocalItemAsset ItemForPeer()=>LocalInventorySortRules.IsBagSortLockContainer(Source.Location)
+        ?LocalInventorySortRules.WithoutBagSortLock(Source):Source;
 }
 public sealed class LocalPlayerTradeItemExpiredException() : Exception("交易中的道具已到期，本次交易已取消。");
 public sealed record LocalPlayerTradeDestination(ushort TradeSlot,ushort Slot,Guid InstanceId,
@@ -129,6 +130,7 @@ public static class LocalPlayerTradeRules
 
     public static string? OfferRejection(LocalItemAsset row,uint count,ILocalPlayerMailPolicy policy,long now)
     {
+        if(row.Attributes.Locked||row.Attributes.UnlockAt is not null)return "道具已锁定，无法放入交易栏。";
         if(LocalWeiyangAssetRules.IsWeiyang(row.Template))return WeiyangOfferRejection(row,count,policy);
         if(row.InstanceId==Guid.Empty||row.Location!=0||row.Template.Kind is not (LocalItemKind.Stackable or LocalItemKind.Equipment or LocalItemKind.Weapon)
             ||count==0||count>row.Count||row.Template.Kind!=LocalItemKind.Stackable&&(count!=1||row.Count!=1))
@@ -136,7 +138,6 @@ public static class LocalPlayerTradeRules
         if(LocalSharedMaterialRules.TrySlot(row.Template.TemplateId,out _)
             &&(!LocalSharedMaterialRules.IsShared(row)||!LocalSharedMaterialRules.Plain(row)))
             return "此共享材料的实例状态无效，无法放入交易栏。";
-        if(row.Attributes.Locked||row.Attributes.UnlockAt is not null)return "道具已锁定，无法放入交易栏。";
         if(row.Raw119.IsDefault||row.Raw119.Length!=119||row.Raw119[89]!=0||row.Attributes.Amalgamation is not null||row.Detail.IsDefault)
             return "玩家交易暂不支持此道具的实例属性。";
         if(LocalFixedExpirationPolicy.IsExpired(row,now))return "道具已到期，无法放入交易栏。";
@@ -335,7 +336,6 @@ public static class LocalPlayerTradeRules
     {
         if(row.InstanceId==Guid.Empty||count!=1||row.Count!=1||!LocalWeiyangAssetRules.Position(row)||LocalWeiyangAssetRules.Worn(row))
             return "请选择未央背包中可交易的一件道具。";
-        if(row.Attributes.Locked)return "道具已锁定，无法放入交易栏。";
         var verified=policy.WeiyangTradeTemplate(row.Template.TemplateId);
         if(verified is null||!LocalItemRules.SameBoxSourceTemplate(row.Template,verified)||!LocalWeiyangAssetRules.SupportedNew(row))
             return "无法核对该未央道具的完整属性和交易资料。";

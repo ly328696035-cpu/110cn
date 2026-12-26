@@ -28,6 +28,8 @@ internal static partial class LocalAuctionHostTests
         yield return ("110CN B582 search refreshes the whole page once when a lot expires during storage read",()=>PageDeadline(true));
         yield return ("110CN B582 search keeps the same snapshot one second before expiry",()=>PageDeadline(false));
         yield return ("110CN auction job selector reaches name and category queries and protects quotes",JobSearch);
+        yield return ("110CN C05 title filters job and exact skill on the same effect and rejects stale quotes",TitleSearchQuotes);
+        yield return ("110CN C05 epic auction matches each option in a distinct slot and invalidates stale quotes",EpicSearchQuotes);
         yield return ("110CN C05 jade reads packed signed and unsigned selector bounds",JadeOptionLayout);
         yield return ("110CN C05 jade binds independent slots and checks each quote against its selectors",JadeOptionQuotes);
         yield return ("110CN C05 compass handles sparse groups and overlapping alternatives",CompassGroups);

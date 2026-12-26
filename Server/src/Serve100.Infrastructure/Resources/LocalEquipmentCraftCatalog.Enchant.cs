@@ -137,9 +137,19 @@ public sealed partial class LocalEquipmentCraftCatalog
 
     private static LocalRandomTitleEnchantDefinition ParseRandomTitleTable(ushort tableId,string text,string hash,bool isClient110=false)
     {
+        var result=ReadTitleEnchantTables(text,hash,isClient110,tableId).SingleOrDefault()
+            ??throw new InvalidDataException("Equipment enchant PVF: random-title index absent");
+        _=result.TotalWeight;
+        return result;
+    }
+    // Auction search also needs the effects of already-owned titles, even if a
+    // bead cannot be applied by this server. Craft eligibility stays with TotalWeight.
+    internal static IEnumerable<LocalRandomTitleEnchantDefinition> ReadTitleEnchantTables(
+        string text,string hash,bool isClient110,ushort? tableId=null)
+    {
         text=text.Replace("\r","");var fields=new GiftResourceScript(text).Fields;
         EnchantRequire(fields.Count>0 && string.IsNullOrWhiteSpace(text[..fields[0].Start]),"random-title table grammar");
-        LocalRandomTitleEnchantDefinition? result=null;
+        var seen=new HashSet<ushort>();
         for(int i=0;i<fields.Count;)
         {
             if(isClient110 && fields[i].Name!="index")
@@ -153,8 +163,8 @@ public sealed partial class LocalEquipmentCraftCatalog
             i+=2;
             EnchantRequire(ushort.TryParse(split<0?value:value[..split],NumberStyles.None,CultureInfo.InvariantCulture,out ushort index)
                 && index>0,"random-title index identity");
-            if(index!=tableId)continue;
-            EnchantRequire(result is null,"duplicate random-title index");
+            if(tableId.HasValue&&index!=tableId)continue;
+            EnchantRequire(seen.Add(index),"duplicate random-title index");
             var tokens=Regex.Matches(value,@"\G(?:\A|\s+)(?:`([^`\r\n]+)`|([^\s`]+))",RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
             int end=tokens.Count==0?0:tokens[^1].Index+tokens[^1].Length;
             EnchantRequire(string.IsNullOrWhiteSpace(value[end..]),"random-title token grammar");
@@ -179,9 +189,8 @@ public sealed partial class LocalEquipmentCraftCatalog
                 }
                 options.Add(new((ushort)option,weight,effects.ToImmutable()));
             }
-            result=new(tableId,hash,options.ToImmutable());_=result.TotalWeight;
+            yield return new(index,hash,options.ToImmutable());
         }
-        return result??throw new InvalidDataException("Equipment enchant PVF: random-title index absent");
     }
 
     private static ImmutableArray<uint> RandomTitleItemIds(string section)
