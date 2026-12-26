@@ -100,9 +100,9 @@ public sealed class LocalEquipmentCraftExecutor(ILocalAssetsStore store,ILocalEq
                 second=draw?.Invoke()??RandomNumberGenerator.GetInt32(fusion.Second.Sum(option=>option.Weight));
             }
             var plan=LocalEquipmentCraftRules.Plan(account,before,craft,catalog,templates,first,second,townScene);
-            var guide=craft.Method==LocalEquipmentCraftMethod.Enchant&&plan.Result.Succeeded
-                ?LocalQuestsRules.PendingEnchantGuide(account.Selected!,quests):null;
-            var write=guide is not null?await store.PrepareEquipmentEnchantAsync(account,before,plan.Assets,catalog,templates,guide,townScene,token)
+            var guide=plan.Result.Succeeded
+                ?LocalQuestsRules.PendingCraftGuide(account.Selected!,quests,craft):null;
+            var write=guide is not null?await store.PrepareEquipmentCraftGuideAsync(account,before,plan.Assets,catalog,templates,guide,townScene,token)
                 :townScene is null?await store.PrepareEquipmentCraftAsync(account,before,plan.Assets,catalog,templates,token)
                 :await store.PrepareEquipmentCraftAsync(account,before,plan.Assets,catalog,templates,token,townScene);
             try{return new("LocalEquipmentCraft",Prepared:new Prepared(write,account,before,plan,request,scene,guide));}
@@ -121,7 +121,7 @@ public sealed class LocalEquipmentCraftExecutor(ILocalAssetsStore store,ILocalEq
             LocalEquipmentCraftPlan plan,string request,string scene,LocalQuestDefinition? guide)
         {
             _write=write;
-            var character=guide is null?account.Selected!:LocalQuestsRules.RecordEquipmentEnchant(account.Selected!,guide);
+            var character=guide is null?account.Selected!:LocalQuestsRules.RecordEquipmentCraft(account.Selected!,guide);
             var planned=LocalBattlePassGameplayProgress.Normalize(write,account,before,character,plan.Assets);
             LocalCommerceExecutor.ValidatePrepared(account,before,character,planned,write.ProposedAccount,write.ProposedAssets);
             LocalEquipmentSelectionPending? pending=null;

@@ -4,6 +4,7 @@ internal static class LocalGrowthGuideEquipmentRules
 {
     internal const string ConfirmedFact = "growth-guide-equipment:v1";
     private const ushort RegisterCustomOption = 21346;
+    internal const ushort InheritEquipment = 21352;
     private const ushort CraftBakalWeapon = 21391;
     private const ushort ChangeBakalOption = 21392;
     private const ushort UpgradeSeonEquipment = 21395;
@@ -62,6 +63,7 @@ internal static class LocalGrowthGuideEquipmentRules
             return false;
         if (quest.ObjectiveType == "equipment system" && quest is
             { Id: RegisterCustomOption, Subtype: 5, Data: [1] }
+            or { Id: InheritEquipment, Subtype: 7, Data: [1], AccountShared: true }
             or { Id: CraftBakalWeapon, Subtype: 12, Data: [1] }
             or { Id: ChangeBakalOption, Subtype: 13, Data: [-1] }
             or { Id: UpgradeSeonEquipment, Subtype: 6, Data: [1] })

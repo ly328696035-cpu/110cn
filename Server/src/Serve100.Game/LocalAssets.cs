@@ -294,10 +294,10 @@ public partial interface ILocalAssetsStore
         LocalChannelTownScene? townScene)
         =>townScene is null?PrepareEquipmentRepairAsync(expected,before,next,catalog,token)
             :throw new NotSupportedException("Channel equipment repair requires its frozen town scene and dedicated proof");
-    ValueTask<IPreparedLocalAssetsWrite> PrepareEquipmentEnchantAsync(LocalAccountSnapshot expected,
+    ValueTask<IPreparedLocalAssetsWrite> PrepareEquipmentCraftGuideAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalAssetsSnapshot next,ILocalEquipmentCraftCatalog catalog,ILocalItemTemplates templates,
         LocalQuestDefinition guide,LocalChannelTownScene? townScene,CancellationToken token)
-        =>throw new NotSupportedException("Equipment enchant guide requires an atomic equipment and quest write");
+        =>throw new NotSupportedException("Equipment craft guide requires an atomic equipment and quest write");
     ValueTask<IPreparedLocalAssetsWrite> PrepareEquipmentCraftAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalAssetsSnapshot next,ILocalEquipmentCraftCatalog catalog,ILocalItemTemplates templates,CancellationToken token)
         =>throw new NotSupportedException("This store does not support catalog-revalidated equipment crafting");

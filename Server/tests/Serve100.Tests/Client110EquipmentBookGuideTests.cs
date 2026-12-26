@@ -6,6 +6,93 @@ namespace Serve100.Tests;
 
 internal static class Client110EquipmentBookGuideTests
 {
+    internal static async Task Inheritance(string pvf, string profile)
+    {
+        const ushort id = 21352;
+        using var provider = new PvfResourceProvider(pvf, profile, budgetPolicy: ResourceBudgetPolicy.Client110);
+        var catalog = new LocalQuestCatalog(provider);
+        catalog.Prepare([id]);
+        var guide = catalog.Get(id)!;
+        Check.True(guide.AccountShared && LocalGrowthGuideEquipmentRules.Supports(guide));
+        Check.False(LocalQuestsRules.ClientActionCanSelfConfirm(guide));
+        var items = new LocalPvfItemTemplates(provider);
+        var book = new Client110GrowthCatalog(provider, items);
+        var shirt = book.CustomEquipmentLotteryCandidates().Select(book.PrepareEquipmentTemplate)
+            .First(row => row is { WornSlot: 14, MinimumLevel: 105, InitialSealed: false })!;
+        uint template = shirt.TemplateId;
+        var craft = new LocalEquipmentCraftCatalog(provider);
+        craft.Prepare([template]);
+        await using var f = await QuestCinematicTests.Fixture.CreateMySql(catalog: catalog);
+        var hero = LocalQuestsRules.SyncGrowthGuideActive(f.Account.Selected! with { Level = 110 }, catalog);
+        var old = hero.Gameplay.Quests;
+        var callback = old.Active[id] with { Remaining = [0], Receipts = ["client-action:0"] };
+        await f.Save(hero with { Gameplay = hero.Gameplay with
+            { Quests = old with { Active = old.Active.SetItem(id, callback) } } });
+        var grant = LocalGiftBoxRules.Grant(shirt, 1, DateTimeOffset.UtcNow);
+        var donor = grant with { Attributes = grant.Attributes with { Reinforcement = 8 },
+            Raw119 = grant.Raw119.SetItem(10, 8) };
+        var seed = LocalAssetMutations.PlanChange(f.Account, f.Assets, [], [donor, grant],
+            new(Gold: 50_000L - f.Assets.Gold));
+        using (var write = await f.AssetsStore.PrepareGameplayChangeAsync(f.Account, f.Assets, f.Account.Selected!, seed, default))
+            write.Commit();
+        await f.Reconnect(Guid.NewGuid());
+        var progression = new LocalProgressionCatalog(provider);
+        progression.Prepare([hero.Job]);
+        var claims = new LocalQuestsExecutor(f.AssetsStore, catalog, progression, items.Get, new FoundationExecutor());
+        var executor = new LocalEquipmentCraftExecutor(f.AssetsStore, craft, items, new FoundationExecutor(), quests: catalog);
+        uint Remaining() => LocalQuestsRules.Remaining(f.Account.Selected!, f.Assets, guide, catalog);
+        async Task Claim(LocalGameplayStatus expected, bool commit = false)
+        {
+            var effect = await claims.ExecuteAsync(new LocalQuestCompleteCommand(id), f.Context(), default);
+            using var write = effect.Prepared;
+            var result = (LocalGameplayOutcome)(write?.Success ?? effect).Outcome!;
+            Check.True(result.Result == expected, $"Q{id} {result.Result} {result.Reason}");
+            Check.Equal(commit, write is not null);
+            if (commit) Check.True(write!.Commit() is null);
+        }
+        Check.Equal(1u, Remaining());
+        Check.Throws<InvalidDataException>(() => LocalQuestsRules.Trigger(f.Account.Selected!, f.Assets, guide, 0, 1, catalog));
+        await Claim(LocalGameplayStatus.Rejected);
+        var pair = LocalItemRules.All(f.Assets).Where(i => i.Template.TemplateId == template).ToArray();
+        var source = pair.Single(i => i.Attributes.Reinforcement == 8);
+        var target = pair.Single(i => i.Attributes.Reinforcement == 0);
+        var request = new LocalEquipmentCraftCommand(1, LocalEquipmentCraftMethod.Inheritance, 0, target.Slot, template,
+            SourceList: 0, SourceSlot: source.Slot) { MaterialTemplateId = template, PortableTemplateId = -1, CostOptionId = 0 };
+        var planned = LocalEquipmentCraftRules.Plan(f.Account, f.Assets, request, craft, items, 0);
+        Check.False(LocalQuestsRules.MatchesCraftGuide(guide, request with { CostOptionId = null }));
+        Check.False(LocalQuestsRules.MatchesCraftGuide(guide, request with { Method = LocalEquipmentCraftMethod.Enchant }));
+        foreach (var invalid in new[] { f.Assets, planned.Assets with { Gold = f.Assets.Gold } })
+            await Check.ThrowsAsync<InvalidDataException>(async () =>
+            {
+                using var wrong = await f.AssetsStore.PrepareEquipmentCraftGuideAsync(f.Account, f.Assets,
+                    invalid, craft, items, guide, null, default);
+            });
+        var rejected = await executor.ExecuteAsync(request with { SourceSlot = target.Slot }, f.Context(), default);
+        Check.True(rejected.Prepared is null && rejected.Outcome is LocalEquipmentCraftOutcome { Result: null });
+        foreach (bool commit in new[] { false, true })
+        {
+            var effect = await executor.ExecuteAsync(request, f.Context(), default);
+            using (var write = effect.Prepared)
+            {
+                var result = (LocalEquipmentCraftOutcome)(write?.Success ?? effect).Outcome!;
+                Check.True(result.Result is { Succeeded: true }, result.Reason ?? "Expected C1722 success");
+                if (commit) Check.True(write!.Commit() is null);
+            }
+            await f.Reconnect(Guid.NewGuid());
+            Check.Equal(commit ? 0u : 1u, Remaining());
+            Check.Equal(commit ? 25_000L : 50_000L, f.Assets.Gold);
+            var received = LocalItemRules.All(f.Assets).Single(i => i.InstanceId == target.InstanceId);
+            Check.Equal(commit ? (byte)8 : (byte)0, received.Attributes.Reinforcement);
+            if (!commit) await Claim(LocalGameplayStatus.Rejected);
+        }
+        await Claim(LocalGameplayStatus.Completed, commit: true);
+        await f.Reconnect(Guid.NewGuid());
+        Check.True(f.Account.Adventure.AccountClearedQuests.Contains(id));
+        Check.False(LocalQuestsRules.SyncGrowthGuideActive(f.Account.Selected!, catalog).Gameplay.Quests.Active.ContainsKey(id));
+        await Claim(LocalGameplayStatus.Completed);
+        Check.Equal(50_000L, f.Assets.Gold);
+    }
+
     internal static async Task CustomOption(string pvf, string profile)
     {
         const ushort id = 21346;

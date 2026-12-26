@@ -824,11 +824,11 @@ public static partial class LocalEquipmentCraftRules
         =>townScene?.TownCharacter(account)??account.Selected!;
     public static ImmutableHashSet<Guid> ValidateTransition(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalCharacter character,
         LocalAssetsSnapshot next,ILocalEquipmentCraftCatalog? catalog,ILocalItemTemplates? templates,LocalChannelTownScene? townScene=null,
-        bool requireBead=false)
+        LocalQuestDefinition? craftGuide=null)
     {
         var added=LocalReceiptChanges.NewReceipts(before,next).Where(receipt=>receipt.Key.StartsWith(Prefix,StringComparison.Ordinal))
             .Select(receipt=>new KeyValuePair<string,LocalRewardReceipt>(receipt.Key,receipt)).ToArray();
-        if(added.Length==0&&!requireBead)return [];
+        if(added.Length==0&&craftGuide is null)return [];
         if(catalog is null || templates is null || added.Length!=1 || added[0].Key!=Key(before)
             || added[0].Value.Input.Length>65536 || added[0].Value.Result.Length>65536 || character!=account.Selected)
             throw new InvalidDataException("Equipment crafting requires its dedicated frozen catalog transaction");
@@ -838,8 +838,8 @@ public static partial class LocalEquipmentCraftRules
         if(input.Command is null || input.Quote is null)throw new InvalidDataException("Crafting receipt omitted its frozen operation");
         var plan=Plan(account,before,input.Command,catalog,templates,input.Draw,input.RewardSeed,townScene);
         if(!LocalItemRules.SameAssets(plan.Assets,next))throw new InvalidDataException("Crafting result differs from the exact frozen cost, outcome or resources");
-        if(requireBead&&(input.Command.Method!=LocalEquipmentCraftMethod.Enchant||!plan.Result.Succeeded))
-            throw new InvalidDataException("Equipment enchant guide requires a successful bead operation");
+        if(craftGuide is not null&&(!plan.Result.Succeeded||!LocalQuestsRules.MatchesCraftGuide(craftGuide,input.Command)))
+            throw new InvalidDataException("Equipment guide requires its matching successful craft operation");
         if(input.Command.Method==LocalEquipmentCraftMethod.Inheritance)
             return ImmutableHashSet.Create(input.InstanceId,LocalItemRules.All(before).Single(row=>row.Location==input.Command.SourceList&&row.Slot==input.Command.SourceSlot).InstanceId);
         return plan.Result.SelectionResult is {TargetInstanceId:var target} selection && target!=Guid.Empty

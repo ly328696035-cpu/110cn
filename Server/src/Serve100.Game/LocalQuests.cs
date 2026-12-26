@@ -305,19 +305,41 @@ public static partial class LocalQuestsRules
     private static bool IsEnchantGuide(LocalQuestDefinition q)
         =>q is {Id:EnchantGuideId,Client110Verified:true,Kind:LocalQuestKind.ClientAction,Grade:"guide",ObjectiveType:"enchant",Data.IsEmpty:true};
 
-    // Q9173 requires a successful equipment bead during this acceptance. An equipped
-    // enchant can predate the quest, or come from inheritance or another player.
-    public static LocalQuestDefinition? PendingEnchantGuide(LocalCharacter c,ILocalQuestCatalog? quests)
-        =>c.Gameplay.Quests.Active.TryGetValue(EnchantGuideId,out var active)
-            &&quests?.Get(EnchantGuideId) is {UnsupportedReason:null,HasUnsupportedEligibility:false} q
-            &&IsEnchantGuide(q)&&active.ObjectiveHash==q.Hash&&active.Remaining is [0 or 1]
-            &&!active.Receipts.Contains(EnchantReceipt)?q:null;
+    // Validate the operation again against the frozen command. Only 110CN C1722
+    // has an explicit cost selector, including the default selection (-1).
+    internal static bool MatchesCraftGuide(LocalQuestDefinition q,LocalEquipmentCraftCommand command)
+        =>command.Method switch
+        {
+            LocalEquipmentCraftMethod.Enchant=>IsEnchantGuide(q),
+            LocalEquipmentCraftMethod.Inheritance=>command.CostOptionId.HasValue
+                &&q.Id==LocalGrowthGuideEquipmentRules.InheritEquipment&&LocalGrowthGuideEquipmentRules.Supports(q),
+            _=>false
+        };
 
-    public static LocalCharacter RecordEquipmentEnchant(LocalCharacter c,LocalQuestDefinition q)
+    public static LocalQuestDefinition? PendingCraftGuide(LocalCharacter c,ILocalQuestCatalog? quests,LocalEquipmentCraftCommand command)
     {
-        if(!IsEnchantGuide(q)||!c.Gameplay.Quests.Active.TryGetValue(q.Id,out var active)||active.ObjectiveHash!=q.Hash)
-            throw new InvalidDataException("The active equipment enchant guide changed");
-        return Set(c,q.Id,active with {Remaining=[0],Receipts=active.Receipts.Add(EnchantReceipt)});
+        ushort id=command.Method switch
+        {
+            LocalEquipmentCraftMethod.Enchant=>EnchantGuideId,
+            LocalEquipmentCraftMethod.Inheritance=>LocalGrowthGuideEquipmentRules.InheritEquipment,
+            _=>0
+        };
+        if(id==0||!c.Gameplay.Quests.Active.TryGetValue(id,out var active)
+            ||quests?.Get(id) is not {UnsupportedReason:null,HasUnsupportedEligibility:false} q
+            ||!MatchesCraftGuide(q,command)||active.ObjectiveHash!=q.Hash||active.Remaining is not [0 or 1]
+            ||c.Gameplay.Quests.Cleared.GetValueOrDefault(id)!=0)return null;
+        return active.Receipts.Contains(id==EnchantGuideId?EnchantReceipt:LocalGrowthGuideEquipmentRules.ConfirmedFact)?null:q;
+    }
+
+    public static LocalCharacter RecordEquipmentCraft(LocalCharacter c,LocalQuestDefinition q)
+    {
+        if(!c.Gameplay.Quests.Active.TryGetValue(q.Id,out var active)||active.ObjectiveHash!=q.Hash
+            ||active.Remaining is not [0 or 1]||c.Gameplay.Quests.Cleared.GetValueOrDefault(q.Id)!=0)
+            throw new InvalidDataException("The active equipment craft guide changed");
+        if(IsEnchantGuide(q))return Set(c,q.Id,active with {Remaining=[0],Receipts=active.Receipts.Add(EnchantReceipt)});
+        if(q.Id==LocalGrowthGuideEquipmentRules.InheritEquipment&&LocalGrowthGuideEquipmentRules.Supports(q))
+            return Set(c,q.Id,LocalGrowthGuideEquipmentRules.Confirm(active));
+        throw new InvalidDataException("Unsupported equipment craft guide");
     }
 
     internal static bool ReadsCharacterProgress(LocalQuestDefinition q)

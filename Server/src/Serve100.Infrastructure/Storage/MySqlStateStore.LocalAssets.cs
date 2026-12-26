@@ -139,11 +139,11 @@ internal sealed partial class MySqlStateStore : ILocalAssetsStore, ILocalMedalGe
         LocalAssetsSnapshot before,LocalAssetsSnapshot next,ILocalEquipmentCraftCatalog catalog,ILocalItemTemplates templates,CancellationToken token,
         LocalChannelTownScene? townScene)
         =>PrepareGameplayChangeCore(expected,before,expected.Selected!,next,null,token,craftCatalog:catalog,craftTemplates:templates,townScene:townScene);
-    public ValueTask<IPreparedLocalAssetsWrite> PrepareEquipmentEnchantAsync(LocalAccountSnapshot expected,
+    public ValueTask<IPreparedLocalAssetsWrite> PrepareEquipmentCraftGuideAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalAssetsSnapshot next,ILocalEquipmentCraftCatalog catalog,ILocalItemTemplates templates,
         LocalQuestDefinition guide,LocalChannelTownScene? townScene,CancellationToken token)
         =>PrepareGameplayChangeCore(expected,before,expected.Selected!,next,null,token,craftCatalog:catalog,craftTemplates:templates,
-            enchantGuide:guide,townScene:townScene);
+            craftGuide:guide,townScene:townScene);
     public ValueTask<IPreparedLocalAssetsWrite> PrepareCollectBoxAsync(LocalAccountSnapshot account,LocalAssetsSnapshot before,
         LocalCollectBoxPlan plan,ILocalCollectBoxes boxes,CancellationToken token)
         =>PrepareGameplayChangeCore(account,before,plan.Character,plan.Assets,null,token,collection:plan,collectionCatalog:boxes,townScene:plan.Scene);
@@ -213,7 +213,7 @@ internal sealed partial class MySqlStateStore : ILocalAssetsStore, ILocalMedalGe
         =>PrepareGameplayChangeCore(expected,before,plan.Character,plan.Assets,null,token,tutorial:plan);
     private async ValueTask<IPreparedLocalAssetsWrite> PrepareGameplayChangeCore(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalCharacter nextCharacter,LocalAssetsSnapshot next,LocalPlayerMailPlan? playerMail,CancellationToken token,LocalCommunicatorPlan? communicator=null,
-        ILocalCommerceCatalog? repairCatalog=null,ILocalEquipmentCraftCatalog? craftCatalog=null,ILocalItemTemplates? craftTemplates=null,LocalQuestDefinition? enchantGuide=null,LocalAvatarDyePlan? dye=null,LocalRuneReconfigurationPlan? runeReconfiguration=null,LocalRuneSynthesisPlan? runeSynthesis=null,
+        ILocalCommerceCatalog? repairCatalog=null,ILocalEquipmentCraftCatalog? craftCatalog=null,ILocalItemTemplates? craftTemplates=null,LocalQuestDefinition? craftGuide=null,LocalAvatarDyePlan? dye=null,LocalRuneReconfigurationPlan? runeReconfiguration=null,LocalRuneSynthesisPlan? runeSynthesis=null,
         LocalCashFreePurchaseProof? freePurchase=null,ILocalCommerceCatalog? freeCatalog=null,ILocalItemTemplates? freeTemplates=null,LocalPetHatchPlan? hatch=null,LocalCharacterRenameGrantPlan? characterRename=null,LocalPetCarePlan? petCare=null,LocalPetGrowthPlan? petGrowth=null,LocalPetRenamePlan? rename=null,LocalPetEnchantPlan? petEnchant=null,
         LocalPremiumPurchase? premium=null,ILocalCommerceCatalog? premiumCatalog=null,ILocalCashAvatarCatalog? premiumAvatars=null,
         LocalBattlePassPlan? battlePass=null,ILocalItemTemplates? battlePassTemplates=null,
@@ -482,8 +482,8 @@ internal sealed partial class MySqlStateStore : ILocalAssetsStore, ILocalMedalGe
             expertJobBeads:expertJob is not null?LocalExpertJobOperations.BeadProducts(before,expertJob):luckyBoxBeads,townScene:townScene,
             allowSpecialRemoval:inventoryAction is LocalInventoryAction.Sell or LocalInventoryAction.Discard,
             allowPetArtifactDisassembly:inventoryAction==LocalInventoryAction.Disassemble,
-            moveTemplates:inventoryAction==LocalInventoryAction.Move?_weaponTemplates:null,requireBead:enchantGuide is not null);
-        if(enchantGuide is not null)nextCharacter=LocalQuestsRules.RecordEquipmentEnchant(nextCharacter,enchantGuide);
+            moveTemplates:inventoryAction==LocalInventoryAction.Move?_weaponTemplates:null,craftGuide:craftGuide);
+        if(craftGuide is not null)nextCharacter=LocalQuestsRules.RecordEquipmentCraft(nextCharacter,craftGuide);
         LocalMythologyRules.ValidateNewWear(before,next,_weaponTemplates);
         LocalAssetCarryingRules.ValidateTransition(expected,before,next,nextCharacter);
         if(playerMail is not null)LocalPlayerMailValidation.ValidatePlan(expected,before,playerMail);

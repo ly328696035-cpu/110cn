@@ -42,11 +42,11 @@ internal static partial class EquipmentCraftTests
         var alternate=LocalEquipmentCraftRules.Plan(f.Account,f.Assets,Command(f.Assets,LocalEquipmentCraftMethod.Reinforce),catalog,templates,0);
         await Check.ThrowsAsync<InvalidDataException>(async()=>
         {
-            using var wrong=await f.AssetsStore.PrepareEquipmentEnchantAsync(f.Account,f.Assets,alternate.Assets,catalog,templates,q,null,default);
+            using var wrong=await f.AssetsStore.PrepareEquipmentCraftGuideAsync(f.Account,f.Assets,alternate.Assets,catalog,templates,q,null,default);
         });
         await Check.ThrowsAsync<InvalidDataException>(async()=>
         {
-            using var missing=await f.AssetsStore.PrepareEquipmentEnchantAsync(f.Account,f.Assets,f.Assets,catalog,templates,q,null,default);
+            using var missing=await f.AssetsStore.PrepareEquipmentCraftGuideAsync(f.Account,f.Assets,f.Assets,catalog,templates,q,null,default);
         });
         string old=await f.ReadFactsAsync();
         using(var abandoned=(await executor.ExecuteAsync(request,f.Context(),default)).Prepared)

@@ -99,6 +99,8 @@ internal static class Client110QuestClaimFlowTests
         {
             yield return ("110CN growth guide MySQL Q21346 requires a committed custom option collection deposit",
                 () => Client110EquipmentBookGuideTests.CustomOption(pvf, profile));
+            yield return ("110CN growth guide MySQL Q21352 requires committed C1722 inheritance and pays once",
+                () => Client110EquipmentBookGuideTests.Inheritance(pvf, profile));
             yield return ("110CN growth guide MySQL Q21391 Q21392 Q21395 uses committed equipment book actions",
                 () => Client110EquipmentBookGuideTests.Settlement(pvf, profile));
         }
