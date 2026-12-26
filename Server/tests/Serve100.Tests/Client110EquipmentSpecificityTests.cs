@@ -11,13 +11,17 @@ namespace Serve100.Tests;
 /// <summary>
 /// 110CN 神界「装备特性 / 天赋书」（C2137 / ACK2137 / N2432 + N2 Mode1/Mode3 36B 头部 + 名望联动）端到端回归测试。
 /// </summary>
-public static class Client110EquipmentSpecificityTests
+public static partial class Client110EquipmentSpecificityTests
 {
     private static readonly string HashA = new('A', 64);
     private static readonly string HashB = new('B', 64);
 
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        if (Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is { Length: > 0 } path
+            && Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is { Length: > 0 } profile)
+            yield return ("110CN equipment specificity growth guide Q21396 Q21410 Q21411 requires allocated points and survives reset",
+                () => AllocationGuides(path, profile));
         yield return ("110CN equipment specificity PVF parsing, Seon110/inviolability level formula & fame tier bonus",
             PvfParsingFormulaAndFameBonusFlow);
         yield return ("110CN equipment specificity C2137 39B trim/codec, N2432 30B packed layout & N2 Mode1/Mode3 36B aligned header",

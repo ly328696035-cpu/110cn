@@ -11,12 +11,14 @@ internal static partial class MySqlRaidTests
         using var provider=new PvfResourceProvider(pvf,Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH"),
             budgetPolicy:ResourceBudgetPolicy.Client110);
         var quests=new LocalQuestCatalog(provider);
-        quests.Prepare([9164,9165,12312,16001,8746]);
+        bool title=id is 8728 or 7030;
+        quests.Prepare([9164,9165,12312,16001,8746,8728,7030]);
         var q=quests.Get(id)!;
         Check.True(q.Client110Verified&&q.UnsupportedReason is null);
         var items=new LocalPvfItemTemplates(provider);
-        items.Prepare([10329184,10329185,10329186,10329187,10316307,490018347]);
-        await using var f=await Fixture.Create(1,p=>new SirocoQuestRewards(p),twoStages:true);
+        items.Prepare([10329184,10329185,10329186,10329187,10316307,490018347,100331922,100332213]);
+        await using var f=await Fixture.Create(1,p=>new SirocoQuestRewards(p),twoStages:true,
+            client110Raid:id==7030?(byte)7:null);
         var first=f.Request.Members.Single();var now=f.Request.InitializationImage.ActivatedAtUtc;
         var cursor=LocalQuestAcceptReplay.Empty;
         var executor=new LocalQuestsExecutor(f.Store,quests,new LocalGameplayRulesTests.ProgressionCatalog(),
@@ -55,10 +57,10 @@ internal static partial class MySqlRaidTests
         await Save(c=>c with {Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with
             {Cleared=c.Gameplay.Quests.Cleared.Add(12312,1).Add(9164,1)}}});
         var claim=new LocalQuestCompleteCommand(id);var trigger=new LocalQuestTriggerCommand(id,0,1);
-        if(id==16001)
+        if(id==16001||title)
         {
             var before=await Refresh(f,first);
-            var extra=LocalAssetsRules.PlanGrant(before.ExpectedAccount,before.BeforeAssets,new LocalAssetGrant(Fixture.Ticket,3,new(0,0)));
+            var extra=LocalAssetsRules.PlanGrant(before.ExpectedAccount,before.BeforeAssets,new LocalAssetGrant(Fixture.Ticket,title?30u:3u,new(0,0)));
             using(var grant=await f.Store.PrepareGameplayChangeAsync(before.ExpectedAccount,before.BeforeAssets,before.ExpectedAccount.Selected!,extra,default))
                 grant.Commit();
             var historical=await Start();await Settle(historical,0);await Settle(historical,1);
@@ -67,7 +69,59 @@ internal static partial class MySqlRaidTests
         var accepted=await Send(new LocalQuestAcceptCommand(id),LocalGameplayStatus.Accepted);
         await Send(claim,LocalGameplayStatus.Rejected);
         await Send(trigger,LocalGameplayStatus.Rejected);
-        if(id==9165)
+        if(title)
+        {
+            byte type=(byte)(id==8728?6:7),other=(byte)(13-type);
+            var initial=accepted.Account.Selected!.Gameplay.Quests.Active[id];
+            Check.True(accepted.Remaining==30&&initial.RaidAcceptedAt==now&&initial.Receipts.IsEmpty);
+            var town=await Refresh(f,first);
+            var ordinary=LocalQuestsRules.AdvanceDungeon(town.ExpectedAccount.Selected!,town.BeforeAssets,
+                new("ordinary-clear",101,LocalQuestDungeonEventKind.DungeonCleared),quests);
+            Check.True(ReferenceEquals(ordinary,town.ExpectedAccount.Selected));
+            var normal=new LocalRaidQuestPhase(Guid.NewGuid(),type,1,now.AddMinutes(1));
+            var counted=LocalRaidPhaseQuestRules.Recount(q,initial,[
+                normal,normal,normal with {StageIndex=0},normal with {RaidId=Guid.NewGuid(),CompletedAt=now},
+                normal with {RaidId=Guid.NewGuid(),RaidType=other},normal with {RaidId=Guid.NewGuid(),Mode=LocalRaidMode.Guide},
+                normal with {RaidId=Guid.NewGuid(),Mode=LocalRaidMode.Squad},normal with {RaidId=Guid.NewGuid(),Mode=LocalRaidMode.Hard}
+            ]);
+            Check.Equal(id==8728?28u:29u,counted.Remaining.Single());
+            await Save(c=>{
+                var state=c.Gameplay.Quests;
+                var old=initial with {Remaining=[id==8728?0u:1u],Receipts=["ordinary-clear"],RaidAcceptedAt=null};
+                return c with {Gameplay=c.Gameplay with {Quests=state with {Active=state.Active.SetItem(id,old)}}};
+            });
+            now=now.AddMinutes(10);
+            var upgraded=await Send(new LocalDailyQuestRefreshCommand(true),LocalGameplayStatus.Initialized);
+            var migrated=upgraded.Account.Selected!.Gameplay.Quests.Active[id];
+            Check.True(migrated.RaidAcceptedAt==now&&migrated.Remaining is [30]&&migrated.Receipts.IsEmpty);
+            await Send(claim,LocalGameplayStatus.Rejected);
+            await Send(new LocalDailyQuestRefreshCommand(true),LocalGameplayStatus.Unchanged);
+            for(int index=1;index<=30;index++)
+            {
+                now=now.AddHours(1);
+                var raid=await Start();
+                await Settle(raid,0);
+                if(index is 1 or 30)
+                {
+                    await Settle(raid,1,false);
+                    await Send(claim,LocalGameplayStatus.Rejected);
+                }
+                await Settle(raid,1);
+                if(index is 1 or 29)
+                {
+                    await Settle(raid,1);
+                    var refresh=await Send(new LocalDailyQuestRefreshCommand(true),LocalGameplayStatus.Initialized);
+                    var progress=refresh.Account.Selected!.Gameplay.Quests.Active[id];
+                    Check.True(progress.Remaining.Single()==30-index&&progress.Receipts.Count==index);
+                    await Send(claim,LocalGameplayStatus.Rejected);
+                }
+            }
+            var paid=await Send(claim,LocalGameplayStatus.Completed);
+            uint reward=id==8728?100331922u:100332213u;
+            Check.Equal(1u,paid.Assets!.Items.Single(i=>i.Template.TemplateId==reward).Count);
+            await Send(new LocalQuestAcceptCommand(id),LocalGameplayStatus.Rejected);
+        }
+        else if(id==9165)
         {
             await Save(c=>{
                 var state=c.Gameplay.Quests;var active=state.Active[id] with {Remaining=[0],Receipts=["client-action:0","stackable-use:200"]};
@@ -114,8 +168,8 @@ internal static partial class MySqlRaidTests
         {
             Check.Equal(5u|(5u<<9),accepted.Remaining);
             var initial=accepted.Account.Selected!.Gameplay.Quests.Active[id];
-            var normal=new LocalSirocoQuestPhase(Guid.NewGuid(),0,now.AddMinutes(1));
-            var counted=LocalSirocoQuestRules.Recount(q,initial,[
+            var normal=new LocalRaidQuestPhase(Guid.NewGuid(),6,0,now.AddMinutes(1));
+            var counted=LocalRaidPhaseQuestRules.Recount(q,initial,[
                 normal,normal,normal with {RaidId=Guid.NewGuid(),Mode=LocalRaidMode.Guide},
                 normal with {RaidId=Guid.NewGuid(),CompletedAt=now},normal with {RaidId=Guid.NewGuid(),StageIndex=1,Mode=LocalRaidMode.Hard}
             ]);

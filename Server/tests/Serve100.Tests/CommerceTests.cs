@@ -39,6 +39,7 @@ internal static partial class CommerceTests
         yield return("110CN B96 shop quick slot remains eligible for sale and buyback",()=>SaleCapacity(3,0,false));
         yield return("110CN C22 requires a resolved shop owner even for explicit NPC roles",()=>Run(Client110SaleIdentity));
         yield return("110CN C21 keeps unknown awakening shop limits closed on preparation and fallback",()=>Run(Client110AwakeningLimits));
+        yield return("110CN C06 auction passes retain old item templates but reject direct and mixed checkout without blocking other premium goods",()=>Run(Client110AuctionPassCheckout));
         yield return("110CN B38 shop incomplete bonus rows close only the affected products",()=>Run(Client110BonusEligibility));
         yield return("110CN B38 shop mixed basket rejects missing bonuses and complete checkout persists every grant",Client110BonusCheckout);
         yield return("Commerce native sale quotes cover unlisted equipment and stackables",()=>Run(NativeSale));
@@ -80,6 +81,37 @@ internal static partial class CommerceTests
     private sealed class BonusItems(LocalCommerceCatalog catalog):ILocalItemTemplates
     {
         public LocalItemTemplate? Get(uint id)=>catalog.Client110CashTemplates.SingleOrDefault(template=>template.TemplateId==id);
+    }
+    private static void Client110AuctionPassCheckout()
+    {
+        const string rows="[premium]\n100122 137 1 0 0 780 `ticket` 99 50012\n100205 193 1 0 0 780 `30 days` 0 0\n61007 820102 1 0 0 7 `ordinary` 0 0\n[/premium]\n";
+        var catalog=FixtureCatalog(cashSuffix:rows,budgetPolicy:ResourceBudgetPolicy.Client110,change:(texts,indices)=>
+        {
+            foreach(uint id in new uint[]{137,193,820102})
+            {
+                string path=$"stackable/premium-{id}.stk";
+                ((Dictionary<long,string>)indices["stackable"])[id]=path;
+                texts[path]=CashOrdinaryPurchaseTests.Definition;
+            }
+        });
+        var templates=new BonusItems(catalog);
+        var buyer=CashOwlPurchaseTests.Character;
+        var account=new LocalAccountSnapshot("local",Guid.NewGuid(),1,LocalEntryPhase.TownReady,[buyer],buyer,Cera:1000);
+        var before=new LocalAssetsSnapshot(account.OwnerGuid,account.Epoch,buyer.Id,buyer.Revision,[]){Cera=account.Cera};
+        LocalCashCartPlan Plan(params uint[] skus)=>LocalCashCartRules.Plan(account,before,
+            skus.Select(sku=>new LocalCashBuySelection(sku,0,255,0)).ToImmutableArray(),
+            DateTimeOffset.FromUnixTimeSeconds(1800000000),catalog,templates,null);
+        foreach(var (sku,id) in new (uint,uint)[]{(100122,137),(100205,193)})
+        {
+            Check.True(templates.Get(id) is not null);
+            Check.Throws<InvalidDataException>(()=>catalog.ResolveCash(buyer,sku));
+            Check.Throws<InvalidDataException>(()=>Plan(sku));
+            Check.Throws<InvalidDataException>(()=>Plan(61007,sku));
+        }
+        var purchased=Plan(61007).Assets;
+        Check.Equal(993L,purchased.Cera);
+        Check.Equal(820102u,purchased.Items.Single().Template.TemplateId);
+        Check.Equal(before.Premium,purchased.Premium);
     }
     private static async Task Client110BonusCheckout()
     {

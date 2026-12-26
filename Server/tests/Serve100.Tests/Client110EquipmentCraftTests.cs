@@ -74,8 +74,12 @@ public static class Client110EquipmentCraftTests
         var pvf = Environment.GetEnvironmentVariable("DNF110_PVF_PATH");
         var profile = Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH");
         if (File.Exists(pvf) && File.Exists(profile))
+        {
+            yield return ("110CN C25 fusion recipes craft account boxes and open every C160 choice without an auction fee",
+                () => FusionRecipes(pvf, profile));
             yield return ("110CN C430 actual PVF distinguishes fixed and one-entry random tickets from portable furnaces",
                 () => ForgeTicketResources(pvf, profile));
+        }
         yield return ("110CN worn C205 amplify book (PrefixParam=3), worn inheritance ValidateTransition & 110CN reinforce NPC roles",
             WornBookWornInheritanceAndNpcRoles);
     }
@@ -87,6 +91,8 @@ public static class Client110EquipmentCraftTests
         var profile = Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH");
         if (File.Exists(pvf) && File.Exists(profile))
         {
+            yield return ("110CN C25 fusion recipes roll back and preserve the selectable box after MySQL reconnect",
+                () => FusionRecipeStorage(pvf, profile));
             yield return ("110CN B63 craft C1928 actual PVF card 3601 matches bead 2600295 and survives MySQL rollback and cold read",
                 () => PortableMythicStorage(pvf, profile));
             yield return ("110CN B19 workshop C25 changed retry count cannot charge more materials", () => WorkshopFrames(pvf, profile, Retry.Count));
@@ -94,6 +100,113 @@ public static class Client110EquipmentCraftTests
             yield return ("110CN B19 workshop C25 old request stays spent after enchant changed inventory", () => WorkshopFrames(pvf, profile, Retry.Late));
             yield return ("110CN B19 workshop C25 complete sequence wrap is a fresh craft", () => WorkshopFrames(pvf, profile, Retry.Wrap));
         }
+    }
+
+    private static Task FusionRecipes(string pvf, string profile)
+    {
+        using var provider = new PvfResourceProvider(pvf, profile, budgetPolicy: ResourceBudgetPolicy.Client110);
+        var items = new LocalPvfItemTemplates(provider);
+        var catalog = new LocalClient110WorkshopCatalog(provider, items, new(provider), new(provider));
+        var gifts = new LocalPvfGiftBoxCatalog(provider);
+        uint[] designs = [10341762, 10341763, 10341764, 10341765, 10341766, 10341767];
+        uint[] boxes = [10341748, 10341749, 10341750, 10341751, 10341752, 10341761];
+        items.Prepare(designs);
+        gifts.Prepare(boxes);
+        var stackable = provider.ReadCommerceIndex("stackable").Entries;
+        var account = ReadyAccount();
+        var now = DateTimeOffset.UtcNow;
+        foreach (var (id, boxId) in designs.Zip(boxes))
+        {
+            var recipe = catalog.ReadRecipe(id);
+            Check.Equal(boxId, recipe.Product.TemplateId);
+            Check.Equal(1u, recipe.ProductCount);
+            Check.True(recipe.Materials.SequenceEqual([(10336284u, 456u), (10309021u, 10u), (10327283u, 1000u)]));
+            var permission = LocalAuctionItemCatalog.ParsePermission(boxId,
+                provider.ReadText(stackable[boxId], 1024 * 1024), recipe.Product.ResourceHash);
+            Check.Equal(LocalMailAttachmentRule.Account, permission.Rule);
+            LocalItemAsset Stack(uint item, ushort slot, uint count) =>
+                MakeStack(item, slot, count) with { Template = items.Get(item)! };
+            var design = Stack(id, 65, 2);
+            var stamp = Stack(10336284, 121, 912);
+            var soul = Stack(10309021, 122, 20);
+            var beryl = Stack(10327283, 123, 2000);
+            var request = new LocalClient110RecipeCommand(1, 65, 2, design, recipe);
+            var missing = MakeAssets(account, 0, design, stamp, soul, beryl with { Count = 1999 });
+            Check.Throws<InvalidDataException>(() => LocalClient110RecipeEnchantExecutor.PlanRecipe(account, missing, request, now));
+            Check.True(LocalItemRules.All(missing).OrderBy(item => item.Slot).Select(item => item.Count)
+                .SequenceEqual([2u, 912u, 20u, 1999u]));
+            var before = MakeAssets(account, 0, design, stamp, soul, beryl);
+            var plan = LocalClient110RecipeEnchantExecutor.PlanRecipe(account, before, request, now);
+            LocalAssetsRules.ValidateGameplayPlan(account, before, account.Selected!, plan.Assets);
+            Check.Equal(4, plan.Debits.Length);
+            Check.Equal(0L, plan.Assets.Gold);
+            var crafted = LocalItemRules.All(plan.Assets).Single() with { InstanceId = Guid.NewGuid() };
+            Check.Equal(boxId, crafted.Template.TemplateId);
+            Check.Equal(2u, crafted.Count);
+            var saved = LocalItemRules.WithItems(plan.Assets, [crafted]);
+            var box = gifts.Get(boxId)!;
+            Check.Equal((ushort)160, box.RequestOpcode);
+            Check.Equal(1, box.SelectionCount);
+            Check.Equal(boxId == 10341761 ? 129 : 5, box.Categories.Sum(c => c.Rewards.Length));
+            foreach (var category in box.Categories)
+            foreach (var reward in category.Rewards)
+            {
+                var opened = LocalGiftBoxRules.Open(account, saved, crafted.Slot, [new(reward.TemplateId, 0)],
+                    box, now, category.Index, category.SubIndex);
+                Check.Equal(1u, LocalItemRules.All(opened).Single(i => i.InstanceId == crafted.InstanceId).Count);
+                Check.Equal(1u, LocalItemRules.All(opened).Single(i => i.Template.TemplateId == reward.TemplateId).Count);
+            }
+        }
+        // 带起拍价的概率图、未知有限交易产物、默认升级图及特殊活动罐仍不能按普通配方制作。
+        foreach (uint id in new uint[] { 490024643, 490030410, 5210, 7253 })
+            Check.Throws<InvalidDataException>(() => catalog.ReadRecipe(id));
+        return Task.CompletedTask;
+    }
+
+    private static async Task FusionRecipeStorage(string pvf, string profile)
+    {
+        using var provider = new PvfResourceProvider(pvf, profile, budgetPolicy: ResourceBudgetPolicy.Client110);
+        var items = new LocalPvfItemTemplates(provider);
+        var catalog = new LocalClient110WorkshopCatalog(provider, items, new(provider), new(provider));
+        var recipe = catalog.ReadRecipe(10341767);
+        items.Prepare([recipe.TemplateId]);
+        await using var f = await QuestCinematicTests.Fixture.CreateMySql(Guid.NewGuid());
+        var now = DateTimeOffset.UtcNow;
+        var grants = recipe.Materials.Select(m => LocalGiftBoxRules.Grant(items.Get(m.TemplateId)!, m.Count, now))
+            .Append(LocalGiftBoxRules.Grant(items.Get(recipe.TemplateId)!, 1, now)).ToImmutableArray();
+        var seed = LocalAssetMutations.PlanChange(f.Account, f.Assets, [], grants, new(), preferQuickSlots: false);
+        using (var write = await f.AssetsStore.PrepareGameplayChangeAsync(f.Account, f.Assets, f.Account.Selected!, seed, default))
+        {
+            write.Commit();
+            f.Account = write.ProposedAccount;
+            f.Assets = write.ProposedAssets;
+        }
+        var design = LocalItemRules.All(f.Assets).Single(i => i.Template.TemplateId == recipe.TemplateId);
+        var command = new LocalClient110RecipeCommand(1, design.Slot, 1, design, recipe);
+        var crafted = LocalClient110RecipeEnchantExecutor.PlanRecipe(f.Account, f.Assets, command, now);
+        var plan = new LocalClient110WorkshopPlan(command, crafted.Assets, now, null);
+        using (await f.AssetsStore.PrepareClient110WorkshopAsync(f.Account, f.Assets, plan, default)) { }
+        Check.True(LocalItemRules.SameAssets(f.Assets, await f.AssetsStore.ReadAssetsAsync(f.Account, default)));
+        using (var write = await f.AssetsStore.PrepareClient110WorkshopAsync(f.Account, f.Assets, plan, default))
+        {
+            write.Commit();
+            f.Account = write.ProposedAccount;
+            f.Assets = write.ProposedAssets;
+        }
+        await f.Reconnect(Guid.NewGuid());
+        var rows = LocalItemRules.All(f.Assets);
+        Check.True(!rows.Any(i => i.Template.TemplateId is 10341767 or 10336284 or 10309021 or 10327283));
+        var box = rows.Single(i => i.Template.TemplateId == 10341761);
+        Check.Equal(1u, box.Count);
+        var gifts = new LocalPvfGiftBoxCatalog(provider);
+        gifts.Prepare([10341761]);
+        var definition = gifts.Get(10341761)!;
+        var choice = definition.Categories[0];
+        uint weapon = choice.Rewards[0].TemplateId;
+        var opened = LocalGiftBoxRules.Open(f.Account, f.Assets, box.Slot, [new(weapon, 0)],
+            definition, now, choice.Index, choice.SubIndex);
+        Check.True(LocalItemRules.All(opened).Any(i => i.Template.TemplateId == weapon));
+        Check.True(!LocalItemRules.All(opened).Any(i => i.InstanceId == box.InstanceId));
     }
 
     private enum Retry { Count, Target, Late, Wrap }

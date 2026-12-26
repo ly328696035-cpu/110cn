@@ -125,9 +125,12 @@ public sealed partial class LocalCommerceCatalog
                 bool goldOffer=price==0 && gold is >0 and <=int.MaxValue;
                 if(!ceraOffer&&!goldOffer)continue;
                 if(TryBuildClient110StackableTemplate(id,allowCashPackage:true) is not {} template)continue;
-                _cash.Add(sku,goldOffer?new(sku,id,count,0){Gold=gold}:new(sku,id,count,price));
                 _client110CashTemplates.TryAdd(id,template);
                 supported.Add(id);
+                // premiumlist_new.etc 的 type 29 是账号拍卖权益。保留历史背包模板，
+                // 但不能把 [etc] 标记的目标券和 30 天券作为普通商品付费入包。
+                if(section=="premium"&&id is 137 or 193)continue;
+                _cash.Add(sku,goldOffer?new(sku,id,count,0){Gold=gold}:new(sku,id,count,price));
                 if(template.CashPackage)packageTemplates.Add(id);
             }
         }

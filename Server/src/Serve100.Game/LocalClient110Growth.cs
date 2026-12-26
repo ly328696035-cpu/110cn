@@ -1661,6 +1661,7 @@ public static partial class LocalClient110GrowthRules
             table);
 
         var nextGameplay = LocalEquipmentSpecificityRules.WithSelection(character.Gameplay, selection);
+        nextGameplay = LocalGrowthGuideEquipmentRules.RecordSpecificity(character.Gameplay, nextGameplay);
         var nextCharacter = character with { Gameplay = nextGameplay };
         ValidatePlannedAssets(account, nextCharacter, before);
         return new LocalClient110GrowthPlan(

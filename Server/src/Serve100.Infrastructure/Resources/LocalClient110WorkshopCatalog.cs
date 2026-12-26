@@ -12,7 +12,7 @@ public sealed class LocalClient110WorkshopCatalog(PvfResourceProvider resources,
     private static readonly HashSet<string> RecipeFields = new(StringComparer.Ordinal)
     {
         "name", "explain", "flavor text", "grade", "rarity", "usable job", "/usable job",
-        "minimum level", "attach type", "weight", "price", "value", "equipment physical attack",
+        "minimum level", "attach type", "weight", "price", "bidding start price", "value", "equipment physical attack",
         "icon", "icon marks", "/icon marks", "field image", "stackable type", "move wav",
         "string data", "/string data", "need material", "/need material", "input item", "/input item",
         "output item", "/output item", "need skill", "/need skill", "maintain ability", "broadcast type",
@@ -45,6 +45,14 @@ public sealed class LocalClient110WorkshopCatalog(PvfResourceProvider resources,
             throw new InvalidDataException("Recipe requires unsupported material or result state");
         var productPath = _texts.Resolve(template.Kind == LocalItemKind.Stackable ? "stackable" : "equipment", product.Id);
         var productScript = new GiftResourceScript(_texts.Text(productPath));
+        // 机械崛起自选礼盒图纸的起拍价只用于拍卖展示，不是制作费用，也不授予交易权限。
+        if (script.Fields.Any(field => field.Name == "bidding start price")
+            && (!uint.TryParse(script.Section("bidding start price"), NumberStyles.None, CultureInfo.InvariantCulture, out var price)
+                || price == 0 || script.Section("attach type") != "`[account]`"
+                || template.Kind != LocalItemKind.Stackable || product.Count != 1
+                || productScript.Section("stackable type") != "`[booster selection]` 0"
+                || productScript.Section("attach type") != "`[account]`"))
+            throw new InvalidDataException("Unsupported auction metadata on ordinary recipe");
         if (template.TradePolicy is null && productScript.Fields.Any(field =>
                 field.Name is "trade limit" or "trade limit max"
                 || field.Name == "attach type" && field.Value is "`[trade limit]`" or "`[trade limit account]`"))

@@ -205,7 +205,7 @@ public static partial class LocalQuestsRules
         if(LocalExpertJobTutorialRules.Eligibility(c,q) is {} tutorialIssue)throw new InvalidDataException(tutorialIssue);
         if(c.Gameplay.Quests.Active.TryGetValue(q.Id,out var existing))
         {
-            if(catalog.TolerateCrossVersionActive&&(existing.ObjectiveHash!=q.Hash||LocalSirocoQuestRules.Legacy(q,existing))
+            if(catalog.TolerateCrossVersionActive&&(existing.ObjectiveHash!=q.Hash||LocalRaidPhaseQuestRules.Legacy(q,existing))
                 &&q.UnsupportedReason is null&&!q.HasUnsupportedEligibility)
             {
                 var rebound=InitialActive(q,acceptedAt);
@@ -279,7 +279,7 @@ public static partial class LocalQuestsRules
     public static bool NeedsCrossVersionRebind(LocalCharacter c,ILocalQuestCatalog catalog)
         =>catalog.TolerateCrossVersionActive&&c.Gameplay.Initialized&&!c.Gameplay.Quests.Active.IsEmpty
             &&c.Gameplay.Quests.Active.Any(pair=>catalog.Get(pair.Key) is {UnsupportedReason:null,HasUnsupportedEligibility:false} q
-                &&(pair.Value.ObjectiveHash!=q.Hash||LocalSirocoQuestRules.Legacy(q,pair.Value)));
+                &&(pair.Value.ObjectiveHash!=q.Hash||LocalRaidPhaseQuestRules.Legacy(q,pair.Value)));
     public static LocalCharacter RebindCrossVersionActive(LocalCharacter c,ILocalQuestCatalog catalog,DateTimeOffset? now=null)
     {
         if(!NeedsCrossVersionRebind(c,catalog))return c;
@@ -287,7 +287,7 @@ public static partial class LocalQuestsRules
         foreach(var (id,existing) in c.Gameplay.Quests.Active)
         {
             if(catalog.Get(id) is not {UnsupportedReason:null,HasUnsupportedEligibility:false} q
-                ||existing.ObjectiveHash==q.Hash&&!LocalSirocoQuestRules.Legacy(q,existing))continue;
+                ||existing.ObjectiveHash==q.Hash&&!LocalRaidPhaseQuestRules.Legacy(q,existing))continue;
             try{active=active.SetItem(id,InitialActive(q,now));}
             catch(InvalidDataException){/* Keep untouched when objective shape cannot initialize cleanly. */}
         }
@@ -356,7 +356,7 @@ public static partial class LocalQuestsRules
 
     internal static LocalActiveQuest InitialActive(LocalQuestDefinition q,DateTimeOffset? acceptedAt=null)
     {
-        ImmutableArray<uint> remaining=q.Kind==LocalQuestKind.RaidPhaseClear?LocalSirocoQuestRules.Initial(q)
+        ImmutableArray<uint> remaining=q.Kind==LocalQuestKind.RaidPhaseClear?LocalRaidPhaseQuestRules.Initial(q)
             :q.Kind==LocalQuestKind.DuelTraining?q.Data.Take(3).Select(n=>checked((uint)n)).ToImmutableArray()
             :q.Kind is LocalQuestKind.HuntEnemy or LocalQuestKind.HuntMonster
                 ?q.Data.Chunk(HuntStride(q)).Select(r=>checked((uint)Math.Clamp(r[^1],1,511))).ToImmutableArray()
@@ -368,7 +368,7 @@ public static partial class LocalQuestsRules
         var receipts=q.Kind==LocalQuestKind.DuelTraining?ImmutableHashSet.Create("duel-accept:"+Guid.NewGuid().ToString("N"))
             :q.Kind==LocalQuestKind.ExpertTutorial?ImmutableHashSet.Create("expert-accept:"+Guid.NewGuid().ToString("N")):ImmutableHashSet<string>.Empty;
         var active=new LocalActiveQuest(q.Hash,remaining,receipts);
-        if(LocalSirocoQuestRules.Tracks(q))active=active with {RaidAcceptedAt=(acceptedAt??DateTimeOffset.UtcNow).ToUniversalTime()};
+        if(LocalRaidPhaseQuestRules.Tracks(q))active=active with {RaidAcceptedAt=(acceptedAt??DateTimeOffset.UtcNow).ToUniversalTime()};
         ValidateActive(q,active);return active;
     }
     public static LocalCharacter Abandon(LocalCharacter c,ushort id,ILocalQuestCatalog catalog)
@@ -466,10 +466,7 @@ public static partial class LocalQuestsRules
                 if(!LocalGrowthGuideEquipmentRules.Complete(c,assets,q,clientActive,catalog))
                     throw new InvalidDataException("Quest objective is not complete");
                 if(clientActive.Receipts.Contains(LocalGrowthGuideEquipmentRules.ConfirmedFact))return c;
-                return Set(c,q.Id,clientActive with
-                {
-                    Remaining=[0],Receipts=clientActive.Receipts.Add(LocalGrowthGuideEquipmentRules.ConfirmedFact)
-                });
+                return Set(c,q.Id,LocalGrowthGuideEquipmentRules.Confirm(clientActive));
             }
             if(ReadsCharacterProgress(q))
             {
@@ -575,7 +572,7 @@ public static partial class LocalQuestsRules
             // These callbacks confirm authoritative inventory, child flags or
             // saved position; rebuilding an equal profile is not a progress write.
             return c;
-        else if(q.Client110Verified&&q.Kind==LocalQuestKind.RaidPhaseClear&&!LocalSirocoQuestRules.Tracks(q))
+        else if(q.Client110Verified&&q.Kind==LocalQuestKind.RaidPhaseClear&&!LocalRaidPhaseQuestRules.Tracks(q))
             return c;
         else throw new InvalidDataException("Quest callback does not have a supported local owner");
         return Set(c,q.Id,active);
@@ -1537,7 +1534,7 @@ public static partial class LocalQuestsRules
             {next[0]--;changed=true;}
             else if(q.Kind==LocalQuestKind.LegionContentClear&&evidence.Kind==LocalQuestDungeonEventKind.DungeonCleared&&MatchesLegionClear(q,evidence)&&next[0]>0)
             {next[0]=Math.Min(next[0],LegionCount(q))-1;changed=true;}
-            else if(q.Client110Verified&&q.Kind==LocalQuestKind.RaidPhaseClear&&!LocalSirocoQuestRules.Tracks(q)&&evidence.Kind==LocalQuestDungeonEventKind.DungeonCleared&&next[0]>0)
+            else if(q.Client110Verified&&q.Kind==LocalQuestKind.RaidPhaseClear&&!LocalRaidPhaseQuestRules.Tracks(q)&&evidence.Kind==LocalQuestDungeonEventKind.DungeonCleared&&next[0]>0)
             {next[0]--;changed=true;}
             if(changed)c=Set(c,q.Id,active with {Remaining=next.ToImmutableArray(),Receipts=active.Receipts.Add(evidence.Key)});
         }
@@ -1646,11 +1643,11 @@ public static partial class LocalQuestsRules
         &&q.TownCinematicTarget is {} target&&q.Data[0]>0&&target.Movie==q.Data[0]&&q.DestinationDungeons.IsEmpty;
     internal static void ValidateActive(LocalQuestDefinition q,LocalActiveQuest active)
     {
-        int count=q.Kind==LocalQuestKind.RaidPhaseClear?(LocalSirocoQuestRules.Tracks(q)?2:1):q.Kind==LocalQuestKind.DuelTraining?3:q.Kind is LocalQuestKind.HuntEnemy or LocalQuestKind.HuntMonster?q.Data.Length/HuntStride(q):1;
+        int count=q.Kind==LocalQuestKind.RaidPhaseClear?LocalRaidPhaseQuestRules.ObjectiveCount(q.Id):q.Kind==LocalQuestKind.DuelTraining?3:q.Kind is LocalQuestKind.HuntEnemy or LocalQuestKind.HuntMonster?q.Data.Length/HuntStride(q):1;
         if(q.UnsupportedReason is not null || active.ObjectiveHash!=q.Hash || active.Remaining.IsDefault || active.Remaining.Length!=count
             || active.Remaining.Any(n=>n>511) || active.Receipts is null)throw new InvalidDataException("Saved quest objective shape differs from its frozen PVF definition");
         if(q.Kind==LocalQuestKind.RaidPhaseClear&&!q.Client110Verified&&q.Id!=8746
-            ||LocalSirocoQuestRules.Tracks(q)&&(active.RaidAcceptedAt is null||active.Remaining.Any(n=>n>LocalSirocoQuestRules.Required(q))))
+            ||LocalRaidPhaseQuestRules.Tracks(q)&&(active.RaidAcceptedAt is null||active.Remaining.Any(n=>n>LocalRaidPhaseQuestRules.Required(q))))
             throw new InvalidDataException("Saved Siroco quest lacks its acceptance time or phase counts");
         if(q.Kind==LocalQuestKind.DuelTraining){LocalQuestDuelTraining.ValidateActive(q,active);return;}
         if(q.Kind==LocalQuestKind.ExpertTutorial&&active.Remaining[0]>1)
@@ -1738,7 +1735,7 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                     character=LocalQuestsRules.SyncGrowthGuideActive(character,quests);
                 }
                 if(refresh.CheckRaid)
-                    character=await LocalSirocoQuestRules.Refresh(store,account,character,quests,token);
+                    character=await LocalRaidPhaseQuestRules.Refresh(store,account,character,quests,token);
                 if(ReferenceEquals(character,dailyCharacter)&&!needsAccountSync)return Result(LocalGameplayStatus.Unchanged);
                 var candidate=old?.BelongsTo(account)==true?old:null;
                 var assets=await store.ReadAssetsAsync(account,candidate,token);
@@ -1796,7 +1793,7 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
             &&(!duelDialogue||!LocalQuestDuelDialogue.AtNpc(definition!,channel!)))
             return Result(LocalGameplayStatus.Rejected,"Duel dialogue requires its NPC area in the ready ranked lobby");
         bool raidAccept=command is LocalQuestAcceptCommand&&definition?.Kind==LocalQuestKind.RaidPhaseClear
-            &&LocalSirocoQuestRules.Admitted(context.Snapshot,account,run);
+            &&LocalRaidPhaseQuestRules.Admitted(context.Snapshot,account,run);
         bool specialLobby=LocalSpecialChannelRules.CanProjectAssets(account,channel)
             &&run is not {Phase:LocalDungeonPhase.Loading or LocalDungeonPhase.Ready}
             &&recovery?.Current(account)!=true;
@@ -1822,7 +1819,7 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
             bool hidden = LocalSeonHiddenQuestRules.Supported(q);
             if (hidden && (inDungeon || specialLobby))
                 throw new InvalidDataException("Hidden quest requires its supported native town scene");
-            if(LocalSirocoQuestRules.Tracks(q)&&store is not ILocalSirocoQuestStore)throw new InvalidDataException("Siroco phase settlement store is unavailable");
+            if(LocalRaidPhaseQuestRules.Tracks(q)&&store is not ILocalRaidPhaseQuestStore)throw new InvalidDataException("Raid phase settlement store is unavailable");
             if(command is not LocalQuestAbandonCommand&&LocalExpertJobTutorialRules.Eligibility(account.Selected!,q) is {} tutorialIssue)
                 throw new InvalidDataException(tutorialIssue);
             if(q.AccountStory&&command is not LocalQuestAbandonCommand)
@@ -1869,7 +1866,7 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                 if (hidden && LocalQuestsRules.AcceptanceIssue(selected,q,quests) is {} hiddenIssue)
                     throw new InvalidDataException(hiddenIssue);
                 if(q.Kind==LocalQuestKind.RaidPhaseClear&&selected.Gameplay.Quests.Cleared.GetValueOrDefault(id)!=0)
-                    return Result(LocalGameplayStatus.Rejected,"Daily Siroco quest is already cleared",0);
+                    return Result(LocalGameplayStatus.Rejected,"Raid quest is already cleared",0);
                 if(daily&&selected.Gameplay.Quests.Cleared.GetValueOrDefault(id)!=0)
                     throw new InvalidDataException("Daily quest is already cleared");
                 // ACK31 success registers the quest on the client. A cleared quest
@@ -1948,10 +1945,10 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                 LocalQuestDefinition? terminal=null;Guid completionRun=inDungeon?run!.RunId:Guid.Empty;
                 if(inDungeon&&q.Kind==LocalQuestKind.QuestClear)terminal=LocalQuestsRules.RequireCompletedDungeonTerminal(selected,before,q,quests,run!,account);
                 else if(inDungeon)LocalQuestsRules.RequireCompletedDungeonObjective(selected,before,q,quests,run,account);
-                else if(LocalSirocoQuestRules.Tracks(q))
+                else if(LocalRaidPhaseQuestRules.Tracks(q))
                 {
-                    character=await LocalSirocoQuestRules.Refresh(store,account,character,quests,token,q.Id);
-                    if(LocalQuestsRules.Remaining(character,before,q,quests)!=0)throw new InvalidDataException("Siroco raid phases are not complete");
+                    character=await LocalRaidPhaseQuestRules.Refresh(store,account,character,quests,token,q.Id);
+                    if(LocalQuestsRules.Remaining(character,before,q,quests)!=0)throw new InvalidDataException("Raid phases are not complete");
                 }
                 else if(q.Kind==LocalQuestKind.UseItemAndMeetNpc)LocalCommunicatorRules.RequireCompleted(selected,before,q,towns);
                 else if(q.Kind==LocalQuestKind.ExpertTutorial)LocalExpertJobTutorialRules.RequireCompleted(selected,before,q);
@@ -1989,7 +1986,7 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                         throw new InvalidDataException("Quest is not active");
                     LocalQuestsRules.ValidateActive(q,activeForClaim);
                     bool clientAutonomousClaim=LocalQuestsRules.ClientActionCanSelfConfirm(q)
-                        ||q.Client110Verified&&(q.Kind==LocalQuestKind.RaidPhaseClear&&!LocalSirocoQuestRules.Tracks(q)
+                        ||q.Client110Verified&&(q.Kind==LocalQuestKind.RaidPhaseClear&&!LocalRaidPhaseQuestRules.Tracks(q)
                             ||q.Kind==LocalQuestKind.UiClick&&q.Id!=12196);
                     if(!clientAutonomousClaim)
                     {

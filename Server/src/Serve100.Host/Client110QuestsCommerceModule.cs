@@ -484,7 +484,7 @@ public static class Client110QuestsCommerceModule
             return;
         }
 
-        bool checkRaid = LocalSirocoQuestRules.HasActive(character);
+        bool checkRaid = LocalRaidPhaseQuestRules.HasActive(character);
         if (account.Phase == LocalEntryPhase.TownReady
             && (checkRaid || LocalAccountQuestRules.NeedsSync(account, quests)
                 || LocalQuestsRules.NeedsCrossVersionRebind(character, quests)

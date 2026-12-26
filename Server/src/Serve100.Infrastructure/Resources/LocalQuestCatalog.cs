@@ -345,6 +345,10 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         {
             case LocalQuestKind.ClientAction:break;
             case LocalQuestKind.RaidPhaseClear:
+                if(isClient110&&id is 8728 or 7030&&(grade!="title"||subtype!=0
+                    ||!Data("check count").SequenceEqual(new[]{30})||Tag("reward type")!="item"
+                    ||(id==8728?data is not [1,6,30,2]:data is not [1,7,30,2])))
+                    throw new InvalidDataException("Unsupported raid title phase objective");
                 if(isClient110&&id==16001&&(grade!="side"||subtype!=0||data is not [0,6,5,-1,1,6,5,-1]))
                     throw new InvalidDataException("Unsupported Siroco side quest phase objective");
                 if(!isClient110||id==8746)

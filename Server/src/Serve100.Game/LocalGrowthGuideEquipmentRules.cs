@@ -3,6 +3,28 @@ namespace Serve100.Game;
 internal static class LocalGrowthGuideEquipmentRules
 {
     internal const string ConfirmedFact = "growth-guide-equipment:v1";
+    private static ReadOnlySpan<ushort> SpecificityByPoints => [21396, 21410, 21411];
+
+    internal static LocalActiveQuest Confirm(LocalActiveQuest active) =>
+        active with { Remaining = [0], Receipts = active.Receipts.Add(ConfirmedFact) };
+
+    // The objective is allocating points, not unlocking tiers or keeping them active.
+    // Preserve the last saved selection on an upgraded player's first reset, too.
+    internal static LocalGameplayProfile RecordSpecificity(LocalGameplayProfile before, LocalGameplayProfile after)
+    {
+        int points = Math.Max(LocalEquipmentSpecificityRules.ReadSelection(before).SelectedCount,
+            LocalEquipmentSpecificityRules.ReadSelection(after).SelectedCount);
+        var quests = after.Quests;
+        var active = quests.Active;
+        for (int i = 0; i < points && i < SpecificityByPoints.Length; i++)
+        {
+            ushort id = SpecificityByPoints[i];
+            if (active.TryGetValue(id, out var objective) && quests.Cleared.GetValueOrDefault(id) == 0
+                && objective.Remaining is [0 or 1] && !objective.Receipts.Contains(ConfirmedFact))
+                active = active.SetItem(id, Confirm(objective));
+        }
+        return ReferenceEquals(active, quests.Active) ? after : after with { Quests = quests with { Active = active } };
+    }
 
     internal static bool Supports(LocalQuestDefinition quest)
     {
@@ -12,6 +34,8 @@ internal static class LocalGrowthGuideEquipmentRules
             return quest is { Id: 9168, Grade: "guide" } or { Id: 21342 or 21343, Grade: "110lv growth guide" };
         if (quest.Grade != "110lv growth guide")
             return false;
+        if (quest is { ObjectiveType: "equipment system", Subtype: 15, Data: [int points] })
+            return points > 0 && points <= SpecificityByPoints.Length && SpecificityByPoints[points - 1] == quest.Id;
         if (quest is { Id: 21333, ObjectiveType: "contract", Subtype: -1, Data: [1] })
             return true;
         if (quest.ObjectiveType != "new equipped item" || quest.Data.IsDefaultOrEmpty)
@@ -63,6 +87,8 @@ internal static class LocalGrowthGuideEquipmentRules
     {
         if (active.Receipts.Contains(ConfirmedFact))
             return true;
+        if (quest.ObjectiveType == "equipment system")
+            return LocalEquipmentSpecificityRules.ReadSelection(character.Gameplay).SelectedCount >= quest.Data[0];
         long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         if (quest.ObjectiveType == "contract")
             return assets.Premium.CrystalExpiresAt > now;
