@@ -493,6 +493,7 @@ public static partial class LocalClient110GrowthRules
 
         // Template replacements and equipment exchanges can add bag weight after the initial debit plan.
         LocalAssetCarryingRules.ValidateTransition(account, before, plan.Assets);
+        plan = LocalGrowthGuideEquipmentRules.RecordEquipmentBook(plan);
         return allowSpecialLobby ? plan with { AllowSpecialLobby = true } : plan;
     }
 

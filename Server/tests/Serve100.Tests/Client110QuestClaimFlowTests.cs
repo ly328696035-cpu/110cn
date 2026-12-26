@@ -94,6 +94,10 @@ internal static class Client110QuestClaimFlowTests
 
     public static IEnumerable<(string, Func<Task>)> MySqlCases()
     {
+        if (Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is { Length: > 0 } pvf
+            && Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is { Length: > 0 } profile)
+            yield return ("110CN growth guide MySQL Q21391 Q21392 Q21395 uses committed equipment book actions",
+                () => Client110EquipmentBookGuideTests.Settlement(pvf, profile));
         yield return ("110CN B13 quest MySQL locked first stack preserves its identity across claim and reconnect",
             () => ClaimUsableStack(true));
         yield return ("110CN MySQL quest 2675 atomically claims its ordinary reward and pet and survives reconnect",

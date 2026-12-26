@@ -3,10 +3,39 @@ namespace Serve100.Game;
 internal static class LocalGrowthGuideEquipmentRules
 {
     internal const string ConfirmedFact = "growth-guide-equipment:v1";
+    private const ushort CraftBakalWeapon = 21391;
+    private const ushort ChangeBakalOption = 21392;
+    private const ushort UpgradeSeonEquipment = 21395;
     private static ReadOnlySpan<ushort> SpecificityByPoints => [21396, 21410, 21411];
 
     internal static LocalActiveQuest Confirm(LocalActiveQuest active) =>
         active with { Remaining = [0], Receipts = active.Receipts.Add(ConfirmedFact) };
+
+    private static LocalGameplayProfile Record(LocalGameplayProfile profile, ushort id)
+    {
+        var quests = profile.Quests;
+        if (!quests.Active.TryGetValue(id, out var active) || quests.Cleared.GetValueOrDefault(id) != 0
+            || active.Remaining is not [0 or 1] || active.Receipts.Contains(ConfirmedFact))
+            return profile;
+        return profile with { Quests = quests with { Active = quests.Active.SetItem(id, Confirm(active)) } };
+    }
+
+    // Record the completed action in its equipment transaction. Owning a weapon
+    // or seeing a furnace preview does not establish how the item was obtained.
+    internal static LocalClient110GrowthPlan RecordEquipmentBook(LocalClient110GrowthPlan plan)
+    {
+        ushort id = plan.Request switch
+        {
+            LocalClient110BakalWeaponCraftCommand => CraftBakalWeapon,
+            LocalClient110BakalWeaponOptionChangeCommand => ChangeBakalOption,
+            LocalClient110SeonUpgradeCommand => UpgradeSeonEquipment,
+            _ => 0
+        };
+        if (id == 0) return plan;
+        var profile = Record(plan.Character.Gameplay, id);
+        return ReferenceEquals(profile, plan.Character.Gameplay) ? plan
+            : plan with { Character = plan.Character with { Gameplay = profile } };
+    }
 
     // The objective is allocating points, not unlocking tiers or keeping them active.
     // Preserve the last saved selection on an upgraded player's first reset, too.
@@ -14,16 +43,9 @@ internal static class LocalGrowthGuideEquipmentRules
     {
         int points = Math.Max(LocalEquipmentSpecificityRules.ReadSelection(before).SelectedCount,
             LocalEquipmentSpecificityRules.ReadSelection(after).SelectedCount);
-        var quests = after.Quests;
-        var active = quests.Active;
         for (int i = 0; i < points && i < SpecificityByPoints.Length; i++)
-        {
-            ushort id = SpecificityByPoints[i];
-            if (active.TryGetValue(id, out var objective) && quests.Cleared.GetValueOrDefault(id) == 0
-                && objective.Remaining is [0 or 1] && !objective.Receipts.Contains(ConfirmedFact))
-                active = active.SetItem(id, Confirm(objective));
-        }
-        return ReferenceEquals(active, quests.Active) ? after : after with { Quests = quests with { Active = active } };
+            after = Record(after, SpecificityByPoints[i]);
+        return after;
     }
 
     internal static bool Supports(LocalQuestDefinition quest)
@@ -34,6 +56,11 @@ internal static class LocalGrowthGuideEquipmentRules
             return quest is { Id: 9168, Grade: "guide" } or { Id: 21342 or 21343, Grade: "110lv growth guide" };
         if (quest.Grade != "110lv growth guide")
             return false;
+        if (quest.ObjectiveType == "equipment system" && quest is
+            { Id: CraftBakalWeapon, Subtype: 12, Data: [1] }
+            or { Id: ChangeBakalOption, Subtype: 13, Data: [-1] }
+            or { Id: UpgradeSeonEquipment, Subtype: 6, Data: [1] })
+            return true;
         if (quest is { ObjectiveType: "equipment system", Subtype: 15, Data: [int points] })
             return points > 0 && points <= SpecificityByPoints.Length && SpecificityByPoints[points - 1] == quest.Id;
         if (quest is { Id: 21333, ObjectiveType: "contract", Subtype: -1, Data: [1] })
@@ -88,7 +115,8 @@ internal static class LocalGrowthGuideEquipmentRules
         if (active.Receipts.Contains(ConfirmedFact))
             return true;
         if (quest.ObjectiveType == "equipment system")
-            return LocalEquipmentSpecificityRules.ReadSelection(character.Gameplay).SelectedCount >= quest.Data[0];
+            return quest.Subtype == 15
+                && LocalEquipmentSpecificityRules.ReadSelection(character.Gameplay).SelectedCount >= quest.Data[0];
         long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         if (quest.ObjectiveType == "contract")
             return assets.Premium.CrystalExpiresAt > now;
