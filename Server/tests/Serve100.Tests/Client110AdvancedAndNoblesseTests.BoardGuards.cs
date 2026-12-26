@@ -42,8 +42,14 @@ public static partial class Client110AdvancedAndNoblesseTests
                 frames.Add(PacketCodec.Decode(bytes, TransportKind.Game, PacketDirection.ServerToClient));
                 return ValueTask.CompletedTask;
             }, (_, _) => ValueTask.CompletedTask) { Client110Bridge = true, ChannelId = 80 };
-            var handlers = Client110NoblesseCodeModule.Routes([], () => DateTimeOffset.FromUnixTimeSeconds(Now),
-                itemTemplates: Templates, advancedStore: store);
+            var exit = new DelegateHandler(async (_, context) =>
+            {
+                await context.Session.SubmitAsync(new SeedStateCommand(LocalDungeonState.Empty));
+                return new RouteResult("InnerOk", "ok");
+            });
+            var handlers = Client110NoblesseCodeModule.Routes(
+                [new(new(TransportKind.Game, PacketDirection.ClientToServer, 1, 42), exit)],
+                () => DateTimeOffset.FromUnixTimeSeconds(Now), itemTemplates: Templates, advancedStore: store);
             routes = new Harness(session, ctx, handlers.ToDictionary(p => p.Key, p => p.Value), frames);
         }
 
@@ -109,6 +115,7 @@ public static partial class Client110AdvancedAndNoblesseTests
             private readonly InMemoryClient110AdvancedDungeonStore inner = new();
             public bool FailRead;
             public bool LoseWriteReply;
+            public bool FailNextWrite;
 
             public Func<Task>? BeforeRead;
             public async Task<Client110NoblessePersistedState> ReadNoblesseAsync(string account, CancellationToken token)
@@ -125,6 +132,11 @@ public static partial class Client110AdvancedAndNoblesseTests
             public async Task<Client110NoblessePersistedState> MutateNoblesseAsync(string account,
                 Func<Client110NoblessePersistedState, Client110NoblessePersistedState> mutate, CancellationToken token)
             {
+                if (FailNextWrite)
+                {
+                    FailNextWrite = false;
+                    throw new IOException("Failed to persist the victory");
+                }
                 var saved = await inner.MutateNoblesseAsync(account, mutate, token);
                 if (LoseWriteReply)
                 {
@@ -250,6 +262,74 @@ public static partial class Client110AdvancedAndNoblesseTests
             await session.SubmitAsync(new SeedStateCommand(account with { Characters = account.Characters.Replace(alt, restored) }));
             Check.Equal(1, AltMailCount);
             Check.True((await Read()).LastRunSucceeded, "Retryable distribution must retain victory");
+        }
+
+        public async Task RecoverAllDelivered(bool previousWeek, bool counted)
+        {
+            await PartialDistribution();
+            var account = session.Snapshot.Get<LocalAccountSnapshot>()!;
+            var actor = account.Selected!;
+            var draft = store.Prepared!.Mails.Single(m => m.Recipient == actor.Id).Draft;
+            var delivered = LocalMailboxRules.Deliver(actor.Id, actor.Gameplay.Mailbox,
+                "noblesse110:1001:run:5:seq:1:to:1001:batch:0", draft, checked((uint)Now), allowSupportedNew: true).Next;
+            var restored = actor with { Gameplay = (actor.Gameplay with { Mailbox = delivered }).MaterializePendingAssets(Guid.NewGuid) };
+            await session.SubmitAsync(new SeedStateCommand(account with
+                { Characters = account.Characters.Replace(actor, restored), Selected = restored }));
+            if (previousWeek) Now += 7 * 86400;
+            long week = Client110AdvancedDungeonWeeklyRules.CurrentWeek(DateTimeOffset.FromUnixTimeSeconds(Now));
+            const uint id = Client110AdvancedDungeonWeeklyRules.NoblesseBoardFinalDungeonId;
+            var history = await store.MutateWeeklyAsync(Account, state =>
+            {
+                state = Client110AdvancedDungeonWeeklyRules.RecordEntry(state, week, actor.Id,
+                    Client110AdvancedDungeonWeeklyRules.WhiteCloudValleyDungeonId);
+                if (previousWeek) return state;
+                state = Client110AdvancedDungeonWeeklyRules.RecordEntry(state, week, actor.Id, id);
+                if (!counted) return state;
+                state = Client110AdvancedDungeonWeeklyRules.RecordClearReward(state, week, actor.Id, id);
+                return Client110AdvancedDungeonWeeklyRules.RecordEntry(state, week, actor.Id, id);
+            }, default);
+            Restart();
+            await Send(2004, Divide(0, 1));
+            Check.Equal(1, MainMailCount);
+            Check.Equal(1, AltMailCount);
+            Check.Equal(1, (await Read()).RewardDeliverySequence);
+            var actual = await store.ReadWeeklyAsync(Account, default);
+            if (counted || previousWeek) Check.True(ReferenceEquals(history, actual));
+            Check.Equal((byte)(previousWeek ? 0 : 1), await RewardUsage());
+        }
+
+        public async Task ReselectAfterFailedVictory(bool consumed, bool replaced)
+        {
+            await Send(1996, []);
+            var before = await Read();
+            await session.SubmitAsync(new SeedStateCommand(new LocalDungeonState(session.Id, 1, 1001,
+                LocalDungeonPhase.Ready, 325, [400001978u])
+            {
+                Definition = new LocalDungeonDefinition(400001978u, 1, 0, 0, 0, new LocalDungeonRoom(0, 0, 1, [])),
+                DungeonCleared = true
+            }));
+            store.FailNextWrite = true;
+            await routes.SendAsync(42, []);
+            Check.True(!store.FailNextWrite && ReferenceEquals(before, await Read()));
+            if (consumed)
+                await ReplaceSaved(before with { BoardInitialized = false, RoomState = 4, RewardDeliverySequence = 1 });
+            if (replaced)
+                await ReplaceSaved(before with { RewardRunId = Guid.NewGuid(), RunCounter = before.RunCounter + 1 });
+            var authoritative = await Read();
+            var channel = session.Snapshot.Get<LocalChannelState>()!;
+            await session.SubmitAsync(new SeedStateCommand(channel with { SelectionGeneration = channel.SelectionGeneration + 1 }));
+            await Send(2004, Divide(), !replaced);
+            if (consumed || replaced)
+            {
+                Check.Equal(0, MainMailCount);
+                Check.True(ReferenceEquals(authoritative, await Read()));
+            }
+            else
+            {
+                Check.Equal(1, MainMailCount);
+                Check.Equal(1, (await Read()).RewardDeliverySequence);
+                Check.Equal((byte)1, await RewardUsage());
+            }
         }
 
         private readonly TaskCompletionSource pendingAdmission = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -647,6 +727,24 @@ public static partial class Client110AdvancedAndNoblesseTests
         await b.Send(2004, BoardProbe.Divide(0, 1));
         Check.Equal(1, b.MainMailCount);
         Check.Equal(1, b.AltMailCount);
+    }
+
+    private static async Task NoblesseCompleteReceipts()
+    {
+        foreach (var (previousWeek, counted) in new[] { (false, true), (true, true), (false, false) })
+        {
+            await using var b = await BoardProbe.Open();
+            await b.RecoverAllDelivered(previousWeek, counted);
+        }
+    }
+
+    private static async Task NoblesseUnsavedVictory()
+    {
+        foreach (var (consumed, replaced) in new[] { (false, false), (true, false), (false, true) })
+        {
+            await using var b = await BoardProbe.Open();
+            await b.ReselectAfterFailedVictory(consumed, replaced);
+        }
     }
 
     private static async Task NoblesseOverlappingStart(bool overlap)
