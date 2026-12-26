@@ -46,7 +46,9 @@ internal static partial class MySqlRaidTests
             if (mode != LocalRaidMode.Hard || mode != program.Mode || program.Stages.Length != 2)
                 throw new InvalidDataException("Synthetic raid mode mismatch");
             var source = Get(type);
-            return source with { Mode=mode, Phases=[source.Phases[0], source.Phases[0] with { StageIndex=1 }] };
+            // Hard Siroco checks two clears per phase, independently of previous phases.
+            var phase = source.Phases[0] with { MinimumClears=2, CountScope=LocalRaidRewardCountScope.CurrentPhase };
+            return source with { Mode=mode, Phases=[phase, phase with { StageIndex=1 }] };
         }
         public LocalGiftBoxDefinition GetBooster(uint id)=>new(RewardTemplate(id),-1,[])
         {RandomUse=true,RandomPools=[new(1,[new(1,new(502,2,RewardTemplate(502))),new(1,new(503,3,RewardTemplate(503)))])]};
@@ -77,12 +79,12 @@ internal static partial class MySqlRaidTests
         public required MySqlWriteLease Lease;public required ILocalRaidSourceRewardCatalog Rewards;
         private readonly List<GameSession> _sessions=[];
         public static LocalItemTemplate Ticket=>new(501,LocalItemKind.Stackable,57,104,ushort.MaxValue,100,0,1,1,new('C',64));
-        public static async Task<Fixture> Create(int count,Func<StageProgram,ILocalRaidSourceRewardCatalog>? rewardFactory=null,bool weeklyTicket=false,bool twoStages=false,bool hardSiroco=false)
+        public static async Task<Fixture> Create(int count,Func<StageProgram,ILocalRaidSourceRewardCatalog>? rewardFactory=null,bool weeklyTicket=false,bool twoStages=false,
+            Client110ChnWeeklyMissionCatalogData? weekly=null)
         {
             var started=weeklyTicket?DateTimeOffset.UtcNow:new DateTimeOffset(2026,11,13,0,0,0,TimeSpan.Zero);
             var database=await MySqlTestDatabase.CreateAsync();
             var lease=await MySqlLocalEntryTests.Activate(database);var store=new MySqlStateStore(lease);
-            var weekly=hardSiroco?Client110ChnWeeklyMissionTests.RaidCatalog():null;
             if(weekly is not null)store.BindClient110PartyEvents(null,null,weekly);
             var members=ImmutableArray.CreateBuilder<LocalRaidSharedAdmissionMember>();var sessions=new List<GameSession>();
             for(int index=1;index<=count;index++)
@@ -119,7 +121,7 @@ internal static partial class MySqlRaidTests
             var stage=new StageDefinition(0,"synthetic",new("fixture.img",0),null,[dungeon],[],[],[],[],[],[],at);
             var source=new StageResourceIdentity("synthetic.etc",new('1',64),new('2',64),"synthetic.etc.symbol",new('3',64),new('4',64)){Archive=new(new('5',64),12345)};
             var program=new StageProgram(6,source,ImmutableDictionary<string,StageSymbol>.Empty.Add(hp.Name,hp),new(twoStages?2:1,[1800,1200],null,300,3,[0,0,0,0],null,16,8,1,[83,2],300,[]),new(null,[],[],[],[],[]),twoStages?[stage,stage with {WireIndex=1,Name="second"}]:[stage],[]);
-            if(hardSiroco)
+            if(weekly is { HardSirocoEnabled:true })
             {
                 raid=raid with {Mode=LocalRaidMode.Hard};
                 lobby=lobby with {HardEntryCosts=lobby.NormalEntryCosts};
