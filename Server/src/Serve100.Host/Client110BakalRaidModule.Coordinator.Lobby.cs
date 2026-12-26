@@ -2111,18 +2111,20 @@ public static partial class Client110BakalRaidModule
 
                         resolvedRaidId = targetRaid.WireRaidId;
                         replayFrames = BuildActiveSnapshotNoticesLocked(targetRaid, context.Session.Id, context);
-                        if (targetRaid.StateRaw == RaidStateCleared)
+                        if (targetRaid.StateRaw is RaidStateCleared or RaidStateSettling)
                         {
+                            // A reconnect can finish while the frozen batch is being written.
+                            var completion = targetRaid.CardCompletion ?? _settlements.GetValueOrDefault(resolvedRaidId)?.Completion;
                             Guid previousSessionId = heldSlot.Member.SessionId;
                             bool selected = targetRaid.SelectedRewardCardSessions.Remove(previousSessionId);
                             bool pendingReplay = targetRaid.PendingClearResultReplaySessions.Remove(previousSessionId);
-                            targetRaid.CardCompletion?.RestoreSession(previousSessionId, restored.SessionId);
+                            completion?.RestoreSession(previousSessionId, restored.SessionId);
                             if (targetRaid.PendingEndingAuctionSessions.Remove(previousSessionId)
                                 || targetRaid.Auction is { Closed: false, UsesEndingPresentation: true })
                                 targetRaid.PendingEndingAuctionSessions.Add(restored.SessionId);
                             if (selected)
                                 targetRaid.SelectedRewardCardSessions.Add(restored.SessionId);
-                            else if (targetRaid.CardCompletion is null && (pendingReplay || (heldSlot.DisconnectedBeforeClear && IsRewardEligible(restored))))
+                            else if (completion is null && (pendingReplay || (heldSlot.DisconnectedBeforeClear && IsRewardEligible(restored))))
                                 targetRaid.PendingClearResultReplaySessions.Add(restored.SessionId);
                         }
                         n578MembersBroadcast = Client110BakalRaidPackets.RaidChanged110Members(targetRaid.WireRaidId, BuildMembers110(targetRaid));

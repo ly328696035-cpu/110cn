@@ -83,8 +83,13 @@ public static partial class Client110EquipmentCraftTests
             Check.Equal(1000, probability.WeaponUpgrade!.SuccessRate);
             var source = MakeStack(id, 65, 1) with { Template = items.Get(id)! };
             var original = RecipeBaseWeapon(probability.WeaponUpgrade.Weapon, 0);
-            var input = probability.Materials.Select((m, n) => MakeStack(m.TemplateId, (ushort)(121 + n), m.Count)
-                with { Template = items.Get(m.TemplateId)! });
+            var input = probability.Materials.Select((m, n) =>
+            {
+                var template = items.Get(m.TemplateId)!;
+                ushort slot = LocalSharedMaterialRules.TrySlot(m.TemplateId, out var shared)
+                    ? shared : checked((ushort)(template.FirstBagSlot + n));
+                return MakeStack(m.TemplateId, slot, m.Count) with { Template = template };
+            });
             var bag = MakeAssets(account, 0, [source, original, .. input]);
             var attempt = new LocalClient110RecipeCommand(33, 65, 1, source, probability, 612) { Weapon = original };
             Check.Throws<InvalidDataException>(() => Plan(bag, attempt));
@@ -127,8 +132,26 @@ public static partial class Client110EquipmentCraftTests
             f.Assets = write.ProposedAssets;
         }
         LocalItemAsset Item(uint id) => LocalItemRules.All(f.Assets).Single(i => i.Template.TemplateId == id);
+        // A migrated weapon may already carry an upgraded card. Seed an existing
+        // instance in this isolated fixture without relaxing ordinary grant rules.
+        var existing = Item(upgrade.Weapon.TemplateId);
+        var enchanted = LocalEquipmentCraftRules.WithAttributes(existing, existing.Attributes with { EnchantUpgradeCount = 2 });
+        await f.EntryStore.ReleaseOwnerAsync(f.Account.OwnerGuid, default);
+        await using (var db = await f.OpenMySqlAsync())
+        {
+            using var sql = db.CreateCommand();
+            sql.CommandText = "UPDATE local_weapon_assets SET attributes_json=@attributes,raw119=@raw WHERE instance_id=@instance; "
+                + "UPDATE local_entry_characters SET revision=revision+1 WHERE id=@id";
+            sql.Parameters.AddWithValue("@attributes", System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(enchanted.Attributes));
+            sql.Parameters.AddWithValue("@raw", enchanted.Raw119.ToArray());
+            sql.Parameters.AddWithValue("@instance", existing.InstanceId.ToString("N"));
+            sql.Parameters.AddWithValue("@id", f.Account.Selected!.Id);
+            Check.Equal(2, await sql.ExecuteNonQueryAsync());
+        }
+        await f.Reconnect(session.Id);
         var map = Item(recipe.TemplateId);
         var original = Item(upgrade.Weapon.TemplateId);
+        Check.True(LocalItemRules.Same(enchanted, original));
         var command = new LocalClient110RecipeCommand(21, map.Slot, 1, map, recipe, 957) { Weapon = original, Draw = roll };
         var plan = LocalClient110RecipeEnchantExecutor.PlanRecipe(f.Account, f.Assets, command, now);
         var proof = new LocalClient110WorkshopPlan(command, plan.Assets, now, null);
@@ -187,7 +210,8 @@ public static partial class Client110EquipmentCraftTests
             var saved = Item(109040073);
             Check.True(LocalItemRules.Same(published, saved));
             Check.True(saved.Attributes is { Binding: 1, Reinforcement: 10, Forge: 5, AmplificationType: 2,
-                AmplificationValue: 37, Enchantment: 3601 });
+                AmplificationValue: 37, Enchantment: 3601, EnchantUpgradeCount: 2 });
+            Check.Equal((byte)2, saved.Raw119[18]);
             Check.True(!LocalItemRules.All(f.Assets).Any(i => i.InstanceId == original.InstanceId));
         }
         else Check.True(LocalItemRules.Same(original, Item(upgrade.Weapon.TemplateId)));

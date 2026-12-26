@@ -886,7 +886,8 @@ public static partial class Client110BakalRaidTests
         ILocalItemTemplates templates = native is null ? synthetic : native;
         var preparedIds = new List<uint>();
 
-        foreach (uint id in Client110BakalRaidModule.DefaultRewardPool)
+        // The compatibility draw can include a warped cube outside DefaultRewardPool.
+        foreach (uint id in Client110BakalRaidModule.DefaultRewardPool.Append(10336286u))
             synthetic.Add(new LocalItemTemplate(id, LocalItemKind.Stackable, 121, 176, ushort.MaxValue, 1000, 0, 1, 0xFFFF, SampleHash));
 
         ICommandExecutor chain = new LocalEntryExecutor(store, new LocalEntryTests.SyntheticTemplates());
@@ -1014,6 +1015,8 @@ public static partial class Client110BakalRaidTests
             await coordinator.FlushPendingRewardsIfReadyAsync(town, 0, CancellationToken.None);
             Check.True(outbound.Any(frame => frame.Class == 0 && frame.Opcode == 14));
             Check.True(!coordinator.HasPendingRewards(town));
+            if (preparedIds.Contains(10336286u))
+                Check.True(LocalItemRules.All(store.CurrentAssets).Any(item => item.Template.TemplateId == 10336286u));
             await coordinator.FlushPendingRewardsIfReadyAsync(town, 0, CancellationToken.None);
             Check.Equal(1, outbound.Count(frame => frame.Class == 0 && frame.Opcode == 14));
             Check.Equal(197u, LocalItemRules.All(store.CurrentAssets).Single(row => row.Template.TemplateId == 10336284u).Count);
