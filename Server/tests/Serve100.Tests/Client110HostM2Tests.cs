@@ -202,6 +202,10 @@ public static class Client110HostM2Tests
 
             // A missing designation must be tested before the first roster is published.
             await Attempt(actor, null, false);
+            var story = actor.Gameplay.Quests with { Cleared = actor.Gameplay.Quests.Cleared.Add(12411, 1) };
+            var ordinaryStory = actor with { Level = 99, Gameplay = actor.Gameplay with { Quests = story } };
+            await Attempt(actor with { Level = 99 }, null, false);
+            await Attempt(ordinaryStory, null, true);
             foreach (var invalid in new[] { valid with { Account = "other" }, valid with { Owner = Guid.NewGuid() },
                 valid with { Epoch = valid.Epoch + 1 }, valid with { CharacterIds = [] },
                 valid with { CharacterIds = [actor.Id + 1u] } })
@@ -214,9 +218,7 @@ public static class Client110HostM2Tests
             await Attempt(actor with { Gameplay = actor.Gameplay with { Quests = closed } }, valid, false);
 
             await Attempt(actor, valid, true);
-            var story = actor.Gameplay.Quests with { Cleared = actor.Gameplay.Quests.Cleared.Add(12411, 1) };
-            await Attempt(actor with { Level = 105, Gameplay = actor.Gameplay with { Quests = story } },
-                valid with { CharacterIds = [] }, true);
+            await Attempt(ordinaryStory with { Level = 105 }, valid with { CharacterIds = [] }, true);
         }
     }
 

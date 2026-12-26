@@ -23,13 +23,16 @@ internal static partial class LocalTownResourceTests
         {
             var actor=new LocalCharacter(1,0,"Fixture",0,105,0,1,null!,from.Town,from.Area,from.X,from.Y,5,0,"")
                 with {Gameplay=LocalGameplayProfile.Empty with {Quests=qs}};
-            Check.Equal(to,routes.ResolveTransition(actor,from,to));
-            Check.Equal(to,routes.ResolveTransition(actor with {Level=101},from,to));
-            Check.True(routes.ResolveTransition(actor with {Level=100},from,to) is null);
+            foreach(byte level in new byte[]{98,99,100,101,105})
+                Check.Equal(to,routes.ResolveTransition(actor with {Level=level},from,to));
+            Check.True(routes.ResolveTransition(actor with {Level=97},from,to) is null);
             Check.True(routes.ResolveTransition(actor with {Gameplay=actor.Gameplay with
                 {Quests=qs with {Cleared=cleared.Remove(12411)}}},from,to) is null);
-            Check.True(routes.ResolveTransition(actor with {Gameplay=actor.Gameplay with
-                {Quests=qs with {Active=active.Clear(),Cleared=cleared.Add(12422,1)}}},from,to) is null);
+            var closed=qs with {Cleared=cleared.Add(12422,1)};
+            Check.True(routes.ResolveTransition(actor with {Level=100,Gameplay=actor.Gameplay with
+                {Quests=closed with {Active=active.Clear()}}},from,to) is null);
+            Check.Equal(to,routes.ResolveTransition(actor with {Level=100,Gameplay=actor.Gameplay with
+                {Quests=closed}},from,to));
             Check.True(routes.ResolveTransition(actor,from,to with {Area=99}) is null);
         }
         return Task.CompletedTask;
