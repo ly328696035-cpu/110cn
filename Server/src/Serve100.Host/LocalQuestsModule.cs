@@ -240,7 +240,7 @@ public sealed class LocalQuestsModule(ILocalQuestCatalog quests,
         if(account?.Selected is not {Gameplay.Initialized:true} selected
             ||!LocalAssetsRules.CanMove(account,snapshot.Get<LocalDungeonState>(),snapshot.Get<LocalTownRecovery>()))return;
         var prior=selected.Gameplay.Quests;
-        checkRaid=prior.Active.ContainsKey(8746)&&(checkRaid||LocalSirocoQuestRules.HasNewSettlement(account,
+        checkRaid=LocalSirocoQuestRules.HasActive(selected)&&(checkRaid||LocalSirocoQuestRules.HasNewSettlement(account,
             snapshot.Get<LocalRaidSharedPlayerProjection>(),snapshot.Get<LocalChannelState>()));
         if(!checkRaid&&(prior.DailyDay==0||prior.DailyDay>=LocalProgressionRules.DayKey(DateTimeOffset.UtcNow)))return;
         var result=await context.Session.SubmitAsync(new LocalDailyQuestRefreshCommand(checkRaid),token);

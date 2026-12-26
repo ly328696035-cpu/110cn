@@ -481,7 +481,7 @@ public sealed partial class LocalPvfPotionCatalog(Func<uint,bool>? hasApc=null) 
     {
         // PVF writes the waste subtype on the following line, so the raw section is "`[waste]`\n5".
         string kind=Regex.Replace(script.Section("stackable type").Trim(),@"\s+"," ");
-        if(kind!="`[waste]` 5"||!script.Fields.Any(f=>f.Name=="element attack posion"))
+        if(kind is not ("`[waste]` 1" or "`[waste]` 4" or "`[waste]` 5")||!script.Fields.Any(f=>f.Name=="element attack posion"))
             return null;
         if(!LocalItemRules.ValidTemplate(template)||template.Kind!=LocalItemKind.Stackable||template.FirstBagSlot!=65)
             throw new InvalidDataException("Element potion requires a valid ordinary consumable template");
@@ -489,7 +489,7 @@ public sealed partial class LocalPvfPotionCatalog(Func<uint,bool>? hasApc=null) 
         [
             "name","explain","flavor text","grade","rarity","usable job","/usable job","attach type","minimum level",
             "weight","cool time","icon","field image","stackable type","item group name","move wav","stack limit",
-            "cooltime group","element attack posion"
+            "cooltime group","element attack posion","price","value"
         ];
         if(script.Fields.Any(f=>!allowed.Contains(f.Name)))
             throw new InvalidDataException("Element potion has unsupported effects or use conditions");

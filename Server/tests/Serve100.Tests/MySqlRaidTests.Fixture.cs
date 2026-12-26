@@ -8,6 +8,12 @@ internal static partial class MySqlRaidTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        if(Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is {Length:>0} pvf)
+        {
+            yield return("110CN A02 MySQL quest9165 needs the matching item use including after upgrade",()=>Client110Action(pvf,9165));
+            yield return("110CN A02 MySQL quest9165 validates use before in-dungeon hand-in",()=>Client110Action(pvf,9165,dungeon:true));
+            yield return("110CN A02 MySQL quest16001 needs five eligible Siroco settlements per phase",()=>Client110Action(pvf,16001));
+        }
         yield return("Siroco quest8746 MySQL Loading accept and durable two-stage settlements daily claim",SirocoQuest);
         yield return("MySQL raid bidding escrow refunds settlement and permanent claim are one atomic transaction",BiddingEscrow);
         yield return("MySQL raid bidding uncertain bid resolves original intention and survives writer restart",BiddingUnknown);
