@@ -34,6 +34,7 @@ public static partial class Client110LegionPreBakalModule
         IClient110DumplingHouseStore? dumplings = null)
     {
         public Client110ClearRewardCatalog? ClearRewards { get; init; }
+        public LocalPartyDungeonCoordinator? PartyDungeons { get; init; }
         public IClient110DumplingHouseStore? Dumplings { get; } = dumplings;
         public Client110LegionBakalCatalog Catalog { get; } = catalog;
         public bool StrictGates { get; } = strictGates;

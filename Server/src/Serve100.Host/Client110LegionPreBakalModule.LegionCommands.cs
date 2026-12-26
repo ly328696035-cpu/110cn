@@ -159,8 +159,16 @@ public static partial class Client110LegionPreBakalModule
                         member.Account.Account,
                         member.Character.Id,
                         member.Character.Name,
-                        member.Context.Session.Id == context.Session.Id ? packet.Sequence : (ushort)0));
+                        member.Context.Session.Id == context.Session.Id ? packet.Sequence : (ushort)0,
+                        new(member.Account.Account, member.Account.OwnerGuid, member.Account.Epoch, member.Character.Id,
+                            member.Context.Session.Snapshot.Get<LocalChannelState>()?.SelectionGeneration ?? 0)));
                 }
+                int minimumFame = !runtime.StrictGates ? 0 : legionType switch
+                {
+                    (uint)Client110LegionType.Ispins => runtime.Catalog.Ispins.OperationTiers[0].RequiredFame,
+                    (uint)Client110LegionType.DimensionCloister => runtime.Catalog.DimensionCloister.OperationTiers[0].RequiredFame,
+                    _ => runtime.Catalog.DuskyIsland.OperationTiers[0].RequiredFame
+                };
                 var charge = await Client110EndgameEntryCostHelper.TryChargeMembersAsync(
                     targets,
                     deliveryKeyPrefix: $"legion:{legionType}:{nextRunCounter}:{Guid.NewGuid():N}",
@@ -172,7 +180,8 @@ public static partial class Client110LegionPreBakalModule
                     missingTicketAnnouncementSuffix: null,
                     now: runtime.Clock(),
                     token: token,
-                    isAdmissionCurrent: () => IsManagedEntryRosterCurrent(runtime, scope, context));
+                    isAdmissionCurrent: () => IsManagedEntryRosterCurrent(runtime, scope, context),
+                    party: scope.IsMultiMemberParty ? new(runtime.PartyDungeons, scope.Roster!, null, minimumFame, runtime.Clock) : null);
                 if (!charge.Success || !IsManagedEntryRosterCurrent(runtime, scope, context))
                 {
                     errCode = LegionGateErrorCode;
