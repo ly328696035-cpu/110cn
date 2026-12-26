@@ -48,6 +48,8 @@ MySQL 格式 15 在账号容器 44 中为盖波加的能量核心与超导能量
 
 MySQL 格式 16 增加 `local_account_client110_keys`，由账号事务保存 110 账号布局及按角色 ID 索引的快捷键覆盖。账号通用键位仍取 `local_entry_accounts.hotkeys`。旧库没有覆盖记录时沿用原键位。活动云库需停服备份并使用 `--upgrade-cloud-database`，本地库用 `--upgrade-local-database`。升级中断只接受结构匹配且为空的新表，已标记 16 后缺表拒绝启动。Host 和网关须同步升级，回退须配套恢复备份并妥善处理升级后产生的写入。
 
+MySQL 格式 17 将 `local_raid_attempts` 与 `local_raid_phase_reward_credits` 两表的团本类型约束扩展至 0、1、2、3、6、7。保持角色归属、入场收据和结算数据。首次建库直接使用新定义。存量库按上段方式先备份并离线升级。维护时依次更新入场表和奖励表，逐表复验后才将 `s9a1_storage_state.format_version` 从 16 改为 17。中断后可用同一维护命令继续，若只有奖励表更新、表定义不匹配或数据库身份不符则拒绝升级。升级前后核对逻辑库标识、模块和写入代次，首次重新启动写入服务时才推进代次。
+
 [选角和角色保存](../../Server/src/Serve100.Infrastructure/Storage/MySqlStateStore.LocalEntry.cs)、[资产事务](../../Server/src/Serve100.Infrastructure/Storage/MySqlStateStore.LocalAssets.cs)和[玩家寄信](../../Server/src/Serve100.Infrastructure/Storage/MySqlStateStore.AssetOperations.cs)遵循 prepared 事务合同。事务复核账号 owner、epoch 和版本以及角色 revision。消费、物品、进度和收据属于同一操作时共同提交。确定提交后，会话发布新快照并回复客户端。提交结果不明时结束当前 owner，重连从数据库读取事实。
 
 [跨账号邮件与玩家交易](../../Server/src/Serve100.Infrastructure/Storage/MySqlStateStore.SocialTransfers.cs)共用一个双参与者 prepared 写入。按账号标识的 Ordinal 顺序锁定两个账号，再按角色 ID 顺序锁定双方角色；锁内复验双方完整账号、owner、epoch、revision 和资产，并重演已登记的邮件或交易 proof。双方金币、完整物品、收件邮箱或永久交易回执共用原连接与事务，只执行一次 COMMIT。整件交易通过 UPDATE 转移原资产行和原始 UID 键；拆分才在事务内分配新 UID。双方变更完成后分别按相关实例定位全服匹配业务行，核对双方最终身份并完整回读，SQL 失败、取消和放弃 prepared 均不发布半份结果；未知 COMMIT 保留原异常，由协调层终止双方 owner 后重连恢复。

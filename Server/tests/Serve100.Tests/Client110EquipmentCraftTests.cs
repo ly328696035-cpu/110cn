@@ -80,9 +80,9 @@ public static class Client110EquipmentCraftTests
             yield return ("110CN C25 complex recipes preserve one auction transfer and the wear binding on all abyss designs",
                 () => AbyssRecipes(pvf, profile));
             yield return ("110CN C25 complex recipes keep all sea jar weights and check C27 pet capacity before drawing",
-                () => WithSeaJarPolicy(true, () => SeaJarRecipes(pvf, profile)));
+                () => Client110ExpiryTestScope.Run(true, () => SeaJarRecipes(pvf, profile)));
             yield return ("110CN C25 complex recipes refuse a sea jar before spending materials when a reward has expired",
-                () => WithSeaJarPolicy(false, () => ExpiredSeaJar(pvf, profile)));
+                () => Client110ExpiryTestScope.Run(false, () => ExpiredSeaJar(pvf, profile)));
             yield return ("110CN C430 actual PVF distinguishes fixed and one-entry random tickets from portable furnaces",
                 () => ForgeTicketResources(pvf, profile));
         }
@@ -102,7 +102,7 @@ public static class Client110EquipmentCraftTests
             yield return ("110CN C25 complex recipes preserve the abyss weapon and trade proof through MySQL rollback and reconnect",
                 () => RecipeStorage(pvf, profile, 490030410));
             yield return ("110CN C25 complex recipes roll back the sea jar and send one persisted C27 egg after MySQL reconnect",
-                () => WithSeaJarPolicy(true, () => RecipeStorage(pvf, profile, 7253)));
+                () => Client110ExpiryTestScope.Run(true, () => RecipeStorage(pvf, profile, 7253)));
             yield return ("110CN B63 craft C1928 actual PVF card 3601 matches bead 2600295 and survives MySQL rollback and cold read",
                 () => PortableMythicStorage(pvf, profile));
             yield return ("110CN B19 workshop C25 changed retry count cannot charge more materials", () => WorkshopFrames(pvf, profile, Retry.Count));
@@ -253,27 +253,6 @@ public static class Client110EquipmentCraftTests
             }
         }
         return Task.CompletedTask;
-    }
-
-    private static async Task WithSeaJarPolicy(bool disableFixed, Func<Task> run)
-    {
-        // 与 110CN 宿主初始化顺序一致，在构造资源目录之前设置期限模式。
-        var priorFixed = LocalFixedExpirationPolicy.DisableFixedExpirations;
-        var priorAll = LocalFixedExpirationPolicy.DisableAllItemExpirations;
-        var priorWire = LocalFixedExpirationPolicy.ExtendFixedExpirationsOnWire;
-        try
-        {
-            LocalFixedExpirationPolicy.DisableFixedExpirations = disableFixed;
-            LocalFixedExpirationPolicy.DisableAllItemExpirations = disableFixed;
-            LocalFixedExpirationPolicy.ExtendFixedExpirationsOnWire = disableFixed;
-            await run();
-        }
-        finally
-        {
-            LocalFixedExpirationPolicy.DisableFixedExpirations = priorFixed;
-            LocalFixedExpirationPolicy.DisableAllItemExpirations = priorAll;
-            LocalFixedExpirationPolicy.ExtendFixedExpirationsOnWire = priorWire;
-        }
     }
 
     private static Task ExpiredSeaJar(string pvf, string profile)

@@ -25,6 +25,7 @@ internal static partial class MySqlRaidTests
         using var provider=new PvfResourceProvider(pvf,Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH"),
             sourceSha256:digest,stableSource:true,budgetPolicy:ResourceBudgetPolicy.Client110);
         var quests=new LocalQuestCatalog(provider);quests.Prepare(ids);
+        if(type==3)quests.Prepare([8921]);
         var rows=ids.Select(id=>quests.Get(id)!).ToArray();
         int attempts=type switch {2=>10,3=>30,_=>15};
         var raids=new LocalRaidResourceCatalog(provider);raids.Prepare();
@@ -68,6 +69,17 @@ internal static partial class MySqlRaidTests
                 [rejected with {StageIndex=(byte)(1-rejected.StageIndex)},rejected with {RaidType=7},
                  rejected with {Mode=LocalRaidMode.Squad},rejected with {Mode=LocalRaidMode.Hard}])));
             await Send(index,new LocalQuestCompleteCommand(q.Id),LocalGameplayStatus.Rejected);
+        }
+        if(type==3)
+        {
+            // Tower spawns are not interceptor victories. Even five clears of an initial
+            // defence must not turn this unverified title into an ordinary dungeon award.
+            var accepted=await Send(0,new LocalQuestAcceptCommand(8921),LocalGameplayStatus.Accepted);
+            var c=accepted.Account.Selected!;
+            for(int n=0;n<5;n++)
+                Check.True(ReferenceEquals(c,LocalQuestsRules.AdvanceDungeon(c,accepted.Assets!,
+                    new($"defence-{n}",4988,LocalQuestDungeonEventKind.DungeonCleared),quests)));
+            await Send(0,new LocalQuestCompleteCommand(8921),LocalGameplayStatus.Rejected);
         }
         if(type==1)
             Check.Throws<InvalidDataException>(()=>LocalRaidPhaseQuestRules.ValidateObjective(6755,"title",0,[],[15],"item",
@@ -119,6 +131,7 @@ internal static partial class MySqlRaidTests
                 }
             }
         }
+        if(type==3)await Send(0,new LocalQuestCompleteCommand(8921),LocalGameplayStatus.Rejected);
         foreach(var q in rows)
         {
             int index=Recipient(q.Id);var cmd=new LocalQuestCompleteCommand(q.Id);

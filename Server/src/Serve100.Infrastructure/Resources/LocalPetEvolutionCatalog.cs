@@ -119,7 +119,7 @@ public sealed class LocalPetEvolutionCatalog : ILocalPetEvolutionCatalog
             try
             {
                 string text = _resources.Text(path);
-                if (!IsPetEvolutionScript(text)) return false;
+                if (!IsPetEvolutionScript(text)) { _sources[sourceId] = null; return false; }
                 var def = ParseSource(sourceId, text, _resources.Hash(path), _resources.BudgetPolicy.IsClient110);
                 if (def.WeightedPet is { } pool)
                 {

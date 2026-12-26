@@ -15,7 +15,7 @@ internal static partial class MySqlRaidTests
             yield return("110CN A02 MySQL special conditions Siroco Q8729-Q8733 committed roles and skips",()=>SpecialRaidClaims(pvf,6));
             yield return("110CN A02 MySQL special conditions Ozma Q7028 Q7029 Q7031 Q7033 Q12435 both phases",()=>SpecialRaidClaims(pvf,7));
             foreach(byte type in new byte[]{0,1,2,3})
-                yield return($"110CN A02 MySQL source raid {type} admission, phases and title claims",()=>SourceRaidClaims(pvf,type));
+                yield return($"110CN A02 MySQL source raid {type} admission, phases and title claims",()=>Client110ExpiryTestScope.Run(true,()=>SourceRaidClaims(pvf,type)));
             yield return("110CN A02 MySQL quest9165 needs the matching item use including after upgrade",()=>Client110Action(pvf,9165));
             yield return("110CN A02 MySQL quest9165 validates use before in-dungeon hand-in",()=>Client110Action(pvf,9165,dungeon:true));
             yield return("110CN A02 MySQL quest8728 requires thirty Siroco normal or hard final settlements",()=>Client110Action(pvf,8728));
@@ -98,7 +98,7 @@ internal static partial class MySqlRaidTests
         public static async Task<Fixture> Create(int count,Func<StageProgram,ILocalRaidSourceRewardCatalog>? rewardFactory=null,bool weeklyTicket=false,bool twoStages=false,
             Client110ChnWeeklyMissionCatalogData? weekly=null,byte? client110Raid=null,SourceRoster? roster=null)
         {
-            var started=weeklyTicket?DateTimeOffset.UtcNow:new DateTimeOffset(2026,11,13,0,0,0,TimeSpan.Zero);
+            var started=weeklyTicket||roster is not null?DateTimeOffset.UtcNow:new DateTimeOffset(2026,11,13,0,0,0,TimeSpan.Zero);
             var database=await MySqlTestDatabase.CreateAsync();
             var lease=await MySqlLocalEntryTests.Activate(database);var store=new MySqlStateStore(lease);
             if(weekly is not null)store.BindClient110PartyEvents(null,null,weekly);
