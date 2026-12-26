@@ -81,6 +81,9 @@ internal sealed partial class MySqlStateStore : ILocalAssetsStore, ILocalMedalGe
     public ValueTask<IPreparedLocalAssetsWrite> PrepareCrystalCycleAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
         LocalCrystalCyclePlan plan,ILocalItemTemplates templates,CancellationToken token)
         =>PrepareGameplayChangeCore(expected,before,expected.Selected!,plan.Assets,null,token,crystalCycle:plan,crystalCycleTemplates:templates);
+    public ValueTask<IPreparedLocalAssetsWrite> PrepareDungeonSettlementAsync(LocalAccountSnapshot expected,
+        LocalAssetsSnapshot before,LocalCharacter character,LocalAssetsSnapshot next,LocalDungeonState run,CancellationToken token)
+        =>PrepareGameplayChangeCore(expected,before,character,next,null,token,settlementRun:run);
     public ValueTask<IPreparedLocalAssetsWrite> PrepareGameplayChangeAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalCharacter nextCharacter,LocalAssetsSnapshot next,CancellationToken token)
         =>PrepareGameplayChangeCore(expected,before,nextCharacter,next,null,token,
@@ -231,7 +234,8 @@ internal sealed partial class MySqlStateStore : ILocalAssetsStore, ILocalMedalGe
         LocalAccountStoryPlan? accountStory=null,LocalAccountQuestCompletionPlan? accountQuest=null,LocalAccountQuestSyncPlan? accountQuestSync=null,LocalEpicBookSelection? epicBook=null,ILocalCommerceCatalog? epicBookCatalog=null,LocalCardUpgradePlan? cardUpgrade=null,
         LocalInventoryAction? inventoryAction=null,LocalMedalGemEquipPlan? medalGem=null,
         LocalClient110AccountFlagPlan? accountFlag=null,Client110AccountFlagCatalog? accountFlagCatalog=null,
-        bool allowAccountCargoUpgrade=false,bool allowBattlePassUpdate=false, DateTimeOffset? partyEventAt=null)
+        bool allowAccountCargoUpgrade=false,bool allowBattlePassUpdate=false, DateTimeOffset? partyEventAt=null,
+        LocalDungeonState? settlementRun=null)
     {
         try
         {
@@ -953,6 +957,9 @@ internal sealed partial class MySqlStateStore : ILocalAssetsStore, ILocalMedalGe
             await SavePremium(db,transaction,before,materialized,token,expected.Account);
             await AppendFateExchange(db,transaction,before,next,materialized,token,expected.Account);
             write.StageMetrics.WriteDone = Stopwatch.GetTimestamp();
+            if (Client110GuildExtensionReady && current.Selected?.Gameplay.Guild is not null
+                && (settlementRun ?? rentalClear) is { } clear)
+                await CreditGuildDungeonResultAsync(write, current, actual, materialized, clear, partyEventAt ?? _clock.GetUtcNow(), token);
             await ObserveClient110ReturnAsync(write,current,actual,nextCharacter,next,inventoryAction,token);
             await RefillDumplingsForSettlementAsync(write,current,nextCharacter,actual,next,token);
             await ObserveClient110AchievementsAsync(write, current, nextCharacter, actual, next, token);

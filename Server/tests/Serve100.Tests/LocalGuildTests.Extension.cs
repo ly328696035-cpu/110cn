@@ -362,7 +362,7 @@ internal static partial class LocalGuildTests
             else if (award == 1000)
                 await Client110GuildManageModule.ProjectTownEntryAsync(player.Context, player.Guild, player.Store, 1, default, GuildNow);
             else
-                await Client110GuildHallModule.AwardDungeonClearAsync(player.Context, player.Store, null, 8500, 1, default, GuildNow);
+                CreditClear(player);
             var row = player.Store.Read(7, GuildNow, row => row);
             Check.Equal(ulong.MaxValue, row.Experience);
             Check.Equal(room, row.MileageHistory.Single().DeltaExperience);
@@ -379,7 +379,7 @@ internal static partial class LocalGuildTests
             row.WeeklyContribution = 50;
             return Client110GuildStateStore.EnsureMember(row, 2, "Cinema", week).WeeklyContribution = 50;
         });
-        await Client110GuildHallModule.AwardDungeonClearAsync(player.Context, player.Store, null, 8500, 1, default, GuildNow);
+        CreditClear(player);
         await Client110GuildHallModule.AwardChatDonationAsync(player.Context, player.Store, 7, 1000, 2, default, GuildNow);
         var saved = player.Store.Read(7, week, row => row);
         Check.Equal(late ? 50u : 5150u, saved.WeeklyContribution);
@@ -393,9 +393,19 @@ internal static partial class LocalGuildTests
         await using var player = new GuildClient();
         await player.Select();
         uint available = limited ? 2u : 10u;
-        player.Store.Mutate(7, GuildNow, row => row.GuildPoints = uint.MaxValue - available);
-        await Client110GuildHallModule.AwardDungeonClearAsync(player.Context, player.Store, null, 8500, 1, default, GuildNow);
+        player.Store.Mutate(7, GuildNow, row =>
+        {
+            row.GuildPoints = uint.MaxValue - available;
+            row.PublicFunds = Client110GuildRules.GetPublicFundsCap(1) - (limited ? 5u : 500u);
+            var actor = player.Account.Selected!;
+            var member = Client110GuildStateStore.EnsureMember(row, actor.Id, actor.Name, GuildNow);
+            return member.GuildCoin = Client110GuildRules.GetGuildCoinCap(1) - (limited ? 2u : 30u);
+        });
+        CreditClear(player);
         var saved = player.Store.Read(7, GuildNow, row => row);
+        Check.Equal(Client110GuildRules.GetGuildCoinCap(1), saved.Members[player.Account.Selected!.Id].GuildCoin);
+        Check.Equal(Client110GuildRules.GetPublicFundsCap(1), saved.PublicFunds);
+        Check.Equal(limited ? 5 : 500, saved.MileageHistory.Single().DeltaFunds);
         Check.Equal(uint.MaxValue, saved.GuildPoints);
         Check.Equal((int)available, saved.MileageHistory.Single().DeltaPoints);
         await Manage(player, player.Guild, 739, []);

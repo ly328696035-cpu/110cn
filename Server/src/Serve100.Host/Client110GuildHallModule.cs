@@ -133,15 +133,12 @@ public static class Client110GuildHallModule
         await SendFullHallSyncAsync(context, initial, membership.Id, sequence, payloads, includeGradeNotice: false, grade, token);
     }
 
-    /// <summary>
-    /// 110CN 玩家通关副本后，按守护石等级上限发放公会经验、周贡献、公会资金、公会点与个人公会硬币，
-    /// 记入 MileageHistory（上限 50 条）并静默推送 N70 刷新客户端 UI（不发 N1714，避免弹出周结算领硬币弹窗 Dialog 0x1ec）。
-    /// </summary>
-    public static async ValueTask AwardDungeonClearAsync(
+    // The settlement transaction owns the reward. Refresh only the same selected member.
+    // N1714 opens the weekly claim dialog and is not a dungeon-clear notification.
+    public static async ValueTask ProjectDungeonClearAsync(
         RouteContext context,
         Client110GuildStateStore extStore,
         ILocalGuildStore? guilds,
-        uint dungeonId,
         ushort sequence,
         CancellationToken token,
         DateTimeOffset? now = null)
@@ -156,65 +153,19 @@ public static class Client110GuildHallModule
         if (!TryCaptureActorWithGuild(context, out var account, out var actor, out var membership))
             return;
 
-        LocalGuildSnapshot? coreGuild = await TryReadCoreGuildAsync(guilds, account, token);
+        LocalGuildSnapshot? coreGuild = guilds is null ? null : await guilds.ReadGuildAsync(account, token);
         if (!Client110GuildRuntimeBridge.SameMember(initial, context.Session)
             || guilds is not null && (coreGuild is null || coreGuild.Id != membership.Id
                 || !coreGuild.Members.Any(m => m.Id == actor.Id)))
             return;
         byte grade = ResolveMemberGrade(coreGuild, actor.Id, membership.Grade);
         DateTimeOffset ts = now ?? DateTimeOffset.UtcNow;
-        long unix = ts.ToUnixTimeSeconds();
-
-        (byte[] n70Body, uint fundsGain, uint coinGain) = extStore.Mutate(
-            membership.Id,
-            ts,
-            rec =>
-            {
-                var member = Client110GuildStateStore.EnsureMember(rec, actor.Id, actor.Name, ts);
-                byte guardianLevel = Client110GuildStateStore.GuardianLevel(rec);
-                uint fundsCap = Client110GuildRules.GetPublicFundsCap(guardianLevel);
-                uint coinCap = Client110GuildRules.GetGuildCoinCap(guardianLevel);
-
-                const uint expGain = 5000u;
-                const uint rawFundsGain = 500u;
-                const uint pointsGain = 10u;
-                const uint rawCoinGain = 30u;
-
-                int actualExperience = Client110GuildRules.CreditExperience(rec, expGain);
-                CreditContribution(rec, member, ts, guardianLevel, expGain);
-
-                uint actualFunds = rec.PublicFunds < fundsCap
-                    ? Math.Min(rawFundsGain, fundsCap - rec.PublicFunds)
-                    : 0u;
-                rec.PublicFunds += actualFunds;
-
-                uint actualPoints = Math.Min(pointsGain, uint.MaxValue - rec.GuildPoints);
-                rec.GuildPoints += actualPoints;
-
-                uint actualCoin = member.GuildCoin < coinCap
-                    ? Math.Min(rawCoinGain, coinCap - member.GuildCoin)
-                    : 0u;
-                member.GuildCoin += actualCoin;
-
-                AppendMileageHistory(
-                    rec,
-                    unix,
-                    reasonType: 0,
-                    actor.Name,
-                    deltaPoints: (int)actualPoints,
-                    deltaFunds: (int)actualFunds,
-                    deltaExperience: actualExperience);
-
-                LocalGuildView baseView = ResolveBaseGuildView(coreGuild, actor, membership, rec);
-                byte[] n70 = BuildGuildInfo110(baseView, grade, rec, reformState: 0);
-                return (n70, actualFunds, actualCoin);
-            },
-            coreGuild);
-
-        await context.SendAsync(NoticeFrame(GuildInfoNoticeOpcode, n70Body, sequence), token);
-        await context.RecordResultAsync(
-            "Client110GuildDungeonClearAward",
-            FormattableString.Invariant($"guild={membership.Id}; dungeon={dungeonId}; actor={actor.Id}; funds=+{fundsGain}; coin=+{coinGain}"));
+        var body = extStore.Read(membership.Id, ts, rec =>
+        {
+            var view = ResolveBaseGuildView(coreGuild, actor, membership, rec);
+            return BuildGuildInfo110(view, grade, rec, reformState: 0);
+        }, coreGuild);
+        await context.SendAsync(NoticeFrame(GuildInfoNoticeOpcode, body, sequence), token);
     }
 
     /// <summary>
@@ -266,7 +217,7 @@ public static class Client110GuildHallModule
                 uint rawCoinGain = units;
 
                 int actualExperience = Client110GuildRules.CreditExperience(rec, expGain);
-                CreditContribution(rec, member, ts, guardianLevel, (uint)Math.Min(expGain, uint.MaxValue));
+                Client110GuildRules.CreditContribution(rec, member, ts, guardianLevel, (uint)Math.Min(expGain, uint.MaxValue));
 
                 uint actualFunds = rec.PublicFunds < fundsCap
                     ? Math.Min(rawFundsGain, fundsCap - rec.PublicFunds)
@@ -280,7 +231,7 @@ public static class Client110GuildHallModule
 
                 rec.LegacyGoldFund = (uint)Math.Min((ulong)rec.LegacyGoldFund + goldAmount, int.MaxValue);
 
-                AppendMileageHistory(
+                Client110GuildRules.AppendMileageHistory(
                     rec,
                     unix,
                     reasonType: 2,
@@ -539,7 +490,7 @@ public static class Client110GuildHallModule
         rec.GuildCrystal -= tier.GuildCrystal;
         npc.UpgradeEndsAt = endsAt;
 
-        AppendMileageHistory(rec, unix, reasonType: 3, actor.Name, deltaPoints: 0, deltaFunds: -(int)tier.PublicFunds, deltaExperience: 0);
+        Client110GuildRules.AppendMileageHistory(rec, unix, reasonType: 3, actor.Name, deltaPoints: 0, deltaFunds: -(int)tier.PublicFunds, deltaExperience: 0);
 
         LocalGuildView baseView = ResolveBaseGuildView(coreGuild, actor, membership, rec);
         var notices = new List<(ushort Opcode, byte[] Body)>(3)
@@ -588,7 +539,7 @@ public static class Client110GuildHallModule
         rec.PublicFunds -= fundsCost;
         npc.ContractEndsAt = newEndsAt;
 
-        AppendMileageHistory(rec, unix, reasonType: 3, actor.Name, deltaPoints: 0, deltaFunds: -(int)fundsCost, deltaExperience: 0);
+        Client110GuildRules.AppendMileageHistory(rec, unix, reasonType: 3, actor.Name, deltaPoints: 0, deltaFunds: -(int)fundsCost, deltaExperience: 0);
 
         LocalGuildView baseView = ResolveBaseGuildView(coreGuild, actor, membership, rec);
         var notices = new List<(ushort Opcode, byte[] Body)>(3)
@@ -664,7 +615,7 @@ public static class Client110GuildHallModule
 
             rec.PublicFunds -= spec.PublicFundsCost;
             UpsertBenefit(rec.CommonBenefits, spec.BenefitId, spec.DefaultCountOrValue, expireAt);
-            AppendMileageHistory(rec, unix, reasonType: 3, actor.Name, deltaPoints: 0, deltaFunds: -(int)spec.PublicFundsCost, deltaExperience: 0);
+            Client110GuildRules.AppendMileageHistory(rec, unix, reasonType: 3, actor.Name, deltaPoints: 0, deltaFunds: -(int)spec.PublicFundsCost, deltaExperience: 0);
 
             LocalGuildView baseView = ResolveBaseGuildView(coreGuild, actor, membership, rec);
             var commonNotices = new List<(ushort Opcode, byte[] Body)>(3)
@@ -735,7 +686,7 @@ public static class Client110GuildHallModule
 
             rec.PublicFunds -= spec.PublicFundsCost;
             UpsertBenefit(rec.CommonBenefits, spec.BenefitId, spec.DefaultCountOrValue, expireAt);
-            AppendMileageHistory(rec, unix, reasonType: 3, actor.Name, deltaPoints: 0, deltaFunds: -(int)spec.PublicFundsCost, deltaExperience: 0);
+            Client110GuildRules.AppendMileageHistory(rec, unix, reasonType: 3, actor.Name, deltaPoints: 0, deltaFunds: -(int)spec.PublicFundsCost, deltaExperience: 0);
 
             LocalGuildView baseView = ResolveBaseGuildView(coreGuild, actor, membership, rec);
             var notices = new List<(ushort Opcode, byte[] Body)>(3)
@@ -1080,45 +1031,6 @@ public static class Client110GuildHallModule
             ExpireAt = expireAt
         });
     }
-
-    private static void AppendMileageHistory(
-        Client110GuildRecord rec,
-        long unix,
-        byte reasonType,
-        string characterName,
-        int deltaPoints,
-        int deltaFunds,
-        int deltaExperience)
-    {
-        rec.MileageHistory.Add(new Client110GuildMileageHistoryRow
-        {
-            Timestamp = unix,
-            ReasonType = reasonType,
-            CharacterName = characterName,
-            DeltaPoints = deltaPoints,
-            DeltaFunds = deltaFunds,
-            DeltaExperience = deltaExperience
-        });
-
-        int overflow = rec.MileageHistory.Count - Client110GuildRules.MaxMileageHistoryCount;
-        if (overflow > 0)
-            rec.MileageHistory.RemoveRange(0, overflow);
-    }
-
-    private static void CreditContribution(Client110GuildRecord guild, Client110GuildMemberExtState member,
-        DateTimeOffset timestamp, byte guardianLevel, uint amount)
-    {
-        member.TotalContribution = AddSaturated(member.TotalContribution, amount);
-        if (guild.WeeklyResetKey != Client110GuildRules.CurrentThursdayResetKey(timestamp))
-            return;
-        uint cap = Client110GuildRules.GetWeeklyContributionCap(guardianLevel);
-        if (guild.WeeklyContribution < cap)
-            guild.WeeklyContribution += Math.Min(amount, cap - guild.WeeklyContribution);
-        member.WeeklyContribution = AddSaturated(member.WeeklyContribution, amount);
-    }
-
-    private static uint AddSaturated(uint current, uint delta)
-        => current > uint.MaxValue - delta ? uint.MaxValue : current + delta;
 
     private static string GuildClassName(byte guildClass) => guildClass switch
     {

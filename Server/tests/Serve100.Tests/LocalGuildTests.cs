@@ -791,14 +791,23 @@ internal static partial class LocalGuildTests
         Check.Equal(current, player.Frames.Any(f => f.Opcode == 1821));
     }
 
+    private static void CreditClear(GuildClient player)
+        => player.Store.Mutate(7, GuildNow, guild =>
+        {
+            Client110GuildRules.CreditDungeonClear(guild, player.Account.Selected!, GuildNow);
+            return true;
+        });
+
     private static async Task ClearCredit(bool switched)
     {
         await using var player = new GuildClient();
         await player.Select();
-        await Client110GuildHallModule.AwardDungeonClearAsync(
-            player.Context, player.Store, SwitchingRoster(player, switched), 8500, 9, default, GuildNow);
-        Check.Equal(switched ? 0u : 5000u, player.Store.Read(7, GuildNow, rec => rec.WeeklyContribution));
-        Check.Equal(switched ? 0u : 30u, player.Store.Read(7, GuildNow, rec => rec.Members.GetValueOrDefault((ushort)2)?.GuildCoin ?? 0));
+        CreditClear(player);
+        await Client110GuildHallModule.ProjectDungeonClearAsync(
+            player.Context, player.Store, SwitchingRoster(player, switched), 9, default, GuildNow);
+        // The prior character's credit already committed. Never send its view to the new role.
+        Check.Equal(5000u, player.Store.Read(7, GuildNow, rec => rec.WeeklyContribution));
+        Check.Equal(30u, player.Store.Read(7, GuildNow, rec => rec.Members.GetValueOrDefault((ushort)2)?.GuildCoin ?? 0));
         Check.Equal(!switched, player.Frames.Any(f => f.Opcode == 70));
     }
 

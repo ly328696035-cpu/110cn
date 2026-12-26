@@ -59,7 +59,7 @@ internal sealed partial class MySqlStateStore:ILocalGuildDungeonStore
             else LocalGuildDungeonProgressRules.ValidateClear(current.Account,before,snapshot,clear!);
             // This core owns actual UID allocation, immutable character receipt
             // materialization, generation seals, rewards and the existing writer.
-            var prepared=await PrepareGameplayChangeCore(expected,before,nextCharacter,next,null,token,sharedWrite:write);
+            var prepared=await PrepareGameplayChangeCore(expected,before,nextCharacter,next,null,token,sharedWrite:write,settlementRun:clear?.Run);
             var progress=clear?.Progress??guild.Progress;
             if(clear is not null)await SaveGuildProgressCoreAsync(write,guild.Progress,progress,token);
             var committedReceipt=prepared.ProposedAssets.Receipts[eventReceipt.Key];

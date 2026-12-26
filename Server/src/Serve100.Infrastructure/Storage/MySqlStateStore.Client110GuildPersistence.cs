@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Text.Json;
 using MySqlConnector;
 using Serve100.Game;
 
@@ -78,6 +79,40 @@ internal sealed partial class MySqlStateStore : IClient110GuildPersistence
         if (!previous.AsSpan().SequenceEqual(next))
             await SaveGuildExtensionAsync(write, next, token);
         return result;
+    }
+
+    // The same result key is immutable per character, even when a party shares one run.
+    // No additional ledger, replay repair or second commit is needed.
+    private async Task CreditGuildDungeonResultAsync(MySqlWriteTransaction write, LocalAccountSnapshot account,
+        LocalAssetsSnapshot before, LocalAssetsSnapshot after, LocalDungeonState run, DateTimeOffset now, CancellationToken token)
+    {
+        string key = LocalDungeonSettlementRules.ResultKey(run);
+        if (before.Receipts.ContainsKey(key) || !after.Receipts.TryGetValue(key, out var receipt))
+            return; // Shared party writes also carry movement, kills and boss confirmations.
+        var actor = account.Selected!;
+        if (!run.Current(account) || run.RunId == Guid.Empty || !run.DungeonCleared || receipt.Revision != after.Revision
+            || !before.Receipts.TryGetValue(LocalDungeonSettlementRules.EntryKey(run), out var entry)
+            || entry.Revision <= 0 || entry.Revision > before.Revision)
+            throw new InvalidDataException("Guild award has no matching committed settlement entry.");
+        var proof = JsonSerializer.Deserialize<LocalDungeonSettlementReceiptInput>(entry.Input)
+            ?? throw new InvalidDataException("Missing guild settlement proof.");
+        if (proof.CharacterId != actor.Id || proof.RunId != run.RunId || proof.Dungeon != run.Definition?.Id
+            || proof.Owner != run.FactOwner || proof.Epoch != run.FactEpoch)
+            throw new InvalidDataException("Guild settlement changed the qualified member or run.");
+        _ = LocalDungeonSettlementRules.ReadResult(after, run, proof);
+
+        RequireGuildExtensionOutsideMutation();
+        await LockGuildOwnerAsync(write, token);
+        // Use the pre-clear core balance. Guild dungeons advance the core in this same
+        // transaction, so importing that increment first would count its points twice.
+        var guild = await ReadGuildCoreAsync(write.Connection, write.Transaction, actor, token)
+            ?? throw new InvalidDataException("Guild membership lost during dungeon settlement.");
+        await MutateGuildExtensionAsync(write, snapshot =>
+        {
+            var record = Client110GuildStateStore.PrepareGuild(snapshot, guild.Id, now, guild);
+            Client110GuildRules.CreditDungeonClear(record, actor, now);
+            return true;
+        }, token);
     }
 
     // Caller already holds the verified account and character write locks and

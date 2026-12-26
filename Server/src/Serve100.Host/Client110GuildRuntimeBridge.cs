@@ -50,8 +50,8 @@ internal static class Client110GuildRuntimeBridge
         WrapIfPresent(builder, 247, inner => new CargoHistoryWrapHandler(inner, extStore, action: 0));
         WrapIfPresent(builder, 248, inner => new CargoHistoryWrapHandler(inner, extStore, action: 1));
 
-        // 5. 110CN 副本通关自动产出公会经验/资金/硬币/贡献钩子（C46）
-        WrapIfPresent(builder, 46, inner => new DungeonClearGuildAwardHandler(inner, extStore, guilds));
+        // 5. 110CN 副本结算后只刷新公会信息（C46）
+        WrapIfPresent(builder, 46, inner => new DungeonClearGuildRefreshHandler(inner, extStore, guilds));
 
         // 6. 110CN 聊天记录（N2081 回放）、/公会捐献扩展同步、/抢红包命令钩子（C17）
         WrapIfPresent(builder, Client110SocialPackets.ChatOpcode, inner => new GuildChatHookHandler(inner, extStore, guilds));
@@ -124,50 +124,26 @@ internal static class Client110GuildRuntimeBridge
         }
     }
 
-    private sealed class DungeonClearGuildAwardHandler(
+    private sealed class DungeonClearGuildRefreshHandler(
         IFrameHandler inner,
         Client110GuildStateStore extStore,
         ILocalGuildStore? guilds) : IFrameHandler
     {
-        private readonly HashSet<Guid> _awardedRuns = [];
-        private readonly object _gate = new();
-
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)
         {
             var initial = context.Session.Snapshot;
-            var beforeRun = initial.Get<LocalDungeonState>();
-            Guid runId = beforeRun?.RunId ?? Guid.Empty;
-            uint dungeonId = beforeRun?.Definition?.Id ?? 0u;
-
             var result = await inner.HandleAsync(packet, context, token);
-            if (!context.Client110Bridge || dungeonId == 0 || runId == Guid.Empty)
-                return result;
-
-            if (result.Outcome.Contains("Rejected", StringComparison.OrdinalIgnoreCase)
-                || result.Outcome.Contains("Failed", StringComparison.OrdinalIgnoreCase)
-                || result.Outcome.Contains("Ignored", StringComparison.OrdinalIgnoreCase))
-                return result;
-
-            if (initial.Get<LocalAccountSnapshot>()?.Selected?.Gameplay.Guild is null || !SameMember(initial, context.Session))
-                return result;
-
-            bool firstForRun;
-            lock (_gate)
-            {
-                if (_awardedRuns.Count > 4096) _awardedRuns.Clear();
-                firstForRun = _awardedRuns.Add(runId);
-            }
-            if (!firstForRun)
-                return result;
-
-            try
-            {
-                await Client110GuildHallModule.AwardDungeonClearAsync(context, extStore, guilds, dungeonId, packet.Sequence, token);
-            }
-            catch
-            {
-                // 附加工会奖励异常不影响副本主结算
-            }
+            // Solo and shared-party routes prepend different module names to the
+            // settlement status. Only the committed member receipt authorizes the view.
+            if (context.Client110Bridge
+                && (result.Outcome.EndsWith(nameof(LocalDungeonSettlementStatus.Completed), StringComparison.Ordinal)
+                    || result.Outcome.EndsWith(nameof(LocalDungeonSettlementStatus.ResultReplay), StringComparison.Ordinal))
+                && initial.Get<LocalAccountSnapshot>()?.Selected?.Gameplay.Guild is not null
+                && initial.Get<LocalDungeonState>() is { } run && SameMember(initial, context.Session)
+                && context.Session.Snapshot.Get<LocalAssetsSnapshot>() is { } assets
+                && assets.Receipts.TryGetValue(LocalDungeonSettlementRules.ResultKey(run), out var receipt)
+                && receipt.Revision > 0 && receipt.Revision <= assets.Revision)
+                await Client110GuildHallModule.ProjectDungeonClearAsync(context, extStore, guilds, packet.Sequence, token);
             return result;
         }
     }

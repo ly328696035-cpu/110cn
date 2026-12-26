@@ -391,6 +391,83 @@ public static class Client110GuildRules
         return (int)Math.Min(credited, int.MaxValue);
     }
 
+    public static void CreditDungeonClear(Client110GuildRecord rec, LocalCharacter actor, DateTimeOffset ts)
+    {
+        var member = Client110GuildStateStore.EnsureMember(rec, actor.Id, actor.Name, ts);
+        byte guardianLevel = Client110GuildStateStore.GuardianLevel(rec);
+        uint fundsCap = GetPublicFundsCap(guardianLevel);
+        uint coinCap = GetGuildCoinCap(guardianLevel);
+
+        const uint expGain = 5000u;
+        const uint rawFundsGain = 500u;
+        const uint pointsGain = 10u;
+        const uint rawCoinGain = 30u;
+
+        int actualExperience = CreditExperience(rec, expGain);
+        CreditContribution(rec, member, ts, guardianLevel, expGain);
+
+        uint actualFunds = rec.PublicFunds < fundsCap
+            ? Math.Min(rawFundsGain, fundsCap - rec.PublicFunds)
+            : 0u;
+        rec.PublicFunds += actualFunds;
+
+        uint actualPoints = Math.Min(pointsGain, uint.MaxValue - rec.GuildPoints);
+        rec.GuildPoints += actualPoints;
+
+        uint actualCoin = member.GuildCoin < coinCap
+            ? Math.Min(rawCoinGain, coinCap - member.GuildCoin)
+            : 0u;
+        member.GuildCoin += actualCoin;
+
+        AppendMileageHistory(
+            rec,
+            ts.ToUnixTimeSeconds(),
+            reasonType: 0,
+            actor.Name,
+            deltaPoints: (int)actualPoints,
+            deltaFunds: (int)actualFunds,
+            deltaExperience: actualExperience);
+    }
+
+    public static void AppendMileageHistory(
+        Client110GuildRecord rec,
+        long unix,
+        byte reasonType,
+        string characterName,
+        int deltaPoints,
+        int deltaFunds,
+        int deltaExperience)
+    {
+        rec.MileageHistory.Add(new Client110GuildMileageHistoryRow
+        {
+            Timestamp = unix,
+            ReasonType = reasonType,
+            CharacterName = characterName,
+            DeltaPoints = deltaPoints,
+            DeltaFunds = deltaFunds,
+            DeltaExperience = deltaExperience
+        });
+
+        int overflow = rec.MileageHistory.Count - Client110GuildRules.MaxMileageHistoryCount;
+        if (overflow > 0)
+            rec.MileageHistory.RemoveRange(0, overflow);
+    }
+
+    public static void CreditContribution(Client110GuildRecord guild, Client110GuildMemberExtState member,
+        DateTimeOffset timestamp, byte guardianLevel, uint amount)
+    {
+        member.TotalContribution = AddSaturated(member.TotalContribution, amount);
+        if (guild.WeeklyResetKey != Client110GuildRules.CurrentThursdayResetKey(timestamp))
+            return;
+        uint cap = Client110GuildRules.GetWeeklyContributionCap(guardianLevel);
+        if (guild.WeeklyContribution < cap)
+            guild.WeeklyContribution += Math.Min(amount, cap - guild.WeeklyContribution);
+        member.WeeklyContribution = AddSaturated(member.WeeklyContribution, amount);
+    }
+
+    private static uint AddSaturated(uint current, uint delta)
+        => current > uint.MaxValue - delta ? uint.MaxValue : current + delta;
+
     public static uint CurrentDayKey(DateTimeOffset now)
     {
         var cst = now.ToOffset(TimeSpan.FromHours(8));

@@ -233,6 +233,9 @@ public partial interface ILocalAssetsStore
         =>ReadAssetsAsync(expected,token);
     ValueTask<IPreparedLocalAssetsWrite> PrepareAssetsAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalAssetsSnapshot next,CancellationToken token);
+    ValueTask<IPreparedLocalAssetsWrite> PrepareDungeonSettlementAsync(LocalAccountSnapshot expected,
+        LocalAssetsSnapshot before,LocalCharacter character,LocalAssetsSnapshot next,LocalDungeonState run,CancellationToken token)
+        =>PrepareGameplayChangeAsync(expected,before,character,next,token);
     ValueTask<IPreparedLocalAssetsWrite> PrepareDungeonRentalRewardAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalCharacter character,LocalAssetsSnapshot next,LocalDungeonState run,
         ILocalWeaponRentalCatalog catalog,CancellationToken token)
