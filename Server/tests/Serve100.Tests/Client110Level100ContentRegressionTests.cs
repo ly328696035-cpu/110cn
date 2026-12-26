@@ -342,13 +342,16 @@ internal static class Client110Level100ContentRegressionTests
             .U32(9)     // targetSlot = 9
             .Bytes();
 
-        onDesign = cmd => new LocalEpicDesignOutcome(LocalEpicDesignStatus.Used, account, afterRemodelAssets);
+        onDesign = cmd => new LocalEpicDesignOutcome(LocalEpicDesignStatus.Used, account,
+            LocalItemRules.WithItems(afterRemodelAssets, [wornWeapon, afterRemodelEquip, afterRemodelMat]));
         var r507Ok = await DispatchAsync(507, c507Design, 30);
         Check.Equal("Client110EpicDesignUsed", r507Ok.Outcome);
         int n13DesignIdx = sent.FindIndex(p => p.Class == 0 && p.Opcode == 13);
         int ack507OkIdx = sent.FindIndex(p => p.Class == 1 && p.Opcode == 507);
         Check.True(n13DesignIdx >= 0 && ack507OkIdx > n13DesignIdx, "C507(136) must emit 188B N13 before 8B ACK507");
         Check.Equal(8, sent[ack507OkIdx].Body.Length);
+        Check.Bytes(Client110AssetsPackets.OrdinaryBagDelta(0, [], [65]),
+            sent.Skip(ack507OkIdx + 1).Single(p => p.Class == 0 && p.Opcode == 14).Body);
 
         onDesign = cmd => new LocalEpicDesignOutcome(LocalEpicDesignStatus.Rejected, account, beforeAssets, "Epic design does not list the selected equipment");
         var r507Fail = await DispatchAsync(507, c507Design, 31);

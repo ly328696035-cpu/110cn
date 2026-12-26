@@ -138,7 +138,7 @@ public static class Client110ItemsAndGrowthTests
             Client110CloudLogRound2PetClockCargoEmptyHintAndAdvancedPartyFixes);
         yield return ("110CN custom option collection: N2431 codec/entry sync, auto-collect on C26/C2012/C2013, C2135 extract, C2136 5-for-1, C2013 dict & C1561 MistGear",
             CustomOptionCollectionFullLifecycleFlow);
-        yield return ("110CN mutated dimensional crystal C507 Action=343 transforms custom epic preserving exp/quality, resets upgrades on cross-slot/10343547, rejects MistGear",
+        yield return ("110CN mutated dimensional crystal C507 Action=342/343 transforms custom epic preserving exp/quality, resets upgrades on cross-slot/10343547, rejects MistGear",
             MutatedDimensionalCrystalC507Action343Flow);
         yield return ("110CN C2012 GrowType=2 option level transfer preserves material at Lv.1, swaps amplification/upgrades/sockets/fusion & skips collection",
             OptionLevelTransferPreservesMaterialAndSwapsUpgradesFlow);
@@ -1681,6 +1681,21 @@ public static class Client110ItemsAndGrowthTests
 
     // ======================== Case 9: 云服实机修复 (C507 Action 324 打包防溢出 & 特殊频道大厅 C2012) ========================
 
+    private static ushort[] ReadN14BagSlots(WirePacket packet)
+    {
+        if (packet.Class != 0 || packet.Opcode != 14 || packet.Body.Length < 3 || packet.Body[0] != 0)
+            return [];
+        int count = BinaryPrimitives.ReadUInt16LittleEndian(packet.Body.AsSpan(1, 2));
+        var slots = new List<ushort>(count);
+        for (int i = 0; i < count; i++)
+        {
+            int off = 3 + i * Client110AssetsPackets.ItemRowBytes;
+            if (off + 2 <= packet.Body.Length)
+                slots.Add(BinaryPrimitives.ReadUInt16LittleEndian(packet.Body.AsSpan(off, 2)));
+        }
+        return [.. slots];
+    }
+
     private static async Task CloudLogFixesC507Action324AndSpecialLobbyGrowthFlow()
     {
         var store = new InMemoryGrowthStore();
@@ -1717,7 +1732,14 @@ public static class Client110ItemsAndGrowthTests
             MakeCtx(), CancellationToken.None);
         Check.True(res324.Outcome == "Client110OptionCrystalUsed", $"Expected Client110OptionCrystalUsed, got {res324.Outcome}: {res324.Detail}");
         Check.True(sent.Any(p => p.Class == 0 && p.Opcode == 2429), "Action 324 must emit N2429 pity count");
-        Check.True(sent.Any(p => p.Class == 1 && p.Opcode == 507), "Action 324 must emit ACK507");
+        int ack507Idx = sent.FindIndex(p => p.Class == 1 && p.Opcode == 507);
+        Check.True(ack507Idx > 0, "Action 324 must emit equipment N14/N2429 before ACK507");
+        Check.True(sent.Take(ack507Idx).SelectMany(ReadN14BagSlots).Contains((ushort)50),
+            "Target equipment slot 50 N14 must arrive before ACK507 so the reroll UI reads updated options");
+        Check.True(!sent.Take(ack507Idx).SelectMany(ReadN14BagSlots).Contains((ushort)3),
+            "Crystal slot 3 must NOT be pushed in N14 before ACK507 or client 0x1445736b0 double-debits stacked crystals");
+        Check.True(sent.Skip(ack507Idx + 1).SelectMany(ReadN14BagSlots).Contains((ushort)3),
+            "Crystal slot 3 authoritative N14 must follow ACK507 to reconcile the stack count");
         Check.Equal(4u, LocalItemRules.All(store.CurrentAssets).Single(r => r.Location == 0 && r.Slot == 3).Count);
 
         // 1a-lock) 清澈的迷雾晶体 (3锁定) 实机同样发送 C507 Action 324: arg0=(slot<<16)|list, arg1=0b0111 (锁前3条)
@@ -3381,6 +3403,15 @@ public static class Client110ItemsAndGrowthTests
                 MakeCtx(), CancellationToken.None);
         }
 
+        async Task<RouteResult> SendC507Action342Async(ushort crystalSlot, ushort targetSlot, byte targetList, uint arg1, ushort seq)
+        {
+            sent.Clear();
+            byte[] body = new PacketWriter(19).U16(crystalSlot).U8(0).U32(0).U32(342u).U32(((uint)targetSlot << 16) | targetList).U32(arg1).Bytes();
+            return await festivalHandlers[507].HandleAsync(
+                new WirePacket(TransportKind.Game, PacketDirection.ClientToServer, 1, 507, seq, false, body, body),
+                MakeCtx(), CancellationToken.None);
+        }
+
         // 1) 同部位变换：490714340 将 slot=9 105定制上衣(100051112) 变为另一件同部位定制上衣(100051113)
         //    验证保留属性等级(200_000)、品级(777_888)、强化/附魔/锻造；4条词条互异且来自新装备池；TransferredMask归0；不发 N2429
         nextSeed = 0; // Random(0).Next(2) == 1 -> 选 100051113 (同部位14) 或 100051114 (跨部位15)，显式测出同/跨两条路径
@@ -3443,14 +3474,43 @@ public static class Client110ItemsAndGrowthTests
         Check.True(afterRetextured.Template.TemplateId is not (100051199u or 100051112u),
             "Retextured custom epic must transform into a different custom epic, not itself or its canonical parent");
 
+        // 3c) 实机主界面 C507 Action=342 (0x156, DNF.exe 0x140df7366): arg0=(targetSlot<<16)|targetList, arg1=0
+        //     验证变异晶体成功变换、不发 N2429，且晶体槽位 65 严格在 ACK507 之后推送 N14 防双扣
+        nextSeed = sameSlotSeed;
+        uint before342Template = LocalItemRules.All(store.CurrentAssets).Single(r => r.Location == 0 && r.Slot == 9).Template.TemplateId;
+        uint before342Count = LocalItemRules.All(store.CurrentAssets).Single(r => r.Location == 0 && r.Slot == 65).Count;
+        var r342 = await SendC507Action342Async(65, 9, 0, 0u, seq: 8);
+        Check.True(r342.Outcome == "Client110OptionCrystalUsed", $"Expected Action 342 mutated crystal success, got {r342.Outcome}: {r342.Detail}");
+        Check.True(!sent.Any(p => p.Class == 0 && p.Opcode == 2429), "Action 342 mutated crystal must NOT emit N2429");
+        int ack342Idx = sent.FindIndex(p => p.Class == 1 && p.Opcode == 507);
+        Check.True(ack342Idx > 0, "Action 342 must emit target equipment N14 before ACK507");
+        Check.True(!sent.Take(ack342Idx).SelectMany(ReadN14BagSlots).Contains((ushort)65),
+            "Action 342 crystal slot 65 must NOT be pushed in N14 before ACK507");
+        Check.True(sent.Skip(ack342Idx + 1).SelectMany(ReadN14BagSlots).Contains((ushort)65),
+            "Action 342 crystal slot 65 authoritative N14 must follow ACK507");
+        Check.True(LocalItemRules.All(store.CurrentAssets).Single(r => r.Location == 0 && r.Slot == 9).Template.TemplateId != before342Template,
+            "Action 342 mutated crystal must transform target equipment to a different custom epic");
+        Check.Equal(before342Count - 1u, LocalItemRules.All(store.CurrentAssets).Single(r => r.Location == 0 && r.Slot == 65).Count);
+        Check.Equal("Client110OptionCrystalRejected", (await SendC507Action342Async(65, 9, 0, 1u, seq: 9)).Outcome);
+
         // 4) 拒绝星辰百变装、非定制史诗、穿戴栏装备
         Check.Equal("Client110OptionCrystalRejected", (await SendC507Async(65, 10, 0, seq: 4)).Outcome);
         Check.Equal("Client110OptionCrystalRejected", (await SendC507Async(65, 11, 0, seq: 5)).Outcome);
         Check.Equal("Client110OptionCrystalRejected", (await SendC507Async(65, 14, 3, seq: 6)).Outcome);
 
+        Check.Equal(1u, LocalItemRules.All(store.CurrentAssets).Single(r => r.Location == 0 && r.Slot == 65).Count);
+        var last = await SendC507Action342Async(65, 9, 0, 0u, seq: 10);
+        Check.Equal("Client110OptionCrystalUsed", last.Outcome);
+        Check.True(!LocalItemRules.All(store.CurrentAssets).Any(r => r.Location == 0 && r.Slot == 65));
+        int lastAck = sent.FindIndex(p => p.Class == 1 && p.Opcode == 507);
+        Check.True(lastAck > 0 && !sent.Take(lastAck).SelectMany(ReadN14BagSlots).Contains((ushort)65));
+        var clear = sent.Skip(lastAck + 1).Single(p => ReadN14BagSlots(p).Contains((ushort)65));
+        Check.Bytes(Client110AssetsPackets.OrdinaryBagDelta(0, [], [65]), clear.Body);
+        Check.Equal("Client110OptionCrystalRejected", (await SendC507Action342Async(65, 9, 0, 0u, seq: 11)).Outcome);
+
         // 5) 若本机存在真实 110CN PVF，同步验证 4 款变异晶体识别与 55+55 定制史诗候选池精确无误
-        const string realPvf = @"C:\Games\110CN\110CN\Script.pvf";
-        const string realProfile = @"C:\Games\110CN\analysis-20261123\startup-recovery\resource-material-scan-20261123-192026\Client110Profile.json";
+        string realPvf = Environment.GetEnvironmentVariable("DNF110_PVF_PATH") ?? @"C:\Games\110CN\110CN\Script.pvf";
+        string realProfile = Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") ?? @"C:\Games\110CN\analysis-20261123\startup-recovery\resource-material-scan-20261123-192026\Client110Profile.json";
         if (File.Exists(realPvf) && File.Exists(realProfile))
         {
             using var provider = new PvfResourceProvider(realPvf, realProfile, budgetPolicy: ResourceBudgetPolicy.Client110);
