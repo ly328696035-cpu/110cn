@@ -58,17 +58,18 @@ public static class LocalDungeonDifficultyRules
     public static bool TryGetHeroicPair(uint normalDungeonId, out uint heroicDungeonId)
         => NormalToHeroic110.TryGetValue(normalDungeonId, out heroicDungeonId);
 
+    // 满级普通地下城含英豪及神界白图，不含 100~109 级升级图。
+    internal static bool IsNormalDungeon110(uint dungeonId)
+        => NormalToHeroic110.ContainsKey(dungeonId) || IsHeroic110(dungeonId) || SeonNormalIds.Contains(dungeonId);
+
     public static bool IsProgressionTracked(uint dungeonId)
-        => NormalToHeroic110.ContainsKey(dungeonId)
-           || Heroic110Ids.Contains(dungeonId)
-           || SeonNormalIds.Contains(dungeonId)
-           || Leveling110Ids.Contains(dungeonId);
+        => IsNormalDungeon110(dungeonId) || Leveling110Ids.Contains(dungeonId);
 
     public static byte MaxDifficulty(uint dungeonId)
     {
         if (Leveling110Ids.Contains(dungeonId))
             return 3;
-        if (NormalToHeroic110.ContainsKey(dungeonId) || Heroic110Ids.Contains(dungeonId) || SeonNormalIds.Contains(dungeonId))
+        if (IsNormalDungeon110(dungeonId))
             return 4;
         return 0;
     }

@@ -1151,9 +1151,11 @@ public static class Client110GrowthSupportRules
                 || (m.MissionType.Equals("clear raid", StringComparison.OrdinalIgnoreCase)
                     && BakalRaidOnlyDungeonIds.Contains(targetId)
                     && (m.RequireConditions.IsDefaultOrEmpty || m.RequireConditions.Contains(8)))
+                // april_specup.evt 每日任务 17 只列出三类地下城，没有单独的地图编号条件。
                 || (m.MissionType.Equals("clear proper dungeon", StringComparison.OrdinalIgnoreCase)
-                    && targetId > 0
-                    && !LegionAndRaidManagedDungeonIds.Contains(targetId)),
+                    && (LocalDungeonDifficultyRules.IsNormalDungeon110(targetId)
+                        || Client110StormGuide.StormWrathNormalRoutes.Contains(targetId)
+                        || targetId == LocalDungeonCombatRules.ArbitratorDungeonId)),
 
             Client110GrowthProgressKind.MonsterKill =>
                 m.MissionType.Equals("kill monster proper dungeon", StringComparison.OrdinalIgnoreCase),
