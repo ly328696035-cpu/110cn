@@ -20,7 +20,12 @@ public static partial class Client110EndgameEntryCostTests
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
         yield return ("110CN advanced countdown duplicate start preserves one debit in five dungeons", DuplicateAdvancedStart);
-        yield return ("110CN advanced countdown retires a reselected owner and releases the next attempt", RetiredCountdown);
+        yield return ("110CN advanced countdown retires a reselected owner and releases the next attempt",
+            () => CountdownDelivery(0, reselect: true));
+        yield return ("110CN advanced countdown survives a failed start ACK without charging twice",
+            () => CountdownDelivery(2129, reselect: false));
+        yield return ("110CN advanced countdown retires the original selection after a failed start notice",
+            () => CountdownDelivery(2422, reselect: true));
         yield return ("110CN advanced party start rolls back all members, retries and blocks concurrent starts", SharedAdvancedStart);
         yield return ("110CN advanced party canceled admission publishes no debits and releases the attempt", CanceledAdvancedStart);
         yield return ("110CN Solidaris party uses the shared weekly bucket with one free-fatigue ticket", () => CheckAdvancedParty(false, 2131));

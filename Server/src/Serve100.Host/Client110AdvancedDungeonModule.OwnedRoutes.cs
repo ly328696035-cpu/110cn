@@ -79,6 +79,29 @@ public static partial class Client110AdvancedDungeonModule
             finally { lock (scope.State.SyncRoot) scope.State.StartInFlight = false; }
         }
 
+        private async ValueTask PublishPaidStartAsync(MeisterScope scope, RouteContext context, WirePacket packet,
+            ActiveKind kind, byte difficulty, ushort noticeOpcode, byte[] preparing, byte[]? immediateStart,
+            Func<CharacterState, uint, byte[]> buildStartNotice, Action<CharacterState, uint> markStartedLocked,
+            CancellationToken token)
+        {
+            try
+            {
+                await RecordWeeklyUsageAndRefreshAsync(scope, context, packet.Sequence, runtime, scope.AdmissionDungeon,
+                    isRewardClear: false, token);
+                await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110AdvancedDungeonPackets.AckEmptySuccess(), token);
+                await BroadcastNoticesAsync(scope, context, packet.Sequence, immediateStart is null
+                    ? [(noticeOpcode, preparing)]
+                    : [(noticeOpcode, preparing), (noticeOpcode, immediateStart)], token);
+            }
+            finally
+            {
+                // Payment is final. Even when delivery fails, finish or retire this paid attempt.
+                if (runtime.StartCountdownMs > 0)
+                    ScheduleAdvancedStartCountdown(scope, context, scope.AdmissionAttempt, kind, scope.AdmissionDungeon,
+                        difficulty, noticeOpcode, buildStartNotice, markStartedLocked, runtime);
+            }
+        }
+
         private async ValueTask<RouteResult> HandleSelectedAsync(WirePacket packet, RouteContext context, uint charId,
             MeisterScope? start, CancellationToken token)
         {
@@ -106,14 +129,13 @@ public static partial class Client110AdvancedDungeonModule
                     var meisterState = scope.State;
                     bool useCountdown = runtime.StartCountdownMs > 0;
                     uint countdownSec = useCountdown ? (uint)Math.Max(1, (runtime.StartCountdownMs + 999) / 1000) : 0u;
-                    Guid runToken = scope.AdmissionAttempt;
                     byte[] info1;
                     byte[]? info2 = null;
                     lock (meisterState.SyncRoot)
                     {
                         meisterState.CancelStartCountdownLocked();
                         meisterState.Active = ActiveKind.Meister;
-                        meisterState.ActiveStartToken = runToken;
+                        meisterState.ActiveStartToken = scope.AdmissionAttempt;
                         meisterState.MeisterPhase = 0;
                         meisterState.MeisterState = useCountdown ? 1 : 2;
                         meisterState.MeisterSecurityLevel = 0;
@@ -139,27 +161,10 @@ public static partial class Client110AdvancedDungeonModule
                         if (!useCountdown)
                             info2 = BuildMeisterInfo(meisterState, stateOverride: 2, now);
                     }
-                    await RecordWeeklyUsageAndRefreshAsync(scope, context, packet.Sequence, runtime, MeisterPhase1DungeonId, isRewardClear: false, token);
-                    await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110AdvancedDungeonPackets.AckEmptySuccess(), token);
-                    if (useCountdown)
-                    {
-                        await BroadcastNoticesAsync(scope, context, packet.Sequence,
-                            [(Client110AdvancedDungeonPackets.MeisterInfoNoticeOpcode, info1)], token);
-                        ScheduleAdvancedStartCountdown(
-                            scope, context, runToken, ActiveKind.Meister, MeisterPhase1DungeonId, partyDiff,
-                            Client110AdvancedDungeonPackets.MeisterInfoNoticeOpcode,
-                            (s, t) => BuildMeisterInfo(s, stateOverride: 2, t),
-                            (s, t) => { s.MeisterState = 2; s.MeisterStartedAtUnix = t; },
-                            runtime);
-                    }
-                    else
-                    {
-                        await BroadcastNoticesAsync(scope, context, packet.Sequence,
-                        [
-                            (Client110AdvancedDungeonPackets.MeisterInfoNoticeOpcode, info1),
-                            (Client110AdvancedDungeonPackets.MeisterInfoNoticeOpcode, info2!)
-                        ], token);
-                    }
+                    await PublishPaidStartAsync(scope, context, packet, ActiveKind.Meister, partyDiff,
+                        Client110AdvancedDungeonPackets.MeisterInfoNoticeOpcode, info1, info2,
+                        (s, t) => BuildMeisterInfo(s, stateOverride: 2, t),
+                        (s, t) => { s.MeisterState = 2; s.MeisterStartedAtUnix = t; }, token);
                     return new("Client110MeisterStarted", useCountdown ? $"Meister phase 1 countdown={runtime.StartCountdownMs}ms" : "Meister phase 1 started");
                 }
 
@@ -343,7 +348,6 @@ public static partial class Client110AdvancedDungeonModule
                     var dcodState = scope.State;
                     bool useCountdown = runtime.StartCountdownMs > 0;
                     uint countdownSec = useCountdown ? (uint)Math.Max(1, (runtime.StartCountdownMs + 999) / 1000) : 0u;
-                    Guid runToken = scope.AdmissionAttempt;
                     byte[] info1;
                     byte[]? info2 = null;
                     // DNF.exe 0x141402f54..0x141402f95 实证：enterDeadlineTs 实为退图/团灭「恢复时间」惩罚截止 Unix 秒，正常作战必须为 0
@@ -351,7 +355,7 @@ public static partial class Client110AdvancedDungeonModule
                     {
                         dcodState.CancelStartCountdownLocked();
                         dcodState.Active = ActiveKind.Dcod;
-                        dcodState.ActiveStartToken = runToken;
+                        dcodState.ActiveStartToken = scope.AdmissionAttempt;
                         dcodState.DcodState = useCountdown ? 1 : 2;
                         dcodState.DcodStartedAtUnix = now;
                         dcodState.DcodDifficulty = partyDiff;
@@ -367,27 +371,10 @@ public static partial class Client110AdvancedDungeonModule
                         if (!useCountdown)
                             info2 = Client110AdvancedDungeonPackets.N2192DcodInfo(2, 0, 0, 1800, 0, 0, dcodState.DcodAttributes);
                     }
-                    await RecordWeeklyUsageAndRefreshAsync(scope, context, packet.Sequence, runtime, DcodDungeonId, isRewardClear: false, token);
-                    await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110AdvancedDungeonPackets.AckEmptySuccess(), token);
-                    if (useCountdown)
-                    {
-                        await BroadcastNoticesAsync(scope, context, packet.Sequence,
-                            [(Client110AdvancedDungeonPackets.DcodInfoNoticeOpcode, info1)], token);
-                        ScheduleAdvancedStartCountdown(
-                            scope, context, runToken, ActiveKind.Dcod, DcodDungeonId, partyDiff,
-                            Client110AdvancedDungeonPackets.DcodInfoNoticeOpcode,
-                            (s, _) => Client110AdvancedDungeonPackets.N2192DcodInfo(2, 0, 0, 1800, 0, 0, s.DcodAttributes),
-                            (s, t) => { s.DcodState = 2; s.DcodStartedAtUnix = t; },
-                            runtime);
-                    }
-                    else
-                    {
-                        await BroadcastNoticesAsync(scope, context, packet.Sequence,
-                        [
-                            (Client110AdvancedDungeonPackets.DcodInfoNoticeOpcode, info1),
-                            (Client110AdvancedDungeonPackets.DcodInfoNoticeOpcode, info2!)
-                        ], token);
-                    }
+                    await PublishPaidStartAsync(scope, context, packet, ActiveKind.Dcod, partyDiff,
+                        Client110AdvancedDungeonPackets.DcodInfoNoticeOpcode, info1, info2,
+                        (s, _) => Client110AdvancedDungeonPackets.N2192DcodInfo(2, 0, 0, 1800, 0, 0, s.DcodAttributes),
+                        (s, t) => { s.DcodState = 2; s.DcodStartedAtUnix = t; }, token);
                     return new("Client110DcodStarted", useCountdown ? $"Destroyed Castle of Dead countdown={runtime.StartCountdownMs}ms" : "Destroyed Castle of Dead started");
                 }
 
@@ -449,14 +436,13 @@ public static partial class Client110AdvancedDungeonModule
                         Client110EndgameEntryCostHelper.IsEnhancedNoblesseSemiTicket(t.ConsumedTicketId));
                     bool useCountdown = runtime.StartCountdownMs > 0;
                     uint countdownSec = useCountdown ? (uint)Math.Max(1, (runtime.StartCountdownMs + 999) / 1000) : 0u;
-                    Guid runToken = scope.AdmissionAttempt;
                     byte[] info1;
                     byte[]? info2 = null;
                     lock (semiState.SyncRoot)
                     {
                         semiState.CancelStartCountdownLocked();
                         semiState.Active = ActiveKind.NoblesseSemi;
-                        semiState.ActiveStartToken = runToken;
+                        semiState.ActiveStartToken = scope.AdmissionAttempt;
                         semiState.NoblesseSemiState = useCountdown ? 1 : 2;
                         semiState.NoblesseSemiStartedAtUnix = now;
                         semiState.NoblesseSemiDifficulty = partyDiff;
@@ -478,27 +464,10 @@ public static partial class Client110AdvancedDungeonModule
                         if (!useCountdown)
                             info2 = BuildNoblesseSemiInfo(semiState, stateOverride: 2, now);
                     }
-                    await RecordWeeklyUsageAndRefreshAsync(scope, context, packet.Sequence, runtime, NoblesseSemiDungeonId, isRewardClear: false, token);
-                    await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110AdvancedDungeonPackets.AckEmptySuccess(), token);
-                    if (useCountdown)
-                    {
-                        await BroadcastNoticesAsync(scope, context, packet.Sequence,
-                            [(Client110AdvancedDungeonPackets.NoblesseSemiInfoNoticeOpcode, info1)], token);
-                        ScheduleAdvancedStartCountdown(
-                            scope, context, runToken, ActiveKind.NoblesseSemi, NoblesseSemiDungeonId, partyDiff,
-                            Client110AdvancedDungeonPackets.NoblesseSemiInfoNoticeOpcode,
-                            (s, t) => BuildNoblesseSemiInfo(s, stateOverride: 2, t),
-                            (s, t) => { s.NoblesseSemiState = 2; s.NoblesseSemiStartedAtUnix = t; },
-                            runtime);
-                    }
-                    else
-                    {
-                        await BroadcastNoticesAsync(scope, context, packet.Sequence,
-                        [
-                            (Client110AdvancedDungeonPackets.NoblesseSemiInfoNoticeOpcode, info1),
-                            (Client110AdvancedDungeonPackets.NoblesseSemiInfoNoticeOpcode, info2!)
-                        ], token);
-                    }
+                    await PublishPaidStartAsync(scope, context, packet, ActiveKind.NoblesseSemi, partyDiff,
+                        Client110AdvancedDungeonPackets.NoblesseSemiInfoNoticeOpcode, info1, info2,
+                        (s, t) => BuildNoblesseSemiInfo(s, stateOverride: 2, t),
+                        (s, t) => { s.NoblesseSemiState = 2; s.NoblesseSemiStartedAtUnix = t; }, token);
                     return new("Client110NoblesseSemiStarted", $"Noblesse Code Twilight started (enhanced={usedEnhanced})");
                 }
 
@@ -519,7 +488,6 @@ public static partial class Client110AdvancedDungeonModule
                     var wcvState = scope.State;
                     bool useCountdown = runtime.StartCountdownMs > 0;
                     uint countdownSec = useCountdown ? (uint)Math.Max(1, (runtime.StartCountdownMs + 999) / 1000) : 0u;
-                    Guid runToken = scope.AdmissionAttempt;
                     byte[] info1;
                     byte[]? info2 = null;
                     // DNF.exe 0x1459845c5..0x1459845ff 实证：enterDeadlineTs 为恢复惩罚截止时间，正常作战必须为 0
@@ -527,7 +495,7 @@ public static partial class Client110AdvancedDungeonModule
                     {
                         wcvState.CancelStartCountdownLocked();
                         wcvState.Active = ActiveKind.WhiteCloudValley;
-                        wcvState.ActiveStartToken = runToken;
+                        wcvState.ActiveStartToken = scope.AdmissionAttempt;
                         wcvState.WcvState = useCountdown ? 1 : 2;
                         wcvState.WcvStartedAtUnix = now;
                         wcvState.WcvDifficulty = (sbyte)partyDiff;
@@ -542,27 +510,10 @@ public static partial class Client110AdvancedDungeonModule
                         if (!useCountdown)
                             info2 = Client110AdvancedDungeonPackets.N2422WhiteCloudValleyInfo(2, 0, 0, 1800, 0, 0, 0, difficulty: wcvState.WcvDifficulty);
                     }
-                    await RecordWeeklyUsageAndRefreshAsync(scope, context, packet.Sequence, runtime, WhiteCloudValleyDungeonId, isRewardClear: false, token);
-                    await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110AdvancedDungeonPackets.AckEmptySuccess(), token);
-                    if (useCountdown)
-                    {
-                        await BroadcastNoticesAsync(scope, context, packet.Sequence,
-                            [(Client110AdvancedDungeonPackets.WhiteCloudValleyInfoNoticeOpcode, info1)], token);
-                        ScheduleAdvancedStartCountdown(
-                            scope, context, runToken, ActiveKind.WhiteCloudValley, WhiteCloudValleyDungeonId, partyDiff,
-                            Client110AdvancedDungeonPackets.WhiteCloudValleyInfoNoticeOpcode,
-                            (s, _) => Client110AdvancedDungeonPackets.N2422WhiteCloudValleyInfo(2, 0, 0, 1800, 0, 0, 0, difficulty: s.WcvDifficulty),
-                            (s, t) => { s.WcvState = 2; s.WcvStartedAtUnix = t; },
-                            runtime);
-                    }
-                    else
-                    {
-                        await BroadcastNoticesAsync(scope, context, packet.Sequence,
-                        [
-                            (Client110AdvancedDungeonPackets.WhiteCloudValleyInfoNoticeOpcode, info1),
-                            (Client110AdvancedDungeonPackets.WhiteCloudValleyInfoNoticeOpcode, info2!)
-                        ], token);
-                    }
+                    await PublishPaidStartAsync(scope, context, packet, ActiveKind.WhiteCloudValley, partyDiff,
+                        Client110AdvancedDungeonPackets.WhiteCloudValleyInfoNoticeOpcode, info1, info2,
+                        (s, _) => Client110AdvancedDungeonPackets.N2422WhiteCloudValleyInfo(2, 0, 0, 1800, 0, 0, 0, difficulty: s.WcvDifficulty),
+                        (s, t) => { s.WcvState = 2; s.WcvStartedAtUnix = t; }, token);
                     return new("Client110WcvStarted", useCountdown ? $"White Cloud Valley countdown={runtime.StartCountdownMs}ms" : "White Cloud Valley started");
                 }
 
@@ -627,7 +578,6 @@ public static partial class Client110AdvancedDungeonModule
                     var solState = scope.State;
                     bool useCountdown = runtime.StartCountdownMs > 0;
                     uint countdownSec = useCountdown ? (uint)Math.Max(1, (runtime.StartCountdownMs + 999) / 1000) : 0u;
-                    Guid runToken = scope.AdmissionAttempt;
                     byte[] info1;
                     byte[]? info2 = null;
                     // DNF.exe 0x140e702de..0x140e7032f 实证：enterDeadlineTs 为恢复惩罚截止时间，正常作战必须为 0
@@ -635,7 +585,7 @@ public static partial class Client110AdvancedDungeonModule
                     {
                         solState.CancelStartCountdownLocked();
                         solState.Active = ActiveKind.Solidaris;
-                        solState.ActiveStartToken = runToken;
+                        solState.ActiveStartToken = scope.AdmissionAttempt;
                         solState.SolidarisState = useCountdown ? 1 : 2;
                         solState.SolidarisStartedAtUnix = now;
                         solState.SolidarisDifficulty = partyDiff;
@@ -649,27 +599,10 @@ public static partial class Client110AdvancedDungeonModule
                         if (!useCountdown)
                             info2 = BuildSolidarisInfoLocked(solState, stateOverride: 2, now);
                     }
-                    await RecordWeeklyUsageAndRefreshAsync(scope, context, packet.Sequence, runtime, SolidarisDungeonId, isRewardClear: false, token);
-                    await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110AdvancedDungeonPackets.AckEmptySuccess(), token);
-                    if (useCountdown)
-                    {
-                        await BroadcastNoticesAsync(scope, context, packet.Sequence,
-                            [(Client110AdvancedDungeonPackets.SolidarisInfoNoticeOpcode, info1)], token);
-                        ScheduleAdvancedStartCountdown(
-                            scope, context, runToken, ActiveKind.Solidaris, SolidarisDungeonId, partyDiff,
-                            Client110AdvancedDungeonPackets.SolidarisInfoNoticeOpcode,
-                            (s, t) => BuildSolidarisInfoLocked(s, stateOverride: 2, t),
-                            (s, t) => { s.SolidarisState = 2; s.SolidarisStartedAtUnix = t; },
-                            runtime);
-                    }
-                    else
-                    {
-                        await BroadcastNoticesAsync(scope, context, packet.Sequence,
-                        [
-                            (Client110AdvancedDungeonPackets.SolidarisInfoNoticeOpcode, info1),
-                            (Client110AdvancedDungeonPackets.SolidarisInfoNoticeOpcode, info2!)
-                        ], token);
-                    }
+                    await PublishPaidStartAsync(scope, context, packet, ActiveKind.Solidaris, partyDiff,
+                        Client110AdvancedDungeonPackets.SolidarisInfoNoticeOpcode, info1, info2,
+                        (s, t) => BuildSolidarisInfoLocked(s, stateOverride: 2, t),
+                        (s, t) => { s.SolidarisState = 2; s.SolidarisStartedAtUnix = t; }, token);
                     return new("Client110SolidarisStarted", useCountdown ? $"Solidaris countdown={runtime.StartCountdownMs}ms" : "Solidaris started");
                 }
 

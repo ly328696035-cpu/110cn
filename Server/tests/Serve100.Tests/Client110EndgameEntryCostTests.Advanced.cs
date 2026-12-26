@@ -63,7 +63,7 @@ public static partial class Client110EndgameEntryCostTests
         }
     }
 
-    private static async Task RetiredCountdown()
+    private static async Task CountdownDelivery(ushort failedOpcode, bool reselect)
     {
         const uint ticket = 10347350;
         var store = new Client110BakalRaidTests.InMemoryBakalMailStore();
@@ -76,32 +76,56 @@ public static partial class Client110EndgameEntryCostTests
         store.Seed(account, before);
         var channel = new LocalChannelState(LocalChannelKind.Town) { SelectionGeneration = 1 };
         await session.SubmitAsync(new SeedSnapshotCommand(account, before, channel));
-        var retired = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var weekly = new InMemoryClient110AdvancedDungeonStore();
+        var completed = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sent = new List<ushort>();
         var ctx = AdvancedContext(session, []) with
         {
             SendAsync = async (frame, token) =>
             {
                 var p = PacketCodec.Decode(frame, TransportKind.Game, PacketDirection.ServerToClient);
-                if (p is { Class: 1, Opcode: 2129, Sequence: 1 })
+                if (p.Sequence != 1 || p.Opcode is not (2129 or 2422)) return;
+                sent.Add(p.Opcode);
+                if (reselect && p.Opcode == (failedOpcode == 0 ? 2129 : failedOpcode))
                     await session.SubmitAsync(new SeedSnapshotCommand(session.Snapshot.Get<LocalAccountSnapshot>()!,
                         store.CurrentAssets, channel with { SelectionGeneration = 2 }), token);
+                if (p.Opcode == failedOpcode) throw new IOException("Start delivery failed");
             },
             RecordResultAsync = (status, _) =>
             {
-                if (status == "Client110AdvancedCountdownRetired") retired.TrySetResult();
+                if (status.StartsWith("Client110AdvancedCountdown", StringComparison.Ordinal)) completed.TrySetResult(status);
                 return ValueTask.CompletedTask;
             }
         };
-        var routes = Client110AdvancedDungeonModule.Routes([], () => AdvancedNow, templates, startCountdownMs: 10)
+        var routes = Client110AdvancedDungeonModule.Routes([], () => AdvancedNow, templates, advancedStore: weekly, startCountdownMs: 10)
             .ToDictionary(p => p.Key.Opcode, p => p.Value);
         ValueTask<RouteResult> Send(ushort op, ushort seq) => routes[op].HandleAsync(Packet(op, seq, []), ctx, default);
-        Check.True((await Send(2129, 1)).Outcome.EndsWith("Started", StringComparison.Ordinal));
-        await retired.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        if (failedOpcode == 0)
+            Check.True((await Send(2129, 1)).Outcome.EndsWith("Started", StringComparison.Ordinal));
+        else
+        {
+            await Check.ThrowsAsync<IOException>(() => Send(2129, 1).AsTask());
+            Check.True(sent.SequenceEqual(failedOpcode == 2129 ? new ushort[] { 2129 } : new ushort[] { 2129, 2422 }));
+        }
+        // The fixture has no dungeon executor. A still-current owner must reach the normal manual entry fallback.
+        Check.Equal(reselect ? "Client110AdvancedCountdownRetired" : "Client110AdvancedCountdownAutoEntryFallback",
+            await completed.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+        if (!reselect)
+        {
+            Check.Equal("Client110AdvancedStartRejected", (await Send(2129, 2)).Outcome);
+            Check.Equal("Client110SemiRaidAborted", (await Send(1735, 3)).Outcome);
+        }
+        async Task<byte> Entries() => Client110AdvancedDungeonWeeklyRules.ReadUsage(
+            await weekly.ReadWeeklyAsync(account.Account, default), Client110AdvancedDungeonWeeklyRules.CurrentWeek(AdvancedNow),
+            account.Selected!.Id, Client110AdvancedDungeonWeeklyRules.WhiteCloudValleyDungeonId).EntryUsed;
+        Check.Equal((byte)1, await Entries());
+        Check.Equal(1, store.CurrentAssets.Receipts.Count);
         Check.Equal(2u, CountItem(store.CurrentAssets, ticket));
         Check.True(session.Snapshot.Get<LocalDungeonState>() is null or { Phase: LocalDungeonPhase.Idle });
-        Check.True((await Send(2129, 2)).Outcome.EndsWith("Started", StringComparison.Ordinal));
+        Check.True((await Send(2129, 4)).Outcome.EndsWith("Started", StringComparison.Ordinal));
+        Check.Equal((byte)2, await Entries());
         Check.Equal(1u, CountItem(store.CurrentAssets, ticket));
-        await Send(1735, 3);
+        await Send(1735, 5);
     }
 
     private static Task SharedAdvancedStart() => CheckAdvancedParty(false);
