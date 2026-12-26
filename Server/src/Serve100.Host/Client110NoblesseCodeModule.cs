@@ -387,6 +387,7 @@ public static partial class Client110NoblesseCodeModule
         public bool PendingTownBoardRefresh;
         public uint ActiveDungeonId;
         public int RewardDeliverySequence;
+        public Guid RewardRunId;
         public ImmutableArray<int> PendingAssignments = [];
         public int PendingDeliveryTime;
         public readonly Client110NoblesseAreaInfo[] Areas = new Client110NoblesseAreaInfo[48];
@@ -1079,9 +1080,11 @@ public static partial class Client110NoblesseCodeModule
 
                     var noblesseTickets = Client110EndgameEntryCostHelper.ResolveHigherDungeonTickets(
                         Client110HigherDungeonKind.NoblesseCode, selectedDiff);
+                    var runId = Guid.NewGuid();
                     var noblesseCharge = await Client110EndgameEntryCostHelper.TryChargeMembersAsync(
-                        [new(context, noblesseAccount?.Account ?? "", character.Id, character.Name, packet.Sequence)],
-                        deliveryKeyPrefix: $"adv:noblesse:{Guid.NewGuid():N}",
+                        [new(context, noblesseAccount?.Account ?? "", character.Id, character.Name, packet.Sequence, new LocalCommerceOwnerScope(
+                            owner.Account, owner.OwnerGuid, owner.Epoch, character.Id, atRequest.Get<LocalChannelState>()?.SelectionGeneration ?? 0))],
+                        deliveryKeyPrefix: $"adv:noblesse:{runId:N}",
                         contentName: "贵族机要",
                         fatigueCost: 60,
                         requiredTickets: default,
@@ -1112,6 +1115,7 @@ public static partial class Client110NoblesseCodeModule
                         state.InitializeRoomMembers(character.Id);
                         state.GenerateBoard();
                         state.UsedEnhancedTicket = usedEnhanced;
+                        state.RewardRunId = runId;
                         state.RunCounter++;
                         state.RoomState = 1; // 直接进入 PLAYING 展开棋盘 HUD，避免客户端未触发 C2003 导致卡死在开场动画
                         state.StateTimestamp = now;
@@ -1590,18 +1594,17 @@ public static partial class Client110NoblesseCodeModule
                     var req = Client110NoblesseCodePackets.ReadC2004(packet.Body);
                     var deliveryScope = new LocalCommerceOwnerScope(owner.Account, owner.OwnerGuid, owner.Epoch, character.Id,
                         atRequest.Get<LocalChannelState>()?.SelectionGeneration ?? 0);
-                    string accountName = owner.Account;
+                    Client110NoblessePersistedState board;
                     List<(int MemberIdx, int CharacNo, uint ItemId, uint Count)> chosenLoots = [];
                     int deliverySeq, deliveryTime;
                     bool changedPlan;
                     int clearDiff;
-                    bool usedEnhanced;
                     uint runCounter;
                     bool hadFinalVictory;
                     lock (state.SyncRoot)
                     {
                         clearDiff = Math.Clamp(state.Difficulty, 0, 2);
-                        usedEnhanced = state.UsedEnhancedTicket;
+                        board = ExportPersistedStateLocked(state, character.Id);
                         runCounter = state.RunCounter;
                         hadFinalVictory = state.HasPendingRewards && !state.InDungeonCombat && state.RoomState is 2 or 3 or 4;
 
@@ -1640,7 +1643,7 @@ public static partial class Client110NoblesseCodeModule
                             }
                         }
 
-                        deliverySeq = state.RewardDeliverySequence + 1;
+                        deliverySeq = checked(state.RewardDeliverySequence + 1);
                         deliveryTime = state.PendingAssignments.IsDefaultOrEmpty ? now : state.PendingDeliveryTime;
                         changedPlan = !state.PendingAssignments.IsDefaultOrEmpty
                             && !state.PendingAssignments.AsSpan().SequenceEqual(req.Assignments12.AsSpan());
@@ -1648,8 +1651,13 @@ public static partial class Client110NoblesseCodeModule
 
                     if (!hadFinalVictory)
                     {
-                        await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110NoblesseCodePackets.AckFailure(7), token);
-                        return new("Client110NoblesseRejected", "No victory awaiting distribution");
+                        bool alreadyConsumed = !board.BoardInitialized && board.LootItems.IsEmpty
+                            && !board.LastRunSucceeded && board.RewardDeliverySequence > 0;
+                        await SendReplyAsync(context, packet.Opcode, packet.Sequence, alreadyConsumed
+                            ? Client110NoblesseCodePackets.AckEmptySuccess()
+                            : Client110NoblesseCodePackets.AckFailure(7), token);
+                        return new(alreadyConsumed ? "Client110NoblesseRewardDivided" : "Client110NoblesseRejected",
+                            "No victory awaiting distribution");
                     }
 
                     if (chosenLoots.Count == 0)
@@ -1682,12 +1690,9 @@ public static partial class Client110NoblesseCodeModule
                             .Select(i => (i.Id, (uint)i.Count)).ToImmutableArray()
                         : BuildNoblesseClearMaterials(clearDiff, clearSeed);
 
-                    // 铁律：先确认全部收件角色（含同账号副角色）邮件落库成功，再清空 LootItems 并复位状态，彻底杜绝异常丢奖！
-                    var (allDelivered, hadItemsToDeliver) = await TryDeliverLootMailByRecipientAsync(
-                        context, packet.Sequence, deliveryScope, state, req.Assignments12, deliveryTime,
-                        runCounter, deliverySeq, clearDiff, usedEnhanced,
-                        chosenLoots, clearMaterials, runtime, token);
-                    if (hadItemsToDeliver && !allDelivered)
+                    bool allDelivered = await TryDeliverLootMailByRecipientAsync(
+                        context, deliveryScope, board, deliveryTime, chosenLoots, clearMaterials, runtime, token);
+                    if (!allDelivered)
                     {
                         await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110NoblesseCodePackets.AckFailure(7), token);
                         await SendNoticeAsync(context, LocalServerNoticePackets.Opcode, packet.Sequence,
@@ -1698,6 +1703,9 @@ public static partial class Client110NoblesseCodeModule
                     byte[] n2184, n2185;
                     lock (state.SyncRoot)
                     {
+                        if (state.RewardRunId != board.RewardRunId || state.RewardDeliverySequence != board.RewardDeliverySequence)
+                            return new("Client110NoblesseRewardDivided", "Board changed after delivery");
+                        state.VictoryNeedsSave = false;
                         state.RewardDeliverySequence = deliverySeq;
                         state.PendingAssignments = [];
                         state.PendingDeliveryTime = 0;
@@ -1715,24 +1723,14 @@ public static partial class Client110NoblesseCodeModule
                         n2185 = state.BuildN2185();
                     }
 
-                    if (runtime.AdvancedStore is { } rewardStore && !string.IsNullOrWhiteSpace(accountName))
-                    {
-                        try
-                        {
-                            long rewardWeek = Client110AdvancedDungeonWeeklyRules.CurrentWeek(runtime.Clock());
-                            await rewardStore.MutateWeeklyAsync(
-                                accountName,
-                                prev => Client110AdvancedDungeonWeeklyRules.RecordClearReward(prev, rewardWeek, character.Id, FinalBossDungeonId),
-                                token);
-                            await Client110DungeonModule.ProjectSpecialRewards110Async(
-                                context, packet.Sequence, token, advancedStoreOverride: rewardStore, nowOverride: runtime.Clock());
-                        }
-                        catch
-                        {
-                            // 周次落库异常不阻断已发奖结算
-                        }
-                    }
-                    await PersistNoblesseStateAsync(context, character.Id, state, runtime, token);
+                    var published = context.Session.Snapshot;
+                    var updated = published.Get<LocalAccountSnapshot>();
+                    if (updated is null || !deliveryScope.Matches(updated, published.Get<LocalChannelState>()))
+                        return new("Client110NoblesseRewardDivided", "Selection changed after delivery");
+                    await Client110AssetsSkillsModule.ProjectMailbox110Async(context, packet.Sequence, updated, token);
+                    if (runtime.AdvancedStore is { } rewardStore)
+                        await Client110DungeonModule.ProjectSpecialRewards110Async(
+                            context, packet.Sequence, token, advancedStoreOverride: rewardStore, nowOverride: runtime.Clock());
 
                     await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110NoblesseCodePackets.AckEmptySuccess(), token);
                     await SendNoticeAsync(context, Client110NoblesseCodePackets.UserDataNoticeOpcode, packet.Sequence, n2184, token);
@@ -1911,6 +1909,7 @@ public static partial class Client110NoblesseCodeModule
                         if (beforeDungeonId == FinalBossDungeonId || areaIdx == FinalBossAreaIndex)
                         {
                             state.LastRunSucceeded = true;
+                            state.VictoryNeedsSave = runtime.AdvancedStore is not null;
                             state.PrepareFinalRewardSlots($"noblesse:final:{character.Id}:{state.RunCounter}", runtime.EquipmentPool);
                             state.RoomState = 2; // 结算胜利动画 (随后 C2003 -> state=3 分配)
                             state.StateTimestamp = now;

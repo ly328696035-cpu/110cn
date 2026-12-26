@@ -96,6 +96,7 @@ public static partial class Client110NoblesseCodeModule
             UsedEnhancedTicket = state.UsedEnhancedTicket,
             RunCounter = checked((int)state.RunCounter),
             RewardDeliverySequence = state.RewardDeliverySequence,
+            RewardRunId = state.RewardRunId,
             PendingAssignments = state.PendingAssignments,
             PendingDeliveryTime = state.PendingDeliveryTime
         };
@@ -158,6 +159,7 @@ public static partial class Client110NoblesseCodeModule
         state.UsedEnhancedTicket = saved.UsedEnhancedTicket;
         state.RunCounter = (uint)Math.Max(0, saved.RunCounter);
         state.RewardDeliverySequence = saved.RewardDeliverySequence;
+        state.RewardRunId = saved.RewardRunId;
         state.PendingAssignments = saved.PendingAssignments;
         state.PendingDeliveryTime = saved.PendingDeliveryTime;
 
@@ -364,79 +366,22 @@ public static partial class Client110NoblesseCodeModule
         return new Client110NoblesseMemberInventory();
     }
 
-    // 邮件可分多次提交。第一封寄出前固化方案，重试必须对应相同场次、分配和附件时间。
-    private static async ValueTask<bool> BindRewardPlanAsync(
-        BoardSessionState state, RuntimeState runtime, LocalCommerceOwnerScope owner,
-        uint runCounter, int deliverySeq, ImmutableArray<int> assignments, int deliveryTime, CancellationToken token)
-    {
-        if (runtime.AdvancedStore is { } store)
-        {
-            try
-            {
-                bool SameRun(Client110NoblessePersistedState saved) =>
-                    saved.ActiveCharacterId == owner.CharacterId && saved.RunCounter == runCounter
-                    && saved.LastRunSucceeded && saved.RewardDeliverySequence + 1 == deliverySeq;
-                var plan = await store.MutateNoblesseAsync(owner.Account, saved =>
-                    SameRun(saved) && saved.PendingAssignments.IsDefaultOrEmpty
-                        ? saved with { PendingAssignments = assignments, PendingDeliveryTime = deliveryTime }
-                        : saved, token);
-                if (!SameRun(plan) || plan.PendingDeliveryTime != deliveryTime
-                    || !plan.PendingAssignments.AsSpan().SequenceEqual(assignments.AsSpan()))
-                {
-                    lock (state.SyncRoot)
-                        state.HydratedFromStore = false;
-                    return false;
-                }
-            }
-            catch
-            {
-                // 写入可能已经提交。重试必须先取回原方案与附件时间，不能重新生成时间。
-                lock (state.SyncRoot)
-                    state.HydratedFromStore = false;
-                token.ThrowIfCancellationRequested();
-                return false;
-            }
-        }
-
-        lock (state.SyncRoot)
-        {
-            if (!state.HasPendingRewards || state.RunCounter != runCounter || state.RewardDeliverySequence + 1 != deliverySeq)
-                return false;
-            if (!state.PendingAssignments.IsDefaultOrEmpty)
-                return state.PendingDeliveryTime == deliveryTime && state.PendingAssignments.AsSpan().SequenceEqual(assignments.AsSpan());
-            state.PendingAssignments = assignments;
-            state.PendingDeliveryTime = deliveryTime;
-            return true;
-        }
-    }
-
-    /// <summary>
-    /// 按目标角色 CharacNo 分组投递贵族机要战利品邮件：
-    /// 1) 修复 OptionRoll 步进恒为 0 的词条碰撞 Bug（每次 Roll 递增 optStep）；
-    /// 2) 分配给主号的走当前会话 LocalSystemMailCommand；
-    /// 3) 分配给同账号副角色的经 IClient110AdvancedDungeonStore.DeliverSystemMailToAccountCharacterAsync 真实落库到副角色邮箱！
-    /// 4) 返回是否全部批次成功落库，调用方确认成功后才清空 LootItems，彻底杜绝异常丢奖。
-    /// </summary>
-    private static async ValueTask<(bool AllDelivered, bool HadItemsToDeliver)> TryDeliverLootMailByRecipientAsync(
+    // Build and check every attachment before entering the shared mail/board transaction.
+    private static async ValueTask<bool> TryDeliverLootMailByRecipientAsync(
         RouteContext context,
-        ushort sequence,
         LocalCommerceOwnerScope deliveryScope,
-        BoardSessionState state,
-        ImmutableArray<int> assignments,
+        Client110NoblessePersistedState board,
         int nowUnix,
-        uint runCounter,
-        int deliverySeq,
-        int difficulty,
-        bool usedEnhancedTicket,
         List<(int MemberIdx, int CharacNo, uint ItemId, uint Count)> chosenLoots,
         ImmutableArray<(uint ItemId, uint Count)> clearMaterials,
         RuntimeState runtime,
         CancellationToken token)
     {
-        if (chosenLoots.Count == 0 && clearMaterials.IsDefaultOrEmpty)
-            return (true, false);
+        int deliverySeq = checked(board.RewardDeliverySequence + 1);
+        int difficulty = board.Difficulty;
+        bool usedEnhancedTicket = board.UsedEnhancedTicket;
         if (runtime.ItemTemplates is not { } templates)
-            return (false, true);
+            return false;
 
         uint[] distinctIds = chosenLoots.Select(static x => x.ItemId)
             .Concat(clearMaterials.IsDefault ? [] : clearMaterials.Select(static x => x.ItemId))
@@ -444,7 +389,7 @@ public static partial class Client110NoblesseCodeModule
             .Distinct()
             .ToArray();
         if (distinctIds.Length == 0)
-            return (false, true);
+            return false;
 
         if (runtime.PrepareItems is { } prepare)
         {
@@ -453,9 +398,9 @@ public static partial class Client110NoblesseCodeModule
                 lock (runtime.PrepareLock)
                     prepare(distinctIds);
             }
-            catch
+            catch (Exception error) when (error is InvalidDataException or IOException)
             {
-                return (false, true);
+                return false;
             }
         }
 
@@ -463,7 +408,7 @@ public static partial class Client110NoblesseCodeModule
         foreach (uint id in distinctIds)
         {
             if (templates.Get(id) is not { } template)
-                return (false, true);
+                return false;
             preparedTemplates.Add(id, template);
         }
 
@@ -482,7 +427,7 @@ public static partial class Client110NoblesseCodeModule
             return snapshot.Active && deliveryScope.Matches(snapshot.Get<LocalAccountSnapshot>(), snapshot.Get<LocalChannelState>());
         }
         if (!IsCurrentOwner())
-            return (false, true);
+            return false;
         bool IsAccountChar(int characNo)
             => characNo is > 0 and <= ushort.MaxValue
                && (characNo == currentCharacterId
@@ -493,11 +438,11 @@ public static partial class Client110NoblesseCodeModule
         foreach (var (_, rawTargetCharNo, itemId, count) in chosenLoots)
         {
             if (itemId == 0 || count == 0)
-                return (false, true);
+                return false;
             var template = preparedTemplates[itemId];
             if (!IsAccountChar(rawTargetCharNo)
                 || (rawTargetCharNo != currentCharacterId && (runtime.AdvancedStore is null || string.IsNullOrWhiteSpace(accountName))))
-                return (false, true);
+                return false;
             ushort recipientId = checked((ushort)rawTargetCharNo);
             if (template.Kind is LocalItemKind.Weapon or LocalItemKind.Equipment)
             {
@@ -535,21 +480,13 @@ public static partial class Client110NoblesseCodeModule
             foreach (var (itemId, count) in clearMaterials)
             {
                 if (itemId == 0 || count == 0)
-                    return (false, true);
+                    return false;
                 map[itemId] = map.TryGetValue(itemId, out ulong prev) ? prev + count : count;
             }
         }
 
         var allRecipients = groupedEquipments.Keys.Union(groupedStackables.Keys).Order().ToArray();
-        if (allRecipients.Length == 0)
-            return (true, false);
-
-        if (!IsCurrentOwner() || !await BindRewardPlanAsync(state, runtime, deliveryScope,
-                runCounter, deliverySeq, assignments, nowUnix, token))
-            return (false, true);
-
-        bool allSucceeded = true;
-        LocalAccountSnapshot? latestMainAccount = null;
+        var mails = ImmutableArray.CreateBuilder<Client110NoblesseMail>();
         string diffLabel = difficulty switch { 0 => "普通", 1 => "冒险", _ => "勇士" };
         uint createdUnix = checked((uint)Math.Clamp(nowUnix, 1, int.MaxValue));
 
@@ -582,7 +519,6 @@ public static partial class Client110NoblesseCodeModule
             {
                 int take = Math.Min(24, allAttachments.Length - offset);
                 var slice = allAttachments.Slice(offset, take);
-                string deliveryKey = $"noblesse110:{currentCharacterId}:run:{runCounter}:seq:{deliverySeq}:to:{recipientId}:batch:{batch}";
                 var draft = new LocalSystemMailDraft(
                     "贵族机要",
                     "贵族机要战利品奖励",
@@ -590,42 +526,20 @@ public static partial class Client110NoblesseCodeModule
                     Gold: 0,
                     slice);
 
-                if (!IsCurrentOwner())
-                    return (false, true);
-                bool batchOk = false;
-                try
-                {
-                    if (recipientId == currentCharacterId)
-                    {
-                        var effect = await context.Session.SubmitAsync(
-                            new LocalSystemMailCommand(deliveryKey, draft, createdUnix) { ExpectedScope = deliveryScope },
-                            token);
-                        if (effect.Outcome is LocalCommerceOutcome { Result: LocalCommerceStatus.MailDelivered, Account: { Selected: not null } deliveredAccount })
-                        {
-                            batchOk = true;
-                            latestMainAccount = deliveredAccount;
-                        }
-                    }
-                    else
-                    {
-                        batchOk = await runtime.AdvancedStore!.DeliverSystemMailToAccountCharacterAsync(
-                            accountName, recipientId, deliveryKey, draft, createdUnix, token);
-                    }
-                }
-                catch
-                {
-                    batchOk = false;
-                }
-
-                if (!batchOk)
-                    allSucceeded = false;
+                mails.Add(new(recipientId, batch, draft));
             }
         }
 
-        if (!IsCurrentOwner())
-            return (false, true);
-        if (latestMainAccount is not null)
-            await Client110AssetsSkillsModule.ProjectMailbox110Async(context, sequence, latestMainAccount, token);
-        return (allSucceeded, true);
+        var distribution = new Client110NoblesseDistribution(board, mails.ToImmutable(), createdUnix);
+        if (runtime.AdvancedStore is { } store)
+            return await distribution.CommitAsync(context.Session, store, deliveryScope, token);
+
+        // Standalone routes have no shared store and can commit only one selected-character mail.
+        if (mails.Count != 1 || mails[0].Recipient != currentCharacterId)
+            return false;
+        var command = new LocalSystemMailCommand(distribution.DeliveryKey(mails[0]), mails[0].Draft, createdUnix)
+            { ExpectedScope = deliveryScope };
+        var effect = await context.Session.SubmitAsync(command, token);
+        return effect.Outcome is LocalCommerceOutcome { Result: LocalCommerceStatus.MailDelivered };
     }
 }

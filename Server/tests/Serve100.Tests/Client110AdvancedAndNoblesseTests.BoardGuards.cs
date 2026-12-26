@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Collections.Immutable;
 using Serve100.Game;
 using Serve100.Host;
 using Serve100.Protocol;
@@ -23,7 +24,7 @@ public static partial class Client110AdvancedAndNoblesseTests
         {
             var b = new BoardProbe();
             var hero = WithFame(MakeTestCharacter(110, 141, 2), 35000);
-            var alt = WithFame(MakeTestCharacter(110, 141, 2, 1002, "Other"), 35000);
+            var alt = WithFame(MakeTestCharacter(110, 141, 2, 1002, "Other"), 35000) with { StorageSlot = 1 };
             await b.session.SubmitAsync(new SeedStateCommand(
                 new LocalAccountSnapshot(Account, b.session.Id, 1, LocalEntryPhase.TownReady, [hero, alt], hero),
                 new LocalAssetsSnapshot(b.session.Id, 1, 1001, 1, []),
@@ -109,8 +110,17 @@ public static partial class Client110AdvancedAndNoblesseTests
             public bool FailRead;
             public bool LoseWriteReply;
 
-            public Task<Client110NoblessePersistedState> ReadNoblesseAsync(string account, CancellationToken token)
-                => FailRead ? throw new IOException("Temporary board read failure") : inner.ReadNoblesseAsync(account, token);
+            public Func<Task>? BeforeRead;
+            public async Task<Client110NoblessePersistedState> ReadNoblesseAsync(string account, CancellationToken token)
+            {
+                if (FailRead) throw new IOException("Temporary board read failure");
+                if (BeforeRead is { } change)
+                {
+                    BeforeRead = null;
+                    await change();
+                }
+                return await inner.ReadNoblesseAsync(account, token);
+            }
 
             public async Task<Client110NoblessePersistedState> MutateNoblesseAsync(string account,
                 Func<Client110NoblessePersistedState, Client110NoblessePersistedState> mutate, CancellationToken token)
@@ -136,9 +146,15 @@ public static partial class Client110AdvancedAndNoblesseTests
                 => inner.MutateElvenmereAsync(account, mutate, token);
             public Task<LocalAssetsSnapshot?> ReadAccountCharacterAssetsAsync(string account, ushort id, CancellationToken token)
                 => inner.ReadAccountCharacterAssetsAsync(account, id, token);
-            public Task<bool> DeliverSystemMailToAccountCharacterAsync(string account, ushort id, string key,
-                LocalSystemMailDraft draft, uint created, CancellationToken token)
-                => inner.DeliverSystemMailToAccountCharacterAsync(account, id, key, draft, created, token);
+            public Client110NoblesseDistribution? Prepared;
+            public bool StopBeforeCommit;
+            public ValueTask<IPreparedLocalAssetsWrite> PrepareNoblesseRewardsAsync(LocalAccountSnapshot account,
+                LocalAssetsSnapshot assets, Client110NoblesseDistribution distribution, CancellationToken token)
+            {
+                Prepared = distribution;
+                if (StopBeforeCommit) throw new InvalidDataException("Simulated pre-commit failure");
+                return inner.PrepareNoblesseRewardsAsync(account, assets, distribution, token);
+            }
             public IReadOnlyList<(string DeliveryKey, LocalSystemMailDraft Draft)> ReadDeliveredMails(string account, ushort id)
                 => inner.ReadDeliveredMails(account, id);
         }
@@ -170,16 +186,22 @@ public static partial class Client110AdvancedAndNoblesseTests
         public static byte[] Divide(int main = 0, int alt = -1)
             => Args(main, -1, -1, alt, -1, -1, -1, -1, -1, -1, -1, -1);
 
-        public int AltMailCount => store.ReadDeliveredMails(Account, 1002).Count;
-        public List<string> MailKeys { get; } = [];
+        public int AltMailCount => session.Snapshot.Get<LocalAccountSnapshot>()!.Characters
+            .Single(c => c.Id == 1002).Gameplay.Mailbox.Mails.Length;
+        public int MainMailCount => session.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay.Mailbox.Mails.Length;
+        public uint? PreparedAt => store.Prepared?.Created;
 
         public ILocalItemTemplates Templates { get; set; } = new FakeNoblesseItemTemplates();
 
-        public bool ChangedSelection { get; set; }
+        public void ChangeSelectionDuringRead() => store.BeforeRead = async () =>
+        {
+            var channel = session.Snapshot.Get<LocalChannelState>()!;
+            await session.SubmitAsync(new SeedStateCommand(channel with { SelectionGeneration = channel.SelectionGeneration + 1 }));
+        };
 
         private sealed class BoardDeliveryExecutor(BoardProbe b) : ICommandExecutor
         {
-            private readonly Audit20261205Executor inner = new(b.MailKeys);
+            private readonly Audit20261205Executor inner = new([]);
 
             public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command, CommandContext context, CancellationToken token)
             {
@@ -187,16 +209,6 @@ public static partial class Client110AdvancedAndNoblesseTests
                 {
                     if (Interlocked.Increment(ref b.admissions) == 1 && b.pauseAdmission)
                         return PauseThenAdmit(command, context, token);
-                }
-                if (command is LocalSystemMailCommand mail)
-                {
-                    if (b.MainMailboxFull)
-                        return ValueTask.FromResult(new CommandEffect("MailboxFull", new SeedStateOutcome([])));
-                    var channel = context.Snapshot.Get<LocalChannelState>()!;
-                    if (b.ChangedSelection)
-                        channel = channel with { SelectionGeneration = channel.SelectionGeneration + 1 };
-                    if (mail.ExpectedScope is { } scope && !scope.Matches(context.Snapshot.Get<LocalAccountSnapshot>(), channel))
-                        return ValueTask.FromResult(new CommandEffect("StaleSelection", new SeedStateOutcome([])));
                 }
                 return inner.ExecuteAsync(command, context, token);
             }
@@ -210,14 +222,28 @@ public static partial class Client110AdvancedAndNoblesseTests
         }
 
         public int Now { get; set; } = 1800000000;
-        public bool MainMailboxFull { get; set; }
+        public Client110NoblessePersistedState LegacyBound() => Victory() with
+        {
+            PendingAssignments = [0, -1, -1, 1, -1, -1, -1, -1, -1, -1, -1, -1],
+            PendingDeliveryTime = Now
+        };
 
         public async Task PartialDistribution()
         {
-            await Save(Victory());
-            MainMailboxFull = true;
+            // Recreate an old save where the secondary batch went out before the main mailbox failed.
+            await Save(LegacyBound());
+            store.StopBeforeCommit = true;
             await Send(2004, Divide(0, 1), false);
-            MainMailboxFull = false;
+            store.StopBeforeCommit = false;
+            Check.Equal(0, AltMailCount);
+            Check.Equal(0, MainMailCount);
+            var draft = store.Prepared!.Mails.Single(m => m.Recipient == 1002).Draft;
+            var account = session.Snapshot.Get<LocalAccountSnapshot>()!;
+            var alt = account.Characters.Single(c => c.Id == 1002);
+            var mail = LocalMailboxRules.Deliver(alt.Id, alt.Gameplay.Mailbox, "noblesse110:1001:run:5:seq:1:to:1002:batch:0",
+                draft, checked((uint)Now), allowSupportedNew: true).Next;
+            var restored = alt with { Gameplay = (alt.Gameplay with { Mailbox = mail }).MaterializePendingAssets(Guid.NewGuid) };
+            await session.SubmitAsync(new SeedStateCommand(account with { Characters = account.Characters.Replace(alt, restored) }));
             Check.Equal(1, AltMailCount);
             Check.True((await Read()).LastRunSucceeded, "Retryable distribution must retain victory");
         }
@@ -502,7 +528,7 @@ public static partial class Client110AdvancedAndNoblesseTests
         var next = await b.Read();
         Check.Equal(premature, next.BoardInitialized);
         Check.Equal(premature ? 0 : 1, next.RewardDeliverySequence);
-        Check.Equal(premature ? 0 : 1, b.MailKeys.Count);
+        Check.Equal(premature ? 0 : 1, b.MainMailCount);
     }
 
     private static async Task NoblesseDivisionFallback(bool invalid)
@@ -511,7 +537,7 @@ public static partial class Client110AdvancedAndNoblesseTests
         await b.Save(BoardProbe.Victory());
         await b.Send(2004, BoardProbe.Divide(invalid ? 9 : -1), !invalid);
         Check.Equal(invalid ? 2 : 0, (await b.Read()).LootItems.Length);
-        Check.Equal(invalid ? 0 : 1, b.MailKeys.Count);
+        Check.Equal(invalid ? 0 : 1, b.MainMailCount);
     }
 
     private static async Task NoblesseMissingEquipment(bool missing)
@@ -522,7 +548,7 @@ public static partial class Client110AdvancedAndNoblesseTests
             state = state with { LootItems = state.LootItems.SetItem(1, new(19, 1, [])) };
         await b.Save(state);
         await b.Send(2004, BoardProbe.Divide(0, 1), !missing);
-        Check.Equal(missing ? 0 : 1, b.MailKeys.Count);
+        Check.Equal(missing ? 0 : 1, b.MainMailCount);
         Check.Equal(missing ? 0 : 1, b.AltMailCount);
         Check.Equal(missing, (await b.Read()).LastRunSucceeded);
     }
@@ -541,7 +567,7 @@ public static partial class Client110AdvancedAndNoblesseTests
             b.Templates = new MissingNoblesseMaterial();
         await b.Save(BoardProbe.Victory());
         await b.Send(2004, BoardProbe.Divide(0, 1), !missing);
-        Check.Equal(missing ? 0 : 1, b.MailKeys.Count);
+        Check.Equal(missing ? 0 : 1, b.MainMailCount);
         Check.Equal(missing ? 0 : 1, b.AltMailCount);
         Check.Equal(missing ? 2 : 0, (await b.Read()).LootItems.Length);
     }
@@ -554,7 +580,7 @@ public static partial class Client110AdvancedAndNoblesseTests
             state = state with { RewardSlots = [new(1001, 2), new(1234, 1)] };
         await b.Save(state);
         await b.Send(2004, BoardProbe.Divide(0, 1), !missing);
-        Check.Equal(missing ? 0 : 1, b.MailKeys.Count);
+        Check.Equal(missing ? 0 : 1, b.MainMailCount);
         Check.Equal(missing ? 0 : 1, b.AltMailCount);
         Check.Equal(missing, (await b.Read()).LastRunSucceeded);
     }
@@ -563,9 +589,9 @@ public static partial class Client110AdvancedAndNoblesseTests
     {
         await using var b = await BoardProbe.Open();
         await b.Save(BoardProbe.Victory());
-        b.ChangedSelection = stale;
+        if (stale) b.ChangeSelectionDuringRead();
         await b.Send(2004, BoardProbe.Divide(), !stale);
-        Check.Equal(stale ? 0 : 1, b.MailKeys.Count);
+        Check.Equal(stale ? 0 : 1, b.MainMailCount);
         Check.Equal(stale, (await b.Read()).LastRunSucceeded);
     }
 
@@ -578,7 +604,7 @@ public static partial class Client110AdvancedAndNoblesseTests
         b.Restart();
         await b.Send(2004, BoardProbe.Divide(0, 1));
         Check.Equal(1, b.AltMailCount);
-        Check.Equal(1, b.MailKeys.Count);
+        Check.Equal(1, b.MainMailCount);
         Check.Equal(1, (await b.Read()).RewardDeliverySequence);
     }
 
@@ -589,13 +615,14 @@ public static partial class Client110AdvancedAndNoblesseTests
         if (lost)
         {
             b.LoseWriteReply = true;
-            await b.Send(2004, BoardProbe.Divide(0, 1), false);
-            Check.Equal(0, b.MailKeys.Count);
+            await Check.ThrowsAsync<IOException>(() => b.ReplaceSaved(b.LegacyBound()));
+            Check.Equal(0, b.MainMailCount);
             Check.Equal(0, b.AltMailCount);
             b.Now += 31;
         }
         await b.Send(2004, BoardProbe.Divide(0, 1));
-        Check.Equal(1, b.MailKeys.Count);
+        Check.Equal((uint)1800000000, b.PreparedAt!.Value);
+        Check.Equal(1, b.MainMailCount);
         Check.Equal(1, b.AltMailCount);
         Check.Equal(1, (await b.Read()).RewardDeliverySequence);
     }
@@ -608,11 +635,11 @@ public static partial class Client110AdvancedAndNoblesseTests
         if (changed)
         {
             await b.Send(2004, BoardProbe.Divide(1, 0), false);
-            Check.Equal(0, b.MailKeys.Count);
+            Check.Equal(0, b.MainMailCount);
             Check.True((await b.Read()).LastRunSucceeded, "Rejected plan must preserve the pending victory");
         }
         await b.Send(2004, BoardProbe.Divide(0, 1));
-        Check.Equal(1, b.MailKeys.Count);
+        Check.Equal(1, b.MainMailCount);
         Check.Equal(1, b.AltMailCount);
     }
 

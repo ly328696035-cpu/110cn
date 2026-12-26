@@ -363,7 +363,7 @@ public static partial class Client110AdvancedAndNoblesseTests
         // ---------------------------------------------------------------------
         var nobStore = new InMemoryClient110AdvancedDungeonStore();
         var nobMailKeys = new List<string>();
-        var subChar = WithFame(MakeTestCharacter(110, 141, 1, charId: 1002, name: "SubChar"), 30000);
+        var subChar = WithFame(MakeTestCharacter(110, 141, 1, charId: 1002, name: "SubChar"), 30000) with { StorageSlot = 1 };
         var mainChar = WithFame(MakeTestCharacter(110, 141, 1, charId: 1001, name: "MainChar"), 35000);
         await using var nobSession = new GameSession(64, new Audit20261205Executor(nobMailKeys));
         var nobAcc = new LocalAccountSnapshot("cloud:9189", nobSession.Id, 1, LocalEntryPhase.TownReady, [mainChar, subChar], mainChar);
@@ -372,7 +372,7 @@ public static partial class Client110AdvancedAndNoblesseTests
         {
             Items = [MakeItemAsset(equipTpl, 1, location: 3, slot: 12)]
         };
-        nobStore.SeedCharacterAssets("cloud:9189", 1002, subAssets);
+        nobStore.SeedCharacterAssets(nobAcc.Account, 1002, subAssets);
 
         await nobSession.SubmitAsync(new SeedStateCommand(
             nobAcc,
@@ -437,7 +437,7 @@ public static partial class Client110AdvancedAndNoblesseTests
         nobOut.Clear();
         await nh2.SendAsync(2004, divideBody);
         Check.True(nobOut.Any(p => p.Class == 1 && p.Opcode == 2004 && p.Body[0] == 1), "C2004 divide must succeed");
-        var subMails = nobStore.ReadDeliveredMails("cloud:9189", 1002);
+        var subMails = nobStore.ReadDeliveredMails(nobAcc.Account, 1002);
         Check.True(subMails.Count >= 1 && subMails[0].Draft.Attachments.Any(a => a.Template.Kind == LocalItemKind.Equipment),
             "C2004 must deliver sub-character's assigned loot to sub-character 1002 mailbox");
 

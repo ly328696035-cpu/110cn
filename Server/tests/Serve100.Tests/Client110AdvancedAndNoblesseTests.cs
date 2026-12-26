@@ -24,6 +24,8 @@ public static partial class Client110AdvancedAndNoblesseTests
 
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN Noblesse C2004 retries a full secondary mailbox after reconnect without duplicated loot", NoblesseRewardReconnect);
+        yield return ("110CN Noblesse C2004 recognizes legacy timestamped partial deliveries and fences changed assignments", NoblesseLegacyPartial);
         yield return ("110CN B626 team preset refuses a repeat character under a different member key", () => NoblesseTeamPreset(true));
         yield return ("110CN B626 team preset keeps two account characters", () => NoblesseTeamPreset(false));
         yield return ("110CN B627 character refresh rejects a repeated identity without overwriting the preset", () => NoblesseTeamRefresh(true));
