@@ -6,12 +6,20 @@ internal static class LocalGrowthGuideEquipmentRules
 
     internal static bool Supports(LocalQuestDefinition quest)
     {
-        if (quest is not { Client110Verified: true, Grade: "110lv growth guide",
-            Kind: LocalQuestKind.ClientAction, ObjectiveType: "new equipped item" }
-            || quest.Data.IsDefaultOrEmpty)
+        if (quest is not { Client110Verified: true, Kind: LocalQuestKind.ClientAction })
+            return false;
+        if (quest is { ObjectiveType: "equipped item index", Subtype: 2 } && quest.Data.IsDefaultOrEmpty)
+            return quest is { Id: 9168, Grade: "guide" } or { Id: 21342 or 21343, Grade: "110lv growth guide" };
+        if (quest.Grade != "110lv growth guide")
+            return false;
+        if (quest is { Id: 21333, ObjectiveType: "contract", Subtype: -1, Data: [1] })
+            return true;
+        if (quest.ObjectiveType != "new equipped item" || quest.Data.IsDefaultOrEmpty)
             return false;
 
         var data = quest.Data.AsSpan();
+        if (quest.Subtype == 10)
+            return quest.Id == 21394 && data.Length > 1 && data[0] == 1 && data[1..].IndexOfAnyExceptInRange(1, 255) < 0;
         if (quest.Subtype == 4)
         {
             if (data.Length < 4 || data.Length % 3 != 1 || data[0] is < 1 or > 12)
@@ -56,6 +64,25 @@ internal static class LocalGrowthGuideEquipmentRules
         if (active.Receipts.Contains(ConfirmedFact))
             return true;
         long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        if (quest.ObjectiveType == "contract")
+            return assets.Premium.CrystalExpiresAt > now;
+        if (quest.ObjectiveType == "equipped item index")
+        {
+            var rows = character.Gameplay.SpecialAssets.Items;
+            foreach (var worn in rows)
+            {
+                if (worn is not { Location: 3, Slot: >= LocalRuneAssetsRules.FirstWornSlot and <= LocalRuneAssetsRules.LastWornSlot,
+                    Template.Kind: LocalSpecialItemKind.RuneTotem } || LocalFixedExpirationPolicy.IsExpired(worn, now))
+                    continue;
+                if (quest.Id != 21343)
+                    return true;
+                int first = 320 + (worn.Slot - LocalRuneAssetsRules.FirstWornSlot) * 3;
+                if (rows.Any(r => r.Location == 46 && r.Slot >= first && r.Slot < first + 3
+                    && r.Template.Kind == LocalSpecialItemKind.RuneStone && !LocalFixedExpirationPolicy.IsExpired(r, now)))
+                    return true;
+            }
+            return false;
+        }
         if (quest.Subtype == 3 && quest.Data[0] == 3)
         {
             var special = character.Gameplay.SpecialAssets.Items;
@@ -82,6 +109,9 @@ internal static class LocalGrowthGuideEquipmentRules
     private static bool Matches(LocalQuestDefinition quest, LocalItemAsset item, LocalAssetsSnapshot assets, ILocalQuestCatalog catalog)
     {
         var data = quest.Data.AsSpan();
+        // Opening the third option and registering the cosmetic weapon effect are separate actions.
+        if (quest.Subtype == 10)
+            return item.Slot == 12 && data[1..].Contains(catalog.ReadBakalFlameOption(item));
         if (quest.Subtype == 5)
             return item.Slot == data[1] && catalog.ReadEquipmentGrowthGuideCraftFame(item, assets) >= data[3];
         if (quest.Subtype == 3)

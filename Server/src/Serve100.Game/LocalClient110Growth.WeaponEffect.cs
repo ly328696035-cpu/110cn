@@ -12,6 +12,15 @@ public static partial class LocalClient110GrowthRules
             && row.Raw119[FusionOptionOffset] != 0 && row.Raw119[FusionOptionOffset + 1] != 0
             && row.Raw119[FusionOptionOffset + 2] != 0;
 
+    public static int ReadBakalFlameOption(LocalItemAsset item, ILocalClient110GrowthCatalog catalog)
+    {
+        if (!HasBakalWeaponEffectOptions(item) || catalog.GetBakalWeaponRules() is not { } rules
+            || !IsBakalWeaponTarget(item, rules))
+            return 0;
+        byte option = item.Raw119[FusionOptionOffset + 2];
+        return rules.UpgradeOptionPool.Contains(option) ? option : 0;
+    }
+
     private static LocalClient110GrowthPlan PlanBakalWeaponEffect(
         LocalAccountSnapshot account,
         LocalAssetsSnapshot before,
@@ -41,10 +50,8 @@ public static partial class LocalClient110GrowthRules
 
         var target = rows.SingleOrDefault(row => row.Location == command.TargetList && row.Slot == command.TargetSlot)
             ?? throw new InvalidDataException("Bakal weapon effect target is absent");
-        var rules = catalog.GetBakalWeaponRules();
-        if (rules is null || !IsBakalWeaponTarget(target, rules)
-            || target.Attributes.Locked || LocalFixedExpirationPolicy.IsExpired(target, now)
-            || !HasBakalWeaponEffectOptions(target) || !rules.UpgradeOptionPool.Contains(target.Raw119[FusionOptionOffset + 2]))
+        if (target.Attributes.Locked || LocalFixedExpirationPolicy.IsExpired(target, now)
+            || ReadBakalFlameOption(target, catalog) == 0)
             throw new InvalidDataException("Bakal weapon effect requires a weapon with three active fusion options");
         if (target.Attributes.BakalWeaponEffectRegistered)
             throw new InvalidDataException("The weapon effect has already been registered");

@@ -97,6 +97,7 @@ public interface ILocalQuestCatalog
     int ReadEquipmentEnchantmentFame(LocalItemAsset item)=>0;
     int ReadEquipmentGrowthGuideCraftFame(LocalItemAsset item,LocalAssetsSnapshot assets)=>ReadEquipmentEnchantmentFame(item);
     int ReadEquipmentOptionLevel(LocalItemAsset item)=>0;
+    int ReadBakalFlameOption(LocalItemAsset item)=>0;
     LocalGiftSpecialProduct? FindPetReward(ushort questId,uint templateId)=>null;
     bool TolerateCrossVersionActive=>false;
     bool Client110FateReady=>false;

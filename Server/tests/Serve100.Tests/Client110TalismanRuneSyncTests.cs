@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Collections.Immutable;
 using Serve100.Game;
 using Serve100.Host;
+using Serve100.Infrastructure.Resources;
 using Serve100.Protocol;
 
 namespace Serve100.Tests;
@@ -10,6 +11,10 @@ internal static class Client110TalismanRuneSyncTests
 {
     internal static IEnumerable<(string, Func<Task>)> Cases()
     {
+        if (Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is { Length: > 0 } path
+            && Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is { Length: > 0 } profile)
+            yield return ("110CN growth guide requires a worn talisman, socketed rune, crystal contract or applied dragon flame",
+                () => GuideFacts(path, profile));
         yield return ("110CN Mode1 and Mode3 encode 9-slot equipped rune vector (320..328) with 0xFFFFFFFF empty sentinels and U8(0) when empty",
             Mode1AndMode3EncodeEquippedRunesVector);
         yield return ("LocalSpecialAssetsModule.Decorate projects 320..328 RuneStone rows into EquippedRunes without altering 100-cap Mode1 bytes",
@@ -72,6 +77,63 @@ internal static class Client110TalismanRuneSyncTests
         {
             RuneStone = new LocalRuneStoneDetail(Guid.NewGuid())
         };
+    }
+
+    private static Task GuideFacts(string path, string profile)
+    {
+        using var provider = new PvfResourceProvider(path, profile, budgetPolicy: ResourceBudgetPolicy.Client110);
+        var quests = new LocalQuestCatalog(provider);
+        quests.Prepare(new ushort[] { 9168, 21333, 21342, 21343, 21394 });
+        var empty = new LocalAssetsSnapshot(Guid.NewGuid(), 1, 11, 1, []);
+        void Expect(ushort id, bool ready, LocalAssetsSnapshot assets, params LocalSpecialAsset[] items)
+        {
+            var q = quests.Get(id)!;
+            Check.False(LocalQuestsRules.ClientActionCanSelfConfirm(q), $"client callback could complete Q{id}");
+            var hero = MakeHeroCharacter(11, "GuideTest", items);
+            // A legacy callback could have stored zero without proof.
+            var active = LocalQuestsRules.InitialActive(q) with { Remaining = [0] };
+            var state = LocalQuestState.Empty with { Active = LocalQuestState.Empty.Active.Add(id, active) };
+            hero = hero with { Gameplay = hero.Gameplay with { Quests = state } };
+            Check.Equal(ready ? 0u : 1u, LocalQuestsRules.Remaining(hero, assets, q, quests));
+            if (!ready)
+            {
+                Check.Throws<InvalidDataException>(() => LocalQuestsRules.Trigger(hero, assets, q, 0, 1, quests));
+                return;
+            }
+            var confirmed = LocalQuestsRules.Trigger(hero, assets, q, 0, 1, quests);
+            Check.True(ReferenceEquals(confirmed, LocalQuestsRules.Trigger(confirmed, assets, q, 0, 1, quests)));
+            Check.Equal(0u, LocalQuestsRules.Remaining(confirmed, empty, q, quests));
+        }
+
+        var worn = MakeTalisman(TalismanTemplate(100401063), 3, 36, 1, 2, 3);
+        var bag = MakeTalisman(TalismanTemplate(100401063), 46, 0, 1, 2, 3);
+        var stone = RuneStoneTemplate(10613073, 3);
+        foreach (ushort id in new ushort[] { 9168, 21342 })
+        {
+            Expect(id, false, empty, bag);
+            Expect(id, true, empty, worn);
+        }
+        Expect(21343, false, empty, worn, MakeRuneStone(stone, 80));
+        Expect(21343, false, empty, worn, MakeRuneStone(stone, 322));
+        Expect(21343, true, empty, worn, MakeRuneStone(stone, 328));
+        long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        Expect(21333, false, empty with { Premium = LocalAccountPremium.Empty with
+            { BlackDiamondExpiresAt = now + 3600, CrystalExpiresAt = now - 30 } });
+        Expect(21333, true, empty with { Premium = LocalAccountPremium.Empty with { CrystalExpiresAt = now + 3600 } });
+
+        var rules = new Client110GrowthCatalog(provider).GetBakalWeaponRules()!;
+        var weapon = new LocalItemTemplate(rules.OutputWeapons.First(), LocalItemKind.Weapon, 9, 64, 12, 1, 35, 105, ushort.MaxValue, HashA);
+        var raw = new byte[119];
+        raw[114] = 1;
+        raw[115] = 2;
+        raw[116] = rules.UpgradeOptionPool.First(o => quests.Get(21394)!.Data.Contains((int)o));
+        var row = new LocalItemAsset(Guid.NewGuid(), weapon, 1, 3, 12, new LocalItemAttributes(123456, 35), [.. raw], []);
+        Expect(21394, false, LocalItemRules.WithItems(empty, [row with { Location = 0, Slot = 9 }]));
+        Expect(21394, false, LocalItemRules.WithItems(empty, [row with { Raw119 = row.Raw119.SetItem(116, 0),
+            Attributes = row.Attributes with { BakalWeaponEffectRegistered = true } }]));
+        Expect(21394, false, LocalItemRules.WithItems(empty, [row with { Raw119 = row.Raw119.SetItem(116, 255) }]));
+        Expect(21394, true, LocalItemRules.WithItems(empty, [row]));
+        return Task.CompletedTask;
     }
 
     private static Task Mode1AndMode3EncodeEquippedRunesVector()

@@ -394,11 +394,14 @@ internal static class Client110OwlCargoTests
         Check.True(LocalInventorySortRules.LegacyAccountCargoRecovery(after) is null);
         Check.Equal((ushort)240, BinaryPrimitives.ReadUInt16LittleEndian(Wire(after).AsSpan(1)));
         Check.Equal((ushort)256, after.AccountCargoCapacity);
-        Check.True(ReferenceEquals(after, LocalInventorySortRules.PlanClient110Permutation(account, after, recovery!)));
+        Check.Throws<LocalEntryLeaseException>(() => LocalInventorySortRules.PlanClient110Permutation(account, after, recovery!));
+        var recoveredOwner = LocalAssetsRules.ProposedGameplayAccount(account, assets, account.Selected!, after);
+        Check.True(ReferenceEquals(after, LocalInventorySortRules.PlanClient110Permutation(recoveredOwner, after, recovery!)));
         var withdrawal = LocalAssetsRules.PlanContainerMove(account, assets,
             new(9, 12, 255, template.TemplateId, 4, 0, 65, 0, 0, uint.MaxValue, 0, 0)).Next;
         Check.Equal((ushort)240, BinaryPrimitives.ReadUInt16LittleEndian(Wire(withdrawal).AsSpan(1)));
-        Check.Throws<InvalidDataException>(() => LocalAssetsRules.PlanContainerMove(account, withdrawal,
+        var withdrawnOwner = LocalAssetsRules.ProposedGameplayAccount(account, assets, account.Selected!, withdrawal);
+        Check.Throws<InvalidDataException>(() => LocalAssetsRules.PlanContainerMove(withdrawnOwner, withdrawal,
             new(10, 0, 65, template.TemplateId, 4, 12, 240, 0, 0, uint.MaxValue, 0, 0)));
         var full = MakeAssets(account.OwnerGuid, account.Selected.Id,
             Enumerable.Range(0, 241).Select(n => MakeItem(template, 12, (ushort)n, 1)), accountCargoCapacity: 256);
@@ -406,11 +409,13 @@ internal static class Client110OwlCargoTests
         Check.Equal((ushort)241, BinaryPrimitives.ReadUInt16LittleEndian(Wire(full).AsSpan(7)));
         Check.True(LocalInventorySortRules.LegacyAccountCargoRecovery(assets with
             { Items = [high with { Attributes = high.Attributes with { Locked = true } }] }) is null);
+        Check.True(LocalInventorySortRules.LegacyAccountCargoRecovery(assets with
+            { Items = [low, high with { Raw119 = high.Raw119.SetItem(LocalInventorySortRules.Client110BagSortLockOffset, 1) }] }) is null);
         Check.Equal((ushort)240, BinaryPrimitives.ReadUInt16LittleEndian(Client110AssetsPackets.Cargo(12, 256, []).AsSpan(1)));
         Check.Equal((ushort)256, BinaryPrimitives.ReadUInt16LittleEndian(Client110AssetsPackets.Cargo(2, 256, []).AsSpan(1)));
         var max = new LocalAccountCargoDefinition(60, [new(232, 240, 800000000, 0, 0, 0, -1)]);
         var near = after with { AccountCargoGold = 799999999 };
-        var owner = account with { AccountCargoGold = near.AccountCargoGold };
+        var owner = recoveredOwner with { AccountCargoGold = near.AccountCargoGold };
         var capped = LocalAccountCargoGoldRules.Plan(owner, near, new(1,true,1), max);
         Check.Equal(800000000L, capped.AccountCargoGold);
         Check.Throws<InvalidDataException>(() => LocalAccountCargoGoldRules.Plan(owner, near, new(2,true,2), max));
