@@ -462,7 +462,9 @@ public sealed partial class LocalRaidRecruiting
             afterRun,effects.ToImmutable(),nativeDeathReport,actor?.Uid,tick,services is LocalRaidSharedSourceServices);
         if(stage.Cleared&&!working.CompletedPhases.ContainsKey(stage.Scope.StageIndex))
             working=working with {CompletedPhases=working.CompletedPhases.Add(stage.Scope.StageIndex,
-                new(stage,working.Participation,checked(runtime.Version+1),Convert.ToHexString(RandomNumberGenerator.GetBytes(32)),utc))};
+                new LocalRaidSharedPhaseCompletion(stage,working.Participation,checked(runtime.Version+1),
+                    Convert.ToHexString(RandomNumberGenerator.GetBytes(32)),utc)
+                {FiendwarConditions=LocalFiendwarQuestRules.AtVictory(stage,mechanics.FiendwarDomain)})};
         return working;
     }
     private CommandEffect RuntimeClock(LocalRaidRecruitingState state,Guid raidId)
@@ -538,6 +540,16 @@ public sealed partial class LocalRaidRecruiting
             Raids=workingRaid is null?state.Raids:state.Raids.SetItem(runtime.RaidId,workingRaid),
             Parties=updatedParties??state.Parties
         };
+        // Capture the current leaders before releasing the runtime. A disconnect or
+        // reassignment can make the admission roster stale by the time of the clear.
+        byte stage=runtime.Stage.Scope.StageIndex;
+        if(workingRaid is {RaidType:0 or 1 or 2 or 3 or 6 or 7}&&runtime.CompletedPhases.TryGetValue(stage,out var capture)
+            &&capture.RuntimeVersion==runtime.Version+1&&capture.QuestRoles is null)
+        {
+            var roles=CaptureQuestRoles(workingRaid,runtime,workingState.Parties.Values);
+            runtime=runtime with {CompletedPhases=runtime.CompletedPhases.SetItem(stage,
+                capture with {QuestRoles=roles})};
+        }
         runtime=ReconcilePersonalScenes(state,runtime,actors??state.ChannelRuntimeActorIndices,out var personalActors,workingState);actors=personalActors;
         runtime=runtime with {Version=runtime.Version+1};
         var next=workingState with {Version=state.Version+1,Runtimes=state.Runtimes.SetItem(runtime.RaidId,runtime),
@@ -549,6 +561,17 @@ public sealed partial class LocalRaidRecruiting
                 :()=>RuntimeQualified(next,validate,runtime,true)&&extraValidate(next));
         return RuntimeEffect(state,next,status,runtime,run is null?null:runtime.Runs.GetValueOrDefault(run.PartyId),
             validate:combined,actor:validate,revival:revival,deckDecisions:deckDecisions);
+    }
+    internal static LocalRaidQuestRoles CaptureQuestRoles(LocalSharedRaid raid,LocalRaidSharedRuntime runtime,
+        IEnumerable<LocalSharedRaidParty> allParties)
+    {
+        var parties=allParties.Where(p=>p.RaidId==runtime.RaidId).ToArray();
+        var leaders=parties.Select(p=>RuntimePartyLeader(raid,runtime,p)).OfType<LocalPlayerIdentity>()
+            .Select(leader=>leader.Uid).ToImmutableHashSet();
+        var members=parties.SelectMany(p=>p.Members).Select(m=>m.Identity)
+            .Where(m=>!runtime.RetiredBindings.Contains(m)&&!runtime.DisconnectedMembers.ContainsKey(m.Account))
+            .Select(m=>m.Uid).ToImmutableHashSet();
+        return new(raid.Leader.Uid,leaders){PartyMembers=members};
     }
     private CommandEffect RuntimeInput(LocalRaidRecruitingState state,LocalPlayerIdentity actor,LocalRaidSharedRuntimeInput input)
     {
@@ -751,6 +774,12 @@ public sealed partial class LocalRaidRecruiting
             Visited=run.Visited.Add((run.Room.X,run.Room.Y)),Members=run.Members.Select(member=>member.Life==LocalRaidSharedMemberLife.Exited?member
                 :member with {Life=LocalRaidSharedMemberLife.Loading}).ToImmutableArray()};
         var enterRuntime=runtime;
+        if(runtime.Stage.Scope.RaidType==7&&run.Prepared.Dungeon is 100000593 or 100000605)
+        {
+            var entrants=entered.Members.Where(m=>m.Life!=LocalRaidSharedMemberLife.Exited).Select(m=>m.Identity.Uid);
+            var counts=runtime.Participation;
+            enterRuntime=runtime with {Participation=counts with {OzmaRestrictedEntrants=counts.OzmaRestrictedEntrants.Union(entrants)}};
+        }
         if(enterRuntime.Stage.Scope is {RaidType:1,StageIndex:1}&&declaration?.LockoutType is {TypeRaw:4 or 5} lockout
             &&enterRuntime.Mechanics.LukeDomain is {} lukeDomain&&!lukeDomain.PartyLockouts.ContainsKey(run.PartyId))
         {
@@ -1205,6 +1234,8 @@ public sealed partial class LocalRaidRecruiting
             &&DeathClearsBossRoom(dead,run.Room.Monsters[ordinal]);
         dead=dead with {Cleared=clear,ClearedAtTick=clear?run.ClearedAtTick??_runtimeServices!.Time.GetTimestamp():run.ClearedAtTick,
             PendingSirocoTerminal=clear?null:dead.PendingSirocoTerminal};
+        if(runtime.Stage.Scope.RaidType==6&&run.Room.Monsters[ordinal].Code is 109011159 or 109011800)
+            runtime=runtime with {Participation=runtime.Participation with {RoxyKilled=true}};
         var planned=PlanRuntime(runtime,LocalRaidSharedRuntimeEventKind.MonsterDeath,run,dead,actor,target,nativeDeathReport:input.Report);
         if(clear&&planned.Phase==LocalRaidSharedRuntimePhase.Running&&!planned.Stage.Cleared)
             planned=PlanRuntime(planned,LocalRaidSharedRuntimeEventKind.Clear,run,planned.Runs[run.PartyId],actor,target,nativeDeathReport:input.Report);

@@ -6,6 +6,21 @@ internal static partial class MySqlSchemaDefinition
     private static IReadOnlyList<MySqlTableDefinition> RaidLocalEntry=>RaidDefinitions.Value;
     private static readonly Lazy<IReadOnlyList<MySqlTableDefinition>> RaidDefinitions=new(()=>Array.AsReadOnly(
         GuildProgressLocalEntry.Append(RaidCharacterIdentities).Concat(RaidTables!.Select(RaidTableWithIdentity)).ToArray()));
+    internal const string Client110RaidTypeCheck = "CHECK ((`raid_type` in (0,1,2,3,6,7)))";
+    internal static readonly (string Table, string Constraint)[] Client110RaidTypeChecks =
+    [
+        ("local_raid_attempts", "local_raid_attempts_chk_2"),
+        ("local_raid_phase_reward_credits", "local_raid_phase_reward_credits_chk_1")
+    ];
+
+    internal static MySqlTableDefinition RaidTableWithIdentity(MySqlTableDefinition legacy)
+    {
+        var table = Format16RaidTableWithIdentity(legacy);
+        return Client110RaidTypeChecks.Any(check => check.Table == table.Name)
+            ? table with { CreateSql = table.CreateSql.Replace("CHECK ((`raid_type` in (3,6,7)))", Client110RaidTypeCheck, StringComparison.Ordinal) }
+            : table;
+    }
+
     internal static readonly IReadOnlyList<MySqlTableDefinition> RaidTables=Array.AsReadOnly<MySqlTableDefinition>(
     [
         new("local_raid_attempts", """

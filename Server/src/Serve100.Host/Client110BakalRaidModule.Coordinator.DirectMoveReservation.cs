@@ -107,6 +107,7 @@ public static partial class Client110BakalRaidModule
             private Guid _expectedRunId;
             private bool _safeHub;
             private bool _committed;
+            private bool _firstPalace;
 
             public uint DungeonId { get; } = dungeonId;
             public bool Exclusive { get; private set; }
@@ -177,6 +178,9 @@ public static partial class Client110BakalRaidModule
                     if (DungeonId == BakalPalaceDungeonId && raid.BakalPhase == 0)
                         raid.BakalPhase = 1;
                     LeftPalace = party.ActiveDungeonId == BakalPalaceDungeonId && DungeonId != BakalPalaceDungeonId;
+                    _firstPalace = DungeonId == BakalPalaceDungeonId && !raid.PalaceEnteredOnce;
+                    if (_firstPalace && run is not null && raid.FindMember(leaderSessionId) is { } leader)
+                        leader.FirstBakalEncounter = true;
                     PalaceRetryRecorded = owner.SetBakalPartyDungeonLocked(raid, party, DungeonId, ResolveBakalDungeonLocation(run, spec.MapLocationId), nowSec);
                     if (run is not null)
                     {
@@ -190,6 +194,21 @@ public static partial class Client110BakalRaidModule
                     _expectedRunId = party.ActiveRunId;
                     _committed = true;
                     return true;
+                }
+            }
+
+            // Followers can fail after the leader has entered. Only the characters
+            // whose own first-palace entry committed receive the encounter fact.
+            public void RecordFollowerEncounter(RouteContext peer, LocalDungeonState run)
+            {
+                if (!_firstPalace) return;
+                lock (owner._gate)
+                {
+                    if (IsCommittedPartyCurrentLocked() && _raid!.FindMember(peer.Session.Id) is { } member
+                        && member.PartyIndex == _party!.PartyIndex && RaidMemberOwner(peer, member) is not null
+                        && run.Definition?.Id == BakalPalaceDungeonId
+                        && peer.Session.Snapshot.Get<LocalDungeonState>()?.RunId == run.RunId)
+                        member.FirstBakalEncounter = true;
                 }
             }
 

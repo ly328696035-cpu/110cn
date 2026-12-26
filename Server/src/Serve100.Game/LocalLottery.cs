@@ -10,11 +10,27 @@ public sealed record LocalLotteryReplay(Guid Owner,long Epoch,int Character,Loca
 public sealed record LocalLotteryOutcome(LocalLotteryStatus Result,LocalAccountSnapshot Account,LocalAssetsSnapshot? Assets,
     LocalItemAsset? Reward=null,string? Reason=null,LocalLotteryReplay? Replay=null):IModuleOutcome
 {
+    public LocalSpecialAsset? PetReward {get;init;}
     public string Status=>Result.ToString();
     public ImmutableArray<IModuleState> StateChanges=>Result==LocalLotteryStatus.Opened&&Assets is not null&&Replay is not null?[Account,Assets,Replay]:[];
 }
 public static class LocalLotteryRules
 {
+    public const uint SeaJar=7254;
+    public static bool IsPetEgg(LocalGiftBoxReward reward)=>reward is
+        {Count:1,Template:null,AttachType:4,SpecialProduct:{AttachType:4,ResourcePeriod:0,
+            Template:{Kind:LocalSpecialItemKind.Pet,InitialSealed:true,RelativeLifetimeSeconds:0,ResourceExpiration:null} pet}}
+        && pet.TemplateId==reward.TemplateId && LocalSpecialAssetsRules.ValidTemplate(pet);
+
+    private static bool SupportsEntry(LocalGiftBoxDefinition gift,LocalGiftBoxReward reward)
+    {
+        if(reward.Count==0 || reward.Wallet is not null || !reward.Upgrades.IsEmpty || reward.UnavailableReason is not null)
+            return false;
+        if(reward.SpecialProduct is not null)
+            return gift.Client110Verified && gift.Template.TemplateId==SeaJar && IsPetEgg(reward);
+        return reward.Template is {} ordinary && SupportsReward(ordinary)
+            && (ordinary.Kind==LocalItemKind.Stackable || reward.Count==1);
+    }
     public static bool SupportsReward(LocalItemTemplate template)=>template.Kind is LocalItemKind.Weapon or LocalItemKind.Equipment
         ||template is {Kind:LocalItemKind.Stackable,AccountCommonInventory:false,PetConsumable:false}
             && (template is {FirstBagSlot:121,LastBagSlot:176} or {FirstBagSlot:65,LastBagSlot:120});
@@ -33,11 +49,8 @@ public static class LocalLotteryRules
             throw new InvalidDataException("Lottery use gold is invalid or insufficient");
         if(!gift.RandomUse||gift.RandomPools.IsDefaultOrEmpty||gift.RandomPools.Length!=1||gift.RandomPools[0].DrawCount!=1
             ||gift.Materials.IsDefault||gift.Materials.Length>255||gift.Usage is not null||gift.RandomPools[0].Entries.IsDefaultOrEmpty
-            ||gift.RandomPools[0].Entries.Any(x=>x.Reward.Count==0||x.Reward.Template is not {} reward||!SupportsReward(reward)
-                ||(reward.Kind!=LocalItemKind.Stackable&&x.Reward.Count!=1)
-                ||x.Reward.SpecialProduct is not null||x.Reward.Wallet is not null
-                ||!x.Reward.Upgrades.IsEmpty||x.Reward.UnavailableReason is not null))
-            throw new InvalidDataException("Lottery requires one complete ordinary item pool; unknown outcomes cannot be filtered");
+            ||gift.RandomPools[0].Entries.Any(x=>!SupportsEntry(gift,x.Reward)))
+            throw new InvalidDataException("Lottery requires one complete item pool; unknown outcomes cannot be filtered");
         var plan=LocalGiftBoxRules.Plan(account,before,request.SourceSlot,[],gift,now,random:random,growth110:growth110);
         // Fee preflight precedes the draw; source/materials/reward/gold publish in the same prepared transaction.
         if(definition.GoldCost!=0)plan=plan with {Assets=plan.Assets with {Gold=checked(plan.Assets.Gold-definition.GoldCost)}};
@@ -75,11 +88,16 @@ public sealed class LocalLotteryExecutor(ILocalAssetsStore store,ILocalLotteryCa
             // A material may merge into an existing stack. Locate the one-unit increase
             // after accounting for the source and material debits in this same plan.
             var drawn=plan.Rewards.Single();
-            var priorCounts=LocalItemRules.All(assets).ToDictionary(row=>row.InstanceId,row=>(long)row.Count);
-            foreach(var debit in plan.Debits)priorCounts[debit.InstanceId]-=debit.Count;
-            var granted=LocalItemRules.All(plan.Assets).Where(row=>row.Location==0&&row.Template.TemplateId==drawn.TemplateId
-                &&row.Count-priorCounts.GetValueOrDefault(row.InstanceId)==drawn.Count).ToArray();
-            if(granted.Length!=1)throw new InvalidDataException("Lottery must publish one ordinary reward");
+            LocalItemAsset? expected=null;
+            if(drawn.SpecialProduct is null)
+            {
+                var priorCounts=LocalItemRules.All(assets).ToDictionary(row=>row.InstanceId,row=>(long)row.Count);
+                foreach(var debit in plan.Debits)priorCounts[debit.InstanceId]-=debit.Count;
+                var granted=LocalItemRules.All(plan.Assets).Where(row=>row.Location==0&&row.Template.TemplateId==drawn.TemplateId
+                    &&row.Count-priorCounts.GetValueOrDefault(row.InstanceId)==drawn.Count).ToArray();
+                if(granted.Length!=1)throw new InvalidDataException("Lottery must publish one ordinary reward");
+                expected=granted[0];
+            }
             var write=townScene is null
                 ?await store.PrepareGameplayChangeAsync(account,assets,plan.Character,plan.Assets,token)
                 :await store.PrepareTownSceneGameplayChangeAsync(account,assets,plan.Character,plan.Assets,townScene,token);
@@ -90,11 +108,21 @@ public sealed class LocalLotteryExecutor(ILocalAssetsStore store,ILocalLotteryCa
                 // The prepared writer assigns the pending grant's UUID/native serial.
                 // Its frozen destination and complete template identify this result;
                 // an older copy of the same template must never supply the ACK core.
-                var expected=granted[0];
-                var reward=LocalItemRules.All(rows).Single(x=>x.Location==expected.Location&&x.Slot==expected.Slot
-                    &&x.Template==expected.Template&&x.Count==expected.Count);
+                LocalItemAsset? reward=null;
+                LocalSpecialAsset? pet=null;
+                if(expected is not null)
+                    reward=LocalItemRules.All(rows).Single(x=>x.Location==expected.Location&&x.Slot==expected.Slot
+                        &&x.Template==expected.Template&&x.Count==expected.Count);
+                else
+                {
+                    var previous=account.Selected!.Gameplay.SpecialAssets.Items;
+                    var added=next.Selected!.Gameplay.SpecialAssets.Items.Where(x=>!previous.Any(old=>old.InstanceId==x.InstanceId)).ToArray();
+                    if(added is not [{Location:7,Pet.NativeSerial:>0} egg] || egg.Template!=drawn.SpecialProduct!.Template)
+                        throw new InvalidDataException("Lottery must publish one newly persisted pet egg");
+                    pet=egg;
+                }
                 var success=new CommandEffect("LocalLottery",new LocalLotteryOutcome(LocalLotteryStatus.Opened,next,rows,reward,
-                    Replay:new(next.OwnerGuid,next.Epoch,next.Selected!.Id,request,rows.Revision,rows.AccountRevision)));
+                    Replay:new(next.OwnerGuid,next.Epoch,next.Selected!.Id,request,rows.Revision,rows.AccountRevision)){PetReward=pet});
                 return new("LocalLottery",Prepared:new LocalDungeonPreparedEffect(write,success,Reject(LocalLotteryStatus.PersistenceFailure,"Commit rolled back")));
             }
             catch{write.Dispose();throw;}

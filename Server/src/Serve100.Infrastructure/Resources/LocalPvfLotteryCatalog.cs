@@ -121,6 +121,8 @@ public sealed class LocalPvfLotteryCatalog:ILocalLotteryCatalog
                             throw new InvalidDataException("Lottery triple table is malformed or exceeds its bound");
                         var entries=ImmutableArray.CreateBuilder<LocalGiftBoxRandomEntry>();ulong total=0;
                         bool hasSmartDrop=isClient110&&script.Fields.Any(f=>f.Name=="smart drop group id");
+                        bool seaJar=isClient110&&id==LocalLotteryRules.SeaJar;
+                        var preparedAt=seaJar?DateTimeOffset.UtcNow:default;
                         for(int at=0;at<values.Length;at+=3)
                         {
                             uint rewardId=values[at],weight=values[at+1],count=values[at+2];
@@ -133,6 +135,16 @@ public sealed class LocalPvfLotteryCatalog:ILocalLotteryCatalog
                             if(!dependencies.TryGetValue(rewardId,out var template)&&!_templates.TryGetValue(rewardId,out template))
                             {
                                 var text=_resources.Text(rewardPath);
+                                if(seaJar && equipmentPath is not null && text.Contains("[creature species]",StringComparison.Ordinal))
+                                {
+                                    var egg=LocalPvfGiftSpecialResources.Parse(rewardId,text,_resources.Hash(rewardPath),isClient110:true);
+                                    var reward=new LocalGiftBoxReward(rewardId,count,null){SpecialProduct=egg,AttachType=egg.AttachType};
+                                    if(!LocalLotteryRules.IsPetEgg(reward))
+                                        throw new InvalidDataException("Sea jar requires one sealed pet egg per creature entry");
+                                    total=checked(total+weight);
+                                    entries.Add(new(weight,reward));
+                                    continue;
+                                }
                                 var tokens=LocalPvfItemTemplates.HasQualificationField(text)?_resources.WeaponRequirementTokens(rewardPath):null;
                                 template=isClient110
                                     ?LocalPvfGiftItemTemplates.ParseGiftBoxAcquisition(rewardId,equipmentPath is not null,text,_resources.Hash(rewardPath),tokens,isClient110:true)
@@ -143,12 +155,14 @@ public sealed class LocalPvfLotteryCatalog:ILocalLotteryCatalog
                                 throw new InvalidDataException("Lottery reward requires an unsupported complete instance owner");
                             if(count!=1&&(template.Kind!=LocalItemKind.Stackable||count>template.StackLimit))
                                 throw new InvalidDataException("Lottery wallet or multiple-quantity reward requires its separate result contract");
+                            // 藏宝图依赖完整奖池。服端保留固定期限时，过期奖品必须在扣图前阻止制作。
+                            if(seaJar && weight>0)_=LocalGiftBoxRules.Grant(template,count,preparedAt,1);
                             dependencies[rewardId]=template;total=checked(total+weight);
                             entries.Add(new(weight,new(rewardId,count,template)));
                         }
                         if(total==0)throw new InvalidDataException("Lottery pool has no positive weight");
                         LocalClient110OptionLevelRule? optionLevelRule=isClient110?ParseClient110LotteryOptionRule(script,id):null;
-                        var def=new LocalLotteryDefinition(new(source,-1,[]){RandomUse=true,RandomPools=[new(1,entries.ToImmutable())],Materials=materials,OptionLevelRule=optionLevelRule},goldCost){ForbidScene8=forbidScene8};
+                        var def=new LocalLotteryDefinition(new(source,-1,[]){RandomUse=true,Client110Verified=seaJar,RandomPools=[new(1,entries.ToImmutable())],Materials=materials,OptionLevelRule=optionLevelRule},goldCost){ForbidScene8=forbidScene8};
                         return (id,def,source,dependencies,null);
                     }
                     catch(Exception ex) when(ex is InvalidDataException or OverflowException)

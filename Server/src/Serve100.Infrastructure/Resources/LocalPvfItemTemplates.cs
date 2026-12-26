@@ -131,6 +131,11 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
                 &&CommerceResourceTexts.Block(row.Definition,"usable job").Contains("[archer]",StringComparison.OrdinalIgnoreCase))
                 prepared=prepared with {ArcherPermitted=true};
             RememberEquipmentRules(prepared,row.Definition);
+            // 在读取普通模板缓存之后补全新产出的有限交易规则，既有实例保留原有模板及交易记录。
+            if(isClient110 && BindsOnWear(prepared) && row.Definition.Contains("[trade only auction]",StringComparison.Ordinal)
+                && LocalAuctionItemCatalog.ParsePermission(row.Id,row.Definition,prepared.ResourceHash,true)
+                    is {Rule:LocalMailAttachmentRule.TradeLimit,TradeLimit:1,AccountAfterTrade:true,TradeOnlyAuction:true,LifetimeRestricted:false})
+                prepared=prepared with {PvfGiftItem=true,AccountAfterFirstTrade=true,TradePolicy=new(1,true,prepared.ResourceHash)};
             (next??=new Dictionary<uint,LocalItemTemplate>(_templates))[row.Id]=prepared;
             if(row.Equipment&&row.Definition.Contains("[random option]",StringComparison.OrdinalIgnoreCase))
                 _magicSeal.Prepare(row.Id,row.Definition,Hash());

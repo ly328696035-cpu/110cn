@@ -55,6 +55,8 @@ public sealed record LocalRaidRewardMemberResult(LocalRaidRewardMember Member,ui
     bool Eligible,LocalRaidFrozenReward Reward)
 {
     public int? SourceRankV1 {get;init;} public bool DailyRewardAlreadyEarned {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public LocalRaidQuestFlags QuestFlags {get;init;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public LocalRaidSharedCurrencyClip? CurrencyClip {get;init;}
 }
@@ -75,7 +77,11 @@ public sealed record LocalRaidRewardEntitlement(Guid RaidId,string Account,ushor
 public sealed record LocalRaidRewardClaim(LocalAccountSnapshot Account,LocalAssetsSnapshot Before,
     LocalRaidRewardEntitlement Entitlement,byte StageIndex,LocalAssetsSnapshot Assets,string ReceiptKey);
 public sealed record LocalRaidSharedPhaseCompletion(StageExecutionState Stage,LocalRaidSharedParticipation Participation,
-    long RuntimeVersion,string EntropyHex,DateTimeOffset CompletedAt);
+    long RuntimeVersion,string EntropyHex,DateTimeOffset CompletedAt)
+{
+    internal LocalRaidQuestRoles? QuestRoles {get;init;}
+    internal LocalRaidQuestFlags FiendwarConditions {get;init;}
+}
 public sealed record LocalRaidRewardCompletionRequest(LocalRaidSharedRuntime Runtime,byte StageIndex);
 public interface ILocalRaidSourceRewardCatalog
 {
@@ -190,8 +196,12 @@ public static partial class LocalRaidRewardRules
         var results=members.Select(m=>new LocalRaidRewardMemberResult(m,
             counters.Clears(m.Uid,phase.StageIndex,phase.CountScope==LocalRaidRewardCountScope.Cumulative),
             counters.DeathCounts.GetValueOrDefault(m.Uid),false,new([],new(),[]))).ToArray();
-        for(int i=0;i<results.Length;i++)results[i]=results[i] with {Eligible=phase.HasRewards&&results[i].ClearCount>=phase.MinimumClears,
-            SourceRankV1=RankV1(phase.Ranks,results[i].DeathCount)};
+        for(int i=0;i<results.Length;i++)
+        {
+            bool eligible=phase.HasRewards&&results[i].ClearCount>=phase.MinimumClears;
+            results[i]=results[i] with {Eligible=eligible,SourceRankV1=RankV1(phase.Ranks,results[i].DeathCount),
+                QuestFlags=eligible?LocalRaidPhaseQuestRules.Conditions(captured,results[i].Member.Uid):LocalRaidQuestFlags.None};
+        }
         var random=new FrozenRandom(entropyHex);var now=at;
         int hardCount=source is {RaidType:7,Mode:LocalRaidMode.Normal}?stage.Symbols.GetValueOrDefault(201):0;
         foreach(var pool in phase.Pools)

@@ -77,6 +77,12 @@ public static class Client110EquipmentCraftTests
         {
             yield return ("110CN C25 fusion recipes craft account boxes and open every C160 choice without an auction fee",
                 () => FusionRecipes(pvf, profile));
+            yield return ("110CN C25 complex recipes preserve one auction transfer and the wear binding on all abyss designs",
+                () => AbyssRecipes(pvf, profile));
+            yield return ("110CN C25 complex recipes keep all sea jar weights and check C27 pet capacity before drawing",
+                () => WithSeaJarPolicy(true, () => SeaJarRecipes(pvf, profile)));
+            yield return ("110CN C25 complex recipes refuse a sea jar before spending materials when a reward has expired",
+                () => WithSeaJarPolicy(false, () => ExpiredSeaJar(pvf, profile)));
             yield return ("110CN C430 actual PVF distinguishes fixed and one-entry random tickets from portable furnaces",
                 () => ForgeTicketResources(pvf, profile));
         }
@@ -92,7 +98,11 @@ public static class Client110EquipmentCraftTests
         if (File.Exists(pvf) && File.Exists(profile))
         {
             yield return ("110CN C25 fusion recipes roll back and preserve the selectable box after MySQL reconnect",
-                () => FusionRecipeStorage(pvf, profile));
+                () => RecipeStorage(pvf, profile, 10341767));
+            yield return ("110CN C25 complex recipes preserve the abyss weapon and trade proof through MySQL rollback and reconnect",
+                () => RecipeStorage(pvf, profile, 490030410));
+            yield return ("110CN C25 complex recipes roll back the sea jar and send one persisted C27 egg after MySQL reconnect",
+                () => WithSeaJarPolicy(true, () => RecipeStorage(pvf, profile, 7253)));
             yield return ("110CN B63 craft C1928 actual PVF card 3601 matches bead 2600295 and survives MySQL rollback and cold read",
                 () => PortableMythicStorage(pvf, profile));
             yield return ("110CN B19 workshop C25 changed retry count cannot charge more materials", () => WorkshopFrames(pvf, profile, Retry.Count));
@@ -157,18 +167,189 @@ public static class Client110EquipmentCraftTests
                 Check.Equal(1u, LocalItemRules.All(opened).Single(i => i.Template.TemplateId == reward.TemplateId).Count);
             }
         }
-        // 带起拍价的概率图、未知有限交易产物、默认升级图及特殊活动罐仍不能按普通配方制作。
-        foreach (uint id in new uint[] { 490024643, 490030410, 5210, 7253 })
+        // 带起拍价的概率图和默认升级图仍不能按普通配方制作。
+        foreach (uint id in new uint[] { 490024643, 5210 })
             Check.Throws<InvalidDataException>(() => catalog.ReadRecipe(id));
         return Task.CompletedTask;
     }
 
-    private static async Task FusionRecipeStorage(string pvf, string profile)
+    private static Task AbyssRecipes(string pvf, string profile)
     {
         using var provider = new PvfResourceProvider(pvf, profile, budgetPolicy: ResourceBudgetPolicy.Client110);
         var items = new LocalPvfItemTemplates(provider);
         var catalog = new LocalClient110WorkshopCatalog(provider, items, new(provider), new(provider));
-        var recipe = catalog.ReadRecipe(10341767);
+        var ids = Enumerable.Range(490030410, 756).Concat(Enumerable.Range(10344050, 755)).Append(10343897)
+            .Concat(Enumerable.Range(10350783, 756)).Select(id => (uint)id).ToArray();
+        items.Prepare(ids);
+        var definitions = ids.Select(catalog.ReadRecipe).ToArray();
+        var products = definitions.Select(d => d.Product.TemplateId).Distinct().ToArray();
+        Check.Equal(756, products.Length);
+        var mail = new LocalPlayerMailPolicy(provider, items);
+        var auction = new LocalAuctionCatalog(provider, mail);
+        auction.Prepare(products);
+        foreach (var recipe in definitions)
+        {
+            var first = recipe.TemplateId >= 490030410 ? (490029811u, 300u) : (10343719u, 900u);
+            Check.True(recipe.Materials.SequenceEqual([first, (10327283u, 900u)]));
+            Check.Equal(1u, recipe.ProductCount);
+            Check.True(items.BindsOnWear(recipe.Product));
+            Check.Equal(recipe.Product, auction.TradeTemplate(recipe.Product.TemplateId));
+            Check.True(auction.AuctionAttachment(recipe.Product.TemplateId) is
+                { TradeOnlyAuction: true, TradeLimit: 1, AccountAfterTrade: true, Rule: LocalMailAttachmentRule.TradeLimit });
+        }
+        var account = ReadyAccount();
+        var player = account.Selected! with { Job = 1 };
+        var sibling = player with { Id = 2, Name = "Sibling110", StorageSlot = 1 };
+        account = account with { Selected = player, Characters = [player, sibling] };
+        var now = DateTimeOffset.UtcNow;
+        long time = now.ToUnixTimeSeconds();
+        foreach (uint id in new uint[] { 490030585, 10344224, 10350957 })
+        {
+            var recipe = catalog.ReadRecipe(id);
+            Check.Equal(100313226u, recipe.Product.TemplateId);
+            var (material, count) = recipe.Materials[0];
+            var design = MakeStack(id, 65, 1) with { Template = items.Get(id)! };
+            var shards = MakeStack(material, 121, count) with { Template = items.Get(material)! };
+            var beryl = MakeStack(10327283, 122, 900) with { Template = items.Get(10327283)! };
+            var command = new LocalClient110RecipeCommand(1, 65, 1, design, recipe, 12345);
+            var missing = MakeAssets(account, 0, design, shards with { Count = count - 1 }, beryl);
+            Check.Throws<InvalidDataException>(() => LocalClient110RecipeEnchantExecutor.PlanRecipe(account, missing, command, now));
+            Check.True(LocalItemRules.All(missing).Any(i => LocalItemRules.Same(i, design)));
+            var before = MakeAssets(account, 0, design, shards, beryl);
+            var crafted = LocalClient110RecipeEnchantExecutor.PlanRecipe(account, before, command, now).Assets;
+            LocalAssetsRules.ValidateGameplayPlan(account, before, player, crafted);
+            var fresh = LocalItemRules.All(crafted).Single() with { InstanceId = Guid.NewGuid() };
+            Check.True(fresh.Attributes.TradeState is { Completed: 0, Limit: 1, AccountAfterTrade: true, BoundByWear: false });
+            Check.True(LocalPlayerTradeRules.OfferRejection(fresh, 1, mail, time)?.Contains("拍卖行") == true);
+            var assets = MakeAssets(account, 1000000, fresh) with { AccountCargoCapacity = 8 };
+            var send = new LocalPlayerMailSendCommand(1, sibling.Name, 0, [new(0, fresh.Slot, 100313226, 1)], "gift");
+            try
+            {
+                LocalPlayerMailRules.PlanToRecipient(account, assets, account with { Account = "other-account" },
+                    sibling.Id, send, mail, time, Guid.NewGuid());
+                throw new InvalidOperationException("Auction-only equipment crossed accounts by mail");
+            }
+            catch (LocalPlayerMailRejectedException error) { Check.Equal(LocalPlayerMailError.NotTradable, error.Error); }
+            var listing = LocalAuctionRules.List(account, assets, new(0, 0, fresh.Slot, 100313226, 1, 500000), auction, time);
+            var sold = LocalAuctionItemRules.Transfer(listing.Character.Gameplay.Auction.Listings.Single().Item!, auction, time);
+            Check.True(sold.Attributes.TradeState is { Completed: 1, Limit: 1, AccountAfterTrade: true, BoundByWear: false });
+            Check.Equal(fresh.Attributes with { TradeState = sold.Attributes.TradeState }, sold.Attributes);
+            Check.Bytes(fresh.Raw119.ToArray(), sold.Raw119.ToArray());
+            Check.Throws<InvalidDataException>(() => LocalAuctionItemRules.RequireTradable(sold, auction, time));
+            Check.Throws<InvalidDataException>(() => LocalAuctionItemRules.RequireTradable(
+                fresh with { Attributes = fresh.Attributes with { TradeState = null } }, auction, time));
+            LocalAssetMove Move(byte dest, ushort slot) => new(2, 0, fresh.Slot, 100313226, 1, dest, slot, 0, 0, uint.MaxValue, 0, 0);
+            foreach (var item in new[] { fresh, sold })
+            {
+                var bag = LocalItemRules.WithItems(assets, [item with { Location = 0, Slot = fresh.Slot }]);
+                var stored = LocalAssetsRules.PlanContainerMove(account, bag, Move(12, 0), templates: items).Next;
+                Check.Equal(item.Attributes, LocalItemRules.All(stored).Single().Attributes);
+                var worn = LocalAssetsRules.PlanContainerMove(account, bag, Move(3, item.Template.WornSlot), templates: items).Next;
+                var equipped = LocalItemRules.All(worn).Single();
+                Check.True(equipped.Attributes.TradeState is { Completed: 1, BoundByWear: true });
+                Check.Throws<InvalidDataException>(() => LocalAuctionItemRules.RequireTradable(equipped, auction, time));
+                var removed = LocalItemRules.WithItems(assets, [equipped with { Location = 0, Slot = fresh.Slot }]);
+                Check.Throws<InvalidDataException>(() => LocalAssetsRules.PlanContainerMove(account, removed, Move(12, 0), templates: items));
+            }
+        }
+        return Task.CompletedTask;
+    }
+
+    private static async Task WithSeaJarPolicy(bool disableFixed, Func<Task> run)
+    {
+        // 与 110CN 宿主初始化顺序一致，在构造资源目录之前设置期限模式。
+        var priorFixed = LocalFixedExpirationPolicy.DisableFixedExpirations;
+        var priorAll = LocalFixedExpirationPolicy.DisableAllItemExpirations;
+        var priorWire = LocalFixedExpirationPolicy.ExtendFixedExpirationsOnWire;
+        try
+        {
+            LocalFixedExpirationPolicy.DisableFixedExpirations = disableFixed;
+            LocalFixedExpirationPolicy.DisableAllItemExpirations = disableFixed;
+            LocalFixedExpirationPolicy.ExtendFixedExpirationsOnWire = disableFixed;
+            await run();
+        }
+        finally
+        {
+            LocalFixedExpirationPolicy.DisableFixedExpirations = priorFixed;
+            LocalFixedExpirationPolicy.DisableAllItemExpirations = priorAll;
+            LocalFixedExpirationPolicy.ExtendFixedExpirationsOnWire = priorWire;
+        }
+    }
+
+    private static Task ExpiredSeaJar(string pvf, string profile)
+    {
+        using var provider = new PvfResourceProvider(pvf, profile, budgetPolicy: ResourceBudgetPolicy.Client110);
+        var items = new LocalPvfItemTemplates(provider);
+        var catalog = new LocalClient110WorkshopCatalog(provider, items, new(provider), new(provider));
+        Check.Throws<InvalidDataException>(() => catalog.ReadRecipe(7253));
+        var lottery = new LocalPvfLotteryCatalog(provider);
+        Check.True(lottery.FindLottery(7254) is null);
+        Check.True(lottery.Unavailable[7254].Contains("expiry", StringComparison.Ordinal));
+        return Task.CompletedTask;
+    }
+
+    private static Task SeaJarRecipes(string pvf, string profile)
+    {
+        using var provider = new PvfResourceProvider(pvf, profile, budgetPolicy: ResourceBudgetPolicy.Client110);
+        var items = new LocalPvfItemTemplates(provider);
+        var catalog = new LocalClient110WorkshopCatalog(provider, items, new(provider), new(provider));
+        var recipe = catalog.ReadRecipe(7253);
+        Check.Equal((7250u, 20u), recipe.Materials.Single());
+        Check.Equal(7254u, recipe.Product.TemplateId);
+        var account = ReadyAccount();
+        var now = DateTimeOffset.UtcNow;
+        var map = MakeStack(7253, 65, 1) with { Template = items.Get(7253)! };
+        var pieces = MakeStack(7250, 121, 20) with { Template = items.Get(7250)! };
+        var request = new LocalClient110RecipeCommand(1, 65, 1, map, recipe);
+        var missing = MakeAssets(account, 0, map, pieces with { Count = 19 });
+        Check.Throws<InvalidDataException>(() => LocalClient110RecipeEnchantExecutor.PlanRecipe(account, missing, request, now));
+        var plan = LocalClient110RecipeEnchantExecutor.PlanRecipe(account, MakeAssets(account, 0, map, pieces), request, now);
+        var jar = LocalItemRules.All(plan.Assets).Single() with { InstanceId = Guid.NewGuid() };
+        Check.Equal(1u, jar.Count);
+        var bag = LocalItemRules.WithItems(plan.Assets, [jar]);
+        var lottery = new LocalPvfLotteryCatalog(provider);
+        var entries = lottery.FindLottery(7254)!.Gift.RandomPools.Single().Entries;
+        Check.Equal(687, entries.Length);
+        Check.Equal(100000L, entries.Sum(e => (long)e.Weight));
+        Check.Equal(12, entries.Count(e => LocalLotteryRules.IsPetEgg(e.Reward)));
+        var open = new LocalLotteryOpenCommand(2, jar.Slot);
+        LocalGiftBoxPlan Draw(ulong roll) => LocalLotteryRules.Plan(account, bag, open, lottery, now, total =>
+        {
+            Check.Equal(100000ul, total);
+            return roll;
+        });
+        Check.Equal(27665u, Draw(0).Rewards.Single().TemplateId);
+        Check.Equal(27687u, Draw(99999).Rewards.Single().TemplateId);
+        Check.Equal(10u, LocalItemRules.All(Draw(42117).Assets).Single(i => i.Template.TemplateId == 15).Count);
+        Check.Equal(30u, LocalItemRules.All(Draw(42118).Assets).Single(i => i.Template.TemplateId == 15).Count);
+        uint[] eggs = [63006, 63007, 63013, 63014, 63015, 63016, 63017, 63018, 63022, 63024, 63028, 63031];
+        for (int index = 0; index < eggs.Length; index++)
+        {
+            var drawn = Draw(54618ul + (ulong)index * 3750);
+            Check.True(!LocalItemRules.All(drawn.Assets).Any());
+            var pet = drawn.Character.Gameplay.SpecialAssets.Items.Single();
+            Check.Equal(eggs[index], pet.Template.TemplateId);
+            Check.True(pet is { Location: 7, Attributes.Binding: 1, Pet: { Level: 1, Satiety: 100, NativeSerial: 0 } });
+        }
+        var grant = LocalGiftSpecialRewards.Create(entries[674].Reward.SpecialProduct!, 0, now);
+        uint serial = 0;
+        var profileFull = LocalSpecialAssetsRules.PlanGrant(account.Selected!.Gameplay, Enumerable.Repeat(grant, 160).ToImmutableArray())
+            .MaterializeSpecialAssets(Guid.NewGuid, () => ++serial);
+        var full = account.Selected with { Gameplay = profileFull };
+        var blocked = account with { Selected = full, Characters = [full] };
+        int draws = 0;
+        Check.Throws<InvalidDataException>(() => LocalLotteryRules.Plan(blocked, bag, open, lottery, now, _ => { draws++; return 0; }));
+        Check.Equal(0, draws);
+        Check.True(LocalItemRules.Same(jar, LocalItemRules.All(bag).Single()));
+        return Task.CompletedTask;
+    }
+
+    private static async Task RecipeStorage(string pvf, string profile, uint designId)
+    {
+        using var provider = new PvfResourceProvider(pvf, profile, budgetPolicy: ResourceBudgetPolicy.Client110);
+        var items = new LocalPvfItemTemplates(provider);
+        var catalog = new LocalClient110WorkshopCatalog(provider, items, new(provider), new(provider));
+        var recipe = catalog.ReadRecipe(designId);
         items.Prepare([recipe.TemplateId]);
         await using var f = await QuestCinematicTests.Fixture.CreateMySql(Guid.NewGuid());
         var now = DateTimeOffset.UtcNow;
@@ -195,7 +376,23 @@ public static class Client110EquipmentCraftTests
         }
         await f.Reconnect(Guid.NewGuid());
         var rows = LocalItemRules.All(f.Assets);
-        Check.True(!rows.Any(i => i.Template.TemplateId is 10341767 or 10336284 or 10309021 or 10327283));
+        Check.True(!rows.Any(i => i.Template.TemplateId == designId || recipe.Materials.Any(m => m.TemplateId == i.Template.TemplateId)));
+        if (designId == 7253)
+        {
+            await SeaJarStorage(provider, f);
+            return;
+        }
+        if (designId == 490030410)
+        {
+            var abyssWeapon = rows.Single(i => i.Template.TemplateId == 101040730);
+            Check.Equal(recipe.Product, abyssWeapon.Template);
+            Check.True(abyssWeapon.Attributes.TradeState is { Completed: 0, Limit: 1, AccountAfterTrade: true, BoundByWear: false });
+            Check.Equal(1u, abyssWeapon.Attributes.QualitySeed);
+            var auction = new LocalAuctionCatalog(provider, new LocalPlayerMailPolicy(provider, items));
+            auction.Prepare([101040730]);
+            LocalAuctionItemRules.RequireTradable(abyssWeapon, auction, now.ToUnixTimeSeconds());
+            return;
+        }
         var box = rows.Single(i => i.Template.TemplateId == 10341761);
         Check.Equal(1u, box.Count);
         var gifts = new LocalPvfGiftBoxCatalog(provider);
@@ -209,16 +406,59 @@ public static class Client110EquipmentCraftTests
         Check.True(!LocalItemRules.All(opened).Any(i => i.InstanceId == box.InstanceId));
     }
 
+    private static async Task SeaJarStorage(PvfResourceProvider provider, QuestCinematicTests.Fixture f)
+    {
+        var lottery = new LocalPvfLotteryCatalog(provider);
+        var jar = LocalItemRules.All(f.Assets).Single(i => i.Template.TemplateId == 7254);
+        var open = new LocalLotteryOpenCommand(22, jar.Slot);
+        var plan = LocalLotteryRules.Plan(f.Account, f.Assets, open, lottery, DateTimeOffset.UtcNow, _ => 54618);
+        var facts = await f.ReadFactsAsync();
+        using (await f.AssetsStore.PrepareGameplayChangeAsync(f.Account, f.Assets, plan.Character, plan.Assets, default)) { }
+        Check.Equal(facts, await f.ReadFactsAsync());
+        int draws = 0;
+        var executor = new LocalLotteryExecutor(f.AssetsStore, lottery, new FoundationExecutor(), random: _ => { draws++; return 54618; });
+        await using var session = new GameSession(8, new WorkshopOwner { Fixture = f, Inner = executor });
+        await f.Reconnect(session.Id);
+        await session.SubmitAsync(new ObserveFrameCommand("WorkshopBootstrap"));
+        var frames = new List<WirePacket>();
+        var context = new RouteContext(session, (raw, _) =>
+        {
+            frames.Add(PacketCodec.Decode(raw, TransportKind.Game, PacketDirection.ServerToClient));
+            return ValueTask.CompletedTask;
+        }, (_, _) => ValueTask.CompletedTask) { Client110Bridge = true };
+        var handler = Client110MallGiftModule.Routes([]).Single(r => r.Key.Opcode == 27).Value;
+        var packet = new WirePacket(TransportKind.Game, PacketDirection.ClientToServer, 1, 27, 22, false,
+            new PacketWriter(4).U16(0).U16(jar.Slot).Bytes(), []);
+        await handler.HandleAsync(packet, context, default);
+        f.Sync(session);
+        var egg = f.Account.Selected!.Gameplay.SpecialAssets.Items.Single(i => i.Template.TemplateId == 63006);
+        Check.True(egg is { Location: 7, Pet.NativeSerial: > 0, Attributes.Binding: 1 });
+        Check.Bytes(Client110MallGiftPackets.LotteryAccepted188(jar.Slot, LocalSpecialAssetsModule.ItemView(egg)),
+            frames.Single(p => p.Class == 1 && p.Opcode == 27).Body);
+        Check.True(frames.Any(p => p.Class == 0 && p.Opcode == 13 && p.Body[0] == 7));
+        Check.True(frames.Any(p => p.Class == 0 && p.Opcode == Client110MallGiftPackets.CreaturesNoticeOpcode));
+        Check.True(frames.Any(p => p.Class == 0 && p.Opcode == Client110MallGiftPackets.PetSatietyNoticeOpcode));
+        Check.True(!LocalItemRules.All(f.Assets).Any(i => i.Template.TemplateId == 7254));
+        await handler.HandleAsync(packet, context, default);
+        Check.Equal(1, draws);
+        await f.Reconnect(Guid.NewGuid());
+        var loaded = f.Account.Selected!.Gameplay.SpecialAssets.Items.Single(i => i.Template.TemplateId == 63006);
+        Check.Equal(egg.InstanceId, loaded.InstanceId);
+        Check.Equal(egg.Pet, loaded.Pet);
+        Check.Bytes(egg.Core153.ToArray(), loaded.Core153.ToArray());
+    }
+
     private enum Retry { Count, Target, Late, Wrap }
 
     private sealed class WorkshopOwner : ICommandExecutor
     {
         public QuestCinematicTests.Fixture Fixture { get; set; } = null!;
+        public ICommandExecutor? Inner { get; init; }
         public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command, CommandContext context, CancellationToken token)
             => command is ObserveFrameCommand { Name: "WorkshopBootstrap" }
                 ? ValueTask.FromResult(new CommandEffect("WorkshopBootstrap",
                     new LocalSocialOutcome("Seeded", [Fixture.Account, Fixture.Assets, Fixture.Replay])))
-                : new LocalClient110RecipeEnchantExecutor(Fixture.AssetsStore, new FoundationExecutor())
+                : new LocalClient110RecipeEnchantExecutor(Fixture.AssetsStore, Inner ?? new FoundationExecutor())
                     .ExecuteAsync(command, context, token);
     }
 

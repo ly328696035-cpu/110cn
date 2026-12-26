@@ -1176,7 +1176,8 @@ public static partial class Client110BakalRaidModule
                 ? new BakalCardCompletion()
                 : null;
             raid.CardCompletion = completion;
-            long nowSec = _clock.GetUtcNow().ToUnixTimeSeconds();
+            var completedAt = _clock.GetUtcNow();
+            long nowSec = completedAt.ToUnixTimeSeconds();
             uint clearSeconds = (uint)Math.Clamp(nowSec - raid.StartedAtUnixSec, 1, _options.RaidDurationSeconds);
 
             if (raid.Members.Count > 0)
@@ -1237,15 +1238,17 @@ public static partial class Client110BakalRaidModule
             {
                 var member = rewardParticipants[i];
                 completion?.PendingSessions.Add(member.SessionId);
-                if (!IsRewardEligible(member) || deliveryPlayers[i].Cards.Count == 0)
+                if (!IsRewardEligible(member))
                     continue;
                 var items = deliveryPlayers[i].Cards
                     .Where(c => c.ItemId != 0 && c.Count != 0)
                     .Select(c => (c.ItemId, (uint)c.Count))
                     .ToImmutableArray();
-                if (items.IsDefaultOrEmpty)
-                    continue;
-                string deliveryKey = $"bakal-raid:{raid.WireRaidId}:{raid.StartedAtUnixSec}:flip:{member.CharacterId}";
+                var clear = new LocalBakalQuestClear(raid.WireRaidId, raid.StartedAtUnixSec, completedAt,
+                    member.CharacterId, raid.IsHard ? LocalRaidMode.Hard : LocalRaidMode.Normal,
+                    raid.Symbols[SymbolBakalAnger], raid.LeaderSessionId == member.SessionId, member.ReviveCount != 0,
+                    raid.LastActiveBuffId != Client110BakalRaidPackets.BuffIdNone, member.FirstBakalEncounter);
+                string deliveryKey = clear.DeliveryKey;
                 if (completion is not null && !_enqueuedDeliveryKeys.Contains(deliveryKey))
                     _pendingFlipRewardPresentations.Add(deliveryKey,
                         new(raid, completion, (member.Account, member.CharacterId)));
@@ -1255,7 +1258,7 @@ public static partial class Client110BakalRaidModule
                     MailSender: "机械崛起：巴卡尔攻坚战",
                     MailTitle: raid.IsHard ? "巴卡尔攻坚战（困难）通关翻牌奖励" : "巴卡尔攻坚战通关翻牌奖励",
                     MailBody: "已成功讨伐暴龙王巴卡尔，请查收通关翻牌奖励。",
-                    Items: items) { FlipRules = rules[i] });
+                    Items: items) { FlipRules = rules[i], BakalClear = clear });
             }
 
             if (completion is null)
@@ -1725,7 +1728,7 @@ public static partial class Client110BakalRaidModule
             LocalCommerceOwnerScope recipientScope,
             CancellationToken token)
         {
-            if (grant.Gold == 0 && grant.Items.All(item => item.Item1 == 0 || item.Item2 == 0))
+            if (grant.BakalClear is null && grant.Gold == 0 && grant.Items.All(item => item.Item1 == 0 || item.Item2 == 0))
                 return true;
             var draft = await PrepareRewardDraftAsync(context, grant, templates);
             if (draft is null) return false;
@@ -1736,7 +1739,7 @@ public static partial class Client110BakalRaidModule
                 bool preferDirectBag = grant.Gold == 0 && !string.Equals(grant.MailSender, "巴卡尔攻坚战竞拍", StringComparison.Ordinal);
                 var result = await context.Session.SubmitAsync(
                     new LocalSystemMailCommand(grant.DeliveryKey, draft, createdUnix, PreferDirectBag: preferDirectBag)
-                    { ExpectedScope = recipientScope },
+                    { ExpectedScope = recipientScope, BakalClear = grant.BakalClear },
                     token);
                 if (result.Outcome is LocalCommerceOutcome { Result: LocalCommerceStatus.MailDelivered } deliveredOutcome)
                 {
@@ -1763,7 +1766,8 @@ public static partial class Client110BakalRaidModule
             }
 
             if (requestedIds.Count == 0 && grant.Gold == 0)
-                return null;
+                return grant.BakalClear is null ? null
+                    : new LocalSystemMailDraft(grant.MailSender, grant.MailTitle, grant.MailBody, 0, []);
 
             if (requestedIds.Count > 0 && _prepareItems is not null)
             {

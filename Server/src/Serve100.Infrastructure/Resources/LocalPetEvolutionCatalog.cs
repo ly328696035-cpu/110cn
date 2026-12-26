@@ -114,15 +114,19 @@ public sealed class LocalPetEvolutionCatalog : ILocalPetEvolutionCatalog
         lock (_gate)
         {
             if (_sources.TryGetValue(sourceId, out var existing)) return existing is not null;
-            if (_sources.Count >= 4096) return false;
             string? path = _resources.OptionalIndex("stackable").GetValueOrDefault(sourceId);
-            if (path is null) { _sources[sourceId] = null; return false; }
+            if (path is null) return false; // Unknown IDs must not exhaust the cache of valid sources.
             try
             {
                 string text = _resources.Text(path);
-                if (!IsPetEvolutionScript(text)) { _sources[sourceId] = null; return false; }
+                if (!IsPetEvolutionScript(text)) return false;
                 var def = ParseSource(sourceId, text, _resources.Hash(path), _resources.BudgetPolicy.IsClient110);
-                // Ensure at least one input/output pair resolves to Pet items.
+                if (def.WeightedPet is { } pool)
+                {
+                    var equipment = _resources.OptionalIndex("equipment");
+                    if (pool.Inputs.Any(id => !equipment.ContainsKey(id))
+                        || pool.Outputs.Any(entry => !equipment.ContainsKey(entry.TemplateId))) return false;
+                }
                 foreach (var kv in def.Replacements)
                 {
                     if (!_resources.OptionalIndex("equipment").ContainsKey(kv.Key)
@@ -149,9 +153,14 @@ public sealed class LocalPetEvolutionCatalog : ILocalPetEvolutionCatalog
         {
             if (!IsCandidate(sourceId) || _sources[sourceId] is not { } definition)
                 throw new InvalidDataException("Pet evolution source is unavailable");
-            if (!definition.Replacements.TryGetValue(inputId, out uint outputId))
-                throw new InvalidDataException("Pet evolution target is not listed by this item");
-            foreach (uint id in new[] { inputId, outputId })
+            IEnumerable<uint> required;
+            if (definition.WeightedPet is { } pool && pool.Inputs.Contains(inputId))
+                required = pool.Outputs.Select(entry => entry.TemplateId).Prepend(inputId);
+            else if (definition.Replacements.TryGetValue(inputId, out uint outputId))
+                required = [inputId, outputId];
+            else throw new InvalidDataException("Pet evolution target is not listed by this item");
+            // Resolve the complete pool before any draw. Missing results never redistribute weight.
+            foreach (uint id in required)
             {
                 if (_targets.ContainsKey(id)) continue;
                 if (_targets.Count >= 32768) throw new InvalidDataException("Pet evolution target catalog exceeds its bound");
@@ -169,7 +178,8 @@ public sealed class LocalPetEvolutionCatalog : ILocalPetEvolutionCatalog
     {
         var script = new GiftResourceScript(text);
         var actions = script.Fields.Where(f => f.Name == "action type").Select(f => f.Value).ToArray();
-        if (actions.Any(a => a.StartsWith("`[change creature]`", StringComparison.Ordinal))) return true;
+        if (actions.Any(a => a.StartsWith("`[change creature]`", StringComparison.Ordinal)
+            || a.StartsWith("`[change creature random]`", StringComparison.Ordinal))) return true;
         return actions.Any(a => a.StartsWith("`[item change]`", StringComparison.Ordinal))
             && script.Fields.Any(f => f.Name is "transformation input" or "transformation output");
     }
@@ -183,6 +193,24 @@ public sealed class LocalPetEvolutionCatalog : ILocalPetEvolutionCatalog
         var actions = script.Fields.Where(f => f.Name == "action type").Select(f => f.Value).ToArray();
         var replacements = ImmutableDictionary.CreateBuilder<uint, uint>();
         bool resetLevel = false;
+        if (isClient110 && id == 2683091)
+        {
+            const string action = "`[change creature random]`";
+            if (actions is not [var entry] || !entry.StartsWith(action, StringComparison.Ordinal)
+                || GiftResourceScript.Integers(entry[action.Length..].Trim()) is not [63220, 2747871, 1, 6, .. var weights]
+                || weights.Length != 6 || weights.Contains(0u) || weights.Sum(w => (long)w) != 10000)
+                throw new InvalidDataException("Invalid Mini Female Slayer potential pool");
+            var results = weights.Select((weight, index) => (2747871u + (uint)index, weight)).ToImmutableArray();
+            return PetPool([63220], results);
+        }
+
+        LocalPetEvolutionDefinition PetPool(ImmutableHashSet<uint> inputs, ImmutableArray<(uint Id, uint Weight)> outputs)
+        {
+            var item = LocalPvfGiftItemTemplates.Parse(id, false, text, hash);
+            if (item.Kind != LocalItemKind.Stackable || item.FirstBagSlot != 65)
+                throw new InvalidDataException("Pet change requires an ordinary consumable");
+            return new(item, ImmutableDictionary<uint, uint>.Empty, false) { WeightedPet = new(inputs, outputs) };
+        }
 
         if (actions.Any(a => a.StartsWith("`[change creature]`", StringComparison.Ordinal)))
         {
@@ -221,6 +249,20 @@ public sealed class LocalPetEvolutionCatalog : ILocalPetEvolutionCatalog
                         if (outNums[i] == 0 || outNums[i + 1] == 0 || !outputIds.Add(outNums[i]))
                             throw new InvalidDataException("Equipment transformation output identity or weight is malformed");
                         eqOutputs.Add((outNums[i], outNums[i + 1]));
+                    }
+                    if (isClient110 && id is 490017539 or 490017540 or 490017546 or 490017547)
+                    {
+                        // Treasure Islands tickets select temporary pets, not ordinary equipment.
+                        // Both the input and reward sets are explicit; the advanced pool sums to 91.
+                        uint destination = id switch { 490017539 => 400990519, 490017540 => 400990520, _ => 0 };
+                        if (actions is not ["`[item change]`"] || inNums[0] != 1
+                            || !eqInputs.SetEquals(Enumerable.Range(400990504, 21).Select(n => (uint)n).Where(n => n != destination))
+                            || eqOutputs.Any(entry => entry.Item1 is < 400990504 or > 400990524)
+                            || eqOutputs.Sum(entry => (long)entry.Item2) > int.MaxValue
+                            || (destination != 0 ? eqOutputs.Count != 1 || eqOutputs[0].Item1 != destination
+                                : eqOutputs.Count != (id == 490017546 ? 21 : 9)))
+                            throw new InvalidDataException("Invalid Treasure Islands pet pool");
+                        return PetPool(eqInputs, eqOutputs.ToImmutable());
                     }
                     var convSource = LocalPvfGiftItemTemplates.Parse(id, false, text, hash);
                     if (convSource.Kind != LocalItemKind.Stackable || convSource.FirstBagSlot != 65)

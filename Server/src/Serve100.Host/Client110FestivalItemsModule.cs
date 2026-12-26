@@ -66,7 +66,6 @@ public static partial class Client110FestivalItemsModule
         Client110MonsterCollectionCatalog? monsterCollectionCatalog = null,
         bool skinStorageEnabled = false,
         Client110AttendanceEventCatalogData? attendanceCatalog = null,
-        Action<uint, uint>? preparePetEvolution = null,
         Client110GrowthSupportCatalogData? growthSupportCatalog = null,
         Client110NightmareCloisterCatalogData? nightmareCloisterCatalog = null,
         Client110ChnWeeklyMissionCatalogData? chnWeeklyMissionCatalog = null,
@@ -96,7 +95,7 @@ public static partial class Client110FestivalItemsModule
             [Client110FestivalItemsPackets.ItemActionOpcode] = new ItemAction507Handler(
                 battlePass, quests, unlockSpecialChannelQuests, battlePassExpCatalog, backgroundCatalog, epicOptionCrystalHandler, prepareAvatarConversion, preparePetSkin, monsterCollectionCatalog, skinStorageEnabled, attendanceCatalog, prepareEpicDesign, ridingPotions),
             [Client110FestivalItemsPackets.CashPackageOpenOpcode] = new CashPackage510Handler(catalog, commerce),
-            [Client110FestivalItemsPackets.PetEvolutionOpcode] = new PetEvolution874Handler(preparePetEvolution),
+            [Client110FestivalItemsPackets.PetEvolutionOpcode] = new PetEvolution874Handler(),
             [Client110FestivalItemsPackets.EquipmentEmblemOpcode] = new EquipmentEmblemHandler(quests, unlockSpecialChannelQuests),
             [Client110FestivalItemsPackets.EquipmentSocketOpcode] = new EquipmentSocketHandler(quests, unlockSpecialChannelQuests),
             [Client110FestivalItemsPackets.CollectBoxSelectOpcode] = collectHandler,

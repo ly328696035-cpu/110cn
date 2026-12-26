@@ -134,7 +134,6 @@ internal static class Client110GameplayRoutes
             monsterCollectionCatalog: monsterCollectionCatalog110,
             skinStorageEnabled: skinStorageStore110 is not null,
             attendanceCatalog: attendanceCatalog110,
-            preparePetEvolution: petEvo110 is null ? null : petEvo110.PrepareAny,
             growthSupportCatalog: growthSupportCatalog110,
             nightmareCloisterCatalog: nightmareCloisterCatalog110,
             chnWeeklyMissionCatalog: chnWeeklyMissionCatalog110,

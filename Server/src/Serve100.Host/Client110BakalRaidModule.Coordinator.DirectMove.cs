@@ -772,6 +772,8 @@ public static partial class Client110BakalRaidModule
                 }
             }
 
+            if (peerOutcome.Run is { } entered)
+                reservation?.RecordFollowerEncounter(peer, entered);
             captured.Add(EncodeNotice(26, 0, LocalPartyP2pPackets.Host(hostSlot)));
             captured.Add(EncodeNotice(27, 0, Client110DungeonPackets.DirectMoveN27(peerDirectMoveKeepStateMask)));
             await Client110DungeonModule.SendEntryCoreAsync(

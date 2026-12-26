@@ -108,6 +108,9 @@ public sealed partial class LocalRaidRecruiting
         bool phaseShared=UsesPhaseSharedCoinLimit(runtime.Reservation.Program,runtime.Stage,run.Prepared);
         var next=runtime with {Runs=runtime.Runs.SetItem(run.PartyId,revived),
             PhaseCoinsUsed=phaseShared?checked(runtime.PhaseCoinsUsed+1):runtime.PhaseCoinsUsed};
+        if(runtime.Stage.Scope.RaidType==7)
+            next=next with {Participation=runtime.Participation with
+                {OzmaCoinPayers=runtime.Participation.OzmaCoinPayers.Add(claim.Payer.Uid)}};
         // A completed debit resolves even after exact retirement. It must never rebind a replacement or resurrect an ended run.
         if(restoreLife)next=PlanRuntime(next,LocalRaidSharedRuntimeEventKind.Revival,run,revived,claim.Identity);
         return PublishRuntime(state,next,LocalRaidSharedRuntimeStatus.Revived,revived,revival:confirmed);

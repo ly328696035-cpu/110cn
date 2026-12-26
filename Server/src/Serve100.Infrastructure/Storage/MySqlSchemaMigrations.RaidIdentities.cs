@@ -16,13 +16,13 @@ internal static partial class MySqlSchemaMigrations
     }
 
     private static async Task ValidateRaidLedgerDefinitionAsync(MySqlConnection db,
-        MySqlTableDefinition legacy, bool anchorPresent, CancellationToken token)
+        MySqlTableDefinition legacy, MySqlTableDefinition[] definitions, bool anchorPresent, CancellationToken token)
     {
         if (anchorPresent && MySqlSchemaDefinition.RaidCharacterConstraint(legacy.Name) is not null)
         {
             try
             {
-                await MySqlSchemaValidator.ValidateTableAsync(db, MySqlSchemaDefinition.RaidTableWithIdentity(legacy), token);
+                await MySqlSchemaValidator.ValidateTableAsync(db, definitions.Single(table => table.Name == legacy.Name), token);
                 return;
             }
             catch (InvalidDataException) { /* A resumed migration can retain this exact legacy definition. */ }
@@ -31,7 +31,7 @@ internal static partial class MySqlSchemaMigrations
     }
 
     private static async Task UpgradeRaidCharacterIdentitiesAsync(MySqlConnection db,
-        IReadOnlyDictionary<string, (string Type, string? Engine)> present, int marked, bool preparing, CancellationToken token)
+        IReadOnlyDictionary<string, (string Type, string? Engine)> present, MySqlTableDefinition[] definitions, int marked, bool preparing, CancellationToken token)
     {
         if (marked >= 11 && !preparing || !present.ContainsKey("local_entry_accounts"))
             return;
@@ -53,7 +53,7 @@ internal static partial class MySqlSchemaMigrations
             string? constraint = MySqlSchemaDefinition.RaidCharacterConstraint(legacy.Name);
             if (constraint is null || !present.ContainsKey(legacy.Name))
                 continue;
-            var current = MySqlSchemaDefinition.RaidTableWithIdentity(legacy);
+            var current = definitions.Single(table => table.Name == legacy.Name);
             try
             {
                 await MySqlSchemaValidator.ValidateTableAsync(db, current, token);

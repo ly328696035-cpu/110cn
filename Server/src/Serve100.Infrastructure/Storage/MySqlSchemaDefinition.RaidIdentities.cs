@@ -25,7 +25,7 @@ internal static partial class MySqlSchemaDefinition
 
     internal static string CurrentRaidCharacterConstraint(string legacyConstraint) => legacyConstraint + "_identity";
 
-    internal static MySqlTableDefinition RaidTableWithIdentity(MySqlTableDefinition table)
+    internal static MySqlTableDefinition Format16RaidTableWithIdentity(MySqlTableDefinition table)
         => RaidCharacterConstraint(table.Name) is not { } constraint ? table : table with
         {
             CreateSql = table.CreateSql.Replace(constraint, CurrentRaidCharacterConstraint(constraint), StringComparison.Ordinal)

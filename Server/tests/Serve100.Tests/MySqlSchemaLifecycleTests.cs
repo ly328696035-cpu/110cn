@@ -61,7 +61,7 @@ internal static class MySqlSchemaLifecycleTests
             SELECT CONCAT(format_version, '/', (SELECT HEX(hotkeys) FROM local_entry_accounts WHERE account='cloud:17'),
                 '/', (SELECT COUNT(*) FROM local_account_client110_keys)) FROM s9a1_storage_state
             """, db);
-        Check.Equal("16/1BFF/0", Convert.ToString(await check.ExecuteScalarAsync(token)));
+        Check.Equal($"{MySqlSchemaMigrations.FormatVersion}/1BFF/0", Convert.ToString(await check.ExecuteScalarAsync(token)));
         await ReplaceGuard(other.Replace("4294967295", "4294967294", StringComparison.Ordinal));
         await Check.ThrowsAsync<InvalidDataException>(() =>
             MySqlSchemaMigrations.ValidateBusinessTablesAsync(db, upgraded.Modules, token));

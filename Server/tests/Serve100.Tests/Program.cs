@@ -1022,6 +1022,7 @@ internal static class Program
                 .Concat(Group(nameof(RaidInitializationFactoryTests),RaidInitializationFactoryTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(MySqlRaidTests),MySqlRaidTests.Cases()):[])
                 .Concat(suite=="full"?Group(nameof(MySqlRaidSchemaTests),MySqlRaidSchemaTests.Cases()):[])
+                .Concat(suite=="full"?Group(nameof(MySqlClient110RaidTypeSchemaTests),MySqlClient110RaidTypeSchemaTests.Cases()):[])
                 .Concat(Group(nameof(RaidCloudLobbyTests),RaidCloudLobbyTests.Cases()))
                 .Concat(Group(nameof(RaidSharedPrerequisiteTests),RaidSharedPrerequisiteTests.Cases()))
                 .Concat(Group(nameof(RaidSirocoSourceTests),RaidSirocoSourceTests.Cases()))

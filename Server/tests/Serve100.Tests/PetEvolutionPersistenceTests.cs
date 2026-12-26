@@ -353,6 +353,8 @@ internal static partial class PetEvolutionPersistenceTests
         {
             yield return ("110CN C338 title imprint MySQL verifies both titles, materials, rollback and stale requests",
                 () => TitleImprint(pvf, profile));
+            yield return ("110CN C874 weighted pets MySQL 110CN actual pools rollback replay and cold restore",
+                () => WeightedCreature110(pvf, profile));
             yield return ("110CN C874 same-template MySQL Sirocco and rainbow conversions respect PVF weights and consume once",
                 () => SameTemplateConversions(pvf, profile));
             yield return ("110CN C874 Autumn aura ticket MySQL rollback and bag verification",

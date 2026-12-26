@@ -27,6 +27,9 @@ public sealed record LocalRaidSharedParticipation(
 {
     public ImmutableDictionary<LocalRaidSharedClearKey,LocalRaidSharedClearEvidence> ClearEvidence {get;init;}
         =ImmutableDictionary<LocalRaidSharedClearKey,LocalRaidSharedClearEvidence>.Empty;
+    internal bool RoxyKilled {get;init;}
+    internal ImmutableHashSet<ushort> OzmaRestrictedEntrants {get;init;}=[];
+    internal ImmutableHashSet<ushort> OzmaCoinPayers {get;init;}=[];
     public static LocalRaidSharedParticipation Empty {get;}=new([],[],[],[]);
     public uint Clears(ushort uid,byte stage,bool cumulative)=>cumulative
         ?checked((uint)PhaseClears.Where(p=>p.Key<=stage).Sum(p=>(long)p.Value.GetValueOrDefault(uid)))
@@ -158,8 +161,13 @@ public sealed partial class LocalRaidRecruiting
         var expectedDeaths=count.DeathCycles.GroupBy(pair=>pair.Key.Uid).ToDictionary(group=>group.Key,
             group=>checked((uint)group.Sum(pair=>(long)pair.Value)));
         if(expectedDeaths.Count!=count.DeathCounts.Count||expectedDeaths.Any(pair=>count.DeathCounts.GetValueOrDefault(pair.Key)!=pair.Value))return false;
-        if(before is null)return count.ClearedRuns.IsEmpty&&count.PhaseClears.IsEmpty&&count.DeathCounts.IsEmpty&&count.DeathCycles.IsEmpty;
+        if(!count.OzmaRestrictedEntrants.IsSubsetOf(roster)||!count.OzmaCoinPayers.IsSubsetOf(roster))return false;
+        if(before is null)return count.ClearedRuns.IsEmpty&&count.PhaseClears.IsEmpty&&count.DeathCounts.IsEmpty&&count.DeathCycles.IsEmpty
+            &&!count.RoxyKilled&&count.OzmaRestrictedEntrants.IsEmpty&&count.OzmaCoinPayers.IsEmpty;
         return before.Participation.ClearedRuns.IsSubsetOf(count.ClearedRuns)
+            &&(!before.Participation.RoxyKilled||count.RoxyKilled)
+            &&before.Participation.OzmaRestrictedEntrants.IsSubsetOf(count.OzmaRestrictedEntrants)
+            &&before.Participation.OzmaCoinPayers.IsSubsetOf(count.OzmaCoinPayers)
             &&before.Participation.ClearEvidence.All(pair=>ReferenceEquals(pair.Value,count.ClearEvidence.GetValueOrDefault(pair.Key)))
             &&before.Participation.PhaseClears.All(p=>p.Value.All(m=>(count.PhaseClears.GetValueOrDefault(p.Key)?.GetValueOrDefault(m.Key)??0)>=m.Value))
             &&before.Participation.DeathCounts.All(p=>count.DeathCounts.GetValueOrDefault(p.Key)>=p.Value)

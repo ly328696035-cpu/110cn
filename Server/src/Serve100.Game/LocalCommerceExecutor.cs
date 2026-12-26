@@ -74,6 +74,7 @@ public sealed record LocalSystemMailCommand(string DeliveryKey,LocalSystemMailDr
 {
     public LocalCommerceOwnerScope? ExpectedScope { get; init; }
     public Client110PendingMail? PendingMail { get; init; }
+    public LocalBakalQuestClear? BakalClear { get; init; }
 }
 public sealed record LocalGoldDebitCommand(string DeliveryKey,uint Amount,string Reason="") : LocalCommerceCommand(0)
 {
@@ -989,11 +990,18 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                             || pending.DeliveryKey != delivery.DeliveryKey || pending.PreferDirectBag != delivery.PreferDirectBag
                             || pending.Draft != delivery.Draft))
                         return Failure(LocalCommerceStatus.LeaseLost, "Pending reward recipient or input changed");
+                    if (delivery.BakalClear is { } bakal)
+                    {
+                        if (!delivery.PreferDirectBag || delivery.ExpectedScope is null || delivery.PendingMail is not null || delivery.Draft.Gold != 0)
+                            throw new InvalidDataException("Bakal progress requires the scoped raid flip delivery");
+                        bakal.Validate(character.Id, delivery.DeliveryKey);
+                    }
                     string directReceiptKey=$"direct-reward:{delivery.DeliveryKey}";
                     if(before.Receipts.TryGetValue(directReceiptKey,out var direct))
                     {
                         if(delivery.Draft.Attachments.IsDefault||delivery.Draft.Attachments.Length>100
-                            ||direct.Input!="{}"&&direct.Input!=DirectRewardInput(delivery.Draft))
+                            ||direct.Input!="{}"&&direct.Input!=DirectRewardInput(delivery.Draft)
+                            ||delivery.BakalClear is not null&&direct.Result!=JsonSerializer.Serialize(delivery.BakalClear))
                             throw new InvalidDataException("Delivery key belongs to a different direct reward");
                         long priorMail=character.Gameplay.Mailbox.DeliveryReceipts.GetValueOrDefault(delivery.DeliveryKey)?.MailId??0;
                         return new("LocalCommerce",new LocalCommerceOutcome(LocalCommerceStatus.MailDelivered,account,before,MailId:priorMail));
@@ -1069,6 +1077,11 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     {
                         Expired=expiredRewards.Select(x=>new { x.TemplateId,x.Count,x.Deadline })
                     });
+                    if (delivery.BakalClear is { } clear)
+                    {
+                        nextCharacter = LocalBakalQuestRules.Apply(nextCharacter, clear);
+                        deliveredResult = JsonSerializer.Serialize(clear);
+                    }
                     currentAssets=LocalReceiptChanges.Add(currentAssets,new(directReceiptKey,DirectRewardInput(delivery.Draft),deliveredResult));
                     next=currentAssets;status=LocalCommerceStatus.MailDelivered;break;
                 case LocalGoldDebitCommand goldDebit:

@@ -37,6 +37,8 @@ internal static partial class MySqlSchemaMigrations
         if(beforeQuickChat)definitions=definitions.Where(table=>table!=MySqlSchemaDefinition.QuickChat).ToArray();
         var expected = definitions.Select(table => table.Name).Append(StateTable.Name).Append(CloudAccountSchema.TableName).Append(MySqlSchemaDefinition.QuickChat.Name).Concat(MySqlSchemaDefinition.Format5Tables.Select(table=>table.Name)).ToHashSet(StringComparer.Ordinal);
         var present = await MySqlSchemaValidator.ReadTablesAsync(db, token);
+        if (version < 17)
+            await ResolveRaidTypeDefinitionsAsync(db, present, definitions, version, token);
         if (version < 11 && !present.ContainsKey(MySqlSchemaDefinition.RaidCharacterIdentities.Name))
             definitions = MySqlSchemaDefinition.BeforeRaidCharacterIdentities(definitions);
         expected.Add(MySqlSchemaDefinition.AssetIdentityLookup.Name);

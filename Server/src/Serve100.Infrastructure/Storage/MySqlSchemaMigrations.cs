@@ -18,7 +18,7 @@ internal sealed record MySqlStorageState(Guid DatabaseId, string Modules, MySqlS
 
 internal static partial class MySqlSchemaMigrations
 {
-    internal const int FormatVersion = 16;
+    internal const int FormatVersion = 17;
     private static readonly string[] ModuleOrder = ["foundation", "counter", "adjustment", "local-entry", CloudAccountSchema.Module];
     internal static readonly MySqlTableDefinition StateTable = new("s9a1_storage_state", """
         CREATE TABLE `s9a1_storage_state` (
@@ -105,6 +105,16 @@ internal static partial class MySqlSchemaMigrations
             int marked = await ReadFormatVersionAsync(db, token);
             if (marked < FormatVersion && state.Phase == MySqlStoragePhase.Active && !activeCloudOnly)
                 throw new InvalidDataException("The older local-entry schema requires explicit stopped database maintenance");
+            if (marked < 17)
+            {
+                await ResolveRaidTypeDefinitionsAsync(db, present, definitions, marked, token);
+                if (marked == 16 && state.Phase != MySqlStoragePhase.Preparing)
+                {
+                    // A complete v16 catalog needs no earlier upgrade or repair.
+                    await PublishClient110RaidTypesAsync(db, definitions, token);
+                    return state;
+                }
+            }
             await UpgradeCloudAccountsV2Async(db, present, token);
             await UpgradeArcherCharactersAsync(db, present, token);
             await UpgradeBlackDiamondPremiumAsync(db, present, token);
@@ -115,7 +125,7 @@ internal static partial class MySqlSchemaMigrations
                 await UpgradeAccountMaterialsAsync(db, present, deferEarlierLayouts: marked < 14, token);
             await UpgradeWeiyangInventoriesAsync(db,present,token);
             await UpgradeGuildAsync(db,present,state.Phase==MySqlStoragePhase.Preparing,token);
-            if (marked < FormatVersion || state.Phase == MySqlStoragePhase.Preparing)
+            if (marked < 16 || state.Phase == MySqlStoragePhase.Preparing)
             {
                 await UpgradeExtendedCargoAsync(db, present, token);
                 await UpgradeExtendedCargoCapacityAsync(db, present, token);
@@ -130,7 +140,7 @@ internal static partial class MySqlSchemaMigrations
             await UpgradeReceiptDigestsAsync(db, present, preRaidDefinitions, state.Phase == MySqlStoragePhase.Preparing, token);
             await UpgradeReceiptGenerationsAsync(db, present, preRaidDefinitions, state.Phase == MySqlStoragePhase.Preparing, token);
             present = await MySqlSchemaValidator.ReadTablesAsync(db, token);
-            await UpgradeRaidLedgersAsync(db,present,marked,state.Phase==MySqlStoragePhase.Preparing,activeCloudOnly,token);
+            await UpgradeRaidLedgersAsync(db,present,definitions,marked,state.Phase==MySqlStoragePhase.Preparing,activeCloudOnly,token);
             var rental=MySqlSchemaDefinition.RentalBalance;
             if(!present.ContainsKey(rental.Name)&&activeCloudOnly)
             {
@@ -163,7 +173,7 @@ internal static partial class MySqlSchemaMigrations
             await UpgradeInventoryAuditAsync(db,present,beforeAudit,state.Phase,activeCloudOnly,token);
             present = await MySqlSchemaValidator.ReadTablesAsync(db, token);
             await UpgradeClient110OptionsAsync(db,present,beforeClient110Options,state.Phase,activeCloudOnly,token);
-            await UpgradeRaidCharacterIdentitiesAsync(db, present, marked, state.Phase == MySqlStoragePhase.Preparing, token);
+            await UpgradeRaidCharacterIdentitiesAsync(db, present, definitions, marked, state.Phase == MySqlStoragePhase.Preparing, token);
             present = await MySqlSchemaValidator.ReadTablesAsync(db, token);
             var keys=MySqlSchemaDefinition.Client110Keys;
             if(state.Phase!=MySqlStoragePhase.Preparing && marked<16)
@@ -213,6 +223,8 @@ internal static partial class MySqlSchemaMigrations
             await ExecuteAsync(db,"UPDATE s9a1_storage_state SET format_version=14 WHERE singleton=1 AND format_version=13",token);
             await ExecuteAsync(db,"UPDATE s9a1_storage_state SET format_version=15 WHERE singleton=1 AND format_version=14",token);
             await ExecuteAsync(db,"UPDATE s9a1_storage_state SET format_version=16 WHERE singleton=1 AND format_version=15",token);
+            if (await ReadFormatVersionAsync(db, token) == 16)
+                await PublishClient110RaidTypesAsync(db, definitions, token);
         }
         if (state.Phase != MySqlStoragePhase.Preparing)
             return state;
@@ -262,12 +274,19 @@ internal static partial class MySqlSchemaMigrations
             if(Convert.ToInt32(await version.ExecuteScalarAsync(token))<FormatVersion)
                 throw new InvalidDataException("The recognized older schema requires explicit account schema maintenance before this writer can start.");
         }
+        await ValidateBusinessCatalogAsync(db, present, definitions, ordered.Contains("local-entry"), validateFateExchangeGuards, token);
+    }
+
+    private static async Task ValidateBusinessCatalogAsync(MySqlConnection db,
+        IReadOnlyDictionary<string, (string Type, string? Engine)> present,
+        MySqlTableDefinition[] definitions, bool localEntry, bool validateFateExchangeGuards, CancellationToken token)
+    {
         if (present.Count != definitions.Length + 1 || !present.ContainsKey(StateTable.Name))
             throw new InvalidDataException("The MySQL schema has missing or unexpected objects.");
         foreach (var table in definitions)
             await MySqlSchemaValidator.ValidateTableAsync(db, table, token);
-        if(ordered.Contains("local-entry"))await MySqlAuctionIndex.VerifyAsync(db,null,token);
-        if (validateFateExchangeGuards && ordered.Contains("local-entry"))
+        if(localEntry)await MySqlAuctionIndex.VerifyAsync(db,null,token);
+        if (validateFateExchangeGuards && localEntry)
         {
             await RequireGuildSequenceAsync(db,false,token);
             await EnsureFateExchangeGuardsAsync(db, createMissing: false, token);

@@ -1034,7 +1034,7 @@ public static partial class Client110FestivalItemsModule
 
     // ======================== C874 宠物进化/道具转化 (10B -> 6B ACK874) ========================
 
-    private sealed class PetEvolution874Handler(Action<uint, uint>? preparePetEvolution = null) : IFrameHandler
+    private sealed class PetEvolution874Handler : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)
         {
@@ -1056,14 +1056,6 @@ public static partial class Client110FestivalItemsModule
                 await SendAckAsync(context, Client110FestivalItemsPackets.PetEvolutionOpcode, packet.Sequence,
                     Client110FestivalItemsPackets.Rejected3B(22), token);
                 return new("Client110PetEvolutionRejected", "Unsupported transformation target container or identity");
-            }
-
-            if (preparePetEvolution is not null
-                && context.Session.Snapshot.Get<LocalAssetsSnapshot>() is { } snap
-                && LocalItemRules.All(snap).SingleOrDefault(r => r.Location == 0 && r.Slot == dto.SourceSlot) is { } src)
-            {
-                try { preparePetEvolution(src.Template.TemplateId, dto.TemplateId); }
-                catch (InvalidDataException) { }
             }
 
             var command = new LocalPetEvolutionCommand(packet.Sequence, dto.SourceSlot, 0, 0, 0, dto.List, dto.Slot)

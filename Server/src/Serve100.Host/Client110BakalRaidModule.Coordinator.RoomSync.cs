@@ -762,6 +762,9 @@ public static partial class Client110BakalRaidModule
                 }
 
                 long nowSec = _clock.GetUtcNow().ToUnixTimeSeconds();
+                if (reservation is null && dungeonId == BakalPalaceDungeonId && !raid.PalaceEnteredOnce
+                    && currentRun?.Definition?.Id == BakalPalaceDungeonId)
+                    member!.FirstBakalEncounter = true;
                 bool wasInPalace = reservation is not null
                     ? reservation.LeftPalace
                     : party.ActiveDungeonId == BakalPalaceDungeonId;

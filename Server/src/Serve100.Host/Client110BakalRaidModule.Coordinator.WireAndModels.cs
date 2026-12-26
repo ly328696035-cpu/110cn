@@ -1454,6 +1454,7 @@ public static partial class Client110BakalRaidModule
             public uint RetreatOrDeathPenaltyCount { get; set; }
             public long RevivalPenaltyAvailableUnixSec { get; set; }
             public uint ReviveCount { get; set; }
+            public bool FirstBakalEncounter { get; set; }
             public long LastDeathUnixSec { get; set; }
             public long NextReviveAllowedUnixSec { get; set; }
             public uint RemainingPotionCount { get; set; } = 10u;
@@ -2074,6 +2075,7 @@ public static partial class Client110BakalRaidModule
                     m.RetreatOrDeathPenaltyCount = 0;
                     m.RevivalPenaltyAvailableUnixSec = 0;
                     m.ReviveCount = 0;
+                    m.FirstBakalEncounter = false;
                     m.LastDeathUnixSec = 0;
                     m.NextReviveAllowedUnixSec = 0;
                     m.RemainingPotionCount = maxPotionCount;

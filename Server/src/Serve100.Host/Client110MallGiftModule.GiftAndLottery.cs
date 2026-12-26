@@ -293,7 +293,11 @@ public static partial class Client110MallGiftModule
                 throw new ProtocolException("Lottery account owner is retired");
 
             byte[] reply;
-            if (outcome.Result == LocalLotteryStatus.Opened)
+            if (outcome is { Result: LocalLotteryStatus.Opened, PetReward: { } egg })
+            {
+                reply = Client110MallGiftPackets.LotteryAccepted188(request.SourceSlot, LocalSpecialAssetsModule.ItemView(egg));
+            }
+            else if (outcome.Result == LocalLotteryStatus.Opened)
             {
                 var reward = outcome.Reward ?? throw new ProtocolException("Lottery commit omitted its actual reward");
                 if (!LocalLotteryRules.SupportsReward(reward.Template) || reward.Location != 0)
@@ -315,7 +319,11 @@ public static partial class Client110MallGiftModule
 
             await SendAckAsync(context, Client110MallGiftPackets.LotteryOpcode, packet.Sequence, reply, token);
             if (outcome.Assets is { } assets)
+            {
                 await Client110AssetsSkillsModule.ProjectOrdinaryBagChange110Async(context, packet.Sequence, beforeAssets, assets, token);
+                if (outcome.PetReward is not null)
+                    await ProjectPetContainerAsync(context, packet.Sequence, outcome.Account.Selected!, assets, token);
+            }
 
             await context.RecordResultAsync("Client110Lottery" + outcome.Result, JsonSerializer.Serialize(new
             {

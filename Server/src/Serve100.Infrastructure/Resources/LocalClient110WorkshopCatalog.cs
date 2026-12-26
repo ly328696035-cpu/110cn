@@ -5,9 +5,11 @@ using Serve100.Game;
 namespace Serve100.Infrastructure.Resources;
 
 public sealed class LocalClient110WorkshopCatalog(PvfResourceProvider resources, LocalPvfItemTemplates templates,
-    LocalExpertJobCatalog experts, LocalEquipmentCraftCatalog equipment)
+    LocalExpertJobCatalog experts, LocalEquipmentCraftCatalog equipment, LocalCommerceCatalog? commerce = null)
 {
     private readonly CommerceResourceTexts _texts = new(resources);
+    private readonly ILocalLotteryCatalog _lottery = (ILocalLotteryCatalog?)commerce ?? new LocalPvfLotteryCatalog(resources);
+    private const uint SeaTreasureMap = 7253;
 
     private static readonly HashSet<string> RecipeFields = new(StringComparer.Ordinal)
     {
@@ -28,7 +30,7 @@ public sealed class LocalClient110WorkshopCatalog(PvfResourceProvider resources,
             || script.Section("usable job") != "`[all]`"
             || script.Section("need skill").Length != 0
             || script.Section("maintain ability") is not ("" or "`normal`")
-            || !script.Fields.All(field => RecipeFields.Contains(field.Name)))
+            || !script.Fields.All(field => RecipeFields.Contains(field.Name) || id == SeaTreasureMap && field.Name == "stack limit"))
             throw new InvalidDataException("Unsupported ordinary recipe resource");
         var materials = ReadPairs(script.Section("input item")).Concat(ReadPairs(script.Section("need material")))
             .GroupBy(row => row.Id).Select(group => (group.Key, group.Aggregate(0u, (count, row) => checked(count + row.Count))))
@@ -45,6 +47,13 @@ public sealed class LocalClient110WorkshopCatalog(PvfResourceProvider resources,
             throw new InvalidDataException("Recipe requires unsupported material or result state");
         var productPath = _texts.Resolve(template.Kind == LocalItemKind.Stackable ? "stackable" : "equipment", product.Id);
         var productScript = new GiftResourceScript(_texts.Text(productPath));
+        // 藏宝图只有在同版开罐目录已能完整解析普通物品和宠物蛋时才允许制作。
+        if (id == SeaTreasureMap && (!uint.TryParse(script.Section("stack limit"), NumberStyles.None, CultureInfo.InvariantCulture,
+                out var limit) || limit == 0 || templates.Get(id)?.StackLimit != limit
+            || product.Id != LocalLotteryRules.SeaJar || product.Count != 1
+            || _lottery.FindLottery(product.Id)?.Gift is not { Client110Verified: true } jar
+            || !LocalItemRules.SameBoxSourceTemplate(template, jar.Template)))
+            throw new InvalidDataException("Sea treasure map requires a complete matching lottery");
         // 机械崛起自选礼盒图纸的起拍价只用于拍卖展示，不是制作费用，也不授予交易权限。
         if (script.Fields.Any(field => field.Name == "bidding start price")
             && (!uint.TryParse(script.Section("bidding start price"), NumberStyles.None, CultureInfo.InvariantCulture, out var price)

@@ -85,6 +85,8 @@ public static partial class Client110BakalRaidTests
             ?? @"C:\Games\110CN\analysis-20261123\startup-recovery\resource-material-scan-20261123-192026\Client110Profile.json";
         if (File.Exists(pvf) && File.Exists(profile))
         {
+            yield return ("110CN Bakal quest MySQL settlement conditions, first palace, rollback, reconnect and delayed delivery",
+                () => BakalQuestSettlement(pvf, profile));
             yield return ("110CN Bakal native PVF flip pools, smart weapons and delivery",
                 () => NativeFlipRewards(pvf, profile));
             yield return ("110CN Bakal native monster buffs vary by spawn and match the hard raid board and clear grant",
@@ -904,6 +906,8 @@ public static partial class Client110BakalRaidTests
                 ImmutableDictionary<ushort, LocalActiveQuest>.Empty,
                 ImmutableDictionary<ushort, byte>.Empty),
             Initialized: true);
+        var accepted = new LocalActiveQuest(SampleHash, [1], []) { RaidAcceptedAt = DateTimeOffset.UtcNow.AddMinutes(-5) };
+        profile = profile with { Quests = profile.Quests with { Active = profile.Quests.Active.Add(21390, accepted) } };
         var character = new LocalCharacter(
             Id: 1001, StorageSlot: 0, Name: "BakalWinner", Job: 0, Level: 110,
             Created: 1700000000, Revision: 1, Stats: stats,
@@ -1004,6 +1008,7 @@ public static partial class Client110BakalRaidTests
             await coordinator.FlushPendingRewardsIfReadyAsync(town, 0, CancellationToken.None);
             Check.Equal(1, outbound.Count(frame => frame.Class == 0 && frame.Opcode == 14));
             Check.Equal(197u, LocalItemRules.All(store.CurrentAssets).Single(row => row.Template.TemplateId == 10336284u).Count);
+            Check.True(store.Account.Selected!.Gameplay.Quests.Active[21390].Remaining is [0]);
             return;
         }
 
@@ -1011,6 +1016,8 @@ public static partial class Client110BakalRaidTests
         var flipFrames = await SendAsync(Client110BakalRaidPackets.SelectRewardCardOpcode, [0, 0], 4);
         Check.True(preparedIds.Contains(10336284u), "PrepareItems must be invoked for flip reward items");
         Check.Equal(0, store.Account.Selected!.Gameplay.Mailbox.Mails.Length);
+        var guide = store.Account.Selected!.Gameplay.Quests.Active[21390];
+        Check.True(guide.Remaining is [0] && store.CurrentAssets.Receipts.ContainsKey(guide.Receipts.Single()));
         var bagAfterFlip = LocalItemRules.All(store.CurrentAssets);
         if (native is not null)
         {

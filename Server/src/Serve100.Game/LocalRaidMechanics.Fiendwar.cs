@@ -46,6 +46,10 @@ public sealed record FiendwarDomainSnapshot(
     uint NextEntityId,
     ulong NextBattleSeq)
 {
+    // WarningAreas drives the transient UI. Quest 7004 needs to remember every
+    // warning of the allied base even after the enemy is removed.
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool BaseWarned { get; init; }
     public ImmutableHashSet<Guid> PendingOverrunRunIds { get; init; } = ImmutableHashSet<Guid>.Empty;
 }
 
@@ -382,7 +386,11 @@ public static class FiendwarDomainPlanner
                 break;
             }
             case StageFiendwarWarningEnemy warn:
-                next = next with { WarningAreas = next.WarningAreas.Add(warn.AreaIndex) };
+                next = next with
+                {
+                    WarningAreas = next.WarningAreas.Add(warn.AreaIndex),
+                    BaseWarned = next.BaseWarned || warn.AreaIndex == baseArea
+                };
                 break;
             case StageFiendwarDeleteMonster del:
             {

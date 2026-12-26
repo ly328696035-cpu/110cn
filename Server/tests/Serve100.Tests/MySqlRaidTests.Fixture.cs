@@ -10,6 +10,12 @@ internal static partial class MySqlRaidTests
     {
         if(Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is {Length:>0} pvf)
         {
+            yield return("110CN A02 Prey and Fiendwar settlement evidence and protections",()=>PreyAndFiendwar(pvf));
+            yield return("110CN A02 special conditions distinguish leaders, clear, kill, entry, death, coin and chaos",SpecialRaidConditions);
+            yield return("110CN A02 MySQL special conditions Siroco Q8729-Q8733 committed roles and skips",()=>SpecialRaidClaims(pvf,6));
+            yield return("110CN A02 MySQL special conditions Ozma Q7028 Q7029 Q7031 Q7033 Q12435 both phases",()=>SpecialRaidClaims(pvf,7));
+            foreach(byte type in new byte[]{0,1,2,3})
+                yield return($"110CN A02 MySQL source raid {type} admission, phases and title claims",()=>SourceRaidClaims(pvf,type));
             yield return("110CN A02 MySQL quest9165 needs the matching item use including after upgrade",()=>Client110Action(pvf,9165));
             yield return("110CN A02 MySQL quest9165 validates use before in-dungeon hand-in",()=>Client110Action(pvf,9165,dungeon:true));
             yield return("110CN A02 MySQL quest8728 requires thirty Siroco normal or hard final settlements",()=>Client110Action(pvf,8728));
@@ -90,7 +96,7 @@ internal static partial class MySqlRaidTests
         private readonly List<GameSession> _sessions=[];
         public static LocalItemTemplate Ticket=>new(501,LocalItemKind.Stackable,57,104,ushort.MaxValue,100,0,1,1,new('C',64));
         public static async Task<Fixture> Create(int count,Func<StageProgram,ILocalRaidSourceRewardCatalog>? rewardFactory=null,bool weeklyTicket=false,bool twoStages=false,
-            Client110ChnWeeklyMissionCatalogData? weekly=null,byte? client110Raid=null)
+            Client110ChnWeeklyMissionCatalogData? weekly=null,byte? client110Raid=null,SourceRoster? roster=null)
         {
             var started=weeklyTicket?DateTimeOffset.UtcNow:new DateTimeOffset(2026,11,13,0,0,0,TimeSpan.Zero);
             var database=await MySqlTestDatabase.CreateAsync();
@@ -102,6 +108,7 @@ internal static partial class MySqlRaidTests
             var lobby=ozma
                 ?new LocalRaidLobbyDefinition(7,76,100,12829,new(98,1,800,200,5),new(98,2,900,260,5),767,768,1,12,true,false,new('D',64)){MaximumParties=3,NormalEntryCosts=[new(501,1)]}
                 :new LocalRaidLobbyDefinition(6,67,95,8935,new(83,1,820,200,5),new(83,2,900,260,5),767,768,1,16,false,false,new('D',64)){MaximumParties=8,NormalEntryCosts=[new(501,1)]};
+            if(roster is not null)lobby=roster.Lobby;
             for(int index=1;index<=count;index++)
             {
                 var session=new GameSession(8,new Idle());sessions.Add(session);LocalAccountSnapshot account;
@@ -115,7 +122,8 @@ internal static partial class MySqlRaidTests
                 using(var select=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.TownReady,Selected=account.Characters[0]},false,default)){select.Commit();account=select.Proposed;}
                 var assets=await store.ReadAssetsAsync(account,default);
                 var ticket=weeklyTicket?LocalGiftBoxRules.Grant(Ticket with {PvfGiftItem=true,WeeklyDeletionDay=6},3,started):new LocalAssetGrant(Ticket,3,new(0,0));
-                var grant=LocalAssetsRules.PlanGrant(account,assets,ticket);
+                var grant=roster is null?LocalAssetsRules.PlanGrant(account,assets,ticket)
+                    :LocalAssetsRules.PlanGrant(account,assets,Enumerable.Repeat(LocalGiftBoxRules.Grant(roster.Ticket,1,started),roster.Attempts).ToArray());
                 using(var write=await store.PrepareGameplayChangeAsync(account,assets,account.Selected!,grant,default)){write.Commit();account=write.ProposedAccount;assets=write.ProposedAssets;}
                 if(weekly is not null)
                 {
@@ -125,17 +133,23 @@ internal static partial class MySqlRaidTests
                     write.Commit();account=write.ProposedAccount;assets=write.ProposedAssets;
                 }
                 var identity=new LocalPlayerIdentity(session,account.Account,session.Id,account.Epoch,account.Selected!.Id,1,lobby.ChannelType,lobby.ChannelType,1);
-                members.Add(new(identity,account,assets,new(ozma?LocalChannelKind.Ozma:LocalChannelKind.Siroco,true,lobby.WaitingPoint){SelectionGeneration=1,RelaxedClient110Admission=client110Raid.HasValue}));
+                var kind=roster?.Kind??(ozma?LocalChannelKind.Ozma:LocalChannelKind.Siroco);
+                members.Add(new(identity,account,assets,new(kind,true,lobby.WaitingPoint){SelectionGeneration=1,RelaxedClient110Admission=client110Raid.HasValue}));
             }
             var inputs=members.ToImmutable();Guid raidId=Guid.NewGuid();
             var raid=new LocalSharedRaid(raidId,1,lobby.ChannelType,lobby.ChannelType,lobby.RaidType,LocalRaidPhase.Recruiting,[65],7,lobby.SourceHash,10,inputs[0].Identity,
                 inputs.Select((member,index)=>new LocalSharedRaidMember(member.Identity,member.ExpectedAccount.Selected!.Name,2,1,level,(byte)(index/4+1),0,Guid.Empty,member.BeforeAssets.Revision)).ToImmutableArray());
             var parties=inputs.Chunk(4).Select((group,ordinal)=>new LocalSharedRaidParty(Guid.NewGuid(),(ushort)(ordinal+1),raidId,lobby.ChannelType,(byte)(ordinal+1),group[0].Identity,group.Select((member,index)=>new LocalSharedRaidPartyMember(member.Identity,(byte)index)).ToImmutableArray(),[80,97,114,116,121,32,58,32,49],uint.MaxValue,5,lobby.SourceHash,10)).ToImmutableArray();
+            if(lobby.RaidType==3)
+            {
+                parties=[];
+                raid=raid with {Members=raid.Members.Select((row,i)=>row with {PreySlotCode=checked((byte)(row.GroupNumber*10+i%4+1))}).ToImmutableArray()};
+            }
             var at=new StageSourceSpan("synthetic.etc",1,2,new('E',64));var hp=new StageSymbol(2,"fixture HP");
             var dungeon=new StageDungeonDefinition(new(101),null,new(hp,9999),StageDungeonState.Open,1,null,null,null,null,at);
             var stage=new StageDefinition(0,"synthetic",new("fixture.img",0),null,[dungeon],[],[],[],[],[],[],at);
             var source=new StageResourceIdentity("synthetic.etc",new('1',64),new('2',64),"synthetic.etc.symbol",new('3',64),new('4',64)){Archive=new(new('5',64),12345)};
-            var program=new StageProgram(lobby.RaidType,source,ImmutableDictionary<string,StageSymbol>.Empty.Add(hp.Name,hp),new(twoStages?2:1,[1800,1200],null,300,3,[0,0,0,0],null,lobby.MaximumMembers,lobby.MaximumParties,1,[lobby.WaitingPoint.Town,lobby.WaitingPoint.Area],300,[]),new(null,[],[],[],[],[]),twoStages?[stage,stage with {WireIndex=1,Name="second"}]:[stage],[]);
+            var program=roster?.Program??new StageProgram(lobby.RaidType,source,ImmutableDictionary<string,StageSymbol>.Empty.Add(hp.Name,hp),new(twoStages?2:1,[1800,1200],null,300,3,[0,0,0,0],null,lobby.MaximumMembers,lobby.MaximumParties,1,[lobby.WaitingPoint.Town,lobby.WaitingPoint.Area],300,[]),new(null,[],[],[],[],[]),twoStages?[stage,stage with {WireIndex=1,Name="second"}]:[stage],[]);
             if(weekly is { HardSirocoEnabled:true })
             {
                 raid=raid with {Mode=LocalRaidMode.Hard};

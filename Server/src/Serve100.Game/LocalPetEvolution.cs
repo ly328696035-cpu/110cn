@@ -4,16 +4,36 @@ using System.Collections.Immutable;
 namespace Serve100.Game;
 
 public sealed record LocalPetEvolutionTarget(LocalSpecialTemplate Template, string Name);
+public sealed record LocalWeightedPetChange(ImmutableHashSet<uint> Inputs,
+    ImmutableArray<(uint TemplateId, uint Weight)> Outputs)
+{
+    public int TotalWeight { get; } = checked((int)Outputs.Sum(entry => (long)entry.Weight));
+
+    internal uint Select(int roll)
+    {
+        if ((uint)roll >= TotalWeight) throw new InvalidDataException("Pet change draw is out of range");
+        foreach (var (template, weight) in Outputs)
+        {
+            if (roll < weight) return template;
+            roll -= checked((int)weight);
+        }
+        throw new InvalidDataException("Pet change has no result");
+    }
+}
+
 public sealed record LocalPetEvolutionDefinition(LocalItemTemplate Source, ImmutableDictionary<uint, uint> Replacements, bool ResetLevel)
 {
     public ImmutableHashSet<uint> EquipmentInputs { get; init; } = [];
     public ImmutableArray<(uint TemplateId, uint Weight)> EquipmentOutputs { get; init; } = [];
+    public LocalWeightedPetChange? WeightedPet { get; init; }
     public bool CanRollInputTemplate { get; init; }
     public bool IsEquipmentConverter => !EquipmentInputs.IsEmpty && !EquipmentOutputs.IsDefaultOrEmpty;
 }
 
 public interface ILocalPetEvolutionCatalog
 {
+    // Load the actual source only after resolving committed replay and the current inventory.
+    void PrepareAny(uint sourceId, uint inputId) { }
     LocalPetEvolutionDefinition? GetEvolution(uint id);
     LocalPetEvolutionTarget? GetTarget(uint id);
     LocalItemTemplate? GetEquipmentTemplate(uint id) => null;
@@ -26,7 +46,11 @@ public sealed record LocalPetEvolutionCommand(ushort Sequence, ushort SourceSlot
     public LocalTitleImprintSelection? Imprint { get; init; }
 }
 public sealed record LocalPetEvolutionPlan(LocalPetEvolutionCommand Request, long UsedAt, LocalCharacter Character, LocalAssetsSnapshot Assets,
-    ILocalPetEvolutionCatalog Catalog, byte TargetLocation, ushort TargetSlot, LocalChannelTownScene? TownScene = null);
+    ILocalPetEvolutionCatalog Catalog, byte TargetLocation, ushort TargetSlot, LocalChannelTownScene? TownScene = null)
+{
+    // Internal planning fact, never decoded from a client field.
+    internal int? PetRoll { get; init; }
+}
 
 public enum LocalPetEvolutionStatus { Used, Replay, Rejected, LeaseLost, PersistenceFailure }
 public sealed record LocalPetEvolutionReplay(Guid Owner, long Epoch, int CharacterId, LocalPetEvolutionCommand Request,
@@ -87,6 +111,11 @@ public static class LocalPetEvolutionRules
 
     public static LocalPetEvolutionPlan Plan(LocalAccountSnapshot account, LocalAssetsSnapshot before, LocalPetEvolutionCommand request,
         ILocalPetEvolutionCatalog catalog, long now, LocalChannelTownScene? townScene = null)
+        => Build(account, before, request, catalog, now, townScene, null);
+
+    private static LocalPetEvolutionPlan Build(LocalAccountSnapshot account, LocalAssetsSnapshot before,
+        LocalPetEvolutionCommand request, ILocalPetEvolutionCatalog catalog, long now, LocalChannelTownScene? townScene,
+        LocalPetEvolutionPlan? verification)
     {
         LocalAssetsRules.Validate(before, account);
         var character = account.Selected ?? throw new InvalidDataException("Pet evolution requires a selected character");
@@ -173,15 +202,30 @@ public static class LocalPetEvolutionRules
             throw new InvalidDataException("Pet transformation target identity changed");
         if (target.Template.Kind != LocalSpecialItemKind.Pet || target.Pet is not { } detail || target.InstanceId == Guid.Empty
             || target.Attributes.Locked || LocalFixedExpirationPolicy.IsExpired(target, now)
-            || LocalFixedExpirationPolicy.EffectiveResourceExpiration(target.Template) is { } targetResExp && targetResExp <= now
-            || !definition.Replacements.TryGetValue(target.Template.TemplateId, out uint outputId))
+            || LocalFixedExpirationPolicy.EffectiveResourceExpiration(target.Template) is { } targetResExp && targetResExp <= now)
+            throw new InvalidDataException("Pet evolution target is unavailable");
+        int? petRoll = null;
+        uint outputId;
+        if (definition.WeightedPet is { } pool)
+        {
+            // A C874 selection names the actual bag slot and template. Never guess a worn pet.
+            if (request.Argument0 != 7 || request.ExpectedTargetTemplate != target.Template.TemplateId
+                || target.Attributes.Binding != 0 || !pool.Inputs.Contains(target.Template.TemplateId)
+                || pool.TotalWeight <= 0)
+                throw new InvalidDataException("Pet change requires a matching, unsealed pet in the pet inventory");
+            petRoll = verification is null ? System.Security.Cryptography.RandomNumberGenerator.GetInt32(pool.TotalWeight)
+                : verification.PetRoll ?? throw new InvalidDataException("Pet change is missing the server draw");
+            outputId = pool.Select(petRoll.Value);
+        }
+        else if (!definition.Replacements.TryGetValue(target.Template.TemplateId, out outputId))
             throw new InvalidDataException("Pet evolution target is not listed by this item");
         var inputDef = catalog.GetTarget(target.Template.TemplateId)
             ?? throw new InvalidDataException("Pet evolution input metadata is unavailable");
         var outputDef = catalog.GetTarget(outputId)
             ?? throw new InvalidDataException("Pet evolution output metadata is unavailable");
         if (target.Template.ResourceHash != inputDef.Template.ResourceHash
-            || outputDef.Template.Kind != LocalSpecialItemKind.Pet || outputDef.Template.TemplateId == target.Template.TemplateId)
+            || outputDef.Template.Kind != LocalSpecialItemKind.Pet || outputDef.Template.TemplateId != outputId
+            || outputId == target.Template.TemplateId && definition.WeightedPet is null)
             throw new InvalidDataException("Pet evolution target resource changed");
         if (target.Location == 3 && (character.Level < outputDef.Template.MinimumLevel
             || !LocalItemRules.PermitsJob(outputDef.Template.UsableJobs, character.Job)))
@@ -211,7 +255,7 @@ public static class LocalPetEvolutionRules
         var nextSpecial = state with { Items = state.Items.Select(x => x.InstanceId == target.InstanceId ? evolved : x).ToImmutableArray() };
         LocalSpecialAssetsRules.Validate(nextSpecial);
         var nextCharacter = character with { Gameplay = character.Gameplay with { SpecialAssets = nextSpecial } };
-        return new(request, now, nextCharacter, nextAssets, catalog, target.Location, target.Slot, townScene);
+        return new(request, now, nextCharacter, nextAssets, catalog, target.Location, target.Slot, townScene) { PetRoll = petRoll };
     }
 
     public static LocalCharacter RestoreDetails(LocalCharacter changed, LocalCharacter original)
@@ -230,8 +274,8 @@ public static class LocalPetEvolutionRules
 
     public static void ValidatePlan(LocalAccountSnapshot account, LocalAssetsSnapshot before, LocalPetEvolutionPlan plan)
     {
-        var expected = Plan(account, before, plan.Request, plan.Catalog, plan.UsedAt, plan.TownScene);
-        if (expected.TargetLocation != plan.TargetLocation || expected.TargetSlot != plan.TargetSlot
+        var expected = Build(account, before, plan.Request, plan.Catalog, plan.UsedAt, plan.TownScene, plan);
+        if (expected.PetRoll != plan.PetRoll || expected.TargetLocation != plan.TargetLocation || expected.TargetSlot != plan.TargetSlot
             || !LocalItemRules.SameAssets(expected.Assets, plan.Assets)
             || !LocalAssetsRules.SameAccountFacts(account with { Selected = expected.Character }, account with { Selected = plan.Character }))
             throw new InvalidDataException("Pet evolution plan changes unrelated identities or character facts");
@@ -263,6 +307,9 @@ public sealed class LocalPetEvolutionExecutor(ILocalAssetsStore store, ILocalPet
                 && replay.AccountRevision == assets.AccountRevision)
                 return new("LocalPetEvolution", new LocalPetEvolutionOutcome(LocalPetEvolutionStatus.Replay, account, assets,
                     TargetLocation: replay.TargetLocation, TargetSlot: replay.TargetSlot));
+            if (use is { ExpectedTargetTemplate: { } input, Imprint: null, Action: 0 }
+                && LocalItemRules.All(assets).SingleOrDefault(r => r.Location == 0 && r.Slot == use.SourceSlot) is { } source)
+                catalog.PrepareAny(source.Template.TemplateId, input);
             var plan = LocalPetEvolutionRules.Plan(account, assets, use, catalog, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), townScene);
             var write = await store.PreparePetEvolutionAsync(account, assets, plan, token);
             try

@@ -32,7 +32,16 @@ public static class LocalAuctionItemCatalog
             _=>LocalMailAttachmentRule.Unsupported
         };
         string trade=Read("trade limit"),maximum=Read("trade limit max");int limit=0;bool account=false;
-        if(trade.Length>0)
+        // 深邃深渊之鳞的交易计数与穿戴绑定共用同一个额度。只识别 110 装备的完整拍卖专用声明。
+        if(client110Equipment && LocalPvfItemTemplates.HasWearLimit110(text)
+            && fields.Count(f=>f.Name=="trade only auction")==1 && Read("trade only auction").Length==0
+            && !fields.Any(f=>f.Name is "trade limit max" or "attach type"))
+        {
+            limit=1;
+            account=true;
+            rule=LocalMailAttachmentRule.TradeLimit;
+        }
+        else if(trade.Length>0)
         {
             var match=Regex.Match(trade,@"\A([1-9][0-9]*)\s+`\[(account|trade)\]`\z",RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
             if(!match.Success||!int.TryParse(match.Groups[1].Value,NumberStyles.None,CultureInfo.InvariantCulture,out limit)||limit>15)
@@ -49,7 +58,7 @@ public static class LocalAuctionItemCatalog
         if(attach=="`[trade limit account]`")account=true;
         // The existing pinned monster-card acquisition contract proves this
         // exact omitted-attach shape; no other absent permission is inferred.
-        if(attach.Length==0&&limit==1&&account)rule=LocalMailAttachmentRule.Free;
+        if(rule==LocalMailAttachmentRule.Unsupported&&attach.Length==0&&limit==1&&account)rule=LocalMailAttachmentRule.Free;
         var lifetimes=fields.Where(f=>!(LocalFixedExpirationPolicy.DisableFixedExpirations && f.Name is "expiration date" or "fatiguetime monthly delete")
             && f.Name is "expiration date" or "usable period" or "period" or "expire time" or "lifetime"
             or "daily delete item" or "weekly delete item" or "monthly delete item" or "fatiguetime monthly delete"

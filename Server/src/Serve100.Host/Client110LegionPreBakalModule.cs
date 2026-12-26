@@ -21,6 +21,7 @@ public sealed record Client110LegionRewardGrant(
     uint Gold = 0)
 {
     public ImmutableArray<LocalClient110OptionLevelRule?> FlipRules { get; init; }
+    public LocalBakalQuestClear? BakalClear { get; init; }
 }
 
 /// <summary>

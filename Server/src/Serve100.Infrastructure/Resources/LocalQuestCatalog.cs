@@ -345,12 +345,20 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         {
             case LocalQuestKind.ClientAction:break;
             case LocalQuestKind.RaidPhaseClear:
-                if(isClient110&&id is 8728 or 7030&&(grade!="title"||subtype!=0
-                    ||!Data("check count").SequenceEqual(new[]{30})||Tag("reward type")!="item"
-                    ||(id==8728?data is not [1,6,30,2]:data is not [1,7,30,2])))
-                    throw new InvalidDataException("Unsupported raid title phase objective");
-                if(isClient110&&id==16001&&(grade!="side"||subtype!=0||data is not [0,6,5,-1,1,6,5,-1]))
-                    throw new InvalidDataException("Unsupported Siroco side quest phase objective");
+                if(isClient110)
+                {
+                    var checks=Data("check count");
+                    LocalRaidPhaseQuestRules.ValidateObjective(id,grade,subtype,data,checks,Tag("reward type"),SectionValue("condition message"));
+                    bool prey=id switch
+                    {
+                        8919=>data is [2,3,30,2]&&checks is [30],
+                        8923=>data is [1,3,10,14]&&checks is [10],
+                        8924=>data is [0,3,0,15]&&checks.IsEmpty,
+                        _=>true
+                    };
+                    if(!prey||id is 8919 or 8923 or 8924&&(grade!="title"||subtype!=0||Tag("reward type")!="item"))
+                        throw new InvalidDataException("Unexpected Prey raid title objective");
+                }
                 if(!isClient110||id==8746)
                 {
                     if(grade!="daily mission"||subtype!=3||!data.SequenceEqual(new[]{0,6,2,-1,1,6,2,-1})
