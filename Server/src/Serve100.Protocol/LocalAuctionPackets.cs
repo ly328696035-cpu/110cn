@@ -12,6 +12,7 @@ public sealed record LocalAuctionWireAverageRequest(byte Subtype,int TemplateId,
     public byte RawTailFlag { get; init; }
 }
 public sealed record LocalAuctionWireSearchKey(int TemplateId,int AveragePrice);
+public readonly record struct LocalAuctionWireEpicSelector(ushort OptionId,ushort Mode,int Minimum);
 public readonly record struct LocalAuctionWireOddSelector(byte TypeId,int Minimum);
 public sealed record LocalAuctionWireSearchRequest(byte Subtype,int Offset,byte MinUpgrade,byte MaxUpgrade,ushort Category,byte[] Filters,LocalAuctionWireSearchKey[] Keys,ushort[] Options,byte[] ExtraFlags3,byte[] AdvancedFilter164)
 {
@@ -19,7 +20,7 @@ public sealed record LocalAuctionWireSearchRequest(byte Subtype,int Offset,byte 
     public int MaxPrice { get; init; } = int.MaxValue;
     public byte[] RawTail48 { get; init; } = [];
     public byte JobFilter { get; init; } = byte.MaxValue;
-    public ushort[] EpicOptionIds {get;init;}=[];
+    public LocalAuctionWireEpicSelector[] EpicSelectors {get;init;}=[];
     public int TitleSkillId { get; init; }
     public int MinimumOddPower { get; init; }
     public LocalAuctionWireOddSelector[] OddSelectors {get;init;}=[];
@@ -267,20 +268,20 @@ public static class LocalAuctionPackets
     }
     // The second panel is column-major, separate from the 168-byte Weiyang panel.
     // 00C10882 / 00C10886 / 00C1088D. 00C17729 resolves the ID at +36.
-    private static ushort[] ReadEpicOptionIds(ReadOnlySpan<byte> tail)
+    private static LocalAuctionWireEpicSelector[] ReadEpicSelectors(ReadOnlySpan<byte> tail)
     {
         if(tail.IsEmpty)return [];
-        var ids=new List<ushort>(6);
+        var rows=new List<LocalAuctionWireEpicSelector>(6);
         for(int slot=0;slot<6;slot++)
         {
             ushort mode=BinaryPrimitives.ReadUInt16LittleEndian(tail[(2*slot)..]);
             int value=BinaryPrimitives.ReadInt32LittleEndian(tail[(12+4*slot)..]);
             ushort id=BinaryPrimitives.ReadUInt16LittleEndian(tail[(36+2*slot)..]);
-            if(mode>2||value!=0||mode==1&&id==0)
+            if(mode>2||value<0||mode==2&&value!=0||mode==1&&value==0&&id==0)
                 throw new ProtocolException("Unsupported auction equipment option range");
-            if(id!=0)ids.Add(id);
+            if(id!=0||value>0)rows.Add(new(id,mode,value));
         }
-        return [..ids];
+        return [..rows];
     }
     private static LocalAuctionWireOddSelector[] ReadOddSelectors(ReadOnlySpan<byte> advanced,bool real)
     {
@@ -366,7 +367,7 @@ public static class LocalAuctionPackets
             MinPrice=minPrice,
             MaxPrice=maxPrice==0?int.MaxValue:maxPrice,
             RawTail48=rawTail48,
-            EpicOptionIds=ReadEpicOptionIds(rawTail48),
+            EpicSelectors=ReadEpicSelectors(rawTail48),
             JobFilter=jobFilter,
             TitleSkillId=titleSkillId,MinimumOddPower=minOddPower,
             OddSelectors=oddSelectors,

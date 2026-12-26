@@ -15,8 +15,8 @@ public sealed partial class LocalAuctionCatalog : ILocalAuctionCatalog
     private readonly Lazy<ImmutableDictionary<uint,long>> _gold;
     private readonly Lazy<ImmutableDictionary<uint,LocalAuctionItemInfo>> _items;
     private readonly Lazy<ImmutableDictionary<ushort,ImmutableHashSet<byte>>> _optionCategories;
-    private readonly Lazy<ImmutableHashSet<ushort>> _epicIds;
-    public bool HasEpicOption(ushort id)=>_epicIds.Value.Contains(id);
+    private readonly Lazy<LocalAuctionEpicOptions> _epicOptions;
+    public LocalAuctionEpicOptions EpicOptions=>_epicOptions.Value;
     private readonly Lazy<LocalAuctionTitleOptions> _titleOptions;
     public LocalAuctionTitleOptions TitleOptions=>_titleOptions.Value;
     public ILocalWeiyangOddCatalog? OddCatalog {get;}
@@ -24,8 +24,7 @@ public sealed partial class LocalAuctionCatalog : ILocalAuctionCatalog
     {
         OddCatalog=oddCatalog;
         _mail=mail;_resources=new(resources);
-        _epicIds=new(()=>ReadEpicIds(_resources.OptionalText("etc/newrandomoption/newrandomoption.lst")
-            ??throw new InvalidDataException("Auction equipment option list unavailable")));
+        _epicOptions=new(()=>ReadEpicOptions(_resources.OptionalText));
         _titleOptions=new(()=>
         {
             const string table="etc/randomtitleenchant.etc";
@@ -56,17 +55,14 @@ public sealed partial class LocalAuctionCatalog : ILocalAuctionCatalog
         if(result.Count==0)throw new InvalidDataException("Empty auction title table");
         return new(result.ToImmutable());
     }
-    internal static ImmutableHashSet<ushort> ReadEpicIds(string text)
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<uint,bool> _remodel=new();
+    public bool IsRemodel(uint id)=>_remodel.GetOrAdd(id,key=>
     {
-        var result=ImmutableHashSet.CreateBuilder<ushort>();
-        foreach(Match row in Regex.Matches(text,@"(\d+)\s+`[^`]+`"))
-        {
-            if(!ushort.TryParse(row.Groups[1].Value,NumberStyles.None,CultureInfo.InvariantCulture,out ushort id)||id==0||!result.Add(id))
-                throw new InvalidDataException("Invalid auction equipment option index");
-        }
-        if(result.Count==0)throw new InvalidDataException("Empty auction equipment option index");
-        return result.ToImmutable();
-    }
+        if(_resources.TryResolve("equipment",key) is not {} path)return false;
+        string text=_resources.Text(path);
+        return CommerceResourceTexts.Section(text,"remodel equip").Trim()=="1"
+            &&CommerceResourceTexts.TryRemodelGroup(CommerceResourceTexts.Section(text,"remodel group").Trim(),out _);
+    });
     public long GoldAmount(uint templateId)=>_gold.Value.GetValueOrDefault(templateId);
     public LocalAuctionItemInfo? ItemInfo(uint templateId)=>_items.Value.GetValueOrDefault(templateId);
     public ImmutableHashSet<byte>? OptionIds(ushort key)=>_optionCategories.Value.GetValueOrDefault(key);

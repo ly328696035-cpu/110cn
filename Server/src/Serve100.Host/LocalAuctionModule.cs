@@ -59,6 +59,7 @@ public sealed partial class LocalAuctionModule(ILocalAuctionStore auctions,ILoca
     }
     private async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
     {
+        LocalSocialParticipant? searchOwner=null;
         LocalSocialOwners? owners=null;bool commitInvoked=false,sendingSuccess=false;
         bool noSubtype=packet.Opcode is 334 or Client110MarketPackets.ByItem or Client110MarketPackets.ByCategory;
         byte subtype=!noSubtype&&packet.Body.Length>0&&packet.Body[0]<=1?packet.Body[0]:(byte)0;
@@ -210,9 +211,12 @@ public sealed partial class LocalAuctionModule(ILocalAuctionStore auctions,ILoca
                 {
                     if(context.NativeRequestIsNew==false)
                         throw new InvalidDataException("Auction cannot replace current quotes from an old search");
+                    // A rejected new search must not leave the previous page purchasable.
+                    // A replay is rejected above without touching the newer quote.
+                    if(context.Client110Bridge)searchOwner=current;
                     var wire=context.Client110Bridge?LocalAuctionPackets.ReadSearch110(packet.Opcode,packet.Body):LocalAuctionPackets.ReadSearch(packet.Opcode,packet.Body);subtype=wire.Subtype;
                     bool unsupportedExtra=context.Client110Bridge
-                        ?wire.ExtraFlags3.Length>0&&wire.ExtraFlags3[2] is not (0 or 3)
+                        ?wire.ExtraFlags3.Length>0&&wire.ExtraFlags3[2]>3
                         :wire.ExtraFlags3.Length>0&&wire.ExtraFlags3[2]!=0;
                     bool unsupportedTail=!context.Client110Bridge&&wire.RawTail48.Any(v=>v!=0);
                     if(wire.HasUnsupportedAdvancedFilter||unsupportedExtra||unsupportedTail)
@@ -224,7 +228,9 @@ public sealed partial class LocalAuctionModule(ILocalAuctionStore auctions,ILoca
                         wire.ExtraFlags3.Length>0&&wire.ExtraFlags3[1]!=0?wire.ExtraFlags3[1]:(byte)31)
                         {ItemIds=wire.Keys.Select(k=>checked((uint)k.TemplateId)).ToImmutableArray(),OptionKeys=wire.Options.ToImmutableArray(),
                             Client110=context.Client110Bridge,JobFilter=wire.JobFilter,MinimumPrice=wire.MinPrice,MaximumPrice=wire.MaxPrice,
-                            EpicOptionIds=wire.EpicOptionIds.ToImmutableArray(),
+                            UpgradeKind=context.Client110Bridge&&wire.ExtraFlags3.Length==3
+                                &&(wire.MinUpgrade>0||wire.ExtraFlags3.Any(b=>b!=0))?wire.ExtraFlags3[2]:(byte)3,
+                            EpicSelectors=wire.EpicSelectors.Select(s=>new LocalAuctionEpicSelector(s.OptionId,s.Mode,s.Minimum)).ToImmutableArray(),
                             TitleSkillId=wire.TitleSkillId,MinimumOddPower=wire.MinimumOddPower,
                             OddSelectors=wire.OddSelectors.Select(s=>new LocalAuctionOddSelector(s.TypeId,s.Minimum)).ToImmutableArray(),
                             CompassSelectors=wire.CompassSelectors.Select(group=>group.ToImmutableArray()).ToImmutableArray()};
@@ -292,6 +298,13 @@ public sealed partial class LocalAuctionModule(ILocalAuctionStore auctions,ILoca
 
         async ValueTask<RouteResult> Reject(string reason)
         {
+            if(searchOwner is not null&&owners is not null&&owners.Snapshot(context).Get<LocalAuctionQuotes>() is {Entries.Count:>0} previous)
+            {
+                var empty=previous with {QuoteId=Guid.NewGuid(),Entries=previous.Entries.Clear(),SearchSequence=packet.Sequence,
+                    SearchPosition=context.NativeRequestPosition};
+                owners.Commit(new Dictionary<GameSession,CommandEffect>{{context.Session,new("LocalAuctionQuote",
+                    new Publication(searchOwner,Quotes:empty))}},static()=>{},token);
+            }
             if(owners is not null)await owners.ReleaseReservationsAsync();
             await context.RecordResultAsync("LocalAuctionRejected",reason);
             var (code,notice)=FailureFeedback(packet.Opcode,reason);

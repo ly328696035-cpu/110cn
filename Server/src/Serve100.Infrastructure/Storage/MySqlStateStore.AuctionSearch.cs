@@ -66,7 +66,7 @@ internal sealed partial class MySqlStateStore
             }
             // Fetch full payloads and character names only for the final page.
             int total=0;
-            if(plan.Query.HasOddFilter||plan.Query.HasCompassFilter||plan.Query.HasTitleFilter||plan.Query.HasEpicFilter)
+            if(plan.Query.HasOddFilter||plan.Query.HasCompassFilter||plan.Query.HasTitleFilter||plan.Query.HasEpicFilter||plan.Query.HasUpgradeKind)
             {
                 var pageIds=await ReadAttributePageIdsAsync(query,source,plan,token);
                 total=pageIds.Total;
@@ -128,17 +128,20 @@ internal sealed partial class MySqlStateStore
         {
             static T Read<T>(string json) where T:class=>JsonSerializer.Deserialize<T>(json)
                 ??throw new InvalidDataException("Auction attribute state is absent");
-            if(plan.Query.HasEpicFilter)return LocalAuctionQueryRules.MatchesEpic(plan.Query,Read<LocalEpic110OptionState>(attributes));
+            if(plan.Query.HasEpicFilter)return (plan.EpicOptions??throw new InvalidDataException("Auction equipment option catalog unavailable"))
+                .Matches(plan.Query.EpicSelectors,Read<LocalEpic110OptionState>(attributes));
             if(plan.Query.HasTitleFilter)return (plan.TitleOptions??throw new InvalidDataException("Auction title catalog unavailable"))
                 .Matches(plan.Query,Read<LocalTitleEnchantState>(attributes));
             if(plan.Query.HasCompassFilter)return LocalAuctionCompassFilter.Matches(plan.Query.CompassSelectors,Read<LocalWeiyangCompassState>(attributes));
             return LocalAuctionQueryRules.MatchesOdd(plan.Query,Read<LocalWeiyangOddState>(attributes),plan.OddCatalog);
         }
         const string kind="JSON_EXTRACT(CONVERT(l.payload USING utf8mb4),'$.Item.Template.Kind')";
-        if(plan.Query.HasEpicFilter)
+        if(plan.Query.HasEpicFilter||plan.Query.HasUpgradeKind)
         {
-            path="$.Item.Attributes.Epic110Options";
-            source+=$" AND {kind} IN (@weapon,@equipment) AND JSON_TYPE(JSON_EXTRACT(CONVERT(l.payload USING utf8mb4),'{path}'))='OBJECT'";
+            path=plan.Query.HasEpicFilter?"$.Item.Attributes.Epic110Options":"";
+            source+=$" AND {kind} IN (@weapon,@equipment)";
+            if(plan.Query.HasEpicFilter)
+                source+=$" AND JSON_TYPE(JSON_EXTRACT(CONVERT(l.payload USING utf8mb4),'{path}'))='OBJECT'";
             query.Parameters.AddWithValue("@weapon",(int)LocalItemKind.Weapon);
             query.Parameters.AddWithValue("@equipment",(int)LocalItemKind.Equipment);
         }
@@ -162,15 +165,22 @@ internal sealed partial class MySqlStateStore
                 query.Parameters.AddWithValue("@oddSubtype",plan.Query.Category==60001?0:1);
             }
         }
-        query.CommandText=$"SELECT l.listing_id,JSON_EXTRACT(CONVERT(l.payload USING utf8mb4),'{path}') "
-            +source+" ORDER BY l.unit_price,l.listing_id";
+        string projection=path.Length==0?"NULL":$"JSON_EXTRACT(CONVERT(l.payload USING utf8mb4),'{path}')";
+        if(plan.Query.HasUpgradeKind)
+            projection+=",l.item_id,COALESCE(CAST(JSON_EXTRACT(CONVERT(l.payload USING utf8mb4),'$.Item.Attributes.AmplificationType') AS UNSIGNED),0)";
+        query.CommandText=$"SELECT l.listing_id,{projection} "+source+" ORDER BY l.unit_price,l.listing_id";
         var ids=new List<long>(LocalAuctionQueryRules.PageSize);
         int total=0;
         await using var reader=await query.ExecuteReaderAsync(token);
         while(await reader.ReadAsync(token))
         {
-            if(reader.IsDBNull(1))throw new InvalidDataException("Auction listing attributes are absent");
-            if(!Matches(reader.GetString(1)))continue;
+            if(plan.Query.HasUpgradeKind&&!LocalAuctionQueryRules.MatchesUpgrade(plan.Query,reader.GetFieldValue<uint>(2),
+                checked((byte)reader.GetFieldValue<ulong>(3)),plan.IsRemodel))continue;
+            if(path.Length!=0)
+            {
+                if(reader.IsDBNull(1))throw new InvalidDataException("Auction listing attributes are absent");
+                if(!Matches(reader.GetString(1)))continue;
+            }
             if(total>=plan.Query.Offset&&ids.Count<LocalAuctionQueryRules.PageSize)ids.Add(reader.GetInt64(0));
             total=checked(total+1);
         }

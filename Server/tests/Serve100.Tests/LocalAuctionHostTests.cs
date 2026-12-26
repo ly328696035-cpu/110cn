@@ -204,7 +204,7 @@ internal static partial class LocalAuctionHostTests
         Check.Equal(2,store.SearchPlans.Count);
 
         byte[] invalidTail48=new byte[48];
-        invalidTail48[12]=1;
+        invalidTail48[0]=2;invalidTail48[12]=1; // A value with no stat selected is invalid.
         byte[] c187Bad=new PacketWriter()
             .U8(0).I32(0).U16(LocalAuctionCategories.Root110).U8(8).U8(0).U8(31).U8(0).U8(110)
             .U16(0).U16(0).U16(0)
