@@ -13,6 +13,7 @@ internal static partial class MySqlLocalAssetsTests
         yield return ("MySQL C2152 Bakal weapon effect rollback and cold read", Client110ItemsAndGrowthTests.WeaponEffectRegistrationMySql);
         yield return ("MySQL scoped death fences progression luck versions and skips bag carry reads", DeathFences);
         yield return ("MySQL scoped pickup fences current capacity wallet health versions and complete bag readback", PickupFences);
+        yield return ("110CN MySQL quick slot pickup preserves UID and one-unit receipt through rollback and cold read", QuickSlotPickup);
         yield return ("MySQL scoped container moves verify SHA2 profile digest row mailbox capacities premium town point and cross-account wear", ContainerMoveScopedFences);
         yield return ("MySQL gold pickup retains worn jade weight rules for the following material pickup", PickupAfterGoldWithJade);
         yield return ("MySQL single-character gameplay reads only selected profile and worn rows before and after mutation", SelectedCharacterSnapshot);

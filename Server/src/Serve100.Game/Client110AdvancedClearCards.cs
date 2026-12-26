@@ -65,4 +65,5 @@ public static class Client110AdvancedClearCards
 public interface IClient110AdvancedClearCardPlanner
 {
     LocalDungeonCardRewardPlan? Plan(LocalDungeonState run, LocalCharacter character);
+    LocalDungeonCompletionRewardPlan AppendStormWrathRewards(LocalDungeonState run, LocalDungeonCompletionRewardPlan? existing);
 }

@@ -751,6 +751,71 @@ public sealed class Client110AdvancedClearCardPlanner(
         return plan;
     }
 
+    // 对齐 PVF etc/dungeonspecialreward.etc 中风暴逆鳞（每周）特殊翻牌代理包：
+    // - 普通 (100003221 -> 10335732): 黑暗之眼储能器(10333178) 1~3 [20%/40%/40%] + 高效黑暗之眼储能器(10333179) 1~3 [20%/40%/40%]
+    // - 冒险/勇士 (100003220/100003294 -> 10335733/10338463): 10333178 7~10 [各25%] + 10333179 7~10 [各25%]
+    internal const uint StormWrathDarkEyeStorageId = 10333178u;
+    internal const uint StormWrathEfficientDarkEyeStorageId = 10333179u;
+
+
+    public LocalDungeonCompletionRewardPlan AppendStormWrathRewards(
+        LocalDungeonState run, LocalDungeonCompletionRewardPlan? existing)
+    {
+        if (run.Definition is not { } def || !LocalStormWrathWeeklyRules.Supports(def.Id))
+            throw new InvalidDataException("Weekly Storm rewards require a weekly dungeon");
+        if (existing is not null)
+        {
+            LocalDungeonCompletionRewardRules.Validate(existing);
+            if (existing.DungeonId != def.Id || existing.Maze != def.MazeIndex)
+                throw new InvalidDataException("Mismatched weekly completion plan");
+        }
+
+        string seedKey = $"storm-wrath-special:{def.Id}:{run.CharacterId}:{run.RunId:N}:{run.Seed}";
+        var (normal, efficient) = RollStormWrathSpecialCounts(def.Id, seedKey);
+        if (prepareItems is not null)
+        {
+            lock (_prepareLock)
+                prepareItems([StormWrathDarkEyeStorageId, StormWrathEfficientDarkEyeStorageId]);
+        }
+        var now = _clock();
+        LocalDungeonCompletionItemReward Material(uint id, uint count)
+        {
+            if (itemTemplates.Get(id) is not {Kind:LocalItemKind.Stackable} template || template.TemplateId != id)
+                throw new InvalidDataException($"Weekly Storm material {id} is unavailable");
+            var grant = LocalGiftBoxRules.Grant(template, count, now);
+            return new(template, count, grant.Attributes, grant.Raw119, []);
+        }
+        var items = (existing?.Items ?? []).Add(Material(StormWrathDarkEyeStorageId, normal))
+            .Add(Material(StormWrathEfficientDarkEyeStorageId, efficient));
+        string hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+            $"Client110StormWrathSpecialCard/v1\n{def.ResourceHash}\n{existing?.ResourceHash}\n{seedKey}")));
+        var result = new LocalDungeonCompletionRewardPlan(LocalDungeonCompletionRewardRules.Policy, hash,
+            def.Id, def.MazeIndex, existing?.Tier ?? def.Difficulty, checked((existing?.Total ?? 0) + normal + efficient), items);
+        LocalDungeonCompletionRewardRules.Validate(result);
+        return result;
+    }
+
+    internal static (uint NormalCount, uint EfficientCount) RollStormWrathSpecialCounts(uint dungeonId, string seedKey)
+    {
+        static uint RollNormal(string seed, int step)
+        {
+            // 权重 2000 / 4000 / 4000 -> 1 / 2 / 3
+            uint r = Client110LegionPreBakalModule.DeterministicDraw(seed, step, 10000u);
+            return r < 2000u ? 1u : r < 6000u ? 2u : 3u;
+        }
+
+        static uint RollHigh(string seed, int step)
+        {
+            // 权重 2500 / 2500 / 2500 / 2500 -> 7 / 8 / 9 / 10
+            uint r = Client110LegionPreBakalModule.DeterministicDraw(seed, step, 4u);
+            return 7u + r;
+        }
+
+        return dungeonId == 100003221u
+            ? (RollNormal(seedKey, 0), RollNormal(seedKey, 1))
+            : (RollHigh(seedKey, 0), RollHigh(seedKey, 1));
+    }
+
     private static ImmutableArray<byte> BuildOrdinaryRaw119(LocalItemTemplate tpl, LocalItemAttributes attrs)
     {
         var raw = new byte[119];

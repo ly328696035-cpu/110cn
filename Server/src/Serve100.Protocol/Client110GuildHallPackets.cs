@@ -23,7 +23,8 @@ public sealed record Client110GuildInfoOverrides(
     uint PublicFunds,
     uint GuildCrystal,
     uint? LegacyFundOverride = null,
-    uint CreateTime = 0);
+    uint CreateTime = 0,
+    uint RecommendedChannelId = 0);
 
 /// <summary>
 /// 110CN 公会大厅 8 NPC、福利、训练官 Buff、待机贡献与个人公会硬币全套协议编解码器。
@@ -268,8 +269,10 @@ public static class Client110GuildHallPackets
         foreach (var content in baseView.Contents)
             w.U8(content.Id).U32(content.State04).U8(content.State08).U32(content.State0C);
 
-        // 段 7: 110CN 差异区（精确 23B = U32 + U8 + U32 + U32 + U32 + U32 + U16）
-        w.U32(0).U8(0).U32(0).U32(0).U32(0).U32(0).U16(0);
+        // N70 段 7 共 23 字节。推荐频道按频道目录中的服务器组和频道号查找，未设置时两者均为 0。
+        uint channel = ext?.RecommendedChannelId ?? 0;
+        uint serverGroup = channel == 0 ? 0 : Client110ChannelDirectoryPackets.DefaultServerGroup;
+        w.U32(0).U8(0).U32(serverGroup).U32(channel).U32(0).U32(0).U16(0);
 
         // 段 8: Tags/Recruitment 区（精确 11B = U8 + U8 + U32 + U8 + U32）
         w.U8(0).U8(0).U32(baseView.Tags).U8(baseView.RecruitmentMode).U32(ext?.CreateTime ?? 0);

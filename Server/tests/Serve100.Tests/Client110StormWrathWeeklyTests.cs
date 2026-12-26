@@ -1,6 +1,8 @@
 using System.Collections.Immutable;
 using System.Text.Json;
 using Serve100.Game;
+using Serve100.Host;
+using Serve100.Infrastructure.Resources;
 
 namespace Serve100.Tests;
 
@@ -13,6 +15,9 @@ public static class Client110StormWrathWeeklyTests
 
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        if(Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is {Length:>0} pvf &&
+            Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is {Length:>0} profile)
+            yield return ("110CN weekly Storm actual PVF materials share one free claim and preserve its gold",()=>WeeklyCards(pvf,profile));
         yield return ("110CN B275 storm weekly clear rejects a receipt filed against another actor",()=>WeeklyDeath(403,0,false));
         yield return ("110CN B275 storm weekly clear rejects a receipt filed against another room",()=>WeeklyDeath(402,1,false));
         yield return ("110CN B275 storm weekly clear accepts an exact boss receipt",()=>WeeklyDeath(402,0,true));
@@ -120,6 +125,53 @@ public static class Client110StormWrathWeeklyTests
         Check.Throws<InvalidDataException>(()=>LocalStormWrathWeeklyRules.Admission(closed,Reset));
         Check.Equal((ushort)30,LocalStormWrathWeeklyRules.Admission(closed,Reset.AddDays(7)).Cost);
         Check.True(!LocalStormWrathWeeklyRules.Claimed(committed,Reset.AddDays(7)));
+        return Task.CompletedTask;
+    }
+
+    private sealed class PartialTemplates(ILocalItemTemplates source,uint missing) : ILocalItemTemplates
+    {
+        public string Hash=>source.Hash;
+        public LocalItemTemplate? Get(uint id)=>id==missing?null:source.Get(id);
+    }
+
+    private static Task WeeklyCards(string pvf,string profile)
+    {
+        using var provider=new PvfResourceProvider(pvf,profile,budgetPolicy:ResourceBudgetPolicy.Client110);
+        var templates=new LocalPvfItemTemplates(provider);
+        var planner=new Client110AdvancedClearCardPlanner(templates,null,ids=>templates.Prepare(ids),()=>Reset);
+        var (account,assets)=Fixture(99,LocalAdventureState.Empty);
+        var free=new LocalDungeonCardRewardPlan("PVFFreeCard/v1",Hash,8888u,[]);
+        foreach(uint dungeon in new[]{Normal,100003220u,Hero})
+        {
+            var run=Run(account,dungeon,20261203L) with {Phase=LocalDungeonPhase.Ready,DungeonCleared=true};
+            var plan=planner.AppendStormWrathRewards(run,null);
+            Check.Equal(2,plan.Items.Length);
+            Check.Equal(10333178u,plan.Items[0].Template.TemplateId);
+            Check.Equal(10333179u,plan.Items[1].Template.TemplateId);
+            Check.True(plan.Items.All(i=>dungeon==Normal?i.Count is >=1 and <=3:i.Count is >=7 and <=10));
+            var replay=planner.AppendStormWrathRewards(run,null);
+            Check.Equal(plan.ResourceHash,replay.ResourceHash);
+            Check.True(plan.Items.Select(x=>x.Count).SequenceEqual(replay.Items.Select(x=>x.Count)));
+            var result=new LocalDungeonSettlementReceiptResult(100,0,[],FreeCardReward:free){CompletionReward=plan};
+            var projection=Client110DungeonModule.BuildFreeCardViews(result);
+            Check.True(projection.Select(x=>(x.TemplateId,x.Quantity)).SequenceEqual(plan.Items.Select(x=>(x.Template.TemplateId,x.Count))));
+            var receipt=LocalDungeonSettlementRules.FreeCardReceipt(run,free,null,plan);
+            var after=LocalAssetMutations.PlanChange(account,assets,[],LocalDungeonCompletionRewardRules.Grants(plan),new(Gold:free.Gold),receipt);
+            Check.Equal(8888L,(long)after.Gold);
+            foreach(var row in plan.Items)
+                Check.Equal((long)row.Count,LocalItemRules.All(after).Where(x=>x.Template.TemplateId==row.Template.TemplateId).Sum(x=>(long)x.Count));
+            Check.True(LocalDungeonSettlementRules.HasFreeCardClaim(Materialize(assets,after),run,result));
+            var prior=plan with {Items=[plan.Items[0]],Total=plan.Items[0].Count};
+            var merged=planner.AppendStormWrathRewards(run,prior);
+            Check.Equal(3,merged.Items.Length);
+            Check.Equal(prior.Total+plan.Total,merged.Total);
+            foreach(uint missing in new[]{10333178u,10333179u})
+            {
+                var invalid=new Client110AdvancedClearCardPlanner(new PartialTemplates(templates,missing),null);
+                Check.Throws<InvalidDataException>(()=>invalid.AppendStormWrathRewards(run,prior));
+            }
+        }
+        Check.Throws<InvalidDataException>(()=>planner.AppendStormWrathRewards(Run(account,100003295u,20261203L),null));
         return Task.CompletedTask;
     }
 

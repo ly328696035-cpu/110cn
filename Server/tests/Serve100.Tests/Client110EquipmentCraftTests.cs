@@ -70,6 +70,12 @@ public static class Client110EquipmentCraftTests
             PurifyAndClearScrollC204Flow);
         yield return ("110CN random blessing reinforce/forge tickets ([enchant random]/[random upgrade separate]) & slot-group restrictions",
             BlessingRandomTicketsAndC430Mode2);
+        yield return ("110CN C430 fixed and single random tickets, portable modes, charges and committed ACK", ForgeTicketModes);
+        var pvf = Environment.GetEnvironmentVariable("DNF110_PVF_PATH");
+        var profile = Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH");
+        if (File.Exists(pvf) && File.Exists(profile))
+            yield return ("110CN C430 actual PVF distinguishes fixed and one-entry random tickets from portable furnaces",
+                () => ForgeTicketResources(pvf, profile));
         yield return ("110CN worn C205 amplify book (PrefixParam=3), worn inheritance ValidateTransition & 110CN reinforce NPC roles",
             WornBookWornInheritanceAndNpcRoles);
     }
@@ -526,6 +532,7 @@ public static class Client110EquipmentCraftTests
 
     private sealed class SyntheticCatalog : ILocalEquipmentCraftCatalog
     {
+        public bool Client110ForgeModes { get; init; }
         public Dictionary<uint, LocalEquipmentCraftEquipmentDefinition> Equipments { get; } = [];
         public Dictionary<uint, LocalEquipmentPortableDefinition> Portables { get; } = [];
         public Dictionary<uint, LocalEquipmentProtectionDefinition> Protections { get; } = [];
@@ -1046,6 +1053,58 @@ public static class Client110EquipmentCraftTests
     }
 
     // ======================== Case 5: 祝福随机强化券 & 祝福随机锻造券 ========================
+
+    private static Task ForgeTicketResources(string pvf, string profile)
+    {
+        using var provider = new PvfResourceProvider(pvf, profile, budgetPolicy: ResourceBudgetPolicy.Client110);
+        var catalog = new LocalEquipmentCraftCatalog(provider);
+        catalog.PrepareTickets([10008749, 2683788, 490011807]);
+        Check.True(catalog.Client110ForgeModes);
+        Check.True(catalog.FindEquipmentTicket(10008749) is { Kind: LocalEquipmentTicketKind.Forge, Level: 7, RandomValues.IsEmpty: true });
+        var ticket = catalog.FindEquipmentTicket(2683788)!;
+        Check.Equal(LocalEquipmentTicketKind.Forge, ticket.Kind);
+        Check.Equal(6, ticket.RandomValues.Single().Value);
+        Check.True(catalog.FindPortableDevice(490011807) is { Method: LocalEquipmentCraftMethod.Forge });
+        return Task.CompletedTask;
+    }
+
+    private static Task ForgeTicketModes()
+    {
+        var account = ReadyAccount();
+        var weapon = MakeEquip(10001, 0, 9, LocalItemKind.Weapon, 12, 105);
+        var before = MakeAssets(account, 0, weapon, MakeStack(10008749, 67, 2), MakeStack(2683788, 68, 2), MakeStack(490011807, 69, 2));
+        var templates = new SyntheticTemplates(LocalItemRules.All(before).ToDictionary(r => r.Template.TemplateId, r => r.Template));
+        var catalog = new SyntheticCatalog
+        {
+            Client110ForgeModes = true,
+            ForgeQuoter = (_, _) => new(0, 10002496, 10, 50_000, 1, 0, ImmutableDictionary<uint, uint>.Empty) { ResourceHash = HashA }
+        };
+        catalog.Equipments[10001] = new(10001, HashA, "[weapon]", 12, 105, 111, 3);
+        catalog.Tickets[10008749] = new(10008749, LocalEquipmentTicketKind.Forge, 7, [], HashA);
+        catalog.Tickets[2683788] = new(2683788, LocalEquipmentTicketKind.Forge, 0, [(6, 100000)], HashA)
+            { TargetSlotGroup = 1, TargetRarities = [0, 1, 2, 3, 5, 6] };
+        catalog.Portables[490011807] = new(490011807, LocalEquipmentCraftMethod.Forge, 1, 110, HashA) { MaximumUpgradeLevel = 8 };
+        LocalEquipmentCraftCommand Command(short slot, byte mode) =>
+            new(1, LocalEquipmentCraftMethod.Forge, 0, 9, 10001, MaterialSlot: slot, Mode: mode);
+        void Verify(short slot, byte mode, byte level, bool success = true)
+        {
+            var command = Command(slot, mode);
+            var plan = LocalEquipmentCraftRules.Plan(account, before, command, catalog, templates, draw: success ? 99_999 : 0);
+            LocalEquipmentCraftRules.ValidateTransition(account, before, account.Selected!, plan.Assets, catalog, templates);
+            Check.Equal(level, LocalItemRules.All(plan.Assets).Single(i => i.Slot == 9).Attributes.Forge);
+            Check.Equal(1u, LocalItemRules.All(plan.Assets).Single(i => i.Slot == slot).Count);
+            Check.Bytes([1, (byte)slot, 0, 1, 0, 0, 0, 0, success ? (byte)0 : (byte)1, level, 0, 9, 0],
+                Client110FestivalItemsModule.Forge430Ack(command, plan.Result));
+        }
+        Verify(67, 0, 7);
+        Verify(68, 2, 6);
+        Verify(69, 1, 1);
+        Verify(69, 2, 1);
+        Verify(69, 1, 0, success: false);
+        foreach (var invalid in new[] { Command(67, 2), Command(68, 0), Command(69, 3), Command(70, 1) })
+            Check.Throws<InvalidDataException>(() => LocalEquipmentCraftRules.Plan(account, before, invalid, catalog, templates, 0));
+        return Task.CompletedTask;
+    }
 
     private static Task BlessingRandomTicketsAndC430Mode2()
     {

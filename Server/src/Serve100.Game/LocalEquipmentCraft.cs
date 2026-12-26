@@ -75,6 +75,7 @@ public sealed record LocalEquipmentEnchantDefinition(uint BeadTemplateId,uint Ca
 }
 public interface ILocalEquipmentCraftCatalog : ILocalEquipmentSelectionCatalog,ILocalAmalgamationCatalog
 {
+    bool Client110ForgeModes=>false;
     LocalMythologyTransformDefinition? FindMythologyTransform(uint source)=>null;
     LocalEquipmentCraftQuote QuoteInheritance(LocalEquipmentCraftEquipmentDefinition source,LocalEquipmentCraftEquipmentDefinition target)
         =>throw new InvalidDataException("Equipment inheritance rules are unavailable");
@@ -257,14 +258,16 @@ public static partial class LocalEquipmentCraftRules
             ?LocalItemRules.All(before).SingleOrDefault(row=>row.Location==0&&row.Slot==command.MaterialSlot):null;
         var portable=portableSource is null?null:catalog.FindPortableDevice(portableSource.Template.TemplateId);
         if(!ticket && portable is null)catalog.RequireAccess(TownCharacter(account,townScene),command);
-        bool forgeTicket=ticket&&command.Method==LocalEquipmentCraftMethod.Forge&&(command.Mode==1 || command.Mode==2 && ticketDef is {RandomValues.IsDefaultOrEmpty:false});
-        bool forgePortableMode2=!ticket&&portable is {Method:LocalEquipmentCraftMethod.Forge}&&command.Mode==2;
+        // The ticket's resource, not the request mode, determines the effect in PlanTicket.
+        bool forgeTicket=command.Method==LocalEquipmentCraftMethod.Forge&&ticketDef?.Kind==LocalEquipmentTicketKind.Forge;
+        bool forgePortable=portable?.Method==LocalEquipmentCraftMethod.Forge
+            &&(command.Mode==2||catalog.Client110ForgeModes&&command.Mode==1);
         bool safeUpgrade=!ticket&&portable is null&&command.SafeUpgrade;
         if(safeUpgrade && command.Method is not (LocalEquipmentCraftMethod.Reinforce or LocalEquipmentCraftMethod.Amplify))
             throw new InvalidDataException("Safe equipment upgrade only supports reinforce or amplify");
         bool allowProtection=!ticket&&!safeUpgrade&&command.Method is LocalEquipmentCraftMethod.Reinforce or LocalEquipmentCraftMethod.Amplify;
         if(command.List is not (0 or 3) || !ticket && ((!allowProtection && command.ProtectionSlot!=-1) || command.NpcMaterialSlot!=-1)
-            || command.Mode!=0&&!forgeTicket&&!forgePortableMode2
+            || command.Mode!=0&&!forgeTicket&&!forgePortable
             || !ticket && command.Selection is not (-1 or 0) || ticket && command.Selection is < -1 or > 6
             || !Enum.IsDefined(command.Method) || command.DisplayName is null || command.DisplayName.Length>256
             || command.MaterialSlot< -1 || command.ProtectionSlot< -1 || ticket && command.MaterialSlot<0)throw new InvalidDataException("Unsupported equipment crafting mode, ticket or context");
@@ -607,11 +610,12 @@ public static partial class LocalEquipmentCraftRules
             throw new InvalidDataException("Equipment ticket resource differs from the saved instance");
         bool isRandomTicket=!ticket.RandomValues.IsDefaultOrEmpty;
         if(ticket.Kind==LocalEquipmentTicketKind.Forge
-            ?command.Method!=LocalEquipmentCraftMethod.Forge||(isRandomTicket?command.Mode is not (1 or 2):command.Mode!=1)
+            ?command.Method!=LocalEquipmentCraftMethod.Forge
+                ||(isRandomTicket?command.Mode is not (1 or 2):command.Mode!=1&&!(catalog.Client110ForgeModes&&command.Mode==0))
                 ||(isRandomTicket?ticket.RandomValues.Any(v=>v.Value is <1 or >8):ticket.Level is <1 or >8)
                 ||ticket.ChancePercent is <1 or >100
                 ||command.ProtectionSlot!=-1||command.NpcMaterialSlot!=-1||command.BookAction!=-1||command.Selection!=-1
-                ||(!isRandomTicket && (ticketRow.Template.FirstBagSlot!=65||ticketRow.Template.LastBagSlot!=120))
+                ||((!isRandomTicket||ticket.RandomValues.Length==1) && (ticketRow.Template.FirstBagSlot!=65||ticketRow.Template.LastBagSlot!=120))
             :command.Method==LocalEquipmentCraftMethod.Forge)
             throw new InvalidDataException("Forge ticket requires its exact native430 mode and complete source");
         if(ticket.Kind==LocalEquipmentTicketKind.Reinforce && command.Method==LocalEquipmentCraftMethod.Amplify

@@ -5,6 +5,7 @@ namespace Serve100.Infrastructure.Resources;
 
 public sealed partial class LocalEquipmentCraftCatalog
 {
+    public bool Client110ForgeModes=>_resources.BudgetPolicy.IsClient110;
     private sealed record CachedWeightedInt(int Value,int Weight);
     private sealed record CachedTicketRecord(uint TemplateId,LocalEquipmentTicketKind Kind,byte Level,
         CachedWeightedInt[] RandomValues,string ResourceHash,int ChancePercent,int MinimumTargetLevel,
@@ -99,7 +100,7 @@ public sealed partial class LocalEquipmentCraftCatalog
             return new(foundTickets.ToArray(),foundPortables.ToArray(),foundProtections.ToArray());
         }
         var batch=pending.Count>1
-            ?_resources.Cached(_resources.BudgetPolicy.IsClient110?"craft-ticket-batch-110-v4":"craft-ticket-batch-v1",CommerceResourceTexts.KeyHash(pending.Select(row=>row.Id)),ParsePending,replaceCategory:pending.Count>=4096)
+            ?_resources.Cached(_resources.BudgetPolicy.IsClient110?"craft-ticket-batch-110-v5":"craft-ticket-batch-v1",CommerceResourceTexts.KeyHash(pending.Select(row=>row.Id)),ParsePending,replaceCategory:pending.Count>=4096)
             :ParsePending();
         if(batch.Tickets.Length>0)
         {
@@ -297,8 +298,9 @@ public sealed partial class LocalEquipmentCraftCatalog
             if(slotTokens.Length==1)slotGroup=CraftInt(slotTokens[0],3);
         }
         var kind=isForge?LocalEquipmentTicketKind.Forge:LocalEquipmentTicketKind.Reinforce;
-        // Single deterministic entry (e.g. 1 13 100000) maps cleanly to fixed level; multi-entry uses RandomValues.
-        if(count==1)
+        // A one-entry random forge ticket still uses C430 mode 2. Keep its weighted
+        // entry so the planner can distinguish it from a fixed forge ticket.
+        if(count==1&&!isForge)
             return new(id,kind,checked((byte)values[0].Value),ImmutableArray<(int Value,int Weight)>.Empty,_resources.Hash(path))
             {
                 ChancePercent=100,

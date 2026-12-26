@@ -17,6 +17,7 @@ internal static partial class LocalGuildTests
     {
         foreach (var test in GuildExtensionCases()) yield return test;
         foreach (var test in GuildSocialCases()) yield return test;
+        yield return("110CN guild C824 broadcasts N70 recommended channel to roster members and survives reload", RecommendedChannel);
         yield return("110CN B161 guild history includes accepted guild messages",()=>GuildHistory(6, "hello", 1));
         yield return("110CN B161 guild history excludes area messages",()=>GuildHistory(3, "hello", 0));
         yield return("110CN B161 guild history excludes rejected guild messages",()=>GuildHistory(6, " ", 0));
@@ -258,6 +259,54 @@ internal static partial class LocalGuildTests
         => Client110GuildManageModule.Routes(player.Store, new SelectedGuildStore(guild), () => GuildNow)
             .Single(r => r.Key.Opcode == opcode).Value.HandleAsync(
                 LocalGuildGrowthHostTests.Packet(opcode, 11, body), player.Context, default);
+
+    private static async Task RecommendedChannel()
+    {
+        static void AssertChannel(byte[] body, byte channel)
+        {
+            // The 23-byte section precedes the 11-byte recruitment and 29-byte reform sections.
+            var expected = new byte[23];
+            if (channel != 0) expected[5] = 1;
+            expected[9] = channel;
+            Check.Bytes(expected, body.AsSpan(body.Length - 63, 23).ToArray());
+        }
+
+        using var files = new GuildFiles();
+        var ext = new Client110GuildStateStore(files.FileName);
+        await using var officer = new GuildClient();
+        await using var member = new GuildClient();
+        await officer.Select();
+        await SelectPeer(member);
+        var guild = PeerRoster(officer, missing: false);
+        var handler = Client110GuildManageModule.Routes(ext, new SelectedGuildStore(guild), () => GuildNow)
+            .Single(r => r.Key.Opcode == 824).Value;
+        var view = LocalGuildModule.InfoView(guild);
+        AssertChannel(ext.Read(7, GuildNow, row => Client110GuildHallModule.BuildGuildInfo110(view, 1, row)), 0);
+
+        foreach (byte channel in new byte[] { 19, 42 })
+        {
+            officer.Frames.Clear();
+            member.Frames.Clear();
+            var context = officer.Context with { ChannelId = channel, OnlinePeers = () => [member.Context] };
+            await handler.HandleAsync(LocalGuildGrowthHostTests.Packet(824, channel, []), context, default);
+            Check.Equal(2, officer.Frames.Count);
+            Check.True(officer.Frames[0] is { Class: 1, Opcode: 824 });
+            Check.Bytes([1], officer.Frames[0].Body);
+            Check.True(officer.Frames[1] is { Class: 0, Opcode: 70 });
+            AssertChannel(officer.Frames[1].Body, channel);
+            Check.True(member.Frames.Single() is { Class: 0, Opcode: 70 });
+            AssertChannel(member.Frames[0].Body, channel);
+        }
+
+        member.Frames.Clear();
+        await handler.HandleAsync(LocalGuildGrowthHostTests.Packet(824, 50, []), member.Context with { ChannelId = 7 }, default);
+        Check.Bytes([0, 7, 0], member.Frames.Single().Body);
+        Check.Equal(42u, ext.Read(7, GuildNow, row => row.RecommendedChannel));
+        var reopened = new Client110GuildStateStore(files.FileName);
+        member.Frames.Clear();
+        await Client110GuildHallModule.ProjectTownHallAsync(member.Context, guild, reopened, 51, default, GuildNow);
+        AssertChannel(member.Frames.Single(f => f.Class == 0 && f.Opcode == 70).Body, 42);
+    }
 
     private static async Task GradeAuthority(byte grade)
     {

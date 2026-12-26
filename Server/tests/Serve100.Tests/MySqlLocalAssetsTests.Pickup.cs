@@ -6,6 +6,36 @@ namespace Serve100.Tests;
 
 internal static partial class MySqlLocalAssetsTests
 {
+    private static async Task QuickSlotPickup()
+    {
+        await using var database=await MySqlTestDatabase.CreateAsync();
+        await using var lease=await MySqlLocalEntryTests.Activate(database);
+        var store=new MySqlStateStore(lease);
+        var token=CancellationToken.None;
+        var account=await CostCharacter(store,token);
+        var empty=await store.ReadAssetsAsync(account,token);
+        var material=PotionTests.Template(702) with {FirstBagSlot=121,LastBagSlot=176,StackLimit=1000};
+        var initial=LocalAssetMutations.PlanGrant(account,empty,new LocalAssetGrant(material,100,new(0,0)));
+        var placed=LocalItemRules.WithItems(initial,[initial.Items.Single() with {Slot=3}]);
+        using(var seed=await store.PrepareGameplayChangeAsync(account,empty,account.Selected!,placed,token))
+        {seed.Commit();account=seed.ProposedAccount;}
+        var before=await store.ReadAssetsAsync(account,token);
+        var original=before.Items.Single();
+        Check.True(original.InstanceId!=Guid.Empty&&original.Slot==3&&original.Count==100);
+        var receipt=new LocalRewardReceipt("dungeon-pickup:quick-material","input","result");
+        var plan=LocalAssetMutations.PlanChange(account,before,[],[new(material,1,new(0,0))],new(),receipt,preferQuickSlots:false);
+        using(var rollback=await store.PrepareDungeonPickupAsync(account,before,account.Selected!,plan,token))
+            Check.True(LocalItemRules.Same(original with {Count=101},rollback.ProposedAssets.Items.Single()));
+        Check.True(LocalItemRules.SameAssets(before,await new MySqlStateStore(lease).ReadAssetsAsync(account,token)));
+        using(var write=await store.PrepareDungeonPickupAsync(account,before,account.Selected!,plan,token))
+        {write.Commit();account=write.ProposedAccount;}
+        var cold=await new MySqlStateStore(lease).ReadAssetsAsync(account,token);
+        Check.True(LocalItemRules.Same(original with {Count=101},cold.Items.Single()));
+        Check.Equal(new LocalAssetGrantResult(original.InstanceId,material.TemplateId,0,3,1),cold.Receipts[receipt.Key].Grants.Single());
+        var replay=LocalAssetMutations.PlanChange(account,cold,[],[new(material,1,new(0,0))],new(),receipt,preferQuickSlots:false);
+        Check.True(ReferenceEquals(cold,replay));
+    }
+
     private sealed class PickupCarryPolicy : ILocalAssetCarryPolicy
     {
         public long GoldCarryLimit(byte level)=>100;

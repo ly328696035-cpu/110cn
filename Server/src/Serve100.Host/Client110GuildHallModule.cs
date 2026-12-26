@@ -59,7 +59,8 @@ public static class Client110GuildHallModule
             TodayGuildExperience: ext.WeeklyContribution,
             PublicFunds: ext.PublicFunds,
             GuildCrystal: ext.GuildCrystal,
-            LegacyFundOverride: ext.LegacyGoldFund);
+            LegacyFundOverride: ext.LegacyGoldFund,
+            RecommendedChannelId: ext.RecommendedChannel);
     }
 
     public static IFrameHandler WrapHallAction(

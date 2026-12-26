@@ -233,6 +233,16 @@ public static partial class Client110FestivalItemsModule
 
     // ======================== C430 装备锻造 ========================
 
+    internal static byte[] Forge430Ack(LocalEquipmentCraftCommand command, LocalEquipmentCraftResult result)
+    {
+        if (command.Mode != 0)
+            return Client110FestivalItemsPackets.ForgedRandomTicket(command.List, command.Slot, result.MaterialSlot, result.MaterialRemaining, result.PreviousLevel, result.NewLevel, result.Succeeded);
+        // Both the ordinary forge and fixed tickets send mode 0. Tickets can jump levels.
+        return result.NewLevel > result.PreviousLevel + 1
+            ? LocalEquipmentCraftPackets.ForgedTicket(command.List, command.Slot, result.MaterialSlot, result.MaterialRemaining, result.PreviousLevel, result.NewLevel, result.Succeeded)
+            : LocalEquipmentCraftPackets.Forged(command.List, command.Slot, result.MaterialSlot, result.MaterialRemaining, result.PreviousLevel, result.Succeeded, result.NewLevel);
+    }
+
     private sealed class Forge430Handler(Action<IEnumerable<uint>>? prepareCraft = null) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)
@@ -276,9 +286,7 @@ public static partial class Client110FestivalItemsModule
                 return new("Client110ForgeRejected", outcome.Reason);
             }
 
-            byte[] ack = req.Mode is 1 or 2
-                ? Client110FestivalItemsPackets.ForgedRandomTicket(req.List, req.Slot, craftResult.MaterialSlot, craftResult.MaterialRemaining, craftResult.PreviousLevel, craftResult.NewLevel, craftResult.Succeeded)
-                : LocalEquipmentCraftPackets.Forged(req.List, req.Slot, craftResult.MaterialSlot, craftResult.MaterialRemaining, craftResult.PreviousLevel, craftResult.Succeeded, craftResult.NewLevel);
+            byte[] ack = Forge430Ack(command, craftResult);
 
             await SendCraftAckAndDelta188Async(context, Client110FestivalItemsPackets.ForgeOpcode, packet.Sequence, command, outcome, ack, token);
             return new("Client110ForgeCrafted");

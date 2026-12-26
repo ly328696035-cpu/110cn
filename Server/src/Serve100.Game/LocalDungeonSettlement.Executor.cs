@@ -456,6 +456,11 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                             completionRewards?.Plan(cardDrawRun,rewardWeight==0?1:rewardWeight),
                           OculusReward=oculusPlan,
                           AbaddonReward=run.Definition.Abaddon?LocalAbaddonRules.Reward(assets,run):null};
+                    // Weekly materials belong to the same free claim as the rolled card. Keep its
+                    // original equipment, artifact, luck and gold plan intact, including on replay.
+                    if(!replay && rewardWeight!=0 && freeCard is not null && advancedClearCards is not null
+                        && LocalStormWrathWeeklyRules.Supports(run.Definition.Id))
+                        result=result with {CompletionReward=advancedClearCards.AppendStormWrathRewards(cardDrawRun,result.CompletionReward)};
                     if(guildClear is not null)result=result with {GuildReward=LocalGuildDungeonProgressRules.FreezeReward(guildClear,guildItems!)};
                     if((run.Definition!.DisableClearReward||!run.Definition.UsesOrdinaryRewards)&&!LocalOperationHopeMission.IsResult(run,result)&&(result.FreeCardReward is not null||result.PaidCardReward is not null
                         ||result.SpecialReward is not null||result.CompletionReward is not null))
