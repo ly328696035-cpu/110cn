@@ -93,7 +93,7 @@ internal sealed partial class MySqlStateStore : ILocalPartyDungeonStore
                 // outer prepared handle exclusively owns this transaction.
                 var prepared=await PrepareGameplayChangeCore(member.Expected,member.Before,member.Character,
                     member.Assets,null,token,sharedWrite:write,battlePassCombat:shared?.BattlePassCombat,petGrowth:shared?.PetGrowth,partyEventAt:clearTime,
-                    weiyangProof:weiyangAdmission?.Invoke(index));
+                    weiyangProof:weiyangAdmission?.Invoke(index),settlementRun:shared?.NextRun);
                 proposed.Add(new(prepared.ProposedAccount,prepared.ProposedAssets)
                 {
                     BattlePassProgress=prepared.BattlePassProgress,

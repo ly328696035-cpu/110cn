@@ -154,7 +154,12 @@ internal static class LocalGuildDungeonMySqlTests
     private static async Task Flow(int count,bool rollback)
     {
         using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(90));var token=deadline.Token;await using var f=await Fixture.Create(count,token,contributor:rollback);
+        _ = new Client110GuildStateStore(persistence: f.Store);
+        uint guildId = f.Account(0).Selected!.Gameplay.Guild!.Id;
+        Client110GuildRecord Hall() => new Client110GuildStateStore(persistence: f.Cold())
+            .Read(guildId, DateTimeOffset.UtcNow, record => record);
         await f.Enter();await f.Boss();string before=await f.Facts();
+        Check.Equal(0, Hall().MileageHistory.Count);
         if(rollback)
         {
             await f.Sql("CREATE TRIGGER guild_dungeon_fail BEFORE INSERT ON local_guild_progress_receipts FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='guild clear rollback'");
@@ -162,6 +167,7 @@ internal static class LocalGuildDungeonMySqlTests
             {
                 var rejected=await f.Coordinator.ExecuteAsync(f.Identity(0),Fixture.Result(),token);Check.True(!rejected.Accepted);
                 Check.Equal(before,await f.Facts());Check.True(f.Sessions.All(s=>s.Snapshot.Active));
+                Check.Equal(0, Hall().MileageHistory.Count);
             }
             finally{await f.Sql("DROP TRIGGER guild_dungeon_fail");}
             // A different real member clears while the party retains its
@@ -175,6 +181,17 @@ internal static class LocalGuildDungeonMySqlTests
         {Check.Equal(1U,f.Assets(i).Items.Single(item=>item.Template.TemplateId==500).Count);Check.True(f.Assets(i).Items.All(item=>item.InstanceId!=Guid.Empty));}
         string facts=await f.Facts();await f.Call(count-1,Fixture.Result());Check.Equal(facts,await f.Facts());
         await f.Database.Factory.ClearPoolAsync();var cold=f.Cold();
+        var hall = Hall();
+        int recipients = count + (rollback ? 1 : 0);
+        Check.Equal(recipients, hall.MileageHistory.Count);
+        Check.Equal(guild.GuildPoints, hall.GuildPoints);
+        Check.Equal((uint)recipients * 500, hall.PublicFunds);
+        for (int i = 0; i < count; i++)
+        {
+            var earned = hall.Members[f.Account(i).Selected!.Id];
+            Check.Equal(30u, earned.GuildCoin);
+            Check.Equal(5000u, earned.TotalContribution);
+        }
         Check.True(LocalGuildGrowthRules.Same(guild,(await cold.ReadGuildDungeonAsync(f.Account(0),token)).Progress));
         for(int i=0;i<count;i++)Check.True(LocalItemRules.SameAssets(f.Assets(i),await cold.ReadAssetsAsync(f.Account(i),token)));
     }
@@ -183,13 +200,18 @@ internal static class LocalGuildDungeonMySqlTests
         foreach(int count in new[]{1,2})foreach(bool committed in new[]{false,true})
         {
             using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(90));var token=deadline.Token;await using var f=await Fixture.Create(count,token);
+            _ = new Client110GuildStateStore(persistence: f.Store);
             await f.Enter();await f.Boss();var accounts=Enumerable.Range(0,count).Select(f.Account).ToArray();var assets=Enumerable.Range(0,count).Select(f.Assets).ToArray();f.Gateway.UnknownCommit=committed;
             Exception? observed=null;try{await f.Call(0,Fixture.Result());}catch(Exception error){observed=error;}
             Check.True(observed is not null&&observed is not LocalEntryPersistenceException);Check.True(f.Sessions.All(s=>!s.Snapshot.Active));
             var original=typeof(MySqlWriteTransaction).GetField("_commitFailure",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(f.Gateway.Transaction!);
             Check.True(ReferenceEquals(original,observed));await f.Database.Factory.ClearPoolAsync();var cold=f.Cold();
+            var hall = new Client110GuildStateStore(persistence: cold).Read(
+                accounts[0].Selected!.Gameplay.Guild!.Id, DateTimeOffset.UtcNow, record => record);
+            Check.Equal(committed ? count : 0, hall.MileageHistory.Count);
             for(int i=0;i<count;i++)
             {
+                Check.Equal(committed ? 30u : 0u, hall.Members.GetValueOrDefault(accounts[i].Selected!.Id)?.GuildCoin ?? 0u);
                 var latest=await cold.ReadLocalEntryAsync(accounts[i].OwnerGuid,accounts[i].Epoch,token);
                 var restored=await cold.ReadSocialParticipantAsync(latest,token);var progress=(await cold.ReadGuildDungeonAsync(restored.Account,token)).Progress;
                 Check.Equal(committed?(uint)(count*150):0U,progress.DungeonGauges.GetValueOrDefault(8500U));

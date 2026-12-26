@@ -7658,7 +7658,12 @@ public static class Client110RuntimeFixesTests
 
             // 3. P0 资源产出（刷图 + 捐献）+ 进城自动出勤 + 大厅投影
             // 验证刷图通关与捐献只推 N70 刷新公会信息，绝不误推 N1714（否则客户端 0x4a62540 会弹周贡献换算居中弹窗）
-            await Client110GuildHallModule.AwardDungeonClearAsync(ctxMaster, extStore, null, 100003305u, 1, CancellationToken.None, fixedNow);
+            extStore.Mutate(1001u, fixedNow, guild =>
+            {
+                Client110GuildRules.CreditDungeonClear(guild, chMaster, fixedNow);
+                return true;
+            }, coreGuild);
+            await Client110GuildHallModule.ProjectDungeonClearAsync(ctxMaster, extStore, null, 1, CancellationToken.None, fixedNow);
             await Client110GuildHallModule.AwardChatDonationAsync(ctxMaster, extStore, 1001u, 1_000_000u, 2, CancellationToken.None, fixedNow);
             Check.True(sentMaster.All(p => !(p.Class == 0 && p.Opcode == 1714)), "通关/捐献严禁误发 N1714 周贡献换算弹窗");
 

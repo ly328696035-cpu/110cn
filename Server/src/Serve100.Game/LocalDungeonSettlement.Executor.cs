@@ -625,8 +625,9 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
             planned=planned with {RentalPoints=checked(assets.RentalPoints+result.RentalPointsAward)};
             var write=result.RentalPointsAward!=0
                 ?await assetsStore.PrepareDungeonRentalRewardAsync(account,assets,resultCharacter,planned,run,rental!,token)
-                :guildClear is null?await assetsStore.PrepareGameplayChangeAsync(account,assets,resultCharacter,planned,token)
-                :await guildStore!.PrepareGuildDungeonClearAsync(account,assets,resultCharacter,planned,guildClear,token);
+                :guildClear is not null?await guildStore!.PrepareGuildDungeonClearAsync(account,assets,resultCharacter,planned,guildClear,token)
+                :command is LocalDungeonPlayResultCommand?await assetsStore.PrepareDungeonSettlementAsync(account,assets,resultCharacter,planned,run,token)
+                :await assetsStore.PrepareGameplayChangeAsync(account,assets,resultCharacter,planned,token);
             try
             {
                 if(result.AbaddonMail is null)LocalPreparedGameplayProof.Validate(write,account,assets,resultCharacter,planned);
