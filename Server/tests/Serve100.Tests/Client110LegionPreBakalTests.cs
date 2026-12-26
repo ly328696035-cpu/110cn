@@ -25,6 +25,10 @@ public static partial class Client110LegionPreBakalTests
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
         yield return ("110CN legion strict weekly entries restore four channels and charge Pre-Bakal once", StrictWeeklyEntryRoutes);
+        if (Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is { Length: > 0 } legionPvf &&
+            Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is { Length: > 0 } legionProfile)
+            yield return ("110CN legion quest materials follow PVF weekly rotation and frozen personal rewards",
+                () => LegionQuestMaterials(legionPvf, legionProfile));
         yield return ("110CN legion pending lost commit reply restores strict usage and freezes cross-week replay", PendingLostCommitReply);
         yield return ("110CN legion pending routes persist all four clears before announcing and restore strict progress", PendingRewardRoutes);
         yield return ("110CN B526 Legion foreign type cannot start a run", () => LegionTypeMatchesChannel(true));
@@ -3210,7 +3214,7 @@ public static partial class Client110LegionPreBakalTests
         IClient110PendingMailStore? pending = null,
         ILocalItemTemplates? templates = null,
         IClient110LegionEntryStore? entryStore = null,
-        int countdownMs = 0)
+        int countdownMs = 0, ILocalQuestCatalog? quests = null)
     {
         var session = new GameSession(64, new SeedExecutor());
         var character = MakeTestCharacter(level: 110, town: townId);
@@ -3253,7 +3257,7 @@ public static partial class Client110LegionPreBakalTests
         }
 
         var map = Client110LegionPreBakalModule.Routes(inner, catalog, strictGates, rewardGranter, clock: clock,
-                pendingMail: pending, itemTemplates: templates, entryStore: entryStore, preBakalStartCountdownMs: countdownMs)
+                pendingMail: pending, itemTemplates: templates, entryStore: entryStore, preBakalStartCountdownMs: countdownMs, quests: quests)
             .Where(kv => kv.Key is { Transport: TransportKind.Game, Direction: PacketDirection.ClientToServer, Class: 1 })
             .ToDictionary(kv => kv.Key.Opcode, kv => kv.Value);
 

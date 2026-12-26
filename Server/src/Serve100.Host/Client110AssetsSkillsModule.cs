@@ -204,6 +204,7 @@ public static class Client110AssetsSkillsModule
                 if (retired.Outcome is LocalAssetsOutcome { Result: LocalAssetsStatus.Projected, Assets: { } cleaned })
                     assets = cleaned;
             }
+            assets = await RecoverLegacyAccountCargoAsync(context, account, assets, token);
             await ProjectBagAsync(context, packet.Sequence, assets, token);
             await ProjectItemLocksOnEntryAsync(context, packet.Sequence, assets, token);
             var currentAccount = context.Session.Snapshot.Get<LocalAccountSnapshot>() ?? account;
@@ -218,6 +219,13 @@ public static class Client110AssetsSkillsModule
             // in Client110Bridge mode; restore 188B worn slots + talismans/runes immediately after Mode 1.
             var readyAssets = context.Session.Snapshot.Get<LocalAssetsSnapshot>();
             var currentReadyAssets = readyAssets is not null && readyAssets.BelongsTo(account) ? readyAssets : null;
+            if (result.Outcome == "LocalEntryTownReady" && currentReadyAssets is not null)
+            {
+                currentReadyAssets = await RecoverLegacyAccountCargoAsync(context, account, currentReadyAssets, token);
+                if (!ReferenceEquals(currentReadyAssets, readyAssets))
+                    await NoticeAsync(context, packet.Sequence, Client110EntryPackets.CargoNoticeOpcode,
+                        CargoPacket110(currentReadyAssets, 12), token);
+            }
             await ProjectAllWorn188Async(
                 context,
                 packet.Sequence,
@@ -233,6 +241,19 @@ public static class Client110AssetsSkillsModule
                     Client110SkillsMailPackets.CommandLockNoticeFromStored(configuration.AsSpan()), token);
             }
         }
+    }
+
+    private static async ValueTask<LocalAssetsSnapshot> RecoverLegacyAccountCargoAsync(RouteContext context,
+        LocalAccountSnapshot account, LocalAssetsSnapshot assets, CancellationToken token)
+    {
+        if (account.Phase != LocalEntryPhase.TownReady || assets.AccountCargoCapacity <= LocalAccountCargoGoldRules.Client110MaxSlots
+            || !LocalAssetsRules.CanMove(account, context.Session.Snapshot.Get<LocalDungeonState>(), context.Session.Snapshot.Get<LocalTownRecovery>())
+            || LocalInventorySortRules.LegacyAccountCargoRecovery(assets) is not { } command)
+            return assets;
+        var effect = await context.Session.SubmitAsync(command, token);
+        if (effect.Outcome is not LocalAssetsOutcome { Result: LocalAssetsStatus.Sorted, Assets: { } migrated })
+            throw new ProtocolException("110CN account cargo slot recovery failed");
+        return migrated;
     }
 
     private sealed class EntryProjectionHandler(IFrameHandler entry) : IFrameHandler
@@ -251,7 +272,10 @@ public static class Client110AssetsSkillsModule
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)
         {
             if (context.Client110Bridge)
+            {
                 await Client110DungeonModule.EnsureTownRecoveryConfirmedAsync(context, packet.Sequence, quests, token, "Town C19", unlockSpecialChannelQuests);
+                await SettleExpiredItemLocksAsync(context, packet.Sequence, DateTimeOffset.UtcNow, token);
+            }
             var dto = LocalAssetsPackets.ReadMove(packet.Body);
             uint destinationTemplate = dto.DestinationInstance;
             bool implicitDestination = context.Client110Bridge && dto.Count == 1
@@ -386,6 +410,14 @@ public static class Client110AssetsSkillsModule
                     // client memory never diverges from the server snapshot.
                     await ReassertOrdinaryMoveDelta110Async(context, packet.Sequence, beforeAssets, assets, command, move, token);
                 }
+                // ACK19/N14 carry slot changes only. The last high-slot withdrawal also
+                // changes the capacity known to the client, which requires an N13 refresh.
+                if (assets.AccountCargoCapacity > LocalAccountCargoGoldRules.Client110MaxSlots
+                    && (move.SourceList == 12 && move.SourceSlot >= LocalAccountCargoGoldRules.Client110MaxSlots
+                        || move.DestinationList == 12 && move.DestinationSlot >= LocalAccountCargoGoldRules.Client110MaxSlots)
+                    && !LocalItemRules.All(assets).Any(row => row.Location == 12 && row.Slot >= LocalAccountCargoGoldRules.Client110MaxSlots))
+                    await NoticeAsync(context, packet.Sequence, Client110EntryPackets.CargoNoticeOpcode,
+                        CargoPacket110(assets, 12), token);
                 return new("Client110Assets" + outcome.Result);
             }
 
@@ -767,7 +799,10 @@ public static class Client110AssetsSkillsModule
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)
         {
             if (context.Client110Bridge)
+            {
                 await Client110DungeonModule.EnsureTownRecoveryConfirmedAsync(context, packet.Sequence, quests, token, "Town C18", unlockSpecialChannelQuests);
+                await SettleExpiredItemLocksAsync(context, packet.Sequence, DateTimeOffset.UtcNow, token);
+            }
 
             LocalCommerceCommand command;
             LocalDiscardRequest discard;
@@ -902,31 +937,56 @@ public static class Client110AssetsSkillsModule
         }
     }
 
+    internal static bool CanSettleItemLocks(SessionSnapshot snapshot, Guid sessionId, LocalAccountSnapshot account)
+    {
+        var scene = account.Phase == LocalEntryPhase.Selected
+            ? LocalChannelTownScene.CaptureTown(snapshot, sessionId, account) : null;
+        return LocalChannelTownScene.ReadyTownOrClient110Lobby(account, scene)
+            && LocalAssetsRules.CanMove(account, snapshot.Get<LocalDungeonState>(), snapshot.Get<LocalTownRecovery>(), scene);
+    }
+
+    internal static async ValueTask<bool> SettleExpiredItemLocksAsync(
+        RouteContext context, ushort sequence, DateTimeOffset now, CancellationToken token, bool entering = false)
+    {
+        var snapshot = context.Session.Snapshot;
+        var account = snapshot.Get<LocalAccountSnapshot>();
+        var assets = snapshot.Get<LocalAssetsSnapshot>();
+        long nowUnix = now.ToUnixTimeSeconds();
+        if (account?.Selected is not { } selected || assets is null || !assets.BelongsTo(account)
+            || !LocalEntryRules.Owns(account, context.Session.Id)
+            || LocalItemLockRules.NextUnlockAt(selected, assets) is not { } deadline || deadline > nowUnix)
+            return true;
+        if (!entering && !CanSettleItemLocks(snapshot, context.Session.Id, account))
+            return false;
+
+        var effect = await context.Session.SubmitAsync(new LocalClient110ItemLockExpireCommand(nowUnix), token);
+        if (effect.Outcome is not LocalAssetsOutcome outcome)
+            throw new ProtocolException("Item lock expiry returned no asset outcome");
+        if (outcome.Result == LocalAssetsStatus.LeaseLost)
+            throw new ProtocolException("Item lock expiry lost account ownership");
+        if (outcome.Result != LocalAssetsStatus.Projected)
+        {
+            await context.RecordResultAsync("Client110ItemLockExpiry", outcome.Result.ToString());
+            return false;
+        }
+        foreach (var (list, slot) in outcome.UnlockedItemSlots)
+            await NoticeAsync(context, sequence, Client110ItemLockPackets.ItemUnlockNoticeOpcode,
+                Client110ItemLockPackets.ItemUnlockNotice(list, slot), token);
+        return true;
+    }
+
     private static async ValueTask ProjectItemLocksOnEntryAsync(
         RouteContext context,
         ushort sequence,
         LocalAssetsSnapshot assets,
         CancellationToken token)
     {
-        long nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        var selected = context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected;
-        bool hasExpired = LocalItemRules.All(assets).Any(item => item.Attributes.Locked && item.Attributes.UnlockAt is { } at && at <= nowUnix)
-            || (selected is not null && selected.Gameplay.SpecialAssets.Items.Any(item => item.Attributes.Locked && item.Attributes.UnlockAt is { } at && at <= nowUnix));
-        if (hasExpired)
-        {
-            var expireEffect = await context.Session.SubmitAsync(new LocalClient110ItemLockExpireCommand(nowUnix), token);
-            if (expireEffect.Outcome is LocalAssetsOutcome { Result: LocalAssetsStatus.Projected } expireOutcome)
-            {
-                if (expireOutcome.Assets is { } updatedAssets)
-                    assets = updatedAssets;
-                foreach (var (list, slot) in expireOutcome.UnlockedItemSlots)
-                {
-                    await NoticeAsync(context, sequence, Client110ItemLockPackets.ItemUnlockNoticeOpcode,
-                        Client110ItemLockPackets.ItemUnlockNotice(list, slot), token);
-                }
-            }
-            selected = context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected;
-        }
+        var now = DateTimeOffset.UtcNow;
+        long nowUnix = now.ToUnixTimeSeconds();
+        await SettleExpiredItemLocksAsync(context, sequence, now, token, entering: true);
+        var snapshot = context.Session.Snapshot;
+        var selected = snapshot.Get<LocalAccountSnapshot>()?.Selected;
+        assets = snapshot.Get<LocalAssetsSnapshot>() ?? assets;
 
         var entries = new List<Client110ItemLockEntry>();
         foreach (var item in LocalItemRules.All(assets))
@@ -1064,7 +1124,10 @@ public static class Client110AssetsSkillsModule
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)
         {
             if (context.Client110Bridge)
+            {
                 await Client110DungeonModule.EnsureTownRecoveryConfirmedAsync(context, packet.Sequence, quests, token, "Town C47", unlockSpecialChannelQuests);
+                await SettleExpiredItemLocksAsync(context, packet.Sequence, DateTimeOffset.UtcNow, token);
+            }
 
             Client110DropItemRequest req;
             try

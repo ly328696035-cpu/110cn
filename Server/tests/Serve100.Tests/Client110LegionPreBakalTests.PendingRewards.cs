@@ -43,6 +43,85 @@ public static partial class Client110LegionPreBakalTests
             => throw new InvalidOperationException("A dungeon must not deliver pending rewards");
     }
 
+    private static async Task LegionQuestMaterials(string pvf, string profile)
+    {
+        using var provider = new PvfResourceProvider(pvf, profile, budgetPolicy: ResourceBudgetPolicy.Client110);
+        var quests = new LocalQuestCatalog(provider);
+        quests.Prepare();
+        var catalog = Client110LegionBakalCatalog.Load(provider);
+        var start = new DateTimeOffset(2023, 3, 16, 6, 0, 0, TimeSpan.FromHours(8));
+        short[][] expected = [[3,2,1,-1], [4,3,2,-1], [0,4,3,-1], [1,0,4,-1], [2,1,0,-1]];
+        for (int week = 0; week <= 5; week++)
+        {
+            var boundary = start.AddDays(week * 7);
+            var table = catalog.DimensionCloister;
+            Check.True(table.BossOrderForWeek(Client110LegionEntries.CurrentWeek(boundary)).SequenceEqual(expected[week % 5]));
+            Check.True(table.BossOrderForWeek(Client110LegionEntries.CurrentWeek(boundary.AddTicks(-1))).SequenceEqual(expected[(week + 4) % 5]));
+        }
+
+        var store = new PendingProbe { Fail = false, LoseReply = true };
+        async ValueTask<RouteResult> Complete(WirePacket packet, RouteContext context)
+        {
+            if (packet.Opcode == 117)
+            {
+                var run = context.Session.Snapshot.Get<LocalDungeonState>()!;
+                await context.Session.SubmitAsync(new SeedStateCommand(run with
+                    { Phase = LocalDungeonPhase.Ready, DungeonCleared = true, ClearElapsedMilliseconds = 45000 }));
+            }
+            return new("Cleared");
+        }
+        await using var h = await CreateHarnessAsync(84, 160, catalog, false, innerFallback: Complete, clock: () => start,
+            pending: store, templates: new PendingTemplates(), quests: quests);
+        var empty = h.Session.Snapshot.Get<LocalAccountSnapshot>()!;
+        var hero = empty.Selected!;
+        var assets = new LocalAssetsSnapshot(empty.OwnerGuid, empty.Epoch, hero.Id, 1, []);
+        LocalAccountSnapshot WithQuest(ushort id, bool stale = false)
+        {
+            var active = new LocalActiveQuest(stale ? "old" : quests.Get(id)!.Hash, [1], ImmutableHashSet<string>.Empty);
+            var state = hero.Gameplay.Quests with { Active = hero.Gameplay.Quests.Active.Add(id, active) };
+            var actor = hero with { Gameplay = hero.Gameplay with { Quests = state } };
+            return empty with { Selected = actor, Characters = [actor] };
+        }
+        uint Item(LocalAccountSnapshot owner, uint map, bool qualified = true, LocalAssetsSnapshot? held = null)
+            => Client110LegionPreBakalModule.QuestMaterial(quests, owner, held ?? assets, map, qualified);
+
+        var cloister = WithQuest(21099);
+        for (int i = 0; i < 5; i++)
+        {
+            uint map = catalog.DimensionCloister.Bosses[i].DungeonId;
+            Check.Equal(10338758u + (uint)i, Item(cloister, map));
+            Check.Equal(0u, Item(empty, map));
+            Check.Equal(0u, Item(cloister, map, false));
+            Check.Equal(0u, Item(WithQuest(21099, true), map));
+        }
+        var dusky = WithQuest(22481);
+        Check.Equal(0u, Item(cloister, 100003433));
+        Check.Equal(0u, Item(dusky, 100003431));
+        Check.Equal(0u, Item(dusky, 100003432));
+        Check.Equal(0u, Item(dusky, 100003433, false));
+        Check.Equal(10350713u, Item(dusky, 100003433));
+        Check.Equal(0u, Item(dusky, 100003433, held: assets with { CharacterId = 1002 }));
+        var material = new PendingTemplates().Get(10350713);
+        LocalAssetsSnapshot Holding(uint count) => LocalAssetMutations.PlanGrant(dusky, assets, new LocalAssetGrant(material, count, new(0, 0)));
+        Check.Equal(10350713u, Item(dusky, 100003433, held: Holding(4)));
+        Check.Equal(0u, Item(dusky, 100003433, held: Holding(5)));
+        Check.Equal(0u, LocalQuestsRules.Remaining(dusky.Selected!, Holding(5), quests.Get(22481)!, quests));
+
+        await h.Session.SubmitAsync(new SeedStateCommand(cloister, assets));
+        await h.SendAsync(2042, BuildC2042(102u), 1);
+        await h.SendAsync(2079, BuildC2046OrC2079(action: 1u, operIndex: 9), 2);
+        await h.SendAsync(2079, BuildC2046OrC2079(action: 2u, operIndex: 9), 3);
+        await h.SendAsync(2044, BuildC2044(102u, 0), 4);
+        Check.Equal(100003195u, h.Session.Snapshot.Get<LocalDungeonState>()!.Definition!.Id);
+        await Check.ThrowsAsync<IOException>(() => h.SendAsync(117, [0, 0], 5));
+        var first = store.Rows.Single();
+        Check.Equal(1u, first.Draft.Attachments.Single(x => x.Template.TemplateId == 10338761u).Count);
+        store.LoseReply = false;
+        await h.SendAsync(70, [], 6);
+        await h.SendAsync(70, [], 7);
+        Check.Equal(first.Fingerprint(), store.Rows.Single().Fingerprint());
+    }
+
     private static async Task PendingRewardRoutes()
     {
         var catalog = Client110LegionBakalCatalog.Default;

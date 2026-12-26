@@ -147,7 +147,7 @@ public static partial class LocalAssetsRules
             if(source is null || request.DestinationList==3 || request.DestinationTemplate!=0)
                 throw new InvalidDataException("Automatic container destination is invalid");
             int first=request.DestinationList is 0 or 7 or 38?LocalItemRules.BagFirstSlot(source.Template):0;
-            int last=request.DestinationList is 0 or 7 or 38?LocalItemRules.BagLastSlot(source.Template,before):(request.DestinationList==2?before.PersonalCargoCapacity:request.DestinationList==LocalItemRules.ExtendedPersonalCargoLocation?before.ExtendedPersonalCargoCapacity:before.AccountCargoCapacity)-1;
+            int last=request.DestinationList is 0 or 7 or 38?LocalItemRules.BagLastSlot(source.Template,before):(request.DestinationList==2?before.PersonalCargoCapacity:request.DestinationList==LocalItemRules.ExtendedPersonalCargoLocation?before.ExtendedPersonalCargoCapacity:LocalAccountCargoGoldRules.WritableCapacity(before))-1;
             if(last<first)throw new InvalidDataException("Destination container has no capacity");
             var merge=request.Count>0?rows.Where(x=>x.Location==request.DestinationList
                 && (x.Slot>=first && x.Slot<=last || request.SourceList is 2 or 12 or LocalItemRules.ExtendedPersonalCargoLocation && request.DestinationList==0
@@ -235,7 +235,8 @@ public static partial class LocalAssetsRules
         void Position(LocalItemAsset row,byte list,ushort slot)
         {
             var moved=row with {Location=list,Slot=slot};
-            if(!LocalItemRules.Position(moved,before) || list==0&&LocalMedalInventory.Owns(row.Template)
+            if(list==12 && slot>=LocalAccountCargoGoldRules.WritableCapacity(before)
+                || !LocalItemRules.Position(moved,before) || list==0&&LocalMedalInventory.Owns(row.Template)
                 || list==0 && !LocalSharedMaterialRules.IsShared(moved) && slot>LocalItemRules.BagLastSlot(moved,before)
                 || list==3 && (row.Attributes.HasUnidentifiedAmplification
                 || !LocalPremiumRules.AllowsLevel(account,row.Template.MinimumLevel,

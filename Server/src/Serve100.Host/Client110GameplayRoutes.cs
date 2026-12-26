@@ -319,7 +319,7 @@ internal static class Client110GameplayRoutes
                 preBakalStartCountdownMs: 6000,
                 battlePass: battlePass110,
                 onContentCleared: onGrowthContentCleared110, dumplings: restaurantStore,
-                pendingMail: pendingMail110, entryStore: pendingMail110),
+                pendingMail: pendingMail110, entryStore: pendingMail110, quests: quests110),
             "Client110LegionPreBakal");
 
         // 8. Ruby Treasure, Weiyang, Oculus + 110CN M1 Advanced Dungeons (ch88) & M2 Noblesse Code (ch80)

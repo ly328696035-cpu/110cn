@@ -272,6 +272,28 @@ public static class LocalInventorySortRules
 
     // 110CN 原生 C20 置换表重排（普通背包 list=0、个人仓库 list=2/0x31、账号金库 list=12、辟邪玉 list=47）。
     // 语义（frames.jsonl 实证）：positions[oldSlot] = newSlot（正向槽位目标映射）。
+    // Retire out-of-range account slots through the existing permutation transaction.
+    // Never disturb a valid slot, move locked rows or partially compact a full account.
+    public static LocalClient110PermutationSortCommand? LegacyAccountCargoRecovery(LocalAssetsSnapshot assets)
+    {
+        int limit=LocalAccountCargoGoldRules.Client110MaxSlots;
+        if(assets.AccountCargoCapacity<=limit)return null;
+        var rows=LocalItemRules.All(assets).Where(x=>x.Location==12).ToArray();
+        if(rows.Length>limit)return null;
+        var high=rows.Where(row=>row.Slot>=limit).OrderBy(row=>row.Slot).ToArray();
+        if(high.Length==0||high.Any(row=>row.Attributes.Locked||row.Raw119[Client110BagSortLockOffset]!=0))return null;
+        var positions=Enumerable.Range(0,assets.AccountCargoCapacity).Select(x=>(ushort)x).ToArray();
+        var occupied=rows.Select(row=>row.Slot).ToHashSet();
+        int free=0;
+        foreach(var row in high)
+        {
+            while(occupied.Contains((ushort)free))free++;
+            (positions[free],positions[row.Slot])=(positions[row.Slot],positions[free]);
+            free++;
+        }
+        return new(12,0,[..positions]);
+    }
+
     public static LocalAssetsSnapshot PlanClient110Permutation(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalClient110PermutationSortCommand command)
     {
         LocalAssetsRules.Validate(before,account);
@@ -308,6 +330,7 @@ public static class LocalInventorySortRules
             (item,targetSlot)=>command.List switch
             {
                 0=>targetSlot>=item.Template.FirstBagSlot&&targetSlot<=LocalItemRules.BagLastSlot(item,before),
+                12=>targetSlot<LocalAccountCargoGoldRules.WritableCapacity(before),
                 LocalWeiyangAssetRules.OddInventory=>targetSlot>=LocalWeiyangAssetRules.FirstBagSlot(item.Template)
                     &&targetSlot<=LocalWeiyangAssetRules.LastBagSlot(item.Template),
                 _=>true

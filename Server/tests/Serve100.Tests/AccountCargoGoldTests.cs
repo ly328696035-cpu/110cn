@@ -12,7 +12,8 @@ internal static class AccountCargoGoldTests
 {
     public static IEnumerable<(string,Func<Task>)> MySqlCases()
     {
-        yield return ("Account cargo gold atomic two wallets rollback replay forged proof and cold cross-character restore",Storage);
+        yield return ("Account cargo gold atomic two wallets rollback replay forged proof and cold cross-character restore",()=>Storage(1));
+        yield return ("110CN legacy 256 account cargo MySQL gold deposit rollback replay and cold cross-character withdrawal",()=>Storage(256));
         yield return ("Account cargo gold unknown COMMIT retires owner and recovers conserved actual balances",Unknown);
         yield return ("Account cargo gold307/308 real TCP ACK before absolute wallets rejection replay reconnect",CommerceIntegrationTests.AccountCargoGoldTcp);
     }
@@ -49,12 +50,12 @@ internal static class AccountCargoGoldTests
         before=before with {AccountCargoCapacity=0};Check.Throws<InvalidDataException>(()=>LocalAccountCargoGoldRules.Plan(account,before,new(4,true,1),definition));
         return Task.CompletedTask;
     }
-    private static async Task<QuestCinematicTests.Fixture> Create()
+    private static async Task<QuestCinematicTests.Fixture> Create(ushort capacity=1)
     {
         var f=await QuestCinematicTests.Fixture.CreateMySql();
         try
         {
-            await f.ExecuteMySqlAsync("UPDATE local_entry_accounts SET cargo_capacity=1;UPDATE local_entry_characters SET gold=3000000");
+            await f.ExecuteMySqlAsync($"UPDATE local_entry_accounts SET cargo_capacity={capacity};UPDATE local_entry_characters SET gold=3000000");
             f.Assets=await f.AssetsStore.ReadAssetsAsync(f.Account,default);
             return f;
         }
@@ -64,9 +65,9 @@ internal static class AccountCargoGoldTests
             throw;
         }
     }
-    private static async Task Storage()
+    private static async Task Storage(ushort capacity)
     {
-        await using var f=await Create();var catalog=new CashAccountCargoTests.Catalog();
+        await using var f=await Create(capacity);var catalog=new CashAccountCargoTests.Catalog();
         var executor=new LocalCommerceExecutor(f.AssetsStore,catalog,new CashAccountCargoTests.NoPhysicalItems(),new FoundationExecutor());
         LocalCommerceReplay? replay=null;
         async Task<LocalCommerceOutcome> Apply(ushort seq,bool deposit,uint amount)
@@ -106,6 +107,7 @@ internal static class AccountCargoGoldTests
         using(var create=await f.EntryStore.PrepareCreateAsync(f.Account,"BankAlt",new LocalEntryTests.SyntheticTemplates().Get(0)!,1,default)){create.Commit();f.Account=create.Proposed;}
         using(var select=await f.EntryStore.PrepareSaveAsync(f.Account,f.Account with {Phase=LocalEntryPhase.TownReady,Selected=f.Account.Characters.Single(c=>c.Id!=first)},false,default)){select.Commit();f.Account=select.Proposed;}
         f.Assets=await (await f.ColdMySqlStoreAsync()).ReadAssetsAsync(f.Account,default);
+        Check.Equal(capacity,f.Assets.AccountCargoCapacity);
         Check.Equal(0L,f.Assets.Gold);Check.Equal(2000792L,f.Assets.AccountCargoGold);
         Check.Equal(LocalCommerceStatus.AccountCargoGoldTransferred,(await Apply(13,false,2000792)).Result);
         Check.Equal(2000792L,f.Assets.Gold);Check.Equal(0L,f.Assets.AccountCargoGold);

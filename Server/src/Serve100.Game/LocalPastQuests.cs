@@ -95,6 +95,13 @@ public static class LocalPastQuestsRules
         return MarkChapter(character,current,catalog,0,stopAtInclusiveId,token);
     }
 
+    // Awakening awards never enter the skippable catalog. The two skip paths
+    // may join at the shared story only if there is no eligible ordinary branch.
+    private static bool UsesNorthmyreStory(LocalCharacter character,LocalPastQuestDefinition quest,
+        IReadOnlyDictionary<ushort,LocalPastQuestDefinition> catalog)
+        =>quest.Id==21095&&catalog.ContainsKey(3355)&&quest.Required.Any(group=>group is [21096])
+            &&quest.Required.All(group=>group.Length==1&&(!catalog.TryGetValue(group[0],out var route)||!MatchesBranch(character,route)));
+
     private static bool MatchesBranch(LocalCharacter character,LocalPastQuestDefinition q)=>(q.Job<0||q.Job==character.Job)
             &&(q.Grow<0||q.Grow==(character.Gameplay.Progression.GrowType&15))
             &&(q.Awakening<0||q.Awakening==(character.Gameplay.Progression.GrowType>>4))
@@ -195,11 +202,7 @@ public static class LocalPastQuestsRules
                 visited=seen;
                 answers=constraints;
             }
-            // Northmyre Q21095 also lists awakening award quests which deliberately
-            // do not enter PastQuests. Rejoin at the common Q3355 story only.
-            return def.Id==21095&&catalog.ContainsKey(3355)&&def.Required.Any(g=>g is [21096])
-                &&def.Required.All(g=>g.Length==1&&(!catalog.TryGetValue(g[0],out var q)||!BranchMatches(q)))
-                &&MarkAncestors(3355);
+            return UsesNorthmyreStory(character,def,catalog)&&MarkAncestors(3355);
         }
 
         bool MarkAncestors(ushort id)
@@ -263,7 +266,18 @@ public static class LocalPastQuestsRules
             if(q.Id is 0 or >=30000||!Matches(q)||!visiting.Add(q.Id))return false;
             if(q.Collisions.Any(id=>Flag(id)!=0||character.Gameplay.Quests.Active.ContainsKey(id)))return false;
             if(q.Answers.Any(a=>Flag(a.Quest)!=a.Answer+1))return false;
-            if(!q.Required.IsEmpty&&!q.Required.Any(group=>group.All(id=>Flag(id)!=0)))return false;
+            if(!q.Required.IsEmpty&&!q.Required.Any(group=>group.All(id=>Flag(id)!=0)))
+            {
+                // Accelerated characters can have an awakening and no early story flags.
+                // Do not consume an active awakening quest or mint its completion flag.
+                if(q.Id!=21095||Flag(3355)==0)return false;
+                byte growth=character.Gameplay.Progression.GrowType;
+                int branch=growth&15;
+                bool independent=character.Job is 9 or 10&&branch==0;
+                bool archer=character.Job==16&&branch is 1 or 2;
+                if((growth>>4) is not (1 or 2 or 3)||!(independent||archer)||!UsesNorthmyreStory(character,q,catalog)
+                    ||q.Required.Any(group=>character.Gameplay.Quests.Active.ContainsKey(group[0])))return false;
+            }
             foreach(ushort id in q.Children)
             {
                 if(Flag(id)!=0)continue;
@@ -287,7 +301,6 @@ public static class LocalPastQuestsRules
             {
                 token.ThrowIfCancellationRequested();
                 if(!q.Epic||q.Parent!=0||flags.GetValueOrDefault(q.Id)!=0||!Matches(q))continue;
-                if(!q.Required.IsEmpty&&!q.Required.Any(group=>group.All(id=>flags.GetValueOrDefault(id)!=0)))continue;
                 var tree=new Dictionary<ushort,byte>();
                 if(!AddTree(q,tree,[]))continue;
                 // A later sibling can collide with a quest already checked earlier in this tentative tree.

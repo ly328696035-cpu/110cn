@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Collections.Immutable;
 using Serve100.Game;
 using Serve100.Protocol;
 
@@ -54,17 +55,60 @@ public sealed class LocalDeathLifecycle(IConnectionLifecycle inner,ILocalOculusC
         }
         finally{existingGate.Release();}
     }
+    // The connection clock observes immutable item arrays. Only a new inventory or a
+    // due deadline requires work. A failed write stays locked until the next user
+    // action or inventory refresh, rather than resubmitting on every clock tick.
+    internal sealed class ItemLockClock
+    {
+        private ImmutableArray<LocalItemAsset> _items;
+        private ImmutableArray<LocalWeaponAsset> _weapons;
+        private ImmutableArray<LocalSpecialAsset> _special;
+        private long? _due;
+
+        internal async ValueTask TickAsync(RouteContext context,DateTimeOffset now,CancellationToken token)
+        {
+            var snapshot=context.Session.Snapshot;
+            var account=snapshot.Get<LocalAccountSnapshot>();
+            var assets=snapshot.Get<LocalAssetsSnapshot>();
+            if(account?.Selected is not {} character||assets is null||!assets.BelongsTo(account))
+            {
+                _items=default;_weapons=default;_special=default;_due=null;
+                return;
+            }
+            if(_items!=assets.Items||_weapons!=assets.Weapons||_special!=character.Gameplay.SpecialAssets.Items)
+            {
+                _items=assets.Items;_weapons=assets.Weapons;_special=character.Gameplay.SpecialAssets.Items;
+                _due=LocalItemLockRules.NextUnlockAt(character,assets);
+            }
+            if(_due is not {} due||due>now.ToUnixTimeSeconds()
+                ||!Client110AssetsSkillsModule.CanSettleItemLocks(snapshot,context.Session.Id,account))return;
+            var gate=LocalSessionProjectionGate.For(context.Session);
+            await gate.WaitAsync(token);
+            try
+            {
+                if(!ReferenceEquals(context.Session.Snapshot.Get<LocalAccountSnapshot>(),account)
+                    ||!ReferenceEquals(context.Session.Snapshot.Get<LocalAssetsSnapshot>(),assets))return;
+                await Client110AssetsSkillsModule.SettleExpiredItemLocksAsync(context,0,now,token);
+                _due=null;
+            }
+            finally{gate.Release();}
+        }
+    }
+
     private async Task Run(RouteContext context,CancellationToken token)
     {
         var projectionGate=LocalSessionProjectionGate.For(context.Session);
         Client110VillageElevator? village=null;
+        var itemLocks=context.Client110Bridge?new ItemLockClock():null;
         long fatigueDay=LocalProgressionRules.DayKey(_time.GetUtcNow());
         using var timer=new PeriodicTimer(TimeSpan.FromMilliseconds(250));
         try
         {
             while(await timer.WaitForNextTickAsync(token))
             {
-                long currentDay=LocalProgressionRules.DayKey(_time.GetUtcNow());
+                var now=_time.GetUtcNow();
+                long currentDay=LocalProgressionRules.DayKey(now);
+                if(itemLocks is not null)await itemLocks.TickAsync(context,now,token);
                 if(!context.Client110Bridge&&currentDay>fatigueDay)
                 {
                     fatigueDay=currentDay;

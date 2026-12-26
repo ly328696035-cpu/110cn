@@ -5,6 +5,11 @@ namespace Serve100.Infrastructure.Resources;
 
 public sealed partial class LocalQuestCatalog
 {
+    // The lv31 Spider Cave story restricts the profession, not the awakening
+    // stage. Its original grow-number zero must not exclude a returning hero.
+    private static int StoryAwakening(ushort id,string text,bool isClient110,int stage)
+        =>isClient110&&id==3237&&stage==0&&Hash(text)=="F9C02DF5F891F4800F4BDF4F3488C933146DE3BA19AFA1DE3F5A5956DBE10EBA"?-1:stage;
+
     private static ImmutableArray<LocalQuestTarget> StoryContinuationTargets(ushort id,string text,bool isClient110=false)
     {
         var targets=Targets(text,"target character",isClient110);

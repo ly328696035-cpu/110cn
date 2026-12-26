@@ -53,6 +53,7 @@ internal static class Client110OwlCargoTests
 
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN legacy 256 account cargo preserves high items, caps deposits and recovers ordinary slots", LegacyAccountCargo);
         yield return ("110CN Owl O-1: template admission and C44 use in town/dungeon emit ACK44 + 188B N14 preserving stack, enforce cooldown and reject death/settlement/cleared",
             OwlTemplateAndC44TownAndDungeonUsePreservesStackAndRejectsCooldownDeathSettlement);
         yield return ("110CN Owl O-2: dungeon C19 cargo transfers (0 <-> 2 / 0x31 / 12) and C20 cargo sort (2 / 12) require owl authorization and reject death/settlement/cleared",
@@ -370,6 +371,50 @@ internal static class Client110OwlCargoTests
         var key = new RouteKey(TransportKind.Game, PacketDirection.ClientToServer, 1, 44);
         Check.True(routes.TryGet(key, out var handler), "C44 route must exist");
         return await handler.HandleAsync(new WirePacket(TransportKind.Game, PacketDirection.ClientToServer, 1, 44, seq, false, body, body), ctx, CancellationToken.None);
+    }
+
+    private static Task LegacyAccountCargo()
+    {
+        var account = MakeAccount(Guid.NewGuid(), LocalEntryPhase.TownReady);
+        var template = MakeStackableTemplate(2600001);
+        var low = MakeItem(template, 12, 0, 3);
+        var high = MakeItem(template, 12, 255, 4);
+        var assets = MakeAssets(account.OwnerGuid, account.Selected!.Id, [low, high], accountCargoCapacity: 256);
+        static byte[] Wire(LocalAssetsSnapshot snapshot)
+            => Client110AssetsSkillsModule.BuildAccountCargoChangePacket110(null, snapshot, force: true)!;
+        Check.Equal(LocalAccountCargoGoldRules.Client110MaxSlots, Client110AssetsPackets.MaxAccountCargoCapacity);
+        var prior = Wire(assets);
+        Check.Equal((ushort)256, BinaryPrimitives.ReadUInt16LittleEndian(prior.AsSpan(1)));
+        Check.Equal((ushort)255, BinaryPrimitives.ReadUInt16LittleEndian(prior.AsSpan(9 + 188)));
+        var recovery = LocalInventorySortRules.LegacyAccountCargoRecovery(assets);
+        Check.True(recovery is not null);
+        var after = LocalInventorySortRules.PlanClient110Permutation(account, assets, recovery!);
+        Check.True(LocalItemRules.Same(low, LocalItemRules.All(after).Single(r => r.InstanceId == low.InstanceId)));
+        Check.True(LocalItemRules.Same(high with { Slot = 1 }, LocalItemRules.All(after).Single(r => r.InstanceId == high.InstanceId)));
+        Check.True(LocalInventorySortRules.LegacyAccountCargoRecovery(after) is null);
+        Check.Equal((ushort)240, BinaryPrimitives.ReadUInt16LittleEndian(Wire(after).AsSpan(1)));
+        Check.Equal((ushort)256, after.AccountCargoCapacity);
+        Check.True(ReferenceEquals(after, LocalInventorySortRules.PlanClient110Permutation(account, after, recovery!)));
+        var withdrawal = LocalAssetsRules.PlanContainerMove(account, assets,
+            new(9, 12, 255, template.TemplateId, 4, 0, 65, 0, 0, uint.MaxValue, 0, 0)).Next;
+        Check.Equal((ushort)240, BinaryPrimitives.ReadUInt16LittleEndian(Wire(withdrawal).AsSpan(1)));
+        Check.Throws<InvalidDataException>(() => LocalAssetsRules.PlanContainerMove(account, withdrawal,
+            new(10, 0, 65, template.TemplateId, 4, 12, 240, 0, 0, uint.MaxValue, 0, 0)));
+        var full = MakeAssets(account.OwnerGuid, account.Selected.Id,
+            Enumerable.Range(0, 241).Select(n => MakeItem(template, 12, (ushort)n, 1)), accountCargoCapacity: 256);
+        Check.True(LocalInventorySortRules.LegacyAccountCargoRecovery(full) is null);
+        Check.Equal((ushort)241, BinaryPrimitives.ReadUInt16LittleEndian(Wire(full).AsSpan(7)));
+        Check.True(LocalInventorySortRules.LegacyAccountCargoRecovery(assets with
+            { Items = [high with { Attributes = high.Attributes with { Locked = true } }] }) is null);
+        Check.Equal((ushort)240, BinaryPrimitives.ReadUInt16LittleEndian(Client110AssetsPackets.Cargo(12, 256, []).AsSpan(1)));
+        Check.Equal((ushort)256, BinaryPrimitives.ReadUInt16LittleEndian(Client110AssetsPackets.Cargo(2, 256, []).AsSpan(1)));
+        var max = new LocalAccountCargoDefinition(60, [new(232, 240, 800000000, 0, 0, 0, -1)]);
+        var near = after with { AccountCargoGold = 799999999 };
+        var owner = account with { AccountCargoGold = near.AccountCargoGold };
+        var capped = LocalAccountCargoGoldRules.Plan(owner, near, new(1,true,1), max);
+        Check.Equal(800000000L, capped.AccountCargoGold);
+        Check.Throws<InvalidDataException>(() => LocalAccountCargoGoldRules.Plan(owner, near, new(2,true,2), max));
+        return Task.CompletedTask;
     }
 
     private static LocalItemTemplate MakeStackableTemplate(uint id)

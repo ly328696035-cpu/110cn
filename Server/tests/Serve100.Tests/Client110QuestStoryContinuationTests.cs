@@ -9,9 +9,109 @@ internal static class Client110QuestStoryContinuationTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        if(Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is {Length:>0} pvf
+            &&Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is {Length:>0} profile)
+        {
+            yield return ("110CN past quests bridge five missing histories across all awakened professions",()=>PastRoutes(pvf,profile));
+            yield return ("110CN Exile guide accepts only completed modes and archer hunts require Adventure",()=>GuideRoutes(pvf,profile));
+        }
         yield return ("110CN Elvenmere area clear quest completes at the area's last floor", ElvenmereAreaClearFloor);
         yield return ("110CN Northmyre independent classes may prove their own connected unchained awakening objective", IndependentAwakeningObjectives);
         yield return ("110CN already-awakened Northmyre story opens its fourteen branches and quest 21095", ActualResources);
+    }
+
+    private static LocalCharacter Actor(byte job,byte growth,byte level=110)
+        =>new(1,0,"Journey",job,level,1,1,new(ImmutableDictionary<string,long>.Empty),
+            22,4,657,242,5,0,"SYNTHETIC")
+        {
+            Gameplay=LocalGameplayProfile.Empty with {Initialized=true,
+                Progression=LocalProgressionState.Empty with {GrowType=growth}}
+        };
+
+    private static Task PastRoutes(string path,string profile)
+    {
+        using var provider=new PvfResourceProvider(path,profile,budgetPolicy:ResourceBudgetPolicy.Client110);
+        var quests=new LocalQuestCatalog(provider);quests.Prepare();
+        var skills=new LocalSkillCatalog(provider);
+        var jobs=Enumerable.Range(0,17).Select(n=>(byte)n).ToArray();
+        skills.Prepare(jobs);
+        int branches=0,missing=0;
+        foreach(byte job in jobs)
+        for(byte branch=0;branch<=5;branch++)
+        {
+            if(job is 9 or 10?branch!=0:branch==0||!skills.SupportsBranch(job,branch))continue;
+            branches++;
+            foreach(int stage in new[]{1,2,3})
+            {
+                var actor=Actor(job,(byte)((stage<<4)|branch));
+                var after=LocalPastQuestsRules.Complete(actor,quests.PastQuests,default);
+                var flags=after.Gameplay.Quests.Cleared;
+                Check.True(flags.ContainsKey(13488)&&flags.ContainsKey(21095),$"missing story {job}/{branch}/{stage}");
+                Check.True(LocalQuestsRules.AcceptanceIssue(after,quests.Get(13721)!,quests)==null);
+                Check.True(ReferenceEquals(after,LocalPastQuestsRules.Complete(after,quests.PastQuests,default)));
+                Check.Equal(actor.Gameplay.Progression,after.Gameplay.Progression);
+                if(job is not (9 or 10 or 16)&&!(job==6&&branch==2))continue;
+                Check.False(new ushort[]{3423,3424,21096,21137,3410}.Any(flags.ContainsKey));
+                var chapter=LocalPastQuestsRules.SkipEpicChapter(actor,quests.PastQuests,12876,13488,default);
+                Check.True(chapter.Gameplay.Quests.Cleared.ContainsKey(13488));
+                foreach(byte level in new byte[]{51,75,100,110})
+                {
+                    if(stage==2&&level<75||stage==3&&level<100)continue;
+                    var restored=LocalPastQuestsRules.Complete(actor with {Level=level},quests.PastQuests,default);
+                    Check.True(restored.Gameplay.Quests.Cleared.ContainsKey(21095));
+                    Check.Equal(actor.Gameplay.Progression,restored.Gameplay.Progression);
+                    if(job==6)Check.True(restored.Gameplay.Quests.Cleared.ContainsKey(3237));
+                    if(level==110)Check.True(restored.Gameplay.Quests.Cleared.ContainsKey(13488));
+                    missing++;
+                }
+            }
+        }
+        Check.Equal(65,branches);Check.Equal(45,missing);
+        foreach(var actor in new[]{Actor(9,0),Actor(10,0),Actor(16,0),Actor(16,1),Actor(16,2),Actor(16,0x11,50)})
+            Check.False(LocalPastQuestsRules.Complete(actor,quests.PastQuests,default).Gameplay.Quests.Cleared.ContainsKey(21095));
+        var saved=Actor(16,0x12);
+        var state=LocalQuestState.Empty with {Cleared=LocalQuestState.Empty.Cleared.Add(12884,2)};
+        saved=saved with {Gameplay=saved.Gameplay with {Quests=state}};
+        var choices=LocalPastQuestsRules.Complete(saved,quests.PastQuests,default).Gameplay.Quests.Cleared;
+        Check.Equal((byte)2,choices[12884]);Check.True(choices.ContainsKey(12885)&&!choices.ContainsKey(12912));
+        var active=state with {Active=state.Active.Add(21137,LocalQuestsRules.InitialActive(quests.Get(21137)!))};
+        var pending=LocalPastQuestsRules.Complete(saved with {Gameplay=saved.Gameplay with {Quests=active}},quests.PastQuests,default);
+        Check.True(pending.Gameplay.Quests.Active.ContainsKey(21137)&&!pending.Gameplay.Quests.Cleared.ContainsKey(21095));
+        return Task.CompletedTask;
+    }
+
+    private static Task GuideRoutes(string path,string profile)
+    {
+        using var provider=new PvfResourceProvider(path,profile,budgetPolicy:ResourceBudgetPolicy.Client110);
+        var quests=new LocalQuestCatalog(provider);quests.Prepare(new ushort[]{9167,21102,21139});
+        var actor=Actor(16,1);
+        var assets=new LocalAssetsSnapshot(Guid.NewGuid(),1,actor.Id,actor.Revision,[]);
+        void Test(ushort id,LocalQuestDungeonEvent ev,uint left)
+        {
+            var active=LocalQuestsRules.InitialActive(quests.Get(id)!);
+            var state=LocalQuestState.Empty with {Active=LocalQuestState.Empty.Active.Add(id,active)};
+            var started=actor with {Gameplay=actor.Gameplay with {Quests=state}};
+            var progress=LocalQuestsRules.AdvanceDungeon(started,assets,ev,quests);
+            Check.Equal(left,progress.Gameplay.Quests.Active[id].Remaining.Single());
+            Check.True(ReferenceEquals(progress,LocalQuestsRules.AdvanceDungeon(progress,assets,ev,quests)));
+        }
+        var clear=new LocalQuestDungeonEvent("final",100000386,LocalQuestDungeonEventKind.DungeonCleared);
+        foreach(int dungeon in new[]{100000386,100000381,100002668})
+        {
+            Test(9167,clear with {Dungeon=dungeon},0);
+            Test(9167,clear with {Dungeon=dungeon,Kind=LocalQuestDungeonEventKind.RoomCleared},1);
+        }
+        Test(9167,clear with {Dungeon=100000380},1);
+        Check.False(LocalQuestsRules.MatchesClearDungeonIndex(quests.Get(9167)! with {Id=9168},100000381));
+        foreach(ushort id in new ushort[]{21102,21139})
+        {
+            var kill=new LocalQuestDungeonEvent("monster",53,LocalQuestDungeonEventKind.MonsterKilled,62110,Difficulty:1);
+            Test(id,kill,0);
+            Test(id,kill with {Difficulty=0},1);
+            Test(id,kill with {MonsterCode=62111},1);
+            Test(id,kill with {Dungeon=52},1);
+        }
+        return Task.CompletedTask;
     }
 
     private static Task ActualResources()

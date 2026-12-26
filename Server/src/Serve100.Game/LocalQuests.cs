@@ -608,7 +608,9 @@ public static partial class LocalQuestsRules
             &&(!q.Client110Verified||q.DestinationRequirements.IsDefaultOrEmpty
                 ||q.DestinationRequirements.Any(row=>row.Dungeon==dungeon&&LocalQuestDrops.MeetsDifficulty(row.MinimumDifficulty,difficulty,9)));
     internal static bool MatchesClearDungeonIndex(LocalQuestDefinition q,int dungeonId)
-        =>q.Client110Verified&&q.Subtype==2?q.Data.Contains(dungeonId):q.Data.Length>=2&&q.Data[0]==dungeonId;
+        =>q.Client110Verified&&q.Subtype==2?q.Data.Contains(dungeonId)
+            :q.Data.Length>=2&&(q.Data[0]==dungeonId
+                ||q.Client110Verified&&q.Id==9167&&q.Data is [100000386,1]&&dungeonId is 100000381 or 100002668);
     private static bool MatchesClearConditionDungeon(LocalQuestDefinition q,int dungeonId,int? difficulty=null)
     {
         if(q.Client110Verified)

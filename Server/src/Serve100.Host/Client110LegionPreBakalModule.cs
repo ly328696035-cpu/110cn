@@ -148,7 +148,8 @@ public static partial class Client110LegionPreBakalModule
         IClient110DumplingHouseStore? dumplings = null,
         LocalPartyDungeonCoordinator? partyDungeons = null,
         IClient110PendingMailStore? pendingMail = null,
-        IClient110LegionEntryStore? entryStore = null)
+        IClient110LegionEntryStore? entryStore = null,
+        ILocalQuestCatalog? quests = null)
     {
         ArgumentNullException.ThrowIfNull(inner);
         ArgumentNullException.ThrowIfNull(catalog);
@@ -166,7 +167,7 @@ public static partial class Client110LegionPreBakalModule
             battlePass,
             onContentCleared, dumplings)
         {
-            ClearRewards = clearRewards, PartyDungeons = partyDungeons,
+            ClearRewards = clearRewards, PartyDungeons = partyDungeons, Quests = quests,
             PendingMail = rewardGranter is null ? pendingMail : null, EntryStore = entryStore
         };
 

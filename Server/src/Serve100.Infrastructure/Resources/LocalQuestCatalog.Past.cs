@@ -35,7 +35,7 @@ public sealed partial class LocalQuestCatalog
         if(parents.Any(row=>row.Length!=1)||parents.Select(row=>row[0]).Distinct().Count()>1)throw new InvalidDataException("Conflicting past quest parent");
         ushort parent=parents.Length==0? (ushort)0:Id(parents[0][0]);
         if(grade=="sub"&&parent==0)return null;
-        int grow=Scalar("grow type",-1),awakening=Scalar("grow number",-1);
+        int grow=Scalar("grow type",-1),awakening=StoryAwakening(id,text,isClient110,Scalar("grow number",-1));
         if(grow is <-1 or >5||awakening is <-1 or >3)throw new InvalidDataException("Past quest character branch is invalid");
         var required=LocalGameplayResourceText.Blocks(text,"pre required quest")
             .Select(block=>LocalGameplayResourceText.Integers(block).Select(Id).ToImmutableArray())

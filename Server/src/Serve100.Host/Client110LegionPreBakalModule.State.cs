@@ -36,6 +36,7 @@ public static partial class Client110LegionPreBakalModule
         public IClient110PendingMailStore? PendingMail { get; init; }
         public IClient110LegionEntryStore? EntryStore { get; init; }
         public Client110ClearRewardCatalog? ClearRewards { get; init; }
+        public ILocalQuestCatalog? Quests { get; init; }
         public LocalPartyDungeonCoordinator? PartyDungeons { get; init; }
         public IClient110DumplingHouseStore? Dumplings { get; } = dumplings;
         public Client110LegionBakalCatalog Catalog { get; } = catalog;
@@ -220,6 +221,7 @@ public static partial class Client110LegionPreBakalModule
         public ushort CloisterWeeklyEntryUsed { get; set; }
         public ushort[] CloisterPhaseRewardUsed { get; } = new ushort[4];
         public int[] CloisterBossStates { get; } = new int[5]; // 0=未击杀, 1=进行中, 2=已击杀
+        private readonly Client110DimensionCloisterCatalog _cloister;
         public short[] CloisterWeeklyBossOrder { get; }
         public DateTimeOffset? CloisterStartedAtUtc { get; set; }
         public uint CloisterActiveDungeonId { get; set; }
@@ -329,7 +331,8 @@ public static partial class Client110LegionPreBakalModule
 
         public CharacterContentState(Client110LegionBakalCatalog catalog, bool strictGates = false)
         {
-            CloisterWeeklyBossOrder = [.. catalog.DimensionCloister.DefaultWeeklyBossOrder];
+            _cloister = catalog.DimensionCloister;
+            CloisterWeeklyBossOrder = [.. _cloister.DefaultWeeklyBossOrder];
             ResetPreBakalBoard(catalog.PreBakal, strictGates);
         }
 
@@ -496,6 +499,7 @@ public static partial class Client110LegionPreBakalModule
                 Array.Clear(IspinsPhaseRewardUsed);
                 ResetIspinsRun();
 
+                _cloister.BossOrderForWeek(weekKey).CopyTo(CloisterWeeklyBossOrder);
                 CloisterWeeklyEntryUsed = 0;
                 Array.Clear(CloisterPhaseRewardUsed);
                 ResetCloisterRun();

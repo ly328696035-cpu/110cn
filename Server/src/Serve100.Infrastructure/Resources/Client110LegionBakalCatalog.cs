@@ -152,6 +152,17 @@ public sealed record Client110DimensionCloisterCatalog(
     ImmutableArray<short> DefaultWeeklyBossOrder,
     string? PvfSourcePath = null)
 {
+    internal long FirstRotationWeek { get; init; }
+    internal ImmutableArray<ImmutableArray<short>> WeeklyRotations { get; init; } = [];
+
+    public ImmutableArray<short> BossOrderForWeek(long week)
+    {
+        if (WeeklyRotations.IsDefaultOrEmpty) return DefaultWeeklyBossOrder;
+        long offset = (week - FirstRotationWeek) / (7 * TimeSpan.TicksPerDay);
+        int index = (int)(offset % WeeklyRotations.Length);
+        return WeeklyRotations[index < 0 ? index + WeeklyRotations.Length : index];
+    }
+
     public bool IsCloisterDungeon(uint dungeonId)
         => dungeonId == RewardDungeonId || (!Bosses.IsDefault && Bosses.Any(b => b.DungeonId == dungeonId));
 
@@ -584,6 +595,16 @@ public sealed class Client110LegionBakalCatalog
             cloister = ApplyCloisterPvfOverrides(cloister, cloisterPath, cloisterText);
         }
 
+        const string rotationPath = "contents/2022/dimensioncloister/etc/myresdimensioncloister.etc";
+        string? rotation = null;
+        try { rotation = pvf.ReadText(rotationPath, pvf.BudgetPolicy.MaxScriptBytes); }
+        catch (FileNotFoundException) { /* Earlier catalogs have no rotation table. */ }
+        if (rotation is not null)
+        {
+            loadedPaths.Add(rotationPath);
+            cloister = WithCloisterRotation(cloister, rotation);
+        }
+
         if (TryReadFirstText(pvf, PreBakalCandidatePaths, out string? preBakalPath, out string? preBakalText))
         {
             loadedPaths.Add(preBakalPath);
@@ -757,6 +778,39 @@ public sealed class Client110LegionBakalCatalog
             WeeklyEntryLimit = weeklyEntry,
             WeeklyPhaseRewardLimit = weeklyReward,
             PvfSourcePath = path
+        };
+    }
+
+    internal static Client110DimensionCloisterCatalog WithCloisterRotation(Client110DimensionCloisterCatalog current, string text)
+    {
+        string Field(string name) => LocalGameplayResourceText.Section(text, name).Trim('`');
+        if (!DateTime.TryParseExact(Field("week base time"), "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture,
+                DateTimeStyles.None, out var start) || start.DayOfWeek != DayOfWeek.Thursday || start.TimeOfDay != TimeSpan.FromHours(6)
+            || !int.TryParse(Field("week count"), NumberStyles.None, CultureInfo.InvariantCulture, out int weeks) || weeks < 1
+            || !int.TryParse(Field("weekly dungeon count"), NumberStyles.None, CultureInfo.InvariantCulture, out int count)
+            || count != current.WeeklyRotationBossCount || count != 3)
+            throw new InvalidDataException("Invalid Dimension Cloister weekly reset schedule");
+
+        var entries = LocalGameplayResourceText.Integers(Field("weekly dungeon info"));
+        if (entries.Length != (long)weeks * count)
+            throw new InvalidDataException("Dimension Cloister weekly schedule is incomplete");
+        var orders = ImmutableArray.CreateBuilder<ImmutableArray<short>>(weeks);
+        for (int week = 0; week < weeks; week++)
+        {
+            var order = current.DefaultWeeklyBossOrder.ToBuilder();
+            for (int phase = 0; phase < count; phase++)
+            {
+                int boss = entries[week * count + phase];
+                if (!current.TryGetBossByIndex(boss, out _) || order.Take(phase).Contains((short)boss))
+                    throw new InvalidDataException("Invalid Dimension Cloister weekly boss");
+                order[phase] = checked((short)boss);
+            }
+            orders.Add(order.ToImmutable());
+        }
+        return current with
+        {
+            FirstRotationWeek = Client110LegionEntries.CurrentWeek(new DateTimeOffset(start, TimeSpan.FromHours(8))),
+            WeeklyRotations = orders.MoveToImmutable()
         };
     }
 

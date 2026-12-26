@@ -134,6 +134,8 @@ public static class Client110AssetsPackets
         return writer.Bytes();
     }
 
+    public const ushort MaxAccountCargoCapacity = 240;
+
     // Native N13 cargo containers (0x143fdda00):
     // - list=2 (personal): U8(2) + U16(cap) + U16(cnt) + cnt*188B + U8(0) [0x143fde556 -> 0x1443013d0]
     // - list=0x31 (extended personal): U8(0x31) + U16(cap) + U16(cnt) + cnt*188B
@@ -151,6 +153,10 @@ public static class Client110AssetsPackets
             || items.Select(x => x.Slot).Distinct().Count() != items.Count)
             throw new ProtocolException("110CN cargo capacity or slot mismatch");
 
+        // N13 list 12 uses the accountcargo.etc stage to resolve the deposit limit.
+        // Never truncate or move a stored item to synthesize a lower capacity.
+        if (list == 12 && capacity > MaxAccountCargoCapacity && items.All(item => item.Slot < MaxAccountCargoCapacity))
+            capacity = MaxAccountCargoCapacity;
         var writer = new PacketWriter(9 + items.Count * ItemRowBytes).U8(list).U16(capacity);
         if (list == 12) writer.U32(gold);
         writer.U16(checked((ushort)items.Count));

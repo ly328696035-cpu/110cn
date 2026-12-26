@@ -98,7 +98,7 @@ public sealed partial class LocalQuestCatalog
         if(parents.Any(row=>row.Length!=1)||parents.Select(row=>row[0]).Distinct().Count()>1)
             throw new InvalidDataException("Conflicting ticket quest parent declarations");
         ushort parent=parents.Length==0?(ushort)0:Id(parents[0][0]);
-        int job=jobs.Length==0?-1:jobs[0],grow=Scalar("grow type",-1),awakening=Scalar("grow number",-1),chain=Scalar("job change quest",0);
+        int job=jobs.Length==0?-1:jobs[0],grow=Scalar("grow type",-1),awakening=StoryAwakening(id,text,isClient110,Scalar("grow number",-1)),chain=Scalar("job change quest",0);
         if(grow is <-1 or >5||awakening is <-1 or >3||chain is <0 or >4)
             throw new InvalidDataException("Ticket quest character branch or advancement chain is invalid");
         var required=LocalGameplayResourceText.Blocks(text,"pre required quest")

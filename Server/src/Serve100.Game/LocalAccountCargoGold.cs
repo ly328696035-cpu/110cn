@@ -4,12 +4,18 @@ public sealed record LocalAccountCargoGoldCommand(ushort Seq,bool Deposit,uint A
 
 public static class LocalAccountCargoGoldRules
 {
+    // Persisted 241..256 capacities can still own items. Only withdraw or relocate
+    // those old slots. New deposits and wallet limits use the final 110CN PVF tier.
+    public const ushort Client110MaxSlots=240;
+    public static ushort WritableCapacity(LocalAssetsSnapshot assets)
+        =>Math.Min(assets.AccountCargoCapacity,Client110MaxSlots);
+
     public static LocalAssetsSnapshot Plan(LocalAccountSnapshot account,LocalAssetsSnapshot before,
         LocalAccountCargoGoldCommand command,LocalAccountCargoDefinition definition)
     {
         LocalAssetsRules.Validate(before,account);
         if(before.AccountCargoCapacity==0)throw new InvalidDataException("Account cargo is not open");
-        var stage=definition.Stages.SingleOrDefault(s=>s.Capacity==before.AccountCargoCapacity)
+        var stage=definition.Stages.SingleOrDefault(s=>s.Capacity==WritableCapacity(before))
             ??throw new InvalidDataException("Account cargo gold limit is unavailable");
         if(command.Amount==0 || command.Amount>int.MaxValue)throw new InvalidDataException("Account cargo transfer amount is invalid");
         long amount=command.Amount;

@@ -108,7 +108,7 @@ public static class LocalCargoTransportRules
         if(consumed>stone.Count)throw Reject(22,"Cargo transport stone quantity is insufficient");
         if(stone.Count-consumed>ushort.MaxValue)throw Reject(7,"Cargo transport remaining stone quantity is unrepresentable");
         if(before.AccountCargoCapacity==0)throw Reject(4,"Account cargo is not open");
-        int destination=Enumerable.Range(0,before.AccountCargoCapacity)
+        int destination=Enumerable.Range(0,LocalAccountCargoGoldRules.WritableCapacity(before))
             .FirstOrDefault(slot=>rows.All(row=>row.Location!=12||row.Slot!=slot),-1);
         if(destination<0)throw Reject(4,"Account cargo is full");
         var cooldowns=character.Gameplay.PotionCooldowns;

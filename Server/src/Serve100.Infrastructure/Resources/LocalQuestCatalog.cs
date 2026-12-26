@@ -89,7 +89,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         _goldTable=LocalQuestGoldTable.Parse(parameters);
         // The full directory depends only on this provider's immutable resources.
         // Explicit subsets still read just their own rows and title rewards.
-        string cacheKey=resources.BudgetPolicy.IsClient110?"character-eligibility-siroco-phase-110v16":"character-eligibility-siroco-phase";
+        string cacheKey=resources.BudgetPolicy.IsClient110?"character-eligibility-siroco-phase-110v17":"character-eligibility-siroco-phase";
         var prepared=selected is null
             ?resources.Cached("quest-catalog",cacheKey,()=>new CachedRows(PrepareRows(index,null))).Value
             :PrepareRows(index,selected);
@@ -579,7 +579,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         var parents=LocalGameplayResourceText.Blocks(text,"main quest").Select(LocalGameplayResourceText.Integers).ToArray();
         if(parents.Any(row=>row.Length!=1)||parents.Select(row=>row[0]).Distinct().Count()>1)
             throw new InvalidDataException("Conflicting or malformed quest parent declarations");
-        int job=jobs.Length==0?-1:jobs[0],grow=Scalar("grow type",-1),awakening=Scalar("grow number",-1),parent=parents.Length==0?0:parents[0][0];
+        int job=jobs.Length==0?-1:jobs[0],grow=Scalar("grow type",-1),awakening=StoryAwakening(id,text,isClient110,Scalar("grow number",-1)),parent=parents.Length==0?0:parents[0][0];
         if(grow is <-1 or >5 || awakening is <-1 or >5 || parent<0 || parent>=maxId)throw new InvalidDataException("Quest branch or parent is invalid");
         var targets=StoryContinuationTargets(id,text,isClient110);var nonTargets=Targets(text,"non target character",isClient110);
         // 110CN Archer branch-2 (Traveler) 2nd-awakening quests Q21142..Q21147 omit [job]
@@ -680,6 +680,11 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
             (_,selectionRows,_)=ItemRewards(selectionText,selection:true,isClient110:isClient110);
             if(selectionRows.IsEmpty||selectionRows.Length>ushort.MaxValue)throw new InvalidDataException("Selectable quest reward rows are empty or exceed the wire index");
         }
+        // These archer objectives name Adventure in both the destination and text.
+        // D53 offers only Normal and Adventure. Keep the original monster and count.
+        if(isClient110&&id is 21102 or 21139&&kind==LocalQuestKind.HuntMonster
+            &&data is [53,2,62110,1]&&destinationRequirements is [{Dungeon:53,MinimumDifficulty:1}])
+            data=data.SetItem(1,1);
         return new(id,kind,subtype,data,sourceHash,(byte)low,(byte)high,job,grow,awakening,grade,(ushort)parent,required,answers.ToImmutable(),collisions,targets,nonTargets,children,materials,rewards,award)
             {ExpertJobAward=expertJobAward,ExpertTutorialJob=expertTutorialJob,FateIntroduction=fateIntroduction,HasUnsupportedEligibility=unsupportedEligibility,AccountStory=accountStory,AccountShared=accountShared,GoldAward=goldAward,GoldRequirement=goldRequirement,TpAward=tpAward,QuestionChoices=questionChoices,CanAbandon=Scalar("cant giveup",0)==0,RewardRows=rewardRows,DestinationDungeons=destinationDungeons,DestinationRequirements=destinationRequirements,AdvancementChain=chain,TownCinematicTarget=cinematicTarget,DropRules=LocalMainlineQuestDrops.Parse(id,grade,kind,materials,destinationDungeons,text,isClient110),
                 LegacyUpperAwakening=legacyUpper,AcceptItems=ParseAcceptanceItems(text,kind,materials,isClient110),SelectionRewardRows=selectionRows,CascadeClear=Data("casecade clear").Select(IdValue).Where(cid=>!isClient110||cid!=id).Distinct().ToImmutableArray(),SkillEffects=SkillEffects(text,isClient110),Client110Verified=isClient110,HiddenFromNpc=isClient110&&(LocalSeonHiddenQuestRules.MatchesSource(id,sourceHash)||Scalar("exposed by npc",1)==0||isLegacyEvent),ObjectiveType=isClient110?type:null,PercentExperienceAward=percentExpAward,

@@ -99,6 +99,8 @@ internal static partial class Client110CloudAuditBatch6Tests
         yield return ("P1-9c C22 sale codec allows 110CN emblems and list=7 pet items while preserving 100-cap contract", MultiListSaleAndEmblems);
         yield return ("P1-9d C18 discard encodes non-zero list in ACK18 and removes list=7 SpecialAssets through validation", SpecialListDiscardAndAck18List);
         yield return ("P2-10 C267/C268/C269+N251/N252 item lock lifecycle, C47 (11B) drop, and C338 (9B) limit cube wire & state machine", ItemLockDropAndLimitCubeEndToEnd);
+        yield return ("P2-10b Online expired security unlock sends N252 and unblocks inventory movement", () => OnlineExpiredItemLock(false));
+        yield return ("P2-10b Online expired lock rollback keeps protection until a committed foreground unlock", () => OnlineExpiredItemLock(true));
         yield return ("P2-11 Locked/sort-locked stackable materials stack incoming grants and mail while preserving lock state", LockedMaterialAcquisitionStacksAndPreservesLocks);
         yield return ("P2-12 C1492 other-user buff swap wire/codec & Elvenmere N2201/C2014/ACK2014 wire/codec/rewards", OtherBuffSwap1492AndElvenmereWireCodec);
         yield return ("P2-13 Mall 110CN slot-kit/avatar-520/gold offers, Gate 358/398 split, Gate 350 storm/watcher & C36 unset sentinel", MallAvatar520GatesAndTownSentinelRules);
@@ -655,12 +657,142 @@ internal static partial class Client110CloudAuditBatch6Tests
 
         var acc5 = LocalAssetsRules.ProposedGameplayAccount(acc4, assets4, unlockingSpecialChar, assets4);
         var assets5 = assets4 with { Revision = acc5.Selected!.Revision };
+        Check.Equal(t0 + LocalItemLockRules.UnlockDelaySeconds, LocalItemLockRules.NextUnlockAt(acc5.Selected!, assets5)!.Value);
         var (expiredChar, expiredAssets, unlockedSlots) = LocalItemLockRules.PlanExpire(acc5, assets5, t0 + LocalItemLockRules.UnlockDelaySeconds + 1);
         Check.Equal(1, unlockedSlots.Length);
         Check.Equal(((byte)7, (ushort)162), unlockedSlots[0]);
         Check.True(!expiredChar.Gameplay.SpecialAssets.Items[0].Attributes.Locked);
+        Check.True(LocalItemLockRules.NextUnlockAt(expiredChar, expiredAssets) is null);
         LocalAssetsRules.ValidateGameplayPlan(acc5, assets5, expiredChar, expiredAssets);
         return Task.CompletedTask;
+    }
+
+    private static async Task OnlineExpiredItemLock(bool rollback)
+    {
+        long nowUnix = 1_798_126_400L;
+        var store = new UnlockStore();
+        await using var session = new GameSession(16, new LocalAssetsExecutor(store, new SeedOnlyExecutor()));
+        var account = CreateAccount() with { OwnerGuid = session.Id, Account = LocalAccountSnapshot.LocalAccount };
+        var broomTpl = new LocalItemTemplate(106040538, LocalItemKind.Equipment, 9, 64, 12, 1, 0, 95, 1024, SampleHash)
+        {
+            WornSlotIsNative = true,
+            MaximumDurability = 45
+        };
+        var broom = new LocalItemAsset(
+            Guid.NewGuid(),
+            broomTpl,
+            Count: 1,
+            Location: 0,
+            Slot: 63,
+            Attributes: new LocalItemAttributes(763754184, 45, Locked: true) { UnlockAt = nowUnix - 10 },
+            Raw119: new byte[119].ToImmutableArray(),
+            Detail: []);
+        var before = new LocalAssetsSnapshot(session.Id, account.Epoch, account.Selected!.Id, 1, [])
+        {
+            Items = [broom],
+            BagExpansion = 24,
+            AccountRevision = account.AssetRevision
+        };
+        var moveReq = new LocalAssetMove(1, 0, 62, 0, 0, 0, 63, broomTpl.TemplateId, 0, uint.MaxValue, 0, 0)
+        {
+            Client110WearMove = true
+        };
+
+        Check.Throws<InvalidDataException>(() => LocalAssetsRules.PlanContainerMove(account, before, moveReq));
+        store.Assets = before;
+        await session.SubmitAsync(new SeedOnlyCommand([account, before]));
+
+        var sent = new List<WirePacket>();
+        var context = new RouteContext(
+            session,
+            (raw, _) =>
+            {
+                sent.Add(PacketCodec.Decode(raw, TransportKind.Game, PacketDirection.ServerToClient));
+                return ValueTask.CompletedTask;
+            },
+            (_, _) => ValueTask.CompletedTask)
+        {
+            Client110Bridge = true
+        };
+
+        var clock = new LocalDeathLifecycle.ItemLockClock();
+        var due = DateTimeOffset.FromUnixTimeSeconds(nowUnix - 10);
+        await clock.TickAsync(context, due.AddSeconds(-1), default);
+        Check.Equal(0, store.Reads);
+
+        var loading = account with { Phase = LocalEntryPhase.Selected };
+        await session.SubmitAsync(new SeedOnlyCommand([loading]));
+        await clock.TickAsync(context, due, default);
+        Check.Equal(0, store.Reads);
+        await session.SubmitAsync(new SeedOnlyCommand([account]));
+        store.FailCommit = rollback;
+        await clock.TickAsync(context, due, default);
+        Check.Equal(1, store.Reads);
+        if (rollback)
+        {
+            Check.Equal(0, sent.Count);
+            Check.True(session.Snapshot.Get<LocalAssetsSnapshot>()!.Items.Single().Attributes.Locked);
+            await clock.TickAsync(context, due.AddSeconds(1), default);
+            Check.Equal(1, store.Reads);
+            store.FailCommit = false;
+            Check.True(await Client110AssetsSkillsModule.SettleExpiredItemLocksAsync(context, 0, due, default));
+        }
+        Check.Equal(1, sent.Count);
+        Check.Equal(Client110ItemLockPackets.ItemUnlockNoticeOpcode, sent[0].Opcode);
+        Check.Bytes(Client110ItemLockPackets.ItemUnlockNotice(0, 63), sent[0].Body);
+
+        var updatedAssets = session.Snapshot.Get<LocalAssetsSnapshot>()!;
+        var updatedAccount = session.Snapshot.Get<LocalAccountSnapshot>()!;
+        var unlockedBroom = LocalItemRules.All(updatedAssets).Single();
+        Check.True(!unlockedBroom.Attributes.Locked);
+        Check.True(unlockedBroom.Attributes.UnlockAt is null);
+        Check.True(LocalItemLockRules.NextUnlockAt(updatedAccount.Selected!, updatedAssets) is null);
+
+        await clock.TickAsync(context, due.AddSeconds(2), default);
+        bool settledAgain = await Client110AssetsSkillsModule.SettleExpiredItemLocksAsync(
+            context, 0, DateTimeOffset.FromUnixTimeSeconds(nowUnix), CancellationToken.None);
+        Check.True(settledAgain);
+        Check.Equal(rollback ? 2 : 1, store.Reads);
+        Check.Equal(1, sent.Count);
+
+        var moved = LocalAssetsRules.PlanContainerMove(updatedAccount, updatedAssets, moveReq);
+        Check.Equal((ushort)62, LocalItemRules.All(moved.Next).Single().Slot);
+    }
+
+    private sealed class UnlockStore : ILocalAssetsStore
+    {
+        public LocalAssetsSnapshot Assets { get; set; } = null!;
+        public int Reads { get; private set; }
+        public bool FailCommit { get; set; }
+
+        public Task<LocalAssetsSnapshot> ReadAssetsAsync(LocalAccountSnapshot expected, CancellationToken token)
+        {
+            Reads++;
+            return Task.FromResult(Assets);
+        }
+        public ValueTask<IPreparedLocalAssetsWrite> PrepareAssetsAsync(LocalAccountSnapshot expected,
+            LocalAssetsSnapshot before, LocalAssetsSnapshot next, CancellationToken token)
+            => throw new InvalidOperationException("Unlock must retain character and asset ownership");
+        public ValueTask<IPreparedLocalAssetsWrite> PrepareGameplayChangeAsync(LocalAccountSnapshot expected,
+            LocalAssetsSnapshot before, LocalCharacter character, LocalAssetsSnapshot next, CancellationToken token)
+        {
+            LocalAssetsRules.ValidateGameplayPlan(expected, before, character, next);
+            return ValueTask.FromResult<IPreparedLocalAssetsWrite>(new Write(this,
+                LocalAssetsRules.ProposedGameplayAccount(expected, before, character, next), next));
+        }
+
+        private sealed class Write(UnlockStore store, LocalAccountSnapshot account, LocalAssetsSnapshot next) : IPreparedLocalAssetsWrite
+        {
+            public LocalAccountSnapshot ProposedAccount => account;
+            public LocalAssetsSnapshot ProposedAssets => next;
+            public void Commit()
+            {
+                if (store.FailCommit)
+                    throw new LocalEntryPersistenceException("UnlockRollback", new IOException("Known rollback"));
+                store.Assets = next;
+            }
+            public void Dispose() { }
+        }
     }
 
     private static Task LockedMaterialAcquisitionStacksAndPreservesLocks()

@@ -133,6 +133,21 @@ public static class LocalItemLockRules
         return (nextCharacter, nextUnlockAt, command.Operation == LocalItemLockOperation.Unlock && !nextLocked);
     }
 
+    // Track the earliest actual deadline without expanding weapons into temporary item rows.
+    public static long? NextUnlockAt(LocalCharacter character, LocalAssetsSnapshot assets)
+    {
+        long? earliest = null;
+        void Include(LocalItemAttributes? attributes)
+        {
+            if (attributes is { Locked: true, UnlockAt: { } deadline } && (earliest is null || deadline < earliest.Value))
+                earliest = deadline;
+        }
+        foreach (var item in assets.Items) Include(item.Attributes);
+        foreach (var weapon in assets.Weapons) Include(weapon.Attributes);
+        foreach (var item in character.Gameplay.SpecialAssets.Items) Include(item.Attributes);
+        return earliest;
+    }
+
     public static (LocalCharacter Character, LocalAssetsSnapshot Assets, ImmutableArray<(byte List, ushort Slot)> Unlocked) PlanExpire(
         LocalAccountSnapshot account,
         LocalAssetsSnapshot before,

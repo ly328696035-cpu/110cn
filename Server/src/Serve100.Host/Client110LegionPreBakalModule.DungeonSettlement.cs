@@ -12,6 +12,46 @@ namespace Serve100.Host;
 
 public static partial class Client110LegionPreBakalModule
 {
+    // These are seeking objectives. Their only progress is the material delivered by the
+    // member's existing settlement batch, never a second quest increment or a party-wide flag.
+    internal static uint QuestMaterial(ILocalQuestCatalog? quests, LocalAccountSnapshot account,
+        LocalAssetsSnapshot? assets, uint dungeon, bool qualified)
+    {
+        if (!qualified || quests is null || account.Selected is not { } character || assets is null
+            || assets.Owner != account.OwnerGuid || assets.Epoch != account.Epoch || assets.CharacterId != character.Id)
+            return 0;
+        uint item = dungeon switch
+        {
+            100003180 => 10338758u,
+            100003185 => 10338759u,
+            100003190 => 10338760u,
+            100003195 => 10338761u,
+            100003200 => 10338762u,
+            100003433 => 10350713u,
+            _ => 0u
+        };
+        ushort id = dungeon == 100003433 ? (ushort)22481 : (ushort)21099;
+        var state = character.Gameplay.Quests;
+        if (item == 0 || !state.Active.TryGetValue(id, out var active) || state.Cleared.GetValueOrDefault(id) != 0
+            || quests.Get(id) is not { Client110Verified: true, Kind: LocalQuestKind.Seeking, UnsupportedReason: null } quest
+            || active.ObjectiveHash != quest.Hash || active.Remaining.IsDefault || active.Remaining.Length != 1
+            || active.Receipts is null || quest.Materials.IsDefaultOrEmpty)
+            return 0;
+        long required = quest.Materials.Where(row => row.Template == item).Sum(row => (long)row.Count);
+        long owned = LocalItemRules.All(assets).Where(row => row.Location == 0 && row.Template.TemplateId == item)
+            .Sum(row => (long)row.Count);
+        return owned < required ? item : 0;
+    }
+
+    private static void AppendQuestMaterial(RuntimeState runtime, LegionPartyMemberContext member, uint dungeon,
+        bool qualified, ImmutableArray<(uint, uint)>.Builder items, ref ImmutableArray<LocalClient110OptionLevelRule?> rules)
+    {
+        uint item = QuestMaterial(runtime.Quests, member.Account, member.Context.Session.Snapshot.Get<LocalAssetsSnapshot>(), dungeon, qualified);
+        if (item == 0) return;
+        items.Add((item, 1u));
+        if (!rules.IsDefault) rules = rules.Add(null);
+    }
+
     private sealed partial class PassThroughSyncWrapper
     {
         private static int NextPendingPhase(int cleared, int[] statuses, short[]? order = null)
@@ -426,6 +466,7 @@ public static partial class Client110LegionPreBakalModule
                             goldCardFlags[slot] = false;
                             continue;
                         }
+                        AppendQuestMaterial(runtime, member, dungeonId, tier.IsTranscendence, grantItems, ref rules);
                         rewards.Add(new(member, new Client110LegionRewardGrant(
                             DeliveryKey: deliveryKey,
                             ContentCode: "dimension_cloister",
@@ -633,6 +674,7 @@ public static partial class Client110LegionPreBakalModule
                             goldCardFlags[slot] = false;
                             continue;
                         }
+                        AppendQuestMaterial(runtime, member, dungeonId, tier.IsLiberation && allThreeCleared, grantItems, ref rules);
                         rewards.Add(new(member, new Client110LegionRewardGrant(
                             DeliveryKey: deliveryKey,
                             ContentCode: "dusky_island",
