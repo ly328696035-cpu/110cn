@@ -130,7 +130,6 @@ public static class Client110StormWrathWeeklyTests
 
     private sealed class PartialTemplates(ILocalItemTemplates source,uint missing) : ILocalItemTemplates
     {
-        public string Hash=>source.Hash;
         public LocalItemTemplate? Get(uint id)=>id==missing?null:source.Get(id);
     }
 
