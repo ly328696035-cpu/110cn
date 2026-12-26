@@ -5,10 +5,12 @@ using Serve100.Game;
 namespace Serve100.Infrastructure.Resources;
 
 public sealed partial class LocalClient110WorkshopCatalog(PvfResourceProvider resources, LocalPvfItemTemplates templates,
-    LocalExpertJobCatalog experts, LocalEquipmentCraftCatalog equipment, LocalCommerceCatalog? commerce = null)
+    LocalExpertJobCatalog experts, LocalEquipmentCraftCatalog equipment, LocalCommerceCatalog? commerce = null,
+    ILocalClient110GrowthCatalog? growth = null)
 {
     private readonly CommerceResourceTexts _texts = new(resources);
     private readonly ILocalLotteryCatalog _lottery = (ILocalLotteryCatalog?)commerce ?? new LocalPvfLotteryCatalog(resources);
+    private readonly Lazy<ILocalClient110GrowthCatalog> _growth = new(() => growth ?? new Client110GrowthCatalog(resources, templates));
     private const uint SeaTreasureMap = 7253;
 
     private static readonly HashSet<string> RecipeFields = new(StringComparer.Ordinal)
@@ -50,6 +52,8 @@ public sealed partial class LocalClient110WorkshopCatalog(PvfResourceProvider re
         _ = ReadPairs(script.Section("need material"));
         var input = ReadPairs(script.Section("input item"));
         var output = ReadPairs(script.Section("output item"));
+        if (id is >= 10332772 and <= 10332808 or 10340387 or 10341712)
+            return ReadGrowingWeapon(id, script, input, output);
         if (id is 10343729 or 10343730 or >= 10344011 and <= 10344036
             or >= 10344039 and <= 10344048 or >= 490031184 and <= 490031187)
             return ReadPetArtifactRecipe(id, script, input, output);
@@ -97,7 +101,7 @@ public sealed partial class LocalClient110WorkshopCatalog(PvfResourceProvider re
             if (guaranteed)
             {
                 bool valid = soul
-                    ? level == 84 && input is [(_, 1), (10000204, 40), (3167, 250), (3037, 300)]
+                    ? level == 84 && input is [(_, 1), (10000204, 40), (3167, 250), (3037, 3000)]
                         && script.Section("need material").Length == 0
                     : level == 90 && input is [(_, 1), (10158964, 10), (10159623, 40), (10157918, 10)]
                         && ReadPairs(script.Section("need material")) is [(10158964, 10)];
@@ -149,6 +153,49 @@ public sealed partial class LocalClient110WorkshopCatalog(PvfResourceProvider re
             || artifact.DailyDeletion || artifact.WeeklyDeletionDay is not null)
             throw new InvalidDataException("Pet artifact recipe requires a permanent sealed artifact");
         return new(id, 1, input.ToImmutableArray(), null, 1) { PetArtifact = artifact };
+    }
+
+    private LocalClient110RecipeDefinition ReadGrowingWeapon(uint id, GiftResourceScript recipe,
+        (uint Id, uint Count)[] input, (uint Id, uint Count)[] output)
+    {
+        if (input is not [(_, 1)] || output is not [(_, 1)] || recipe.Section("minimum level") != "105"
+            || recipe.Section("maintain ability") != "`normal`" || recipe.Section("attach type") != "`[trade]`"
+            || recipe.Section("need material").Length != 0
+            || recipe.Fields.Any(f => f.Name is "success rate" or "fail output" or "purchase limit"))
+            throw new InvalidDataException("Unrecognized Elven weapon recipe");
+
+        uint from = input[0].Id, to = output[0].Id;
+        templates.Prepare([id, from, to]);
+        if (templates.Get(id) is not { Kind: LocalItemKind.Stackable, MinimumLevel: 105 }
+            || templates.Get(from) is not { Kind: LocalItemKind.Weapon, MinimumLevel: 1, TradePolicy: null, InitialSealed: false } weapon
+            || templates.Get(to) is not { Kind: LocalItemKind.Weapon, MinimumLevel: 105, TradePolicy: null, InitialSealed: false } product)
+            throw new InvalidDataException("Missing Elven weapon or level 105 replacement");
+        GiftResourceScript Read(uint key) => new(_texts.Text(_texts.Resolve("equipment", key)));
+        var original = Read(from);
+        var target = Read(to);
+        // 同一武器类别的基础攻击参数会改变，按组名、子类型和职业匹配。
+        if (original.Section("rarity") != "6" || original.Section("level linear ability") != "1 105"
+            || target.Section("rarity") != "4" || original.Section("attach type") != "`[trade]`"
+            || target.Section("attach type") != "`[trade]`" || original.Section("item group name").Length == 0
+            || original.Section("item group name") != target.Section("item group name")
+            || original.Section("sub type") != target.Section("sub type")
+            || original.Section("usable job") != target.Section("usable job")
+            || !uint.TryParse(original.Section("grow equipment fix grade seed"), NumberStyles.None,
+                CultureInfo.InvariantCulture, out var seed) || seed == 0)
+            throw new InvalidDataException("Elven weapon type or fixed grade does not match");
+
+        // 固定品级来自成长武器资源。按图纸指定的等级写入四条属性，不能依赖无存档词条时的默认等级。
+        var options = LocalClient110GrowthRules.BuildSeededOptions(product, _growth.Value, 1)
+            ?? throw new InvalidDataException("Missing level 1 options for Devouring Origin weapon");
+        ushort[] leaves = [options.Option0, options.Option1, options.Option2, options.Option3];
+        var fields = target.Fields.Where(f => f.Name == "create random option").ToArray();
+        if (fields.Length != leaves.Length || leaves.Any(x => x == 0)
+            || fields.Where((field, n) => field.Value != FormattableString.Invariant($"{n + 1} -1 {leaves[n]}")).Any())
+            throw new InvalidDataException("Devouring Origin requires four fixed growth options");
+        return new(id, 105, [], product, 1)
+        {
+            WeaponUpgrade = new(weapon, 10000, null) { Growth = new(seed, options) }
+        };
     }
 
     private LocalItemTemplate ReadSealedEquipment(uint id, string path, LocalItemKind kind)

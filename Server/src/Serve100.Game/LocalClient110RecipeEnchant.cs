@@ -3,7 +3,11 @@ using System.Security.Cryptography;
 
 namespace Serve100.Game;
 
-public sealed record LocalClient110WeaponUpgrade(LocalItemTemplate Weapon, int SuccessRate, LocalItemTemplate? FailureMaterial);
+public sealed record LocalClient110WeaponGrowth(uint GradeSeed, LocalEpic110OptionState Options);
+public sealed record LocalClient110WeaponUpgrade(LocalItemTemplate Weapon, int SuccessRate, LocalItemTemplate? FailureMaterial)
+{
+    public LocalClient110WeaponGrowth? Growth { get; init; }
+}
 public sealed record LocalClient110RecipeChance(int SuccessRate, long GoldCost, LocalItemTemplate? FailureMaterial,
     uint FailureCount, byte OzmaVariant = 0, ImmutableArray<uint> RemodelWeights = default)
 {
@@ -77,8 +81,11 @@ public sealed class LocalClient110RecipeEnchantExecutor(ILocalAssetsStore store,
         var upgrade = request.Definition.WeaponUpgrade!;
         var weapon = RecipeWeapon(before, request.Definition)!;
         var a = weapon.Attributes;
-        var transferable = new LocalItemAttributes(a.QualitySeed, a.Durability, a.Reinforcement, a.Forge,
-            a.AmplificationType, a.AmplificationValue, a.Enchantment) { EnchantUpgradeCount = a.EnchantUpgradeCount };
+        // Elven growth weapons cannot be crafted or enchanted. Never erase a legacy item's unexpected upgrades.
+        var transferable = upgrade.Growth is null
+            ? new LocalItemAttributes(a.QualitySeed, a.Durability, a.Reinforcement, a.Forge,
+                a.AmplificationType, a.AmplificationValue, a.Enchantment) { EnchantUpgradeCount = a.EnchantUpgradeCount }
+            : new LocalItemAttributes(a.QualitySeed, a.Durability);
         if (request.Count != 1 || request.Definition.ProductCount != 1 || request.Definition.Product.Kind != LocalItemKind.Weapon
             || request.Weapon is null || !LocalItemRules.Same(request.Weapon, weapon) || weapon.Count != 1
             || weapon.Template.Kind != LocalItemKind.Weapon || weapon.Template.ResourceHash != upgrade.Weapon.ResourceHash
@@ -135,7 +142,11 @@ public sealed class LocalClient110RecipeEnchantExecutor(ILocalAssetsStore store,
     private static LocalAssetGrant CreateProduct(LocalClient110RecipeCommand request, DateTimeOffset now)
     {
         var recipe = request.Definition;
-        var grant = LocalGiftBoxRules.Grant(recipe.Product, checked(recipe.ProductCount * request.Count), now, request.QualitySeed);
+        var growth = recipe.WeaponUpgrade?.Growth;
+        var grant = LocalGiftBoxRules.Grant(recipe.Product, checked(recipe.ProductCount * request.Count), now,
+            growth?.GradeSeed ?? request.QualitySeed);
+        if (growth is not null)
+            return grant with { Attributes = grant.Attributes with { Epic110Options = growth.Options } };
         if (recipe.Chance is not { } chance) return grant;
         if (chance.OzmaVariant != 0)
             return grant with { Raw119 = grant.Raw119.SetItem(114, chance.OzmaVariant) };
@@ -207,7 +218,7 @@ public sealed class LocalClient110RecipeEnchantExecutor(ILocalAssetsStore store,
         var grant = CreateProduct(request, now);
         var assets = LocalAssetMutations.PlanChange(account, before, frozenDebits, [grant], cost,
             preferQuickSlots: false, debitTime: now);
-        if (weapon is not null)
+        if (weapon is not null && definition.WeaponUpgrade!.Growth is null)
         {
             var inherited = grant.Attributes with
             {
