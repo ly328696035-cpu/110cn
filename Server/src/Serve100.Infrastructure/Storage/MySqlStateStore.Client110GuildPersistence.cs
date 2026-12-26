@@ -17,10 +17,15 @@ internal sealed partial class MySqlStateStore : IClient110GuildPersistence
             throw new InvalidOperationException("A guild extension mutation cannot reenter its persistence owner.");
     }
 
+    // Only the 110CN local-account host initializes this store. Publish readiness after
+    // the legacy import or the persisted snapshot has been verified and committed.
+    private bool Client110GuildExtensionReady { get; set; }
+
     void IClient110GuildPersistence.Initialize(Func<Client110GuildPersistenceSnapshot> import)
     {
         RequireGuildExtensionOutsideMutation();
         InitializeGuildExtensionAsync(import, CancellationToken.None).GetAwaiter().GetResult();
+        Client110GuildExtensionReady = true;
     }
 
     Client110GuildPersistenceSnapshot IClient110GuildPersistence.Read()
