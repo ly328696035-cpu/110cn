@@ -83,6 +83,9 @@ public static partial class Client110EquipmentCraftTests
                 () => Client110ExpiryTestScope.Run(true, () => OzmaRecipeOptions(pvf, profile)));
             yield return ("110CN C25 artifact recipes validate all sealed products, both material tiers and bag capacity",
                 () => Client110ExpiryTestScope.Run(true, () => ArtifactRecipeResources(pvf, profile)));
+            foreach (bool disableFixed in new[] { true, false })
+                yield return ($"110CN C25 Sirocco scent box checks petals and respects fixed expiry disabled={disableFixed}",
+                    () => Client110ExpiryTestScope.Run(disableFixed, () => ScentBoxRecipe(pvf, profile, disableFixed)));
             yield return ("110CN C25 devouring origin maps every growth weapon to its fixed level one options",
                 () => Client110ExpiryTestScope.Run(true, () => DevourWeaponRecipes(pvf, profile)));
             yield return ("110CN C25 guaranteed soul and savior weapon recipes use exact inputs and preserve crafting",
@@ -122,6 +125,8 @@ public static partial class Client110EquipmentCraftTests
             foreach (uint id in new uint[] { 10303582, 10159667 })
                 yield return ($"110CN C25 guaranteed weapon {id} uses no roll and persists after MySQL rollback",
                     () => Client110ExpiryTestScope.Run(true, () => WeaponRecipeStorage(pvf, profile, true, id)));
+            yield return ("110CN C25 Sirocco scent box charges exactly once through MySQL rollback and reconnect",
+                () => Client110ExpiryTestScope.Run(true, () => RecipeStorage(pvf, profile, 490024601)));
             yield return ("110CN C25 devouring origin preserves grade and options through MySQL rollback and reconnect",
                 () => Client110ExpiryTestScope.Run(true, () => DevourWeaponStorage(pvf, profile)));
             yield return ("110CN C25 artifact recipes persist the new pet slot once through MySQL rollback, replay and reload",
@@ -137,6 +142,36 @@ public static partial class Client110EquipmentCraftTests
             yield return ("110CN B19 workshop C25 old request stays spent after enchant changed inventory", () => WorkshopFrames(pvf, profile, Retry.Late));
             yield return ("110CN B19 workshop C25 complete sequence wrap is a fresh craft", () => WorkshopFrames(pvf, profile, Retry.Wrap));
         }
+    }
+
+    private static Task ScentBoxRecipe(string pvf, string profile, bool disableFixed)
+    {
+        using var provider = new PvfResourceProvider(pvf, profile, budgetPolicy: ResourceBudgetPolicy.Client110);
+        var items = new LocalPvfItemTemplates(provider);
+        var catalog = new LocalClient110WorkshopCatalog(provider, items, new(provider), new(provider));
+        var recipe = catalog.ReadRecipe(490024601);
+        items.Prepare([recipe.TemplateId]);
+        Check.True(recipe.Materials.SequenceEqual([(10316031u, 220u)]));
+        Check.True(recipe is { SuccessRate: 10000, ProductId: 10316033, ProductCount: 1, Chance: null });
+        var account = ReadyAccount();
+        var design = MakeStack(recipe.TemplateId, 65, 1) with { Template = items.Get(recipe.TemplateId)! };
+        var petals = MakeStack(10316031, 121, 220) with { Template = items.Get(10316031)! };
+        var request = new LocalClient110RecipeCommand(71, design.Slot, 1, design, recipe);
+        var now = DateTimeOffset.UtcNow;
+        LocalAssetsSnapshot Make(uint available) => LocalClient110RecipeEnchantExecutor.PlanRecipe(account,
+            MakeAssets(account, 0, design, petals with { Count = available }), request, now).Assets;
+        Check.Throws<InvalidDataException>(() => Make(219));
+        if (!disableFixed)
+        {
+            Check.True(LocalFixedExpirationPolicy.IsExpired(design, now.ToUnixTimeSeconds()));
+            Check.Throws<InvalidDataException>(() => Make(220));
+            return Task.CompletedTask;
+        }
+        var result = LocalItemRules.All(Make(221));
+        Check.Equal(2, result.Length);
+        Check.Equal(1u, result.Single(row => row.InstanceId == petals.InstanceId).Count);
+        Check.Equal(1u, result.Single(row => row.Template.TemplateId == 10316033).Count);
+        return Task.CompletedTask;
     }
 
     private static Task FusionRecipes(string pvf, string profile)
@@ -383,6 +418,11 @@ public static partial class Client110EquipmentCraftTests
         await f.Reconnect(Guid.NewGuid());
         var rows = LocalItemRules.All(f.Assets);
         Check.True(!rows.Any(i => i.Template.TemplateId == designId || recipe.Materials.Any(m => m.TemplateId == i.Template.TemplateId)));
+        if (designId == 490024601)
+        {
+            Check.True(rows.Single(row => row.Template.TemplateId == 10316033) is { Count: 1, Location: 0 });
+            return;
+        }
         if (designId == 7253)
         {
             await SeaJarStorage(provider, f);

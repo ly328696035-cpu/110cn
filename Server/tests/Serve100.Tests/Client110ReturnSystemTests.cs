@@ -232,7 +232,19 @@ internal static class Client110ReturnSystemTests
         var popup = claim with { Sequence = 6, Body = Request(7, 201) };
         Check.Equal("Client110ReturnApplied", (await handler.HandleAsync(popup, context, token)).Outcome);
         Check.Equal("Client110ReturnRejected", (await handler.HandleAsync(popup with { Body = Request(7, 218) }, context, token)).Outcome);
-        Check.Equal("Client110ReturnRejected", (await handler.HandleAsync(popup with { Body = Request(5, 201) }, context, token)).Outcome);
+        // Both native window reports are valid for 201. Sending both must neither
+        // advance the same objective twice nor pay its separately claimed reward.
+        var popupAccount = session.Snapshot.Get<LocalAccountSnapshot>()!;
+        var popupAssets = await store.ReadAssetsAsync(popupAccount, token);
+        var popupState = (await store.ReadClient110ReturnAsync(popupAccount, token)).State!;
+        Check.Equal(1, popupState.Progress.GetValueOrDefault(201));
+        Check.False(popupState.ClaimedMissions.Contains(201));
+        Check.Equal("Client110ReturnApplied", (await handler.HandleAsync(popup with { Body = Request(5, 201) }, context, token)).Outcome);
+        var reportedAccount = session.Snapshot.Get<LocalAccountSnapshot>()!;
+        var reportedState = (await cold.ReadClient110ReturnAsync(reportedAccount, token)).State!;
+        Check.True(Client110ReturnRules.SameState(popupState, reportedState));
+        Check.True(LocalItemRules.SameAssets(popupAssets, await cold.ReadAssetsAsync(reportedAccount, token)));
+        Check.Equal("Client110ReturnRejected", (await handler.HandleAsync(popup with { Body = Request(5, 218) }, context, token)).Outcome);
         var growth = popup with { Body = Convert.FromHexString(GrowthWindowReport) };
         Check.Equal("Client110ReturnApplied", (await handler.HandleAsync(growth, context, token)).Outcome);
         var dungeonAccount = session.Snapshot.Get<LocalAccountSnapshot>()!;

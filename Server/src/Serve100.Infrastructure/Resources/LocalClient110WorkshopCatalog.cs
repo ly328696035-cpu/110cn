@@ -12,6 +12,7 @@ public sealed partial class LocalClient110WorkshopCatalog(PvfResourceProvider re
     private readonly ILocalLotteryCatalog _lottery = (ILocalLotteryCatalog?)commerce ?? new LocalPvfLotteryCatalog(resources);
     private readonly Lazy<ILocalClient110GrowthCatalog> _growth = new(() => growth ?? new Client110GrowthCatalog(resources, templates));
     private const uint SeaTreasureMap = 7253;
+    private const uint ScentBox = 490024601;
 
     private static readonly HashSet<string> RecipeFields = new(StringComparer.Ordinal)
     {
@@ -41,6 +42,7 @@ public sealed partial class LocalClient110WorkshopCatalog(PvfResourceProvider re
             || script.Section("need skill").Length != 0
             || script.Section("maintain ability") is not ("" or "`normal`")
             || !script.Fields.All(field => RecipeFields.Contains(field.Name) || id == SeaTreasureMap && field.Name == "stack limit"
+                || id == ScentBox && field is { Name: "hide booster info", Value: "1" }
                 || savior && field is { Name: "maintain socket stat", Value: "" }
                 || (!guaranteed && upgrade || chance is not null) && field.Name is "success rate" or "fail output" or "/fail output"
                 || upgrade && field.Name is "purchase limit" or "/purchase limit"
@@ -52,6 +54,10 @@ public sealed partial class LocalClient110WorkshopCatalog(PvfResourceProvider re
         _ = ReadPairs(script.Section("need material"));
         var input = ReadPairs(script.Section("input item"));
         var output = ReadPairs(script.Section("output item"));
+        // [hide booster info] 只影响预览，宝匣仍由 C25 消耗，不另行开罐或抽取。
+        if (id == ScentBox && (script.Section("hide booster info") != "1" || script.Section("attach type") != "`[trade]`"
+            || script.Section("minimum level") != "1" || input is not [(10316031, 220)] || output is not [(10316033, 1)]))
+            throw new InvalidDataException("Unrecognized Sirocco scent box");
         if (id is >= 10332772 and <= 10332808 or 10340387 or 10341712)
             return ReadGrowingWeapon(id, script, input, output);
         if (id is 10343729 or 10343730 or >= 10344011 and <= 10344036
