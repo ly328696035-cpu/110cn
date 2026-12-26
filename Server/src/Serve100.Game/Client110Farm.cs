@@ -77,7 +77,8 @@ public static class Client110FarmRules
             if (command.Action == 3 && now >= previous.ReadyAt)
             {
                 var reward = LocalGiftBoxRules.Grant(catalog.Items[seed.ProductId], seed.Yield, DateTimeOffset.FromUnixTimeSeconds(now));
-                nextAssets = LocalAssetMutations.PlanGrant(account, assets, [reward]);
+                try { nextAssets = LocalAssetMutations.PlanGrant(account, assets, [reward]); }
+                catch (InvalidDataException ex) when (ex.Message == LocalAssetMutations.DestinationFullReason) { return null; }
             }
             else if (command.Action != 2 || now >= previous.ReadyAt) return null;
             crops = crops.Remove(previous);
@@ -121,6 +122,5 @@ public sealed class Client110FarmExecutor(IClient110FarmStore store, Client110Fa
         }
         catch (LocalEntryLeaseException) { return Reject("LeaseLost"); }
         catch (LocalEntryPersistenceException ex) { return Reject(ex.Phase); }
-        catch (InvalidDataException ex) { return Reject(ex.Message); }
     }
 }

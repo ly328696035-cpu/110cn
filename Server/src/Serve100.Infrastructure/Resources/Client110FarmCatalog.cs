@@ -33,9 +33,9 @@ public static class Client110FarmCatalog
         foreach (string upgrade in landmark.Split("[build up]").Skip(1))
         {
             var lines = upgrade.Split("[/build up]")[0].Split('\n', StringSplitOptions.TrimEntries);
-            var level = GiftResourceScript.Integers(lines.Single(l => l.StartsWith("[level]", StringComparison.Ordinal))["[level]".Length..]);
+            var level = GiftResourceScript.Integers(lines.Single(l => l.StartsWith("[level]", StringComparison.Ordinal))["[level]".Length..].Trim());
             string? effect = lines.SingleOrDefault(l => l.StartsWith("[effects]", StringComparison.Ordinal));
-            var values = effect is null ? new uint[] { 0, 0, 0 } : GiftResourceScript.Integers(effect["[effects]".Length..]);
+            var values = effect is null ? new uint[] { 0, 0, 0 } : GiftResourceScript.Integers(effect["[effects]".Length..].Trim());
             if (level is not [var tier] || tier == 0 || values.Length != 3 || values[0] >= 100 || values[1] > uint.MaxValue - 60
                 || !effects.TryAdd(tier, (values[0], values[1])))
                 throw new InvalidDataException("Invalid 110CN fountain effects");

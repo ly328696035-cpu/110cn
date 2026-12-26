@@ -4,7 +4,7 @@ using Serve100.Protocol;
 namespace Serve100.Host;
 
 /// <summary>
-/// Native 110CN Dungeon & Life (魔界农场) persistent build/layout module (C1921, C1908, N2089, N2086, N2096).
+/// Native 110CN Dungeon & Life (魔界农场) persistent build/layout module (C1921, C1908, C1924, N2089, N2090, N2086, N2096).
 /// </summary>
 public sealed class Client110DungeonAndLifeModule(IClient110DungeonAndLifeStore store)
 {
@@ -58,9 +58,11 @@ public sealed class Client110DungeonAndLifeModule(IClient110DungeonAndLifeStore 
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)
         {
             var request = Client110DungeonAndLifePackets.ReadFarm(packet.Body);
-            var effect = await context.Session.SubmitAsync(
-                new Client110FarmCommand(request.Action, request.FieldId, request.SeedId), token);
-            if (effect.Outcome is not Client110FarmOutcome result || result.Status == "LeaseLost")
+            var result = context.NativeRequestIsNew != false
+                ? (await context.Session.SubmitAsync(
+                    new Client110FarmCommand(request.Action, request.FieldId, request.SeedId), token)).Outcome as Client110FarmOutcome
+                : new Client110FarmOutcome("Replay");
+            if (result is null || result.Status == "LeaseLost")
                 throw new ProtocolException("Farm session owner unavailable");
             if (result.Farm is not { } farm || result.Assets is not { } assets)
             {
