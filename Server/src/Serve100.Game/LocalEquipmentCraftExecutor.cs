@@ -20,7 +20,7 @@ public sealed record LocalEquipmentCraftOutcome(LocalAccountSnapshot Account,Loc
         :[..(Replay is null?new IModuleState[]{Account,Assets}:[Account,Assets,Replay]),..(SelectionPending is null?[]:new IModuleState[]{SelectionPending})];
 }
 public sealed class LocalEquipmentCraftExecutor(ILocalAssetsStore store,ILocalEquipmentCraftCatalog catalog,ILocalItemTemplates templates,
-    ICommandExecutor inner,Func<int>? draw=null,ILocalTownRoutes? towns=null) : ICommandExecutor
+    ICommandExecutor inner,Func<int>? draw=null,ILocalTownRoutes? towns=null,ILocalQuestCatalog? quests=null) : ICommandExecutor
 {
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
@@ -99,9 +99,12 @@ public sealed class LocalEquipmentCraftExecutor(ILocalAssetsStore store,ILocalEq
                 second=draw?.Invoke()??RandomNumberGenerator.GetInt32(fusion.Second.Sum(option=>option.Weight));
             }
             var plan=LocalEquipmentCraftRules.Plan(account,before,craft,catalog,templates,first,second,townScene);
-            var write=townScene is null?await store.PrepareEquipmentCraftAsync(account,before,plan.Assets,catalog,templates,token)
+            var guide=craft.Method==LocalEquipmentCraftMethod.Enchant&&plan.Result.Succeeded
+                ?LocalQuestsRules.PendingEnchantGuide(account.Selected!,quests):null;
+            var write=guide is not null?await store.PrepareEquipmentEnchantAsync(account,before,plan.Assets,catalog,templates,guide,townScene,token)
+                :townScene is null?await store.PrepareEquipmentCraftAsync(account,before,plan.Assets,catalog,templates,token)
                 :await store.PrepareEquipmentCraftAsync(account,before,plan.Assets,catalog,templates,token,townScene);
-            try{return new("LocalEquipmentCraft",Prepared:new Prepared(write,account,before,plan,request,scene));}
+            try{return new("LocalEquipmentCraft",Prepared:new Prepared(write,account,before,plan,request,scene,guide));}
             catch{write.Dispose();throw;}
         }
         catch(LocalEntryLeaseException){return Reject("Equipment craft owner is retired",true);}
@@ -114,11 +117,12 @@ public sealed class LocalEquipmentCraftExecutor(ILocalAssetsStore store,ILocalEq
         private readonly IPreparedLocalAssetsWrite _write;private readonly CommandEffect _failure;private int _disposed;
         public CommandEffect Success {get;}
         public Prepared(IPreparedLocalAssetsWrite write,LocalAccountSnapshot account,LocalAssetsSnapshot before,
-            LocalEquipmentCraftPlan plan,string request,string scene)
+            LocalEquipmentCraftPlan plan,string request,string scene,LocalQuestDefinition? guide)
         {
             _write=write;
-            var planned=LocalBattlePassGameplayProgress.Normalize(write,account,before,account.Selected!,plan.Assets);
-            LocalCommerceExecutor.ValidatePrepared(account,before,account.Selected!,planned,write.ProposedAccount,write.ProposedAssets);
+            var character=guide is null?account.Selected!:LocalQuestsRules.RecordEquipmentEnchant(account.Selected!,guide);
+            var planned=LocalBattlePassGameplayProgress.Normalize(write,account,before,character,plan.Assets);
+            LocalCommerceExecutor.ValidatePrepared(account,before,character,planned,write.ProposedAccount,write.ProposedAssets);
             LocalEquipmentSelectionPending? pending=null;
             if(plan.Result.SelectionResult is {} selection)
             {

@@ -4,7 +4,7 @@ using Serve100.Game;
 
 namespace Serve100.Tests;
 
-internal static class EquipmentCraftTests
+internal static partial class EquipmentCraftTests
 {
     private static readonly string Hash=new('A',64),OtherHash=new('B',64);
     internal const uint Weapon=7101,Armor=7102,Material=7103,Reward=7104,Bead=7105,Card=7106,AmplifyTicket=7107,BookTicket=7108,Mythic=7109,
@@ -226,6 +226,8 @@ internal static class EquipmentCraftTests
     }
     public static IEnumerable<(string,Func<Task>)> MySqlCases()
     {
+        if(Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is {Length:>0} pvf)
+            yield return ("110CN Q9173 MySQL enchant guide requires a committed equipment bead",()=>EnchantGuide(pvf));
         foreach(var test in TradedBeadTests.MySqlCases())yield return test;
         yield return ("Card upgrade C595 MySQL commits one target, 3 materials, unchanged gold and a paid-material failure",LocalCardUpgradeTests.MySql);
         foreach(var test in EquipmentAmalgamationActualPairTests.Cases())yield return test;

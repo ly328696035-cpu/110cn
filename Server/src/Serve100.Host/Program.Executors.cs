@@ -109,7 +109,7 @@ public static partial class Program
         executor=new LocalWeiyangEntryExecutor(assets,services.GetRequiredService<ILocalTownRoutes>(),services.GetRequiredService<ILocalWeiyangDungeonCatalog>(),
             services.GetRequiredService<ILocalWeiyangRuntimeCatalog>(),services.GetRequiredService<ILocalWeiyangOddCatalog>(),
             services.GetRequiredService<ILocalWeiyangAssetCatalog>(),executor,delegatedCombat);
-        executor=new LocalEquipmentCraftExecutor(assets,services.GetRequiredService<ILocalEquipmentCraftCatalog>(),services.GetRequiredService<ILocalItemTemplates>(),executor,towns:services.GetRequiredService<ILocalTownRoutes>());
+        executor=new LocalEquipmentCraftExecutor(assets,services.GetRequiredService<ILocalEquipmentCraftCatalog>(),services.GetRequiredService<ILocalItemTemplates>(),executor,towns:services.GetRequiredService<ILocalTownRoutes>(),quests:quests);
         executor=new LocalExpertJobExecutor(assets,services.GetRequiredService<ILocalExpertJobCatalog>(),services.GetRequiredService<ILocalItemTemplates>(),services.GetRequiredService<ILocalEquipmentCraftCatalog>(),services.GetRequiredService<ILocalCommerceCatalog>(),executor,growth110:growthCatalog);
         executor=new LocalCargoStageGiftExecutor(assets,services.GetRequiredService<LocalPvfCargoStageGiftCatalog>(),services.GetRequiredService<ILocalTownRoutes>(),executor);
         executor=new LocalContainerCouponExecutor(assets,services.GetRequiredService<LocalPvfContainerCouponCatalog>(),services.GetRequiredService<ILocalTownRoutes>(),executor);
