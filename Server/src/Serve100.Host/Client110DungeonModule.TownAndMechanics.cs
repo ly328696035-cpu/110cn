@@ -176,10 +176,7 @@ public static partial class Client110DungeonModule
         long currentWeek = Client110AdvancedDungeonWeeklyRules.CurrentWeek(now);
         Client110AdvancedDungeonWeeklyState? weeklyState = null;
         if (advStore is not null && !string.IsNullOrWhiteSpace(account.Account))
-        {
-            try { weeklyState = await advStore.ReadWeeklyAsync(account.Account, token); }
-            catch { weeklyState = null; }
-        }
+            weeklyState = await advStore.ReadWeeklyAsync(account.Account, token);
         var advancedCounts = Client110AdvancedDungeonWeeklyRules.ProjectAllCounts(
             weeklyState, currentWeek, account.Selected.Id);
 

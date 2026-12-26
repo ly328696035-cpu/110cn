@@ -176,45 +176,39 @@ public static partial class Client110AdvancedDungeonModule
         var store = runtime.AdvancedStore;
         if (store is null)
             return;
-        long currentWeek = Client110AdvancedDungeonWeeklyRules.CurrentWeek(runtime.Clock());
         var now = runtime.Clock();
+        long currentWeek = Client110AdvancedDungeonWeeklyRules.CurrentWeek(now);
+        bool entryCommitted = !isRewardClear && scope.IsMultiMemberParty && scope.AdmissionDungeon != 0;
         var visited = new HashSet<(string Account, ushort CharId)>();
 
         foreach (var member in scope.OnlineMembers)
         {
-            var acc = member.Peer.Session.Snapshot.Get<LocalAccountSnapshot>();
-            if (acc is not { Selected: { } selected } || string.IsNullOrWhiteSpace(acc.Account))
+            var session = member.Peer.Session;
+            var acc = session.Snapshot.Get<LocalAccountSnapshot>();
+            if (acc is not { Selected: { } selected } || selected.Id != member.CharId
+                || string.IsNullOrWhiteSpace(acc.Account) || !visited.Add((acc.Account, selected.Id)))
                 continue;
-            if (!visited.Add((acc.Account, selected.Id)))
-                continue;
-            // The shared entry writer already committed entry usage, but callers
-            // still need the normal post-commit count projection.
-            if (isRewardClear || !scope.IsMultiMemberParty || scope.AdmissionDungeon == 0)
+
+            // The party admission already committed its weekly usage alongside the costs.
+            if (!entryCommitted)
             {
-                try
-                {
-                    await store.MutateWeeklyAsync(
-                        acc.Account,
-                        prev => isRewardClear
-                            ? Client110AdvancedDungeonWeeklyRules.RecordClearReward(prev, currentWeek, selected.Id, dungeonId)
-                            : Client110AdvancedDungeonWeeklyRules.RecordEntry(prev, currentWeek, selected.Id, dungeonId),
-                        token);
-                }
-                catch
-                {
-                    // 持久化异常不阻断当前帧流程
-                }
+                await store.MutateWeeklyAsync(
+                    acc.Account,
+                    prev => isRewardClear
+                        ? Client110AdvancedDungeonWeeklyRules.RecordClearReward(prev, currentWeek, selected.Id, dungeonId)
+                        : Client110AdvancedDungeonWeeklyRules.RecordEntry(prev, currentWeek, selected.Id, dungeonId),
+                    token);
             }
 
-            ushort memberSeq = member.Peer.Session.Id == senderContext.Session.Id ? sequence : (ushort)0;
+            ushort memberSeq = session == senderContext.Session ? sequence : (ushort)0;
             try
             {
                 await Client110DungeonModule.ProjectSpecialRewards110Async(
                     member.Peer, memberSeq, token, advancedStoreOverride: store, nowOverride: now);
             }
-            catch
+            catch (Exception error) when (Client110EndgameEntryCostHelper.IsNoticeDeliveryFailure(error))
             {
-                // 成员已断线时忽略投影
+                await senderContext.RecordResultAsync("Client110WeeklyNoticeUndelivered", error.GetType().Name);
             }
         }
     }

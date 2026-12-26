@@ -328,6 +328,9 @@ internal static class Client110EndgameEntryCostHelper
         return new(true, null, chargedTickets);
     }
 
+    internal static bool IsNoticeDeliveryFailure(Exception error)
+        => error is IOException or System.Net.Sockets.SocketException or ObjectDisposedException or OperationCanceledException;
+
     internal static async ValueTask SyncAfterAdmissionAsync(
         MemberTarget member, LocalCommerceOutcome outcome, CancellationToken token, bool bestEffort = false)
     {
@@ -377,7 +380,8 @@ internal static class Client110EndgameEntryCostHelper
         {
             if (member.Context.TrySendBatch is { } enqueue && member.Sequence == 0)
             {
-                enqueue(notices, Current);
+                if (!enqueue(notices, Current) && Current())
+                    await member.Context.RecordResultAsync("Client110AdmissionNoticeUndelivered", "Queue rejected");
             }
             else
             {
@@ -395,9 +399,10 @@ internal static class Client110EndgameEntryCostHelper
         {
             // Retiring a selection only cancels its notices, never the committed charge.
         }
-        catch (Exception) when (bestEffort)
+        catch (Exception error) when (bestEffort && IsNoticeDeliveryFailure(error))
         {
-            // Admission and compensation use confirmed asset outcomes; a stale transport cannot undo them.
+            // A failed notification cannot undo the confirmed admission.
+            await member.Context.RecordResultAsync("Client110AdmissionNoticeUndelivered", error.GetType().Name);
         }
     }
 }
