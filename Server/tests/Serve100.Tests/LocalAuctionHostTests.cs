@@ -28,6 +28,7 @@ internal static class LocalAuctionHostTests
         yield return ("110CN B582 search refreshes the whole page once when a lot expires during storage read",()=>PageDeadline(true));
         yield return ("110CN B582 search keeps the same snapshot one second before expiry",()=>PageDeadline(false));
         yield return ("110CN auction job selector reaches name and category queries and protects quotes",JobSearch);
+        yield return ("110CN auction quotes match frozen item keys, grade, upgrade, forge and changed options",FilteredQuotes);
         yield return ("110CN B581 110CN category price floor prevents a mismatched index row from receiving a quote",()=>SearchPrice(true));
         yield return ("110CN B581 110CN equal price bounds compare unit price on a two item lot",()=>SearchPrice(false));
         yield return ("110CN B580 clock rollback hides not yet created listings in search and both owner views",()=>FutureListing(true));
@@ -63,6 +64,8 @@ internal static class LocalAuctionHostTests
             if(ids.Any(id=>GoldAmount(id)>0))throw new InvalidDataException("Ordinary item weight metadata is invalid");
         }
         public LocalAuctionSearchItem? ItemInfo(uint id)=>id==110?new(2,1,13006):null;
+        public ImmutableHashSet<byte>? OptionIds(ushort key)=>key switch
+        {1=>ImmutableHashSet.Create<byte>(5),2=>ImmutableHashSet.Create<byte>(9),_=>null};
         public IEnumerable<KeyValuePair<uint,LocalAuctionSearchItem>> SearchItems()=>SearchItemsForbidden
             ?throw new InvalidOperationException("Gold searches must not resolve ordinary item metadata"):[new(110,new(2,1,13006))];
         public long GoldAmount(uint id)=>id==2681725?1_000_000:0;
@@ -687,6 +690,39 @@ internal static class LocalAuctionHostTests
             Check.Equal(allowed,f.Context.Session.Snapshot.Get<LocalAuctionQuotes>()?.Entries.ContainsKey(lot.Id)==true);
             if(job==17)Check.Equal(0,f.Store.SearchPlans.Count);
             else Check.Equal(job,f.Store.SearchPlans.Single().Query.JobFilter);
+        }
+    }
+
+    private static async Task FilteredQuotes()
+    {
+        // Simulate a projection whose indexed facts disagree with the returned item.
+        foreach(ushort op in new ushort[]{186,187})
+        foreach(string mismatch in new[]{"none","upgrade","forge","option","template","mixed"})
+        {
+            await using var f=new AuctionWindow();
+            await f.BootAsync();
+            var template=new LocalItemTemplate(110,LocalItemKind.Equipment,9,64,14,1,100,1,1,new string('A',64))
+                {WornSlotIsNative=true};
+            byte upgrade=mismatch=="upgrade"?(byte)0:(byte)5;
+            byte forge=mismatch=="forge"?(byte)3:(byte)2;
+            var raw=new byte[119];raw[10]=upgrade;raw[87]=forge;
+            raw[71]=2;raw[72]=4;raw[73]=5;raw[84]=mismatch=="option"?(byte)8:(byte)9;
+            var item=new LocalItemAsset(Guid.NewGuid(),template,1,0,9,new(1234,80,upgrade,forge),[..raw],[]);
+            var lot=f.Lot with {Subtype=0,Item=item,ItemId=110,Quantity=1,GoldAmount=0,UnitPrice=100};
+            LocalAuctionListingView first=new("cloud:2",2,"seller",lot);
+            var rows=new[]{first};
+            if(mismatch=="mixed")rows=[first,new("cloud:2",2,"seller",f.Lot with {Id=lot.Id+1})];
+            f.Store.Page=()=>new(rows.Length,[..rows],[]);
+            var wire=new PacketWriter().U8(0).I32(0);
+            if(op==186)wire.U8(5).U8(5).U8(1).U16(LocalAuctionCategories.Root110).I32(mismatch=="template"?111:110).I32(-1);
+            else wire.U16(13000).U8((byte)(mismatch=="template"?3:2)).Raw([5,5,1,1]);
+            wire.U16(1).U16(2).U16(0).Raw([2,2,3]).Raw(new byte[168]).I32(100).I32(100).Raw(new byte[48]).U8(255).U32(0).U8(14);
+            if(op==186)wire.U32(0);
+            var status=await f.Send(op,wire.Bytes(),route:f.Context with {Client110Bridge=true});
+            bool expected=mismatch=="none";
+            Check.Equal(expected?"LocalAuctionRead":"LocalAuctionRejected",status);
+            Check.Equal(expected?1:0,f.Context.Session.Snapshot.Get<LocalAuctionQuotes>()?.Entries.Count??0);
+            Check.Equal(expected?1:0,f.Replies[0].Body[0]);
         }
     }
 

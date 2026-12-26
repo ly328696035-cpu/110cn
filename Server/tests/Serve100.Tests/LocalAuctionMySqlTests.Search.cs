@@ -62,6 +62,14 @@ internal static partial class LocalAuctionMySqlTests
             Check.True(expected.Listings.Select(x=>x.Listing.Id).SequenceEqual(actual.Listings.Select(x=>x.Listing.Id)));
             Check.True(actual.Listings.All(x=>job==255||LocalItemRules.PermitsJob(x.Listing.Item!.Template,job)));
         }
+        var combined=new LocalAuctionQuery(0,0,13000,3,20,20,1,1,1,1){Client110=true,JobFilter=16,OptionKeys=[1]};
+        var plan=LocalAuctionQueryRules.Prepare(combined,catalog);
+        var filtered=await store.ReadAuctionPageAsync(plan,now,token);
+        var inMemory=LocalAuctionQueryRules.Search(all.Listings,combined,catalog.ItemInfo,now,catalog.OptionIds);
+        Check.True(filtered.Total>0);
+        Check.Equal(inMemory.Total,filtered.Total);
+        Check.True(filtered.Listings.Select(x=>x.Listing.Id).SequenceEqual(inMemory.Listings.Select(x=>x.Listing.Id)));
+        Check.True(filtered.Listings.All(x=>plan.Matches(x.Listing,now)));
     }
 
     private static async Task SearchPages()

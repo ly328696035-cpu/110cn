@@ -215,11 +215,8 @@ public sealed partial class LocalAuctionModule(ILocalAuctionStore auctions,ILoca
                         result=await auctions.ReadAuctionPageAsync(plan,now,token);
                         issuedAt=Now;
                     }
-                    if(result.Listings.Any(v=>v.Listing.CreatedAt>issuedAt||v.Listing.ExpiresAt<=issuedAt))
-                        throw new InvalidDataException("Auction page contains an unavailable listing; search again");
-                    if(subtype==0&&result.Listings.Any(v=>v.Listing.UnitPrice<query.MinimumPrice
-                        ||v.Listing.UnitPrice>query.MaximumPrice||!query.MatchesJob(v.Listing)))
-                        throw new InvalidDataException("Auction page differs from the requested price or job");
+                    if(result.Listings.Any(v=>!plan.Matches(v.Listing,issuedAt)))
+                        throw new InvalidDataException("Auction page no longer matches the search; search again");
                     nextQuotes=LocalAuctionQuoteRules.Issue(current.Account,result.Listings.Select(v=>v.Listing),packet.Sequence,context.NativeRequestPosition,currentTownScene)
                         with {SelectionGeneration=owners.Snapshot(context).Get<LocalChannelState>()?.SelectionGeneration};
                     var priceKeys=result.Listings.Select(v=>LocalAuctionPriceKey.From(v.Listing)).ToHashSet();

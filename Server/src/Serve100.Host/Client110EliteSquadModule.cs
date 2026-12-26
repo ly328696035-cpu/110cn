@@ -23,10 +23,13 @@ internal static class Client110EliteSquadModule
             ? account : null;
     }
 
-    internal static byte[] SelectInfoNotice(LocalAccountSnapshot? account)
+    private static ImmutableArray<ushort> Roster(LocalAccountSnapshot? account, LocalChannelState? channel)
+        => account is null ? [] : channel is { SelectionRoster.IsDefaultOrEmpty: false }
+            ? channel.SelectionRoster : account.Characters.Select(c => c.Id).ToImmutableArray();
+
+    internal static byte[] SelectInfoNotice(LocalAccountSnapshot? account, LocalChannelState? channel = null)
     {
-        // N2 dispatches account.Characters in display order. Recompute indexes
-        // on every projection to tolerate reordering and deletion.
+        var roster = Roster(account, channel);
         int last = account?.Adventure.EliteGroup(3) is null ? SquadGroup : 3;
         var groups = new List<Client110EliteSelection>(last);
         for (ushort group = 1; group <= last; group++)
@@ -38,13 +41,9 @@ internal static class Client110EliteSquadModule
                 {
                     if (saved.Members[i] is not { } member)
                         continue;
-                    for (int index = 0; index < account.Characters.Length; index++)
-                    {
-                        if (account.Characters[index].Id != member.Character)
-                            continue;
+                    int index = roster.IndexOf(member.Character);
+                    if (index >= 0)
                         members.Add(new(i + 1, index, member.Skills));
-                        break;
-                    }
                 }
             }
             groups.Add(new(group, members.ToImmutable()));
@@ -60,13 +59,15 @@ internal static class Client110EliteSquadModule
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)
         {
             var account = Selected(context);
+            var channel = context.Session.Snapshot.Get<LocalChannelState>();
+            var roster = Roster(account, channel);
             LocalEliteSquadOutcome? outcome = null;
             bool parsed = Client110EliteSquadPackets.TryReadSave(packet.Body, out var selection);
             if (account is not null && parsed && selection is not null
-                && selection.Members.All(m => m.RosterIndex < account.Characters.Length))
+                && selection.Members.All(m => m.RosterIndex < roster.Length))
             {
                 var entries = selection.Members.Select(m =>
-                    new LocalEliteSquadEntry(m.Slot, account.Characters[m.RosterIndex].Id, m.Skills)).ToImmutableArray();
+                    new LocalEliteSquadEntry(m.Slot, roster[m.RosterIndex], m.Skills)).ToImmutableArray();
                 var result = await context.Session.SubmitAsync(new LocalEliteSquadCommand(selection.Group, entries), token);
                 outcome = result.Outcome as LocalEliteSquadOutcome
                     ?? throw new ProtocolException("Elite setting omitted its command outcome");
@@ -75,7 +76,7 @@ internal static class Client110EliteSquadModule
 
             // No ACK1718. A rejected edit must also replace the client's tentative roster.
             await context.SendAsync(Frame(0, Client110EliteSquadPackets.SelectInfoNoticeOpcode, packet.Sequence,
-                SelectInfoNotice(account)), token);
+                SelectInfoNotice(account, channel)), token);
             var name = outcome?.Error == 0 ? "Client110EliteSquadSaved" : "Client110EliteSquadRejected";
             string detail = $"group={selection?.Group ?? 0}; slots={selection?.Members.Length ?? 0}; error={outcome?.Error ?? 1}";
             await context.RecordResultAsync(name, detail);

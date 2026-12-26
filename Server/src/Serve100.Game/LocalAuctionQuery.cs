@@ -9,8 +9,6 @@ public sealed record LocalAuctionQuery(byte Subtype,int Offset,ushort Category=0
     public ImmutableArray<ushort> OptionKeys {get;init;}=[];
     public bool Client110 {get;init;}
     public byte JobFilter {get;init;}=byte.MaxValue;
-    public bool MatchesJob(LocalAuctionListing listing)=>JobFilter==byte.MaxValue
-        ||listing.Item is {} item&&LocalItemRules.PermitsJob(item.Template,JobFilter);
     public int MinimumPrice {get;init;}
     public int MaximumPrice {get;init;}=int.MaxValue;
 }
@@ -24,7 +22,14 @@ public interface ILocalAuctionCatalog : ILocalAuctionPolicy
 }
 public sealed record LocalAuctionSearchResult(int Total,ImmutableArray<LocalAuctionListingView> Listings);
 public sealed record LocalAuctionSearchPlan(LocalAuctionQuery Query,ImmutableArray<uint> TemplateIds,
-    ImmutableArray<ImmutableArray<byte>> OptionIds,bool AllTemplates);
+    ImmutableArray<ImmutableArray<byte>> OptionIds,bool AllTemplates)
+{
+    // Prepare freezes sorted template IDs after applying name, category, rarity and level.
+    // Reuse those IDs for the returned page without rereading the catalog.
+    public bool Matches(LocalAuctionListing listing,long now)
+        =>(AllTemplates||TemplateIds.BinarySearch(listing.ItemId)>=0)
+            &&LocalAuctionQueryRules.MatchesInstance(Query,listing,OptionIds,now);
+}
 public sealed record LocalAuctionSearchPage(int Total,ImmutableArray<LocalAuctionListingView> Listings,ImmutableArray<LocalAuctionSale> Sales);
 public static class LocalAuctionQueryRules
 {
@@ -37,13 +42,13 @@ public static class LocalAuctionQueryRules
         var candidates=keys.Count>0?keys.Where(id=>catalog.ItemInfo(id) is {} info&&MatchesMetadata(query,info))
             :catalog.SearchItems().Where(pair=>MatchesMetadata(query,pair.Value)).Select(pair=>pair.Key);
         var templates=candidates.Distinct().Order().ToImmutableArray();
-        return new(query,templates,selectors.Select(s=>s.Order().ToImmutableArray()).ToImmutableArray(),false);
+        return new(query,templates,selectors,false);
     }
     private static bool MatchesMetadata(LocalAuctionQuery query,LocalAuctionSearchItem info)
         =>(query.Client110?LocalAuctionCategories.Matches110(query.Category,info.Category):LocalAuctionCategories.Matches(query.Category,info.Category))
             &&(query.Rarity==8||query.Rarity==info.Rarity)
             &&info.Level>=query.MinimumLevel&&(query.MaximumLevel==0||info.Level<=query.MaximumLevel);
-    private static ImmutableHashSet<byte>[] Selectors(LocalAuctionQuery query,Func<ushort,ImmutableHashSet<byte>?>? optionIds)
+    private static ImmutableArray<ImmutableArray<byte>> Selectors(LocalAuctionQuery query,Func<ushort,ImmutableHashSet<byte>?>? optionIds)
     {
         if(query.JobFilter!=byte.MaxValue&&(!query.Client110||query.Subtype!=0||query.JobFilter>16))
             throw new InvalidDataException("Auction job selector is invalid");
@@ -52,8 +57,24 @@ public static class LocalAuctionQueryRules
             ||query.MaximumLevel!=0&&query.MinimumLevel>query.MaximumLevel||query.ItemIds.IsDefault||query.ItemIds.Any(id=>id==0)
             ||query.OptionKeys.IsDefault||query.OptionKeys.Length>3||query.Subtype==1&&!query.OptionKeys.IsEmpty)
             throw new InvalidDataException("Auction search range is invalid");
-        return query.OptionKeys.Where(k=>k is not (0 or 30000)).Select(key=>optionIds?.Invoke(key)
-            ??throw new InvalidDataException("Auction search option category is absent from the current resource")).ToArray();
+        return query.OptionKeys.Where(k=>k is not (0 or 30000)).Select(key=>(optionIds?.Invoke(key)
+            ??throw new InvalidDataException("Auction search option category is absent from the current resource"))
+            .Order().ToImmutableArray()).ToImmutableArray();
+    }
+    internal static bool MatchesInstance(LocalAuctionQuery query,LocalAuctionListing listing,
+        ImmutableArray<ImmutableArray<byte>> selectors,long now)
+    {
+        if(listing.Status!=LocalAuctionStatus.Active||listing.Subtype!=query.Subtype
+            ||listing.CreatedAt>now||listing.ExpiresAt<=now)return false;
+        if(query.Subtype==1)return true;
+        if(listing.UnitPrice<query.MinimumPrice||listing.UnitPrice>query.MaximumPrice||listing.Item is not {} item
+            ||query.JobFilter!=byte.MaxValue&&!LocalItemRules.PermitsJob(item.Template,query.JobFilter))return false;
+        int upgrade=item.Attributes.Reinforcement&31;
+        if(upgrade<query.MinimumUpgrade||upgrade>query.MaximumUpgrade
+            ||item.Attributes.Forge<query.MinimumForge||item.Attributes.Forge>query.MaximumForge)return false;
+        if(selectors.IsEmpty)return true;
+        var actual=LocalAuctionItemRules.MagicOptionIds(item);
+        return selectors.All(selector=>actual.Overlaps(selector));
     }
     public static LocalAuctionSearchResult Search(IEnumerable<LocalAuctionListingView> listings,LocalAuctionQuery query,
         Func<uint,LocalAuctionSearchItem?> metadata,long now,Func<ushort,ImmutableHashSet<byte>?>? optionIds=null)
@@ -63,19 +84,8 @@ public static class LocalAuctionQueryRules
         bool Match(LocalAuctionListingView view)
         {
             var listing=view.Listing;
-            if(listing.Status!=LocalAuctionStatus.Active||listing.Subtype!=query.Subtype||listing.CreatedAt>now||listing.ExpiresAt<=now
-                ||keys.Count>0&&!keys.Contains(listing.ItemId))return false;
+            if(keys.Count>0&&!keys.Contains(listing.ItemId)||!MatchesInstance(query,listing,selectors,now))return false;
             if(query.Subtype==1)return true;
-            if(listing.UnitPrice<query.MinimumPrice||listing.UnitPrice>query.MaximumPrice)return false;
-            if(listing.Item is not {} item||!query.MatchesJob(listing))return false;
-            if(selectors.Length>0)
-            {
-                var actual=LocalAuctionItemRules.MagicOptionIds(item);
-                if(selectors.Any(selector=>!selector.Overlaps(actual)))return false;
-            }
-            int upgrade=item.Attributes.Reinforcement&31;
-            if(upgrade<query.MinimumUpgrade||upgrade>query.MaximumUpgrade
-                ||item.Attributes.Forge<query.MinimumForge||item.Attributes.Forge>query.MaximumForge)return false;
             var info=metadata(listing.ItemId);
             if(info is null)return false;
             return MatchesMetadata(query,info);

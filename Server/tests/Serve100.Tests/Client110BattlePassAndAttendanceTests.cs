@@ -14,6 +14,10 @@ internal static partial class Client110BattlePassAndAttendanceTests
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
         foreach (var test in BoundaryCases()) yield return test;
+        if (Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is { Length: > 0 } pvf
+            && Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is { Length: > 0 } profile)
+            yield return ("110CN C507 mileage vouchers outside attendance rewards use PVF values and preserve other balances",
+                () => MileageVouchers(pvf, profile));
         yield return ("110CN BattlePass permanent N108, Repeat arg=3, N1851 claimableCount/weeklyCap, ClaimAll, C1772 community and C507(243)", BattlePass110FullRulesAndWire);
         yield return ("110CN Daily Attendance 2370 (N1198/C1288), HoneyTime 313 (N1294/C680 45B/7B), Weekly 2208 (N1084/C1107/C681 45B/47B) and EventCenter (C2153/N2451)", AttendanceAndEventCenterRulesAndWire);
         yield return ("110CN Daily Attendance 2370 auto-send on town entry, Sunday double attend, N108 MMDD double days and N1198 highlight fields", DailyAttendance2370AutoSendAndSundayDouble);
@@ -481,6 +485,45 @@ internal static partial class Client110BattlePassAndAttendanceTests
         Check.True(attCatalog.GetRewardTemplate(490033728u) is not null);
         Check.True(attCatalog.GetRewardTemplate(490031449u) is not null);
 
+        return Task.CompletedTask;
+    }
+
+    private static Task MileageVouchers(string pvf, string profile)
+    {
+        using var resources = new PvfResourceProvider(pvf, profile, budgetPolicy: ResourceBudgetPolicy.Client110);
+        var templates = new LocalPvfItemTemplates(resources);
+        var catalog = Client110AttendanceEventCatalog.Load(resources, templates);
+        Check.Equal(30u, catalog.GetFatigueMileageAmount(490031252));
+        Check.Equal(15u, catalog.GetFatigueMileageAmount(490031278));
+        Check.Equal(0u, catalog.GetFatigueMileageAmount(490711151)); // Separate use counter and cooldown.
+        Check.Equal(0u, catalog.GetFatigueMileageAmount(10329645)); // Requires a material exchange.
+        var now = new DateTimeOffset(2026, 12, 6, 12, 0, 0, TimeSpan.FromHours(8));
+        var (account, assets, _) = BuildSampleActor(now);
+        var previous = Client110AttendanceEventsState.Empty with
+        {
+            CharacterFatigueMileage = ImmutableDictionary<string,uint>.Empty.Add("65534", 37)
+        };
+        uint total = 0;
+        foreach (var (id, amount) in new[] { (10341798u, 50u), (10341801u, 30u), (10341804u, 10u) })
+        {
+            var tpl = templates.Get(id)!;
+            var before = Materialize(LocalAssetMutations.PlanGrant(account, assets, [LocalGiftBoxRules.Grant(tpl, 1, now)]));
+            var row = before.Items.Single(r => r.Template.TemplateId == id);
+            var request = new Client110AttendanceEventsCommand(1, Client110AttendanceOperation.AddFatigueMileage, row.Slot, 999);
+            Check.Equal(0u, catalog.GetFatigueMileageAmount(id, tpl with { ResourceHash = new string('B', 64) }));
+            Check.Throws<InvalidDataException>(() => Client110AttendanceEventsRules.Plan(account, before with
+            {
+                Items = before.Items.Replace(row, row with { Attributes = row.Attributes with { Locked = true } })
+            }, previous, request, catalog, null, templates, now));
+            var plan = Client110AttendanceEventsRules.Plan(account, before, previous, request, catalog, null, templates, now);
+            total += amount;
+            Check.Equal(total, plan.Next.GetCharacterFatigueMileage(account.Selected!.Id));
+            Check.Equal(37u, plan.Next.GetCharacterFatigueMileage(65534));
+            Check.True(plan.Assets.Items.All(r => r.InstanceId != row.InstanceId));
+            Check.Throws<InvalidDataException>(() => Client110AttendanceEventsRules.Plan(account, plan.Assets, plan.Next,
+                request, catalog, null, templates, now));
+            previous = plan.Next;
+        }
         return Task.CompletedTask;
     }
 

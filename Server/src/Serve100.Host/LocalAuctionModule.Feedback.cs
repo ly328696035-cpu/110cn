@@ -30,6 +30,7 @@ public sealed partial class LocalAuctionModule
         "Auction stock changed after the last quoted purchase; search again" or "Auction stock changed after its quoted search; search again"
             or "Auction listing quantity price or lifetime changed" or "Auction purchase differs from the shown quote"
             or "Search the auction listing before purchasing" or "Auction purchase has no current owner-bound search quote"
+            or "Auction page no longer matches the search; search again"
             or "Auction purchase frame predates the current search; search again"
             or "Auction request is outside this connection's current replay window; search again"
             =>(0x99,"请重新搜索商品，确认最新价格和数量后再购买。"),

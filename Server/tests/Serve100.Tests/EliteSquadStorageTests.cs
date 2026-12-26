@@ -16,6 +16,7 @@ internal static class EliteSquadStorageTests
 
     public static IEnumerable<(string, Func<Task>)> FullCases()
     {
+        yield return ("110CN elite squad MySQL preserves displayed indices through drag, selection, cold login and deployment", Client110EliteSquadTests.ReorderAndReenter);
         yield return ("110CN elite squad MySQL commits once, survives reentry and clears deleted slots atomically", Persistence);
     }
 

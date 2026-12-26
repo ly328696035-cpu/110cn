@@ -2,6 +2,8 @@ using System.Buffers.Binary;
 using System.Collections.Immutable;
 using Serve100.Game;
 using Serve100.Host;
+using Serve100.Infrastructure.Storage;
+using static Serve100.Tests.MySqlLocalEntryTests;
 using Serve100.Protocol;
 
 namespace Serve100.Tests;
@@ -105,7 +107,7 @@ internal static class Client110EliteSquadTests
         public string Status => "Seed";
         public ImmutableArray<IModuleState> StateChanges => Run is { } run ? [Account, run] : [Account];
     }
-    private sealed class Owner : ICommandExecutor
+    private sealed class Owner(ICommandExecutor? entry) : ICommandExecutor
     {
         internal bool Refuse;
         internal int Writes;
@@ -113,6 +115,7 @@ internal static class Client110EliteSquadTests
         {
             if (request is Load load)
                 return ValueTask.FromResult(new CommandEffect("Seed", load));
+            if (entry is not null) return entry.ExecuteAsync(request, context, token);
             var account = context.Snapshot.Get<LocalAccountSnapshot>()!;
             var group = LocalEliteSquadRules.Plan(account, (LocalEliteSquadCommand)request);
             if (Refuse || group is null)
@@ -124,14 +127,15 @@ internal static class Client110EliteSquadTests
 
     private sealed class Client : IAsyncDisposable
     {
-        internal readonly Owner Owner = new();
+        internal readonly Owner Owner;
         internal readonly GameSession Session;
         internal readonly List<WirePacket> Sent = [];
         private readonly RouteContext _context;
         private readonly Dictionary<ushort, IFrameHandler> _routes = Client110BridgeModule.Routes()
             .ToDictionary(p => p.Key.Opcode, p => p.Value);
-        internal Client()
+        internal Client(ICommandExecutor? entry = null)
         {
+            Owner = new(entry);
             Session = new GameSession(8, new LocalPartyDungeonGuardExecutor(Owner));
             _context = new RouteContext(Session, (raw, _) =>
             {
@@ -147,6 +151,59 @@ internal static class Client110EliteSquadTests
                 1, op, 11, false, body, []), _context, default)).Outcome;
         }
         public ValueTask DisposeAsync() => Session.DisposeAsync();
+    }
+
+    internal static async Task ReorderAndReenter()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+        var token = deadline.Token;
+        await using var db = await MySqlTestDatabase.CreateAsync(token);
+        await using var lease = await Activate(db, 40);
+        var store = new MySqlStateStore(lease);
+        var templates = new LocalEntryTests.SyntheticTemplates();
+        await using var client = new Client(new LocalEntryExecutor(store, templates));
+        var list = await MySqlLocalEntryTests.Roster(store, client.Session.Id);
+        foreach (string name in new[] { "Lead", "Pear", "Third", "Last" })
+            list = Commit(await store.PrepareCreateAsync(list, name, templates.Get(0)!, 1, token));
+        await MySqlCounterTests.ExecuteAsync(db.Factory, "UPDATE local_entry_characters SET level=110", token);
+        list = await store.ReadLocalEntryAsync(client.Session.Id, list.Epoch, token);
+        var first = list.Characters[0];
+        var last = list.Characters[3];
+        var captain = list.Characters[1];
+        // The drag is acknowledged without replacing the visible N2 roster.
+        var dragged = Commit(await ((ILocalRosterLayoutStore)store).PrepareRosterLayoutAsync(list, new(0,1,0,3,0,1), token));
+        Check.Equal(last.Id, dragged.Characters[3].Id);
+        await client.Session.SubmitAsync(new Load(dragged), token);
+        await client.Session.SubmitAsync(new LocalSelectCommand(1), token);
+        Check.Equal("Client110EliteSquadSaved", await client.Send(1718, SettingsBody(3, -1, 0)));
+        var saved = client.Session.Snapshot.Get<LocalAccountSnapshot>()!;
+        Check.Equal(captain.Id, saved.Selected!.Id);
+        var members = saved.Adventure.EliteGroup(2)!.Members;
+        Check.True(members[0]!.Character == last.Id && members[1] is null && members[2]!.Character == first.Id);
+        var prior = client.Sent.Single().Body;
+        Check.Equal(3, BinaryPrimitives.ReadInt32LittleEndian(prior.AsSpan(532 + 39)));
+        Check.Equal(0, BinaryPrimitives.ReadInt32LittleEndian(prior.AsSpan(532 + 47)));
+        Check.Equal("Client110EliteSquadRejected", await client.Send(1718, SettingsBody(4, -1, 0)));
+        Check.Bytes(prior, client.Sent.Single().Body);
+
+        var cold = new MySqlStateStore(lease);
+        await using var next = new Client(new LocalEntryExecutor(cold, templates));
+        var restored = await MySqlLocalEntryTests.Roster(cold, next.Session.Id);
+        Check.True(restored.Characters[0].Id == last.Id && restored.Characters[3].Id == first.Id);
+        await next.Session.SubmitAsync(new Load(restored), token);
+        await next.Session.SubmitAsync(new LocalSelectCommand(1), token);
+        var state = next.Session.Snapshot.Get<LocalAccountSnapshot>()!;
+        var notice = Client110EliteSquadModule.SelectInfoNotice(state, next.Session.Snapshot.Get<LocalChannelState>());
+        Check.Equal(0, BinaryPrimitives.ReadInt32LittleEndian(notice.AsSpan(532 + 39)));
+        Check.Equal(-1, BinaryPrimitives.ReadInt32LittleEndian(notice.AsSpan(532 + 43)));
+        Check.Equal(3, BinaryPrimitives.ReadInt32LittleEndian(notice.AsSpan(532 + 47)));
+        Check.Equal(22, BinaryPrimitives.ReadInt32LittleEndian(notice.AsSpan(532 + 171)));
+        Check.Equal(511, BinaryPrimitives.ReadInt32LittleEndian(notice.AsSpan(532 + 411)));
+        Check.Equal("Client110EliteSquadTagInfo", await next.Send(1810, [2, 0]));
+        Check.Bytes(Client110EliteSquadPackets.N1382SquadWithApcs(captain.Id,
+            [(0, LocalEntryModule.View(last)), (2, LocalEntryModule.View(first))]), next.Sent[1].Body);
+        Check.Equal("Client110EliteSquadSaved", await next.Send(1718, SettingsBody(0, -1, 3)));
+        Check.True(saved.Adventure.Same((await cold.ReadLocalEntryAsync(next.Session.Id, state.Epoch, token)).Adventure));
     }
 
     private static async Task Save()

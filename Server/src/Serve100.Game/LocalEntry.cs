@@ -23,6 +23,9 @@ public sealed record LocalChannelState(LocalChannelKind Kind,bool Ready=false,Lo
     // Session-only selection identity. A successful character re-selection must
     // not inherit a party created for the previous selection of the same UID.
     public long SelectionGeneration { get; init; }
+    // Dragging rows updates the saved order immediately, but the client keeps
+    // using the last full N2 row indices until it receives a new character list.
+    public ImmutableArray<ushort> SelectionRoster { get; init; } = [];
     public ushort SpecialChannelId { get; init; }
     public bool PendingPlacement {get;init;}
     public bool RelaxedClient110Admission { get; init; }
@@ -530,6 +533,7 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                     }
                     return Prepared(await store.PrepareSaveAsync(before,current with {Phase=LocalEntryPhase.Selected,Selected=selected},false,token),before,LocalEntryStatus.Selected,
                         channel:channel with {Ready=false,Position=null,LastTransition=null,
+                            SelectionRoster=before.Characters.Select(c=>c.Id).ToImmutableArray(),
                             SelectionGeneration=checked(channel.SelectionGeneration+1)});
                 case LocalTownSyncCommand sync:
                     if(!LocalEntryRules.CanTownSync(before))return Result(LocalEntryStatus.InvalidPhase);

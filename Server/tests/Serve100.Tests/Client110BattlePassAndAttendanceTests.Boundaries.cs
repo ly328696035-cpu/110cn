@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using Serve100.Game;
 using Serve100.Host;
 using Serve100.Infrastructure.Resources;
+using Serve100.Infrastructure.Storage;
 using Serve100.Protocol;
 using Op = Serve100.Game.Client110AttendanceOperation;
 using State = Serve100.Game.Client110AttendanceEventsState;
@@ -19,6 +20,9 @@ internal static partial class Client110BattlePassAndAttendanceTests
 
     private static IEnumerable<(string, Func<Task>)> DatabaseCases()
     {
+        if (Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is { Length: > 0 } pvf
+            && Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is { Length: > 0 } profile)
+            yield return ("110CN C507 mileage MySQL debit rollback, cold read and character ownership", () => MileageStorage(pvf, profile));
         yield return ("110CN B776 MySQL early claim does not consume online time", () => OnlineRetry(true));
         yield return ("110CN B776 MySQL successful timer counted once", () => OnlineRetry(false));
         yield return ("110CN B777 MySQL daily contract persists after cold read", () => ContractStorage(true));
@@ -113,6 +117,62 @@ internal static partial class Client110BattlePassAndAttendanceTests
         Check.Equal(900, saved!.HoneyTime313.DailyOnlineSeconds);
         Check.Equal(1, saved.HoneyTime313.PeriodDays);
         Check.Equal(f.Assets.Revision, session.Snapshot.Get<LocalAssetsSnapshot>()!.Revision);
+    }
+
+    private static async Task MileageStorage(string pvf, string profile)
+    {
+        using var resources = new PvfResourceProvider(pvf, profile, budgetPolicy: ResourceBudgetPolicy.Client110);
+        var templates = new LocalPvfItemTemplates(resources);
+        var catalog = Client110AttendanceEventCatalog.Load(resources, templates);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var token = deadline.Token;
+        await using var db = await MySqlTestDatabase.CreateAsync(token);
+        await using var lease = await MySqlLocalEntryTests.Activate(db);
+        var store = new MySqlStateStore(lease);
+        LocalAccountSnapshot account;
+        using (var login = await store.PrepareLoginAsync(Guid.NewGuid(), "cloud:301", token))
+        { login.Commit(); account = login.Proposed; }
+        using (var list = await store.PrepareSaveAsync(account, account with { Phase = LocalEntryPhase.CharacterList }, false, token))
+        { list.Commit(); account = list.Proposed; }
+        foreach (string name in new[] { "MileageOne", "MileageTwo" })
+        {
+            using var create = await store.PrepareCreateAsync(account, name,
+                new(0, new(ImmutableDictionary<string, long>.Empty.Add("inventory_limit", 10000)), new string('A', 64)), 1, token);
+            create.Commit();
+            account = create.Proposed;
+        }
+        var first = account.Characters.First();
+        var other = account.Characters.Last();
+        Check.True(first.Id != other.Id);
+        using (var select = await store.PrepareSaveAsync(account, account with { Phase = LocalEntryPhase.TownReady, Selected = first }, false, token))
+        { select.Commit(); account = select.Proposed; }
+        var assets = await store.ReadAssetsAsync(account, token);
+        var now = DateTimeOffset.UtcNow;
+        var grant = LocalGiftBoxRules.Grant(templates.Get(10341798)!, 1, now);
+        using (var seed = await store.PrepareGameplayChangeAsync(account, assets, account.Selected!,
+            LocalAssetMutations.PlanGrant(account, assets, [grant]), token))
+        { seed.Commit(); account = seed.ProposedAccount; assets = seed.ProposedAssets; }
+        var voucher = assets.Items.Single(r => r.Template.TemplateId == 10341798);
+        var plan = Rules.Plan(account, assets, null, new(1, Op.AddFatigueMileage, voucher.Slot, 999), catalog, null, templates, now);
+        using (var abandoned = await store.PrepareClient110AttendanceEventsAsync(account, assets, plan, token)) { }
+        Check.True((await store.ReadAssetsAsync(account, token)).Items.Any(r => LocalItemRules.Same(r, voucher)));
+        Check.True(await store.ReadClient110AttendanceEventsAsync(account, token) is null);
+
+        var original = account;
+        using (var write = await store.PrepareClient110AttendanceEventsAsync(account, assets, plan, token))
+        { write.Commit(); account = write.ProposedAccount; }
+        await Check.ThrowsAsync<LocalEntryLeaseException>(async () =>
+        {
+            using var stale = await store.PrepareClient110AttendanceEventsAsync(original, assets, plan, token);
+        });
+        await db.Factory.ClearPoolAsync();
+        var cold = new MySqlStateStore(lease);
+        var reloaded = await cold.ReadLocalEntryAsync(account.OwnerGuid, account.Epoch, token);
+        Check.True((await cold.ReadAssetsAsync(reloaded, token)).Items.All(r => r.InstanceId != voucher.InstanceId));
+        var state = await cold.ReadClient110AttendanceEventsAsync(reloaded, token);
+        Check.Equal(50u, state!.GetCharacterFatigueMileage(first.Id));
+        Check.Equal(0u, state.GetCharacterFatigueMileage(other.Id));
+        Check.Equal(1L, state.OperationSequence);
     }
 
     private static async Task ContractStorage(bool edge)

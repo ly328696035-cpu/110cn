@@ -61,8 +61,17 @@ public sealed record Client110AttendanceEventCatalogData(
     public bool IsAccountCargoUpgradeVoucher(uint templateId)
         => (AccountCargoUpgradeVouchers ?? DefaultAccountCargoUpgradeVouchers).Contains(templateId);
 
-    public uint GetFatigueMileageAmount(uint templateId)
-        => (FatigueMileageItems ?? DefaultFatigueMileageItems).GetValueOrDefault(templateId);
+    public Func<uint, (LocalItemTemplate Template, uint Points)?>? ResolveFatigueMileage { get; init; }
+
+    public uint GetFatigueMileageAmount(uint templateId, LocalItemTemplate? saved = null)
+    {
+        if (ResolveFatigueMileage is null)
+            return FatigueMileageItems.GetValueOrDefault(templateId);
+        if (ResolveFatigueMileage(templateId) is not { } item
+            || saved is not null && !LocalItemRules.SameBoxSourceTemplate(saved, item.Template))
+            return 0;
+        return item.Points;
+    }
 }
 
 public sealed record Client110DailyAttendance2370State(
@@ -860,7 +869,9 @@ public static class Client110AttendanceEventsRules
                     || LocalFixedExpirationPolicy.IsExpired(source, nowSec)
                     || !LocalItemQuickSlots.OpenInventory(source, before))
                     throw new InvalidDataException("刷图点数道具状态无效或已锁定");
-                uint points = catalog.GetFatigueMileageAmount(source.Template.TemplateId);
+                if (account.Phase != LocalEntryPhase.TownReady || !LocalItemRules.PermitsJob(source.Template, character.Job))
+                    throw new InvalidDataException("请在城镇使用符合职业要求的刷图点数道具");
+                uint points = catalog.GetFatigueMileageAmount(source.Template.TemplateId, source.Template);
                 if (points == 0)
                     throw new InvalidDataException($"道具 {source.Template.TemplateId} 不是刷图点数道具");
                 if (character.Level < source.Template.MinimumLevel)
@@ -872,7 +883,7 @@ public static class Client110AttendanceEventsRules
                 if (beforeMileage > uint.MaxValue - points)
                     throw new InvalidDataException("刷图点数余额空间不足，未消耗道具");
                 uint afterMileage = beforeMileage + points;
-                nextAssets = LocalAssetMutations.PlanChange(account, before, [new(source.InstanceId, 1, source)], [], new());
+                nextAssets = LocalAssetMutations.PlanChange(account, before, [new(source.InstanceId, 1, source)], [], new(), debitTime: now);
                 assetsChanged = true;
                 nextState = current with
                 {

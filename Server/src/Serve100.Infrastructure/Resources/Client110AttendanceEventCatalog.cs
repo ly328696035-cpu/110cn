@@ -46,7 +46,6 @@ public static class Client110AttendanceEventCatalog
 
         var map = ImmutableDictionary.CreateBuilder<uint, LocalItemTemplate>();
         var cargoVouchers = Client110AttendanceEventCatalogData.DefaultAccountCargoUpgradeVouchers.ToBuilder();
-        var fatigueMileageItems = Client110AttendanceEventCatalogData.DefaultFatigueMileageItems.ToBuilder();
 
         if (rewardIds.Count > 0)
         {
@@ -69,14 +68,22 @@ public static class Client110AttendanceEventCatalog
                 continue;
             if (IsAccountCargoUpgradeScript(stkText))
                 cargoVouchers.Add(id);
-            if (TryParseFatigueMileageScript(stkText, out uint pts))
-                fatigueMileageItems[id] = pts;
         }
 
         return new Client110AttendanceEventCatalogData(daily, honey, weekly, map.ToImmutable())
         {
             AccountCargoUpgradeVouchers = cargoVouchers.ToImmutable(),
-            FatigueMileageItems = fatigueMileageItems.ToImmutable()
+            // C507 action 308 also applies to items outside the attendance reward lists.
+            // Resolve only the requested stackable, using the same PVF as the saved template.
+            ResolveFatigueMileage = id =>
+            {
+                if (!stackableIndex.TryGetValue(id, out var path)
+                    || !TryParseFatigueMileageScript(resources.Text(path), out uint points)
+                    || templates.Get(id) is not { Kind: LocalItemKind.Stackable } template
+                    || template.ResourceHash != resources.Hash(path))
+                    return null;
+                return (template, points);
+            }
         };
     }
 
@@ -89,7 +96,13 @@ public static class Client110AttendanceEventCatalog
         points = 0;
         if (string.IsNullOrEmpty(stkText))
             return false;
-        var match = Regex.Match(stkText, @"\[action type\]\s*`\[add fatigue mileage\]`\s+(\d+)", RegexOptions.CultureInvariant);
+        if (!stkText.Contains("`[add fatigue mileage]`", StringComparison.Ordinal)
+            || CommerceResourceTexts.Section(stkText, "action usable place").Trim() != "`[village]`"
+            || CommerceResourceTexts.Section(stkText, "stackable type").Trim() != "`[waste]` 0"
+            || Regex.IsMatch(stkText, @"(?m)^\[(cool time|need material|impossible contents|possible job and grow type|use action packet|total usable count|usable period)\]", RegexOptions.CultureInvariant))
+            return false;
+        var action = CommerceResourceTexts.Section(stkText, "action type").Trim();
+        var match = Regex.Match(action, @"\A`\[add fatigue mileage\]`\s+(\d+)\z", RegexOptions.CultureInvariant);
         return match.Success
                && uint.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out points)
                && points > 0;
