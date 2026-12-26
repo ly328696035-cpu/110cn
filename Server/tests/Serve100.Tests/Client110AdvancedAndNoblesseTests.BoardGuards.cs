@@ -190,6 +190,10 @@ public static partial class Client110AdvancedAndNoblesseTests
             .Single(c => c.Id == 1002).Gameplay.Mailbox.Mails.Length;
         public int MainMailCount => session.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay.Mailbox.Mails.Length;
         public uint? PreparedAt => store.Prepared?.Created;
+        public async Task<byte> RewardUsage()
+            => Client110AdvancedDungeonWeeklyRules.ReadUsage(await store.ReadWeeklyAsync(Account, default),
+                Client110AdvancedDungeonWeeklyRules.CurrentWeek(DateTimeOffset.FromUnixTimeSeconds(Now)),
+                1001, Client110AdvancedDungeonWeeklyRules.NoblesseBoardFinalDungeonId).RewardUsed;
 
         public ILocalItemTemplates Templates { get; set; } = new FakeNoblesseItemTemplates();
 
@@ -600,9 +604,11 @@ public static partial class Client110AdvancedAndNoblesseTests
         await using var b = await BoardProbe.Open();
         await b.PartialDistribution();
         if (later)
-            b.Now += 31;
+            b.Now += 7 * 86400 + 31;
         b.Restart();
         await b.Send(2004, BoardProbe.Divide(0, 1));
+        Check.Equal((byte)1, await b.RewardUsage());
+        Check.Equal((uint)1800000000, b.PreparedAt!.Value);
         Check.Equal(1, b.AltMailCount);
         Check.Equal(1, b.MainMailCount);
         Check.Equal(1, (await b.Read()).RewardDeliverySequence);

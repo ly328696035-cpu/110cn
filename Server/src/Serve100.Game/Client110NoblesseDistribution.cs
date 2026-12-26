@@ -9,6 +9,9 @@ public sealed record Client110NoblesseMail(ushort Recipient, int Batch, LocalSys
 public sealed record Client110NoblesseDistribution(
     Client110NoblessePersistedState Expected, ImmutableArray<Client110NoblesseMail> Mails, uint Created)
 {
+    // Old pending distributions reuse the attachment timestamp, not their old weekly bucket.
+    public uint SettledAt { get; init; } = Created;
+
     private int Sequence => checked(Expected.RewardDeliverySequence + 1);
 
     public string DeliveryKey(Client110NoblesseMail mail)
@@ -66,10 +69,10 @@ public sealed record Client110NoblesseDistribution(
             var delivered = new HashSet<int>();
             if (Expected.RewardRunId == Guid.Empty)
             {
+                // Our pre-upgrade boards used the original actor, run and sequence in the key.
+                string prefix = $"noblesse110:{Expected.ActiveCharacterId}:run:{Expected.RunCounter}:seq:{Sequence}:to:{character.Id}:batch:";
                 foreach (string key in mailbox.DeliveryReceipts.Keys)
                 {
-                    // Our pre-upgrade boards used the original actor, run and sequence in the key.
-                    string prefix = $"noblesse110:{Expected.ActiveCharacterId}:run:{Expected.RunCounter}:seq:{Sequence}:to:{character.Id}:batch:";
                     if (!LegacyBatch(key, character.Id, out int batch)
                         && !(key.StartsWith(prefix, StringComparison.Ordinal)
                             && int.TryParse(key.AsSpan(prefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out batch)))
@@ -105,7 +108,7 @@ public sealed record Client110NoblesseDistribution(
 
     public Client110AdvancedDungeonWeeklyState RecordReward(Client110AdvancedDungeonWeeklyState? previous)
         => Client110AdvancedDungeonWeeklyRules.RecordClearReward(previous,
-            Client110AdvancedDungeonWeeklyRules.CurrentWeek(DateTimeOffset.FromUnixTimeSeconds(Created)),
+            Client110AdvancedDungeonWeeklyRules.CurrentWeek(DateTimeOffset.FromUnixTimeSeconds(SettledAt)),
             checked((ushort)Expected.ActiveCharacterId), Client110AdvancedDungeonWeeklyRules.NoblesseBoardFinalDungeonId);
 
     public async ValueTask<bool> CommitAsync(GameSession session, IClient110AdvancedDungeonStore store,
@@ -128,7 +131,7 @@ public sealed record Client110NoblesseDistribution(
             return SessionCoordination.TryCommit([reserved], [new CommandEffect("NoblesseRewards", outcome)], () =>
             {
                 try { prepared.Commit(); return true; }
-                catch (LocalEntryPersistenceException) { return false; }
+                catch (LocalEntryPersistenceException error) when (error.Phase == "NoblesseBoardChanged") { return false; }
             }, token) is not null;
         }
         catch (Exception error) when (session.UncertainCommit is null

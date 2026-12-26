@@ -216,6 +216,15 @@ public static partial class Client110NoblesseCodeModule
         => saved.ActiveCharacterId != 0 && saved.ActiveCharacterId != characterId
             && (saved.BoardInitialized || (saved.LastRunSucceeded && !saved.LootItems.IsDefaultOrEmpty));
 
+    private static LocalCommerceOwnerScope? BoardOwner(RouteContext context, uint characterId)
+    {
+        var snapshot = context.Session.Snapshot;
+        return snapshot.Active && snapshot.Get<LocalAccountSnapshot>() is { Selected: { } actor } account
+            && actor.Id == characterId && LocalEntryRules.Owns(account, context.Session.Id)
+            ? new(account.Account, account.OwnerGuid, account.Epoch, actor.Id,
+                snapshot.Get<LocalChannelState>()?.SelectionGeneration ?? 0) : null;
+    }
+
     private static async ValueTask<bool> HydrateNoblesseStateAsync(
         RouteContext context,
         uint characterId,
@@ -226,25 +235,24 @@ public static partial class Client110NoblesseCodeModule
     {
         if (runtime.AdvancedStore is not { } store)
             return true;
-        if (context.Session.Snapshot.Get<LocalAccountSnapshot>() is not { Selected: { } selected } owner
-            || selected.Id != characterId || string.IsNullOrWhiteSpace(owner.Account))
+        if (BoardOwner(context, characterId) is not { } owner)
             return false;
 
         lock (state.SyncRoot)
         {
-            if (state.HydratedFromStore && !verifyAccount)
+            if (state.HydratedOwner == owner && !verifyAccount)
                 return true;
         }
 
         try
         {
             var saved = await store.ReadNoblesseAsync(owner.Account, token);
-            if (AnotherCharacterIsPlaying(saved, characterId))
+            if (owner != BoardOwner(context, characterId) || AnotherCharacterIsPlaying(saved, characterId))
                 return false;
             lock (state.SyncRoot)
             {
                 // 同一账号只有一份棋盘。重新开局时须沿用其他角色已完成的场次和发奖序号。
-                if (!state.HydratedFromStore || saved.RunCounter > state.RunCounter
+                if (state.HydratedOwner != owner || saved.RunCounter > state.RunCounter
                     || saved.RewardDeliverySequence > state.RewardDeliverySequence
                     || (!saved.PendingAssignments.IsDefaultOrEmpty && state.PendingAssignments.IsDefaultOrEmpty
                         && saved.RewardDeliverySequence == state.RewardDeliverySequence)
@@ -252,7 +260,7 @@ public static partial class Client110NoblesseCodeModule
                 {
                     if (saved.HasSavedData)
                         ApplyPersistedStateLocked(state, saved);
-                    state.HydratedFromStore = true;
+                    state.HydratedOwner = owner;
                 }
             }
             return true;
@@ -273,14 +281,13 @@ public static partial class Client110NoblesseCodeModule
     {
         if (runtime.AdvancedStore is not { } store)
             return true;
-        if (context.Session.Snapshot.Get<LocalAccountSnapshot>() is not { Selected: { } selected } owner
-            || selected.Id != characterId || string.IsNullOrWhiteSpace(owner.Account))
+        if (BoardOwner(context, characterId) is not { } owner)
             return false;
 
         Client110NoblessePersistedState snapshot;
         lock (state.SyncRoot)
         {
-            if (!state.HydratedFromStore)
+            if (state.HydratedOwner != owner)
                 return false;
             snapshot = ExportPersistedStateLocked(state, characterId);
         }
@@ -295,6 +302,7 @@ public static partial class Client110NoblesseCodeModule
                     && (saved.PendingDeliveryTime != snapshot.PendingDeliveryTime
                         || !saved.PendingAssignments.AsSpan().SequenceEqual(snapshot.PendingAssignments.AsSpan())))
                 || saved.RunCounter > snapshot.RunCounter
+                || (saved.RunCounter == snapshot.RunCounter && saved.RewardRunId != snapshot.RewardRunId)
                 || saved.RewardDeliverySequence > snapshot.RewardDeliverySequence
                 || (saved.LastRunSucceeded && !snapshot.LastRunSucceeded
                     && saved.RewardDeliverySequence == snapshot.RewardDeliverySequence)
@@ -305,7 +313,7 @@ public static partial class Client110NoblesseCodeModule
                 return true;
             }
             lock (state.SyncRoot)
-                state.HydratedFromStore = false;
+                if (state.HydratedOwner == owner) state.HydratedOwner = null;
         }
         catch (Exception) when (!token.IsCancellationRequested)
         {
@@ -371,7 +379,7 @@ public static partial class Client110NoblesseCodeModule
         RouteContext context,
         LocalCommerceOwnerScope deliveryScope,
         Client110NoblessePersistedState board,
-        int nowUnix,
+        int nowUnix, int settledAt,
         List<(int MemberIdx, int CharacNo, uint ItemId, uint Count)> chosenLoots,
         ImmutableArray<(uint ItemId, uint Count)> clearMaterials,
         RuntimeState runtime,
@@ -530,7 +538,8 @@ public static partial class Client110NoblesseCodeModule
             }
         }
 
-        var distribution = new Client110NoblesseDistribution(board, mails.ToImmutable(), createdUnix);
+        var distribution = new Client110NoblesseDistribution(board, mails.ToImmutable(), createdUnix)
+            { SettledAt = checked((uint)settledAt) };
         if (runtime.AdvancedStore is { } store)
             return await distribution.CommitAsync(context.Session, store, deliveryScope, token);
 

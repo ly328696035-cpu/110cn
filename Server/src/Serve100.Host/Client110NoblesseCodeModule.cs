@@ -360,7 +360,7 @@ public static partial class Client110NoblesseCodeModule
     private sealed class BoardSessionState
     {
         public readonly object SyncRoot = new();
-        public bool HydratedFromStore;
+        public LocalCommerceOwnerScope? HydratedOwner;
         public int PendingOperation;
         public int SelectedTeamIndex = 0;
         public readonly Client110NoblesseMemberKey[][] Teams = CreateEmptyTeams();
@@ -1691,7 +1691,7 @@ public static partial class Client110NoblesseCodeModule
                         : BuildNoblesseClearMaterials(clearDiff, clearSeed);
 
                     bool allDelivered = await TryDeliverLootMailByRecipientAsync(
-                        context, deliveryScope, board, deliveryTime, chosenLoots, clearMaterials, runtime, token);
+                        context, deliveryScope, board, deliveryTime, now, chosenLoots, clearMaterials, runtime, token);
                     if (!allDelivered)
                     {
                         await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110NoblesseCodePackets.AckFailure(7), token);
