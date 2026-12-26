@@ -189,8 +189,7 @@ public sealed partial class LocalEquipmentCraftCatalog : ILocalEquipmentCraftCat
             string[] impossible=Regex.Matches(CommerceResourceTexts.Block(text,"impossible contents"),@"`([^`]+)`")
                 .Select(m=>m.Groups[1].Value.ToLowerInvariant()).ToArray();
             int remodelGroup=0;string remodel=CommerceResourceTexts.Section(text,"remodel group").Trim();
-            if(remodel.Length!=0 && (!int.TryParse(remodel,NumberStyles.None,CultureInfo.InvariantCulture,out remodelGroup)
-                || remodelGroup is <1 or >255))
+            if(remodel.Length!=0 && !CommerceResourceTexts.TryRemodelGroup(remodel,out remodelGroup))
                 throw new InvalidDataException("Craft equipment remodel group is invalid");
             bool canRemodel=!hasUpgradeOptOut && remodelGroup>0 && !impossible.Contains("remodel");
             // A remodel group makes the item a wisdom product: native quotes accept

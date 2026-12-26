@@ -50,7 +50,7 @@ internal static class EquipmentRepairTests
         var pvf=Environment.GetEnvironmentVariable("DNF110_PVF_PATH");
         var profile=Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH");
         if(File.Exists(pvf)&&File.Exists(profile))
-            yield return("110CN B48 craft actual PVF shoulder 100150950 retains C19 binding after C23 single repair",()=>WearBoundResource(pvf,profile));
+            yield return("110CN B48 craft actual PVF shoulder 100150950 retains C19 binding after C23 single repair and mixed wisdom repair",()=>WearBoundResource(pvf,profile));
     }
     private static Task WireAndCost()
     {
@@ -133,7 +133,8 @@ internal static class EquipmentRepairTests
     {
         const uint id=100150950;
         using var provider=new PvfResourceProvider(pvf,profile,budgetPolicy:ResourceBudgetPolicy.Client110);
-        var templates=new LocalPvfItemTemplates(provider);templates.Prepare([id]);
+        const uint wisdom=100200780;
+        var templates=new LocalPvfItemTemplates(provider);templates.Prepare([id,wisdom]);
         var shoulder=templates.Get(id)!;
         Check.True(templates.BindsOnWear(shoulder));
         var catalog=new LocalCommerceCatalog(provider);catalog.Prepare();catalog.PreheatItem(id);
@@ -149,7 +150,52 @@ internal static class EquipmentRepairTests
         var plan=LocalEquipmentRepairRules.Plan(current,worn,new(2,3,shoulder.WornSlot,ushort.MaxValue,0,0),catalog);
         Check.Equal(50000L-26291,plan.Gold);
         Check.True(LocalItemRules.Same(target with {Attributes=target.Attributes with {Durability=21}},EquipmentSelectionTests.Item(plan,id)));
+        WisdomRepair(catalog,templates.Get(wisdom)!,current,worn,target);
         return Task.CompletedTask;
+    }
+    private static void WisdomRepair(LocalCommerceCatalog catalog,LocalItemTemplate belt,LocalAccountSnapshot account,
+        LocalAssetsSnapshot worn,LocalItemAsset shoulder)
+    {
+        var now=new DateTimeOffset(2026,12,26,5,59,59,TimeSpan.FromHours(8));
+        var premium=account.Premium with {Services=new(Slot6:now.AddDays(1).ToUnixTimeSeconds())};
+        var character=account.Selected!;
+        var damaged=shoulder with {Attributes=shoulder.Attributes with {Durability=0}};
+        var product=LocalEquipmentCraftRules.WithAttributes(new LocalItemAsset(Guid.NewGuid(),belt,1,0,9,
+            new(321,8),new byte[119].ToImmutableArray(),[0,255,19,4,0]),new(321,8,7));
+        Check.Equal((ushort)18,belt.MaximumDurability);
+        var before=EquipmentSelectionTests.Match(account with {Premium=premium,Selected=character with
+            {Gameplay=character.Gameplay with {CharacterServices=new(LocalProgressionRules.DayKey(now),Slot6:5)}}},
+            LocalItemRules.WithItems(worn,[damaged,product]) with {Premium=premium});
+        Check.True(catalog.FindRepair(belt.TemplateId)!.WisdomProduct);
+        Check.True(!catalog.FindRepair(damaged.Template.TemplateId)!.WisdomProduct);
+        var plan=LocalAutomaticRepairRules.Plan(before.Account,before.Assets,new(50),null,catalog,now);
+        LocalAutomaticRepairRules.ValidatePlan(before.Account,before.Assets,plan);
+        Check.Equal((byte)6,plan.Character.Gameplay.CharacterServices.Slot6);
+        Check.Equal(before.Assets.Gold,plan.Assets.Gold);
+        Check.True(plan.Targets.ToHashSet().SetEquals([damaged.InstanceId,product.InstanceId]));
+        Check.True(LocalItemRules.Same(product with {Attributes=product.Attributes with {Durability=18}},
+            EquipmentSelectionTests.Item(plan.Assets,belt.TemplateId)));
+        Check.True(LocalItemRules.Same(damaged with {Attributes=damaged.Attributes with {Durability=21}},
+            EquipmentSelectionTests.Item(plan.Assets,damaged.Template.TemplateId)));
+        var paid=LocalEquipmentRepairRules.Plan(before.Account,before.Assets,new(54,0,9,ushort.MaxValue,0,0),catalog);
+        Check.Equal(before.Assets.Gold-30803,paid.Gold);
+        Check.True(LocalItemRules.Same(EquipmentSelectionTests.Item(plan.Assets,belt.TemplateId),EquipmentSelectionTests.Item(paid,belt.TemplateId)));
+        Check.True(LocalItemRules.Same(damaged,EquipmentSelectionTests.Item(paid,damaged.Template.TemplateId)));
+        var exhausted=EquipmentSelectionTests.Match(before.Account with {Selected=plan.Character},before.Assets);
+        Check.Throws<InvalidDataException>(()=>LocalAutomaticRepairRules.Plan(exhausted.Account,exhausted.Assets,new(51),null,catalog,now));
+        var next=LocalAutomaticRepairRules.Plan(exhausted.Account,exhausted.Assets,new(52),null,catalog,now.AddSeconds(1));
+        Check.Equal((byte)1,next.Character.Gameplay.CharacterServices.Slot6);
+        var altered=EquipmentSelectionTests.Item(plan.Assets,belt.TemplateId) with {Detail=[0,255,20,4,0]};
+        var forged=plan with {Assets=LocalItemRules.WithItems(plan.Assets,LocalItemRules.All(plan.Assets)
+            .Select(row=>row.InstanceId==product.InstanceId?altered:row))};
+        Check.Throws<InvalidDataException>(()=>LocalAutomaticRepairRules.ValidatePlan(before.Account,before.Assets,forged));
+        foreach(var pair in new[]{(damaged,product with {Detail=[1,2,3,4]}),(damaged with {Detail=product.Detail},product)})
+        {
+            var invalid=EquipmentSelectionTests.Match(before.Account,LocalItemRules.WithItems(before.Assets,[pair.Item1,pair.Item2]));
+            Check.Throws<InvalidDataException>(()=>LocalAutomaticRepairRules.Plan(invalid.Account,invalid.Assets,new(53),null,catalog,now));
+            var bad=pair.Item1.Detail.IsEmpty?pair.Item2:pair.Item1;
+            Check.Throws<InvalidDataException>(()=>LocalEquipmentRepairRules.Plan(invalid.Account,invalid.Assets,new(55,bad.Location,bad.Slot,ushort.MaxValue,0,0),catalog));
+        }
     }
     private static async Task Storage()
     {

@@ -321,7 +321,7 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
         }
     }
     private CommerceItemPreheat ReadItemPreheat(ResourceItemFacts facts)
-        =>_resources.Cached("commerce-item-sale-v4",facts.Id.ToString(CultureInfo.InvariantCulture),()=>ParseItemPreheat(facts));
+        =>_resources.Cached("commerce-item-sale-v5",facts.Id.ToString(CultureInfo.InvariantCulture),()=>ParseItemPreheat(facts));
     private void PublishItemPreheat(uint id,CommerceItemPreheat item)
     {
         if(item.SalePrice is {} price)_sale.TryAdd(id,price);

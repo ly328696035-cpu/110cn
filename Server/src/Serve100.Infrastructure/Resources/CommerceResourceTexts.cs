@@ -77,6 +77,8 @@ internal sealed class CommerceResourceTexts
     }
     public IReadOnlyList<LocalItemRequirementToken> WeaponRequirementTokens(string path)
         =>_provider?.ReadWeaponRequirementTokens(path)??throw new InvalidDataException("Native weapon qualification tokens are absent");
+    public static bool TryRemodelGroup(string value,out int group)
+        =>int.TryParse(value,NumberStyles.None,CultureInfo.InvariantCulture,out group) && group is >=1 and <=255;
     public static string Section(string text,string tag)
     {
         text=text.Replace("\r","");

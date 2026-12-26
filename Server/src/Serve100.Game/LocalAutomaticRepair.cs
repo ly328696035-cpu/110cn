@@ -34,8 +34,7 @@ public static class LocalAutomaticRepairRules
         foreach(var row in targets)
         {
             var resource=catalog.FindRepair(row.Template.TemplateId)??throw new InvalidDataException("Automatic repair target resource is unavailable");
-            if(resource.TemplateId!=row.Template.TemplateId||resource.ResourceHash!=row.Template.ResourceHash
-                ||resource.MaximumDurability!=row.Template.MaximumDurability||row.InstanceId==Guid.Empty||row.Count!=1||!row.Detail.IsEmpty
+            if(!resource.Matches(row)||row.InstanceId==Guid.Empty||row.Count!=1
                 ||row.Attributes.ExpiresAt is {} expiry&&expiry<=now.ToUnixTimeSeconds())
                 throw new InvalidDataException("Automatic repair target identity or resource changed");
         }

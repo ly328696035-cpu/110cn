@@ -17,6 +17,12 @@ public sealed record LocalEquipmentRepairDefinition(uint TemplateId,string Resou
     ushort MaximumDurability,float CostRate)
 {
     public bool SupportsCrafted {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool WisdomProduct {get;init;}
+
+    internal bool Matches(LocalItemAsset row)=>TemplateId==row.Template.TemplateId && ResourceHash==row.Template.ResourceHash
+        && MaximumDurability==row.Template.MaximumDurability && !row.Detail.IsDefault
+        && (row.Detail.IsEmpty || WisdomProduct && row.Detail.Length==5 && row.Template.Kind is LocalItemKind.Weapon or LocalItemKind.Equipment);
 }
 public sealed record LocalEquipmentRepairLine(Guid InstanceId,ushort PreviousDurability,LocalEquipmentRepairDefinition Definition);
 public sealed record LocalDungeonRepairSource(Guid RunId,uint Dungeon,ushort Mode,string AdmissionHash,string SceneHash,
@@ -97,13 +103,16 @@ public static class LocalEquipmentRepairRules
     // when reconstructing the charge from the transaction receipt.
     private static bool InRepairRange(LocalItemAsset row,LocalAssetsSnapshot assets,LocalEquipmentRepairCommand request)
         =>row.Location==3 || !request.Client110Emergency && LocalItemQuickSlots.OpenInventory(row,assets);
-    private static void RequireSource(LocalItemAsset row,LocalAssetsSnapshot assets,LocalEquipmentRepairCommand request)
+    private static void RequireSource(LocalItemAsset row,LocalAssetsSnapshot assets,LocalEquipmentRepairCommand request,
+        LocalEquipmentRepairDefinition definition)
     {
-        if(row.Template.Kind==LocalItemKind.Stackable || LocalItemRules.DurabilityFreeEquipment(row.Template) || row.Template.CharmEnergy || !InRepairRange(row,assets,request)
+        if(!definition.Matches(row) || row.Template.Kind==LocalItemKind.Stackable || LocalItemRules.DurabilityFreeEquipment(row.Template) || row.Template.CharmEnergy || !InRepairRange(row,assets,request)
             || row.Attributes.Locked || row.Attributes.ExpiresAt is not null
-                && !(row.Template.RentalWeapon&&row.Attributes.ExpiresAt>DateTimeOffset.UtcNow.ToUnixTimeSeconds())
-            || !Ordinary(row)&&!LocalWeaponRentalRules.SupportedNew(row))
+                && !(row.Template.RentalWeapon&&row.Attributes.ExpiresAt>DateTimeOffset.UtcNow.ToUnixTimeSeconds()))
             throw new InvalidDataException("Equipment repair requires a supported unlocked equipment instance");
+        // Only the validation copy omits the verified wisdom ability. The mutation and receipt compare the complete original.
+        if(!Ordinary(row.Detail.IsEmpty?row:row with {Detail=[]}) && !(definition.SupportsCrafted && LocalWeaponRentalRules.SupportedNew(row)))
+            throw new InvalidDataException("Equipment repair requires a supported core and verified repair rates");
     }
     public static LocalAssetsSnapshot Plan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalEquipmentRepairCommand request,
         ILocalCommerceCatalog catalog)
@@ -117,13 +126,8 @@ public static class LocalEquipmentRepairRules
         var lines=ImmutableArray.CreateBuilder<LocalEquipmentRepairLine>();long total=0;
         foreach(var row in candidates.Where(row=>!LocalItemRules.DurabilityFreeEquipment(row.Template)&&!row.Template.CharmEnergy&&row.Template.MaximumDurability>0&&row.Attributes.Durability<row.Template.MaximumDurability))
         {
-            RequireSource(row,before,request);
             var definition=catalog.FindRepair(row.Template.TemplateId)??throw new InvalidDataException("Equipment repair definition is unavailable");
-            if(!Ordinary(row) && !definition.SupportsCrafted)
-                throw new InvalidDataException("Modified equipment repair requires verified resource multipliers");
-            if(definition.TemplateId!=row.Template.TemplateId || definition.ResourceHash!=row.Template.ResourceHash
-                || definition.MaximumDurability!=row.Template.MaximumDurability)
-                throw new InvalidDataException("Equipment repair resource differs from the saved instance");
+            RequireSource(row,before,request,definition);
             total=checked(total+Cost(definition,row.Attributes.Durability,request.Quick==1?catalog.QuickRepairPercent:100));
             lines.Add(new(row.InstanceId,row.Attributes.Durability,definition));
         }
@@ -185,14 +189,10 @@ public static class LocalEquipmentRepairRules
         {
             if(!previous.TryGetValue(line.InstanceId,out var old) || !actual.TryGetValue(line.InstanceId,out var row))
                 throw new InvalidDataException("Equipment repair cannot create or remove an instance");
-            RequireSource(old,before,input.Request);
             if(catalog.FindRepair(old.Template.TemplateId)!=line.Definition)
                 throw new InvalidDataException("Equipment repair quote differs from the prepared resource catalog");
-            if(!Ordinary(old) && !line.Definition.SupportsCrafted)
-                throw new InvalidDataException("Modified equipment repair multipliers are unavailable");
+            RequireSource(old,before,input.Request,line.Definition);
             if(old.Attributes.Durability!=line.PreviousDurability || old.Attributes.Durability>=old.Template.MaximumDurability
-                || line.Definition.TemplateId!=old.Template.TemplateId || line.Definition.ResourceHash!=old.Template.ResourceHash
-                || line.Definition.MaximumDurability!=old.Template.MaximumDurability
                 || input.Request.Slot!=ushort.MaxValue && (input.Items.Length!=1 || old.Location!=input.Request.List || old.Slot!=input.Request.Slot)
                 || !LocalItemRules.Same(old,row with {Attributes=row.Attributes with {Durability=old.Attributes.Durability}})
                 || row.Attributes.Durability!=old.Template.MaximumDurability)

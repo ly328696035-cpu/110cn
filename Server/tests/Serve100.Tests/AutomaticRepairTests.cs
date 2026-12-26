@@ -9,11 +9,12 @@ namespace Serve100.Tests;
 internal static class AutomaticRepairTests
 {
     private const uint LegacyTitleTemplate=400330267;
-    private sealed class Catalog:ILocalCommerceCatalog
+    private sealed class Catalog(bool wisdom=false):ILocalCommerceCatalog
     {
         public LocalCashOffer ResolveCash(LocalCharacter c,uint id)=>id==100817?new(id,2682205,1,200)
             {Premium=new(106,604800,LocalCharacterServiceRules.AutoRepairHash)}:throw new InvalidDataException();
-        public LocalEquipmentRepairDefinition? FindRepair(uint id)=>new EquipmentRepairTests.Catalog().FindRepair(id);
+        public LocalEquipmentRepairDefinition? FindRepair(uint id)=>new EquipmentRepairTests.Catalog(
+            change:def=>def with {WisdomProduct=wisdom&&def.TemplateId==20}).FindRepair(id);
         public LocalNpcOffer ResolveNpc(LocalCharacter c,uint n,uint s,uint t)=>throw new InvalidDataException();
         public uint SalePrice(uint t)=>throw new InvalidDataException();
         public IReadOnlyDictionary<uint,uint> DisassemblyRewards(uint t,Random? r=null)=>throw new InvalidDataException();
@@ -25,7 +26,8 @@ internal static class AutomaticRepairTests
     }
     public static IEnumerable<(string,Func<Task>)> MySqlCases()
     {
-        yield return("Automatic repair purchase quota zero threshold legacy titles one transaction forged plans rollback and cold restore",Storage);
+        yield return("Automatic repair purchase quota zero threshold legacy titles one transaction forged plans rollback and cold restore",()=>Storage(false));
+        yield return("110CN C06 mixed wisdom automatic repair rollback replay quota and cold restore",()=>Storage(true));
         yield return("Automatic repair native23 handler repair then service897 and immediate repeat no extra quota",Handler);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
@@ -71,9 +73,24 @@ internal static class AutomaticRepairTests
         }
         catch { await f.DisposeAsync();throw; }
     }
-    private static async Task Storage()
+    private static async Task Storage(bool wisdom)
     {
         var(f,c,now)=await Create();await using var cleanup=f;var store=f.AssetsStore;
+        // A five-byte custom ability can already exist on an owned wisdom weapon at upgrade.
+        byte[] detail=[0,255,19,4,0];
+        if(wisdom)
+        {
+            c=new Catalog(wisdom:true);
+            var weapon=LocalItemRules.All(f.Assets).Single(row=>row.Template.TemplateId==20);
+            await using var db=await f.OpenMySqlAsync();
+            using var seed=db.CreateCommand();
+            seed.CommandText="UPDATE local_weapon_assets SET detail=@detail WHERE instance_id=@uid";
+            seed.Parameters.AddWithValue("@uid",weapon.InstanceId.ToString("N"));
+            seed.Parameters.AddWithValue("@detail",detail);
+            Check.Equal(1,await seed.ExecuteNonQueryAsync());
+            f.Assets=await store.ReadAssetsAsync(f.Account,default);
+            Check.Bytes(detail,LocalItemRules.All(f.Assets).Single(row=>row.InstanceId==weapon.InstanceId).Detail.ToArray());
+        }
         var before=f.Assets;var title=LocalItemRules.All(before).Single(row=>row.Template.TemplateId==LegacyTitleTemplate);
         // Seven worn durability is not the native zero trigger. A historical
         // 0/45 title or an ordinary bag-only zero must not spend an allowance.
@@ -146,6 +163,7 @@ internal static class AutomaticRepairTests
             .All(row=>row.Attributes.Durability==row.Template.MaximumDurability));
         Check.True(LocalItemRules.Same(title,LocalItemRules.All(assets).Single(row=>row.InstanceId==title.InstanceId)));
         Check.True(LocalItemRules.SameAssets(committed,assets));
+        if(wisdom)Check.Bytes(detail,LocalItemRules.All(assets).Single(row=>row.Template.TemplateId==20).Detail.ToArray());
     }
     private sealed record Boot(LocalAccountSnapshot Account,LocalAssetsSnapshot Assets):IModuleOutcome
     {public string Status=>"Boot";public ImmutableArray<IModuleState> StateChanges=>[Account,Assets];}

@@ -102,6 +102,8 @@ public static class Client110RuntimeFixesTests
             Client110WahrheitEmergencyRepair);
         yield return ("110CN equipment repair preheats runtime-upgraded gear on demand and preserves QuickRepairPercent=150 across disk cache hits",
             Client110EquipmentRepairLazyPreheatAndCachedQuickRepairPercent);
+        yield return ("100-cap equipment repair keeps strict preheat and cached QuickRepairPercent=150",
+            LegacyEquipmentRepairCachedQuickRepairPercent);
         yield return ("110CN C462 aura teleport supports world map, NPC, peer town, exact cooldown seconds, town visibility and at_avatar PVF auras",
             Client110AuraTeleportWorldNpcPeerCooldownVisibilityAndAtAvatarPvf);
         yield return ("110CN adventure level bonus sync (N1331/N1337) and account flag/gem advancement & reinforcement (C2101/ACK2101)",
@@ -6752,19 +6754,21 @@ public static class Client110RuntimeFixesTests
     private static Task Client110EquipmentRepairLazyPreheatAndCachedQuickRepairPercent()
     {
         const uint seonGreatswordId = 101031121u;
-        string pvf110 = @"C:\Games\110CN\110CN\Script.pvf";
-        string profile110 = @"C:\Games\110CN\analysis-20261123\startup-recovery\resource-material-scan-20261123-192026\Client110Profile.json";
+        const uint wisdomBeltId = 100200780u;
+        string pvf110 = Environment.GetEnvironmentVariable("DNF110_PVF_PATH") ?? @"C:\Games\110CN\110CN\Script.pvf";
+        string profile110 = Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") ?? @"C:\Games\110CN\analysis-20261123\startup-recovery\resource-material-scan-20261123-192026\Client110Profile.json";
         if (File.Exists(pvf110) && File.Exists(profile110))
         {
             string cacheDir = Path.Combine(Path.GetTempPath(), "serve100-repair-cache-" + Guid.NewGuid().ToString("N"));
             try
             {
-                // 1) 冷启动预热并落盘 commerce-item-sale-v3 缓存
+                // 1) 冷启动预热并落盘，智慧产物标记随报价一起持久化
                 using (var coldProvider = new PvfResourceProvider(pvf110, profile110, cacheDir, stableSource: true, budgetPolicy: ResourceBudgetPolicy.Client110))
                 {
                     var coldCatalog = new LocalCommerceCatalog(coldProvider);
                     coldCatalog.Prepare();
                     Check.Equal(150, coldCatalog.QuickRepairPercent);
+                    Check.True(coldCatalog.FindRepair(wisdomBeltId)!.WisdomProduct);
                 }
 
                 // 2) 模拟云服重启：100% 命中磁盘缓存，QuickRepairPercent 仍必须为 150，且未预热神界武器 101031121 懒加载成功
@@ -6773,6 +6777,7 @@ public static class Client110RuntimeFixesTests
                     var warmCatalog = new LocalCommerceCatalog(warmProvider);
                     warmCatalog.Prepare();
                     Check.Equal(150, warmCatalog.QuickRepairPercent);
+                    Check.True(warmCatalog.FindRepair(wisdomBeltId)!.WisdomProduct);
 
                     var def = warmCatalog.FindRepair(seonGreatswordId);
                     Check.True(def is not null, "110CN FindRepair must lazily preheat unpreheated Seon weapon 101031121");
@@ -6844,7 +6849,11 @@ public static class Client110RuntimeFixesTests
             }
         }
 
-        // 4) 100 级零回归：命中缓存重启仍保有 QuickRepairPercent=150，且未预热武器不触发运行期懒加载
+        return Task.CompletedTask;
+    }
+
+    private static Task LegacyEquipmentRepairCachedQuickRepairPercent()
+    {
         using var effective100 = EffectiveConfiguration.Load(Program.Root);
         if (File.Exists(effective100.PvfPath) && File.Exists(effective100.ClientProfilePath))
         {

@@ -172,7 +172,11 @@ public sealed partial class LocalCommerceCatalog
             }
             EnsureRepairRatesPrepared();
             if(_repairRate is not {} preparedRate)return null;
-            var definition=new LocalEquipmentRepairDefinition(id,facts?.Hash??_resources.Hash(path),grade,price,durability,preparedRate){SupportsCrafted=_craftedRepair};
+            var definition=new LocalEquipmentRepairDefinition(id,facts?.Hash??_resources.Hash(path),grade,price,durability,preparedRate)
+            {
+                SupportsCrafted=_craftedRepair,
+                WisdomProduct=isClient110 && CommerceResourceTexts.TryRemodelGroup(Unique("remodel group"),out _)
+            };
             _=LocalEquipmentRepairRules.Cost(definition,0);
             return definition;
         }
