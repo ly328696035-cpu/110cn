@@ -1,4 +1,5 @@
 using Serve100.Game;
+using Serve100.Protocol;
 using Serve100.Infrastructure.Resources;
 
 namespace Serve100.Tests;
@@ -80,8 +81,22 @@ internal static class Client110FarmShopTests
         Check.Equal(1u,purchased.Items.Single(row=>row.Template.TemplateId==seal).Count);
         var source=purchased.Items.Single(row=>row.Template.TemplateId==bag);
         Check.Equal(1u,source.Count);
-        var recipe=catalog.EnsureGiftBox(bag)??throw new InvalidDataException("Purchased seed bag has no use recipe");
-        var opened=LocalGiftBoxRules.Open(f.Account,purchased,source.Slot,[],recipe,now);
+        var body=new PacketWriter(6).U16(source.Slot).U32(1).Bytes();
+        var wire=Client110MallGiftPackets.ReadGiftBoxUse110(body);
+        var open=new LocalCashPackageOpenCommand(5,wire.Slot)
+        {
+            RequestOpcode=160,RandomRequest=wire.Random,OpenCount=wire.OpenCount,Body=[..body]
+        };
+        var effect=await executor.ExecuteAsync(open,f.Context(),default);
+        using(var change=effect.Prepared)
+        {
+            if(change is null)throw new InvalidDataException("Purchased bag cannot open: "+(effect.Outcome as LocalCommerceOutcome)?.Reason);
+            Check.True(change.Commit() is null);
+            var outcome=(LocalCommerceOutcome)change.Success.Outcome!;
+            Check.Equal(LocalCommerceStatus.PackageOpened,outcome.Result);
+            f.Account=outcome.Account;f.Assets=outcome.Assets!;
+        }
+        var opened=await (await f.ColdMySqlStoreAsync()).ReadAssetsAsync(f.Account,default);
         Check.True(opened.Items.All(row=>row.Template.TemplateId!=bag));
         Check.Equal(1u,opened.Items.Single(row=>row.Template.TemplateId==seal).Count);
         Check.Equal(3u,opened.Items.Single(row=>row.Template.TemplateId==10332626).Count);

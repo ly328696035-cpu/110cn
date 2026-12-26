@@ -1,0 +1,167 @@
+{
+  "packets": [
+    {
+      "transport": "game",
+      "direction": "C2S",
+      "opcode": 338,
+      "name_cn": "特殊转换券 · 称号刻印",
+      "domain": "inventory_assets",
+      "logical_len": 9,
+      "client_rvas": [
+        "0x19ecb36",
+        "0x19ecb7f"
+      ],
+      "expects_ack": 1,
+      "server_status": "partial",
+      "server_handler": "Client110AssetsSkillsModule.UseLimitCube338Handler / LocalPetEvolutionExecutor",
+      "wire_layout": "U16(称号槽) + U32(称号模板) + U16(券槽) + U8(255)",
+      "notes": "仅接入 490714328 和 490712340 的确定性刻印。其他形态含历史 8B 样本仍拒绝，禁止推断随机奖池。",
+      "verified_source": "110CN DNF.exe E33229FD…164DE22B 只读核对 + Client110TitleImprintHandlerTests"
+    },
+    {
+      "transport": "game",
+      "direction": "ACK",
+      "opcode": 338,
+      "name_cn": "称号刻印结果",
+      "domain": "inventory_assets",
+      "logical_len": "23 / 3",
+      "client_rvas": [
+        "0x3fa6de1",
+        "0x3fa6e80",
+        "0x3fa6ed0"
+      ],
+      "server_status": "partial",
+      "server_handler": "Client110ItemLockPackets.UseLimitCubeAccepted",
+      "wire_layout": "成功 U8(1) + U8(0) + U32(结果模板) + U16(1) + U32(称号槽) + U8(0) + U32(0) + U16(0) + U32(0)，失败 U8(0) + U16(错误码)",
+      "notes": "成功前先发送 N13。失败分支保留原 3B。",
+      "verified_source": "110CN DNF.exe E33229FD…164DE22B 只读核对 + Client110TitleImprintHandlerTests"
+    },
+    {
+      "transport": "game",
+      "direction": "C2S",
+      "opcode": 1856,
+      "name_cn": "黑鸦智慧产物升级",
+      "domain": "inventory_assets",
+      "logical_len": 16,
+      "client_rvas": [
+        "0x1934f46",
+        "0x1934fd3"
+      ],
+      "expects_ack": 1,
+      "server_status": "implemented",
+      "server_handler": "Client110FestivalItemsModule.RemodelUpgrade1856Handler / LocalEquipmentCraftExecutor",
+      "wire_layout": "U16(槽) + U32(来源) + U8(列表 0) + U8(标记) + U8(快照) + U8(快照) + U8(1) + U32(目标) + U8(标记)",
+      "notes": "按 equipmentupgradesystem.etc 第 5 组校验，仅背包装备。材料、属性和消耗由服务器决定。",
+      "verified_source": "110CN DNF.exe E33229FD…164DE22B 只读核对 + Client110RemodelUpgradeTests"
+    },
+    {
+      "transport": "game",
+      "direction": "ACK",
+      "opcode": 1856,
+      "name_cn": "智慧产物升级结果",
+      "domain": "inventory_assets",
+      "logical_len": "7 / 3",
+      "client_rvas": [
+        "0x1934178",
+        "0x1934186",
+        "0x19341ce"
+      ],
+      "server_status": "implemented",
+      "server_handler": "Client110RemodelUpgradePackets.Accepted",
+      "wire_layout": "成功 U8(1) + U16(槽) + U32(新模板)，失败 U8(0) + U16(错误码)",
+      "notes": "客户端成功分支立即查背包。先同步 N13，重放不重复结算。",
+      "verified_source": "110CN DNF.exe E33229FD…164DE22B 只读核对 + Client110RemodelUpgradeTests"
+    },
+    {
+      "transport": "game",
+      "direction": "C2S",
+      "opcode": 1924,
+      "name_cn": "地下城与生活 · 农田操作",
+      "domain": "social_life",
+      "logical_len": 9,
+      "client_rvas": [
+        "0x1442fd0",
+        "0x1443066",
+        "0x1443085"
+      ],
+      "expects_ack": 1,
+      "server_status": "implemented",
+      "server_handler": "Client110DungeonAndLifeModule.FarmHandler / Client110FarmExecutor",
+      "wire_layout": "U8(1 播种、2 提前停止、3 成熟收获) + U32(建筑 ID) + U32(种子模板)",
+      "notes": "按账号地块和角色背包同事务提交。C1912 是另一条互动请求。",
+      "verified_source": "110CN DNF.exe E33229FD…164DE22B 只读核对 + Client110FarmWireTests / Client110FarmHandlerTests"
+    },
+    {
+      "transport": "game",
+      "direction": "ACK",
+      "opcode": 1924,
+      "name_cn": "农田操作应答",
+      "domain": "social_life",
+      "logical_len": "1 / 3",
+      "client_rvas": [
+        "0x1442090",
+        "0x14420de",
+        "0x1442293"
+      ],
+      "server_status": "implemented",
+      "server_handler": "Client110DungeonAndLifePackets.FarmAccepted / FarmRejected",
+      "wire_layout": "成功 U8(1)，失败 U8(0) + U16(错误码)",
+      "notes": "播种先同步 N2090。收获应答需读取客户端原有作物，再用 N2090 清空。待实机验证。",
+      "verified_source": "110CN DNF.exe E33229FD…164DE22B 只读核对 + Client110FarmWireTests / Client110FarmHandlerTests"
+    },
+    {
+      "transport": "game",
+      "direction": "NOTI",
+      "opcode": 2090,
+      "name_cn": "农田作物与成熟时间",
+      "domain": "social_life",
+      "logical_len": "1 + 13*n",
+      "client_rvas": [
+        "0x14423f0",
+        "0x14430b0",
+        "0x1442b00"
+      ],
+      "server_status": "implemented",
+      "server_handler": "Client110DungeonAndLifePackets.FarmNotice",
+      "wire_layout": "U8(n) + n × (U32(建筑 ID) + U32(种子模板) + U32(Unix 到期秒) + U8(附加值))",
+      "notes": "空田的种子、到期均为 0xffffffff。当前附加值发 0。N2089 仅负责布局。",
+      "verified_source": "110CN DNF.exe E33229FD…164DE22B 只读核对 + Client110FarmWireTests / Client110FarmHandlerTests"
+    },
+    {
+      "transport": "game",
+      "direction": "C2S",
+      "opcode": 1907,
+      "name_cn": "地下城与生活教程存点",
+      "domain": "social_life",
+      "logical_len": 5,
+      "client_rvas": [
+        "0x1478690",
+        "0x147993d",
+        "0x63763a9",
+        "0x6377769"
+      ],
+      "server_status": "implemented",
+      "server_handler": "Client110BridgeModule.DungeonAndLifeTutorialHandler / Client110FarmExecutor",
+      "wire_layout": "U32(NPC) + U8(该 NPC 的累计存点序号)",
+      "notes": "阿伊 400001302 的第 53 步为教程奖励 3，正常前一存点 40。要求已建农场及第一块田。领取一次，先同步背包再应答并更新 N2082。跳过时不自动补发。",
+      "verified_source": "110CN DNF.exe E33229FD…164DE22B + tutorial.cos + Client110FarmHandlerTests",
+      "expects_ack": 1
+    },
+    {
+      "transport": "game",
+      "direction": "ACK",
+      "opcode": 1907,
+      "name_cn": "地下城与生活教程存点应答",
+      "domain": "social_life",
+      "logical_len": "1 / 3",
+      "client_rvas": [
+        "0x147e500"
+      ],
+      "server_status": "implemented",
+      "server_handler": "Client110BridgeModule.DungeonAndLifeTutorialHandler / Client110FarmExecutor",
+      "wire_layout": "成功 U8(1)，失败 U8(0) + U16(错误码)",
+      "notes": "阿伊 400001302 的第 53 步为教程奖励 3，正常前一存点 40。要求已建农场及第一块田。领取一次，先同步背包再应答并更新 N2082。跳过时不自动补发。",
+      "verified_source": "110CN DNF.exe E33229FD…164DE22B + tutorial.cos + Client110FarmHandlerTests"
+    }
+  ]
+}

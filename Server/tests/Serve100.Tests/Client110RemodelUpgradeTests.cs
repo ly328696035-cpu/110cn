@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using Serve100.Game;
+using Serve100.Host;
 using Serve100.Infrastructure.Resources;
 using Serve100.Protocol;
 
@@ -24,6 +25,17 @@ internal static class Client110RemodelUpgradeTests
             yield return ("110CN C1856 MySQL same-instance upgrade rollback, exact price, cold read and C1854",()=>Storage(path,profile));
     }
 
+    private sealed class Bootstrap : ICommandExecutor
+    {
+        public QuestCinematicTests.Fixture Fixture { get; set; } = null!;
+        public ICommandExecutor Executor { get; set; } = null!;
+        public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
+            => command is ObserveFrameCommand { Name: "UpgradeBootstrap" }
+                ? ValueTask.FromResult(new CommandEffect("UpgradeBootstrap",
+                    new LocalSocialOutcome("Seeded",[Fixture.Account,Fixture.Assets,Fixture.Replay])))
+                : Executor.ExecuteAsync(command,context,token);
+    }
+
     private static async Task Storage(string path,string profile)
     {
         using var p=new PvfResourceProvider(path,profile,budgetPolicy:ResourceBudgetPolicy.Client110);
@@ -31,7 +43,11 @@ internal static class Client110RemodelUpgradeTests
         commerce.Prepare();
         var c=new LocalEquipmentCraftCatalog(p,commerce);c.Prepare([Source,Material]);
         var templates=new LocalPvfItemTemplates(p);templates.Prepare([Source,Material,Output]);
-        await using var f=await QuestCinematicTests.Fixture.CreateMySql();
+        var bootstrap=new Bootstrap();
+        await using var session=new GameSession(8,bootstrap);
+        await using var f=await QuestCinematicTests.Fixture.CreateMySql(session.Id);
+        bootstrap.Fixture=f;
+        bootstrap.Executor=new LocalEquipmentCraftExecutor(f.AssetsStore,c,templates,f.Executor());
         await f.Save(f.Account.Selected! with {Level=110});
         await f.Position(85,1,200,200);
         var source=templates.Get(Source)!;
@@ -49,8 +65,26 @@ internal static class Client110RemodelUpgradeTests
         {using var ignored=await f.AssetsStore.PrepareEquipmentCraftAsync(f.Account,before,plan.Assets with {Gold=plan.Assets.Gold+1},c,templates,default);});
         using(await f.AssetsStore.PrepareEquipmentCraftAsync(f.Account,before,plan.Assets,c,templates,default)){}
         Check.True(LocalItemRules.SameAssets(before,await f.AssetsStore.ReadAssetsAsync(f.Account,default)));
-        using(var write=await f.AssetsStore.PrepareEquipmentCraftAsync(f.Account,before,plan.Assets,c,templates,default))
-        {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
+        await session.SubmitAsync(new ObserveFrameCommand("UpgradeBootstrap"));
+        var handler=Client110FestivalItemsModule.BuildCommandHandlers(Client110FestivalCatalog.Empty,null,
+            ()=>DateTimeOffset.UtcNow)[1856];
+        var replies=new List<WirePacket>();
+        var context=new RouteContext(session,(bytes,_)=>
+        {
+            replies.Add(PacketCodec.Decode(bytes,TransportKind.Game,PacketDirection.ServerToClient));
+            return ValueTask.CompletedTask;
+        },(_,_)=>ValueTask.CompletedTask){Client110Bridge=true};
+        var body=new PacketWriter(16).U16(gear.Slot).U32(Source).U8(0).U8(1).U8(0).U8(0).U8(1).U32(Output).U8(0).Bytes();
+        var packet=new WirePacket(TransportKind.Game,PacketDirection.ClientToServer,1,1856,1,false,body,[]);
+        await handler.HandleAsync(packet,context with {NativeRequestIsNew=false},default);
+        Check.True(replies.Count==1&&replies[0].Opcode==1856&&replies[0].Body[0]==0);
+        replies.Clear();
+        var resultWire=await handler.HandleAsync(packet,context with {NativeRequestIsNew=true},default);
+        Check.Equal("Client110RemodelUpgraded",resultWire.Outcome);
+        f.Sync(session);
+        Check.True(replies.Count==2&&replies[0].Opcode==13&&replies[1].Opcode==1856);
+        Check.Bytes(Client110AssetsSkillsModule.OrdinaryBagPacket110(f.Assets),replies[0].Body);
+        Check.Bytes(Client110RemodelUpgradePackets.Accepted(gear.Slot,Output),replies[1].Body);
         var cold=await f.ColdMySqlStoreAsync();
         var loaded=await cold.ReadAssetsAsync(f.Account,default);
         Check.True(LocalItemRules.SameAssets(f.Assets,loaded));
