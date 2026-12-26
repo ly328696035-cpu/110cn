@@ -53,7 +53,7 @@ public static partial class Client110GrowthModule
         }
 
         bool packed = dto.Action is 325 or 342 || dto.Action == 324 && dto.Argument0 > ushort.MaxValue;
-        if (packed && ((dto.Argument0 & 0xFFFF) > byte.MaxValue || dto.Argument1 > 0x0F))
+        if (packed && ((dto.Argument0 & 0xFFFF) > byte.MaxValue || dto.Argument1 > (dto.Action == 342 ? 0u : 0x0Fu)))
         {
             await Client110FestivalItemsModule.SendAckAsync(context, Client110FestivalItemsPackets.ItemActionOpcode, sequence,
                 LocalQuestTicketPackets.Rejected(dto), token);
@@ -95,15 +95,16 @@ public static partial class Client110GrowthModule
                     CrystalSlot: dto.Slot);
                 break;
             }
-            case 325: // 0x145 / 0x156: arg0 = (targetSlot << 16) | targetList, arg1 = lockedMask
-            case 342:
+            case 325: // 特殊洗练，可携带锁定掩码。
+            case 342: // 变异晶体主界面。目标栏和格位与 325 同形，第二参数必须为零。
                 command = new LocalClient110OptionLotteryCommand(
                     sequence,
                     TargetList: (byte)(dto.Argument0 & 0xFFFF),
                     TargetSlot: (ushort)(dto.Argument0 >> 16),
                     TargetItemId: 0,
-                    LockedOptionMask: (byte)(dto.Argument1 & 0x0F),
-                    CrystalSlot: dto.Slot);
+                    LockedOptionMask: (byte)dto.Argument1,
+                    CrystalSlot: dto.Slot,
+                    IsEquipmentLottery: dto.Action == 342);
                 break;
             case 343: // 0x157: [new random option equipment lottery] (变异的次元晶体, DNF.exe 0x1452be3d0): arg0 = targetSlot, arg1 = targetList
                 if (dto.Argument0 > ushort.MaxValue || dto.Argument1 > byte.MaxValue)
@@ -157,14 +158,18 @@ public static partial class Client110GrowthModule
             return new("Client110OptionCrystalRejected", outcome.Reason);
         }
 
+        // DNF.exe 0x1445736b0 (ACK507) 会对 dto.Slot 执行本地数量 -1（剩 1 个时清槽），随后调用 0x140df5e50 刷新洗练窗口。
+        // 因此必须：先推送目标装备更新（不含 dto.Slot）与 N2429，再发 ACK507，最后补发 dto.Slot 权威 N14 对齐，杜绝堆叠双扣。
         var bodies = BuildEquipmentGrowthProjection(
-            context, outcome.Account.Selected, before, assets, command.TargetList, command.TargetSlot);
+            context, outcome.Account.Selected, before, assets, command.TargetList, command.TargetSlot,
+            deferredBagSlot: dto.Slot);
         if (!command.IsEquipmentLottery)
         {
             bodies.Add((0, Client110GrowthPackets.OptionLotteryCountNoticeOpcode,
                 Client110GrowthPackets.OptionLotteryCountNotice4(outcome.Applied?.LotteryPityCount ?? 1)));
         }
         bodies.Add((1, Client110FestivalItemsPackets.ItemActionOpcode, LocalQuestTicketPackets.Accepted(dto)));
+        bodies.Add((0, 14, Client110FestivalItemsModule.ConsumableSlotDelta188(assets, dto.Slot)));
 
         await Client110FestivalItemsModule.SendAllAsync(context, sequence, bodies, token);
         return new("Client110OptionCrystalUsed", $"action={dto.Action}; list={command.TargetList}; slot={command.TargetSlot}; lock=0x{command.LockedOptionMask:X}");
@@ -614,14 +619,14 @@ public static partial class Client110GrowthModule
         LocalAssetsSnapshot before,
         LocalAssetsSnapshot assets,
         byte targetList,
-        ushort targetSlot)
+        ushort targetSlot,
+        ushort? deferredBagSlot = null)
     {
-        var oldRows = LocalItemRules.All(before)
-            .Where(r => r.Location == 0 && r.Slot is >= 3 and <= 374)
-            .ToDictionary(r => r.Slot);
-        var newRows = LocalItemRules.All(assets)
-            .Where(r => r.Location == 0 && r.Slot is >= 3 and <= 374)
-            .ToDictionary(r => r.Slot);
+        // 两份快照都排除应答后独立同步的消耗格，避免把它当作新增或清空处理。
+        bool Include(LocalItemAsset item) => item.Location == 0 && item.Slot is >= 3 and <= 374
+            && item.Slot != deferredBagSlot;
+        var oldRows = LocalItemRules.All(before).Where(Include).ToDictionary(r => r.Slot);
+        var newRows = LocalItemRules.All(assets).Where(Include).ToDictionary(r => r.Slot);
         var changes = newRows.Values
             .Select(LocalAssetsModule.ItemView)
             .Where(row => !oldRows.TryGetValue(row.Slot, out var old)
@@ -640,8 +645,11 @@ public static partial class Client110GrowthModule
             bodies.Add((0, 14, Client110FestivalItemsPackets.OrdinaryBagDeltaWithWallet188(
                 Client110FestivalItemsModule.ClampGoldU32(assets.Gold), [], templateChangedSlots)));
         }
-        bodies.Add((0, 14, Client110FestivalItemsPackets.OrdinaryBagDeltaWithWallet188(
-            Client110FestivalItemsModule.ClampGoldU32(assets.Gold), changes, cleared)));
+        if (changes.Length > 0 || cleared.Length > 0 || before.Gold != assets.Gold || deferredBagSlot is null)
+        {
+            bodies.Add((0, 14, Client110FestivalItemsPackets.OrdinaryBagDeltaWithWallet188(
+                Client110FestivalItemsModule.ClampGoldU32(assets.Gold), changes, cleared)));
+        }
 
         if (Client110AssetsSkillsModule.BuildAccountCargoChangePacket110(before, assets) is { } accountCargoBody)
             bodies.Add((0, Client110EntryPackets.CargoNoticeOpcode, accountCargoBody));
