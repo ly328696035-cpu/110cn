@@ -255,6 +255,14 @@ public static class Client110ChnWeeklyMissionRules
         return true;
     }
 
+    public static Client110ChnWeeklyMissionCommand DungeonClear(ushort sequence, LocalDungeonState run)
+    {
+        uint id = run.Definition?.Id ?? 0;
+        return new(sequence, Client110ChnWeeklyMissionOperation.RecordDungeonClear, DungeonId: id,
+            IsWeiyangDungeon: run.WeiyangEntry is not null, IsChallengeMode: run.EvildomChallengeProof is not null,
+            RubyFloor: run.RubyEntry?.Floor ?? (LocalRubyCurse.Supported(id) ? LocalRubyCurse.Floor(id) : (byte)0));
+    }
+
     public static (Client110ChnWeeklyMissionPlan? Plan, string Error, int ErrorCode) Plan(
         Client110ChnWeeklyMissionCommand request,
         LocalAccountSnapshot account,

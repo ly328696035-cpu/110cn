@@ -184,6 +184,18 @@ internal static partial class Client110BattlePassAndAttendanceTests
                 new(490031449, 1)),
             RewardTemplates: rewardMap.ToImmutableDictionary());
 
+        // A party clear may commit before the pending online interval is flushed at 06:00.
+        var boundary = now.Date.AddHours(6);
+        var rollover = new DateTimeOffset(boundary, now.Offset).AddMinutes(1);
+        var yesterday = Client110AttendanceEventsRules.NormalizeForTime(null, catalog, null, rollover.AddMinutes(-61));
+        var partyClear = Client110AttendanceEventsRules.Plan(account, assets, yesterday,
+            new(0, Client110AttendanceOperation.Weekly2208DungeonClear), catalog, null, null, rollover);
+        Check.Equal(1, partyClear.Next.Weekly2208.DungeonClearCount);
+        Check.Equal(yesterday.HoneyTime313, partyClear.Next.HoneyTime313);
+        var split = Client110AttendanceEventsRules.NormalizeForTime(partyClear.Next, catalog, null, rollover, 3660);
+        Check.Equal(60, split.HoneyTime313.DailyOnlineSeconds);
+        Check.Equal(1, split.HoneyTime313.PeriodDays);
+
         var state = Client110AttendanceEventsState.Empty;
         var curAssets = assets;
 

@@ -96,9 +96,11 @@ internal static class Client110ChnWeeklyMissionTests
         return Task.CompletedTask;
     }
 
+    internal static Client110ChnWeeklyMissionCatalogData SampleCatalog() => Client110ChnWeeklyMissionCatalog.Parse(SampleEtc);
+
     private static Task VerifyCatalogParserAsync()
     {
-        var parsed = Client110ChnWeeklyMissionCatalog.Parse(SampleEtc);
+        var parsed = SampleCatalog();
         if (!parsed.IsEnabled || parsed.LimitLevel != 96 || parsed.OpenQuestId != 8734)
             throw new Exception("Sample chn_weeklymissionsystem.etc header parse failed");
         if (parsed.Missions.Count != 4 || parsed.Categories.Count != 1)
@@ -133,7 +135,7 @@ internal static class Client110ChnWeeklyMissionTests
             id => id,
             id => new LocalItemTemplate(id, LocalItemKind.Stackable, 121, 176, ushort.MaxValue, 9999, 0, 1, ushort.MaxValue, validHash));
 
-        var catalog = Client110ChnWeeklyMissionCatalog.Parse(SampleEtc) with
+        var catalog = SampleCatalog() with
         {
             RewardTemplates = templates
         };
