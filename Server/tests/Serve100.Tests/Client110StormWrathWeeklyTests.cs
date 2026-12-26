@@ -159,7 +159,11 @@ public static class Client110StormWrathWeeklyTests
             Check.Equal(8888L,(long)after.Gold);
             foreach(var row in plan.Items)
                 Check.Equal((long)row.Count,LocalItemRules.All(after).Where(x=>x.Template.TemplateId==row.Template.TemplateId).Sum(x=>(long)x.Count));
-            Check.True(LocalDungeonSettlementRules.HasFreeCardClaim(Materialize(assets,after),run,result));
+            var rows=LocalItemRules.WithItems(after,LocalItemRules.All(after).Select(item=>item with {InstanceId=Guid.NewGuid()}));
+            var grants=LocalAssetMutations.Granted(assets,rows);
+            var persisted=LocalReceiptChanges.MapNewReceipts(assets,rows,r=>r with
+                {Revision=assets.Revision+1,Grants=LocalReceiptChanges.MaterializedGrants(r,rows,grants)}) with {Revision=assets.Revision+1};
+            Check.True(LocalDungeonSettlementRules.HasFreeCardClaim(persisted,run,result));
             var prior=plan with {Items=[plan.Items[0]],Total=plan.Items[0].Count};
             var merged=planner.AppendStormWrathRewards(run,prior);
             Check.Equal(3,merged.Items.Length);
@@ -172,6 +176,31 @@ public static class Client110StormWrathWeeklyTests
         }
         Check.Throws<InvalidDataException>(()=>planner.AppendStormWrathRewards(Run(account,100003295u,20261203L),null));
         return Task.CompletedTask;
+    }
+
+    internal static async Task WeeklyCardStorage(string pvf,string profile,Serve100.Infrastructure.Storage.MySqlStateStore store,
+        LocalAccountSnapshot account,Func<LocalAccountSnapshot,Task<LocalAssetsSnapshot>> cold)
+    {
+        using var provider=new PvfResourceProvider(pvf,profile,budgetPolicy:ResourceBudgetPolicy.Client110);
+        var templates=new LocalPvfItemTemplates(provider);
+        var planner=new Client110AdvancedClearCardPlanner(templates,null,ids=>templates.Prepare(ids),()=>Reset);
+        var before=await store.ReadAssetsAsync(account,default);
+        var run=Run(account,Hero,20261203L) with {Phase=LocalDungeonPhase.Ready,DungeonCleared=true};
+        var plan=planner.AppendStormWrathRewards(run,null);
+        var free=new LocalDungeonCardRewardPlan("PVFFreeCard/v1",Hash,8888u,[]);
+        var result=new LocalDungeonSettlementReceiptResult(100,0,[],FreeCardReward:free){CompletionReward=plan};
+        var receipt=LocalDungeonSettlementRules.FreeCardReceipt(run,free,null,plan);
+        var next=LocalAssetMutations.PlanChange(account,before,[],LocalDungeonCompletionRewardRules.Grants(plan),new(Gold:free.Gold),receipt);
+        using(var rollback=await store.PrepareGameplayChangeAsync(account,before,account.Selected!,next,default))
+            Check.Equal(2,rollback.ProposedAssets.Receipts[receipt.Key].Grants.Length);
+        Check.True(LocalItemRules.SameAssets(before,await cold(account)));
+        using(var write=await store.PrepareGameplayChangeAsync(account,before,account.Selected!,next,default))
+        {write.Commit();account=write.ProposedAccount;}
+        var saved=await cold(account);
+        Check.Equal(before.Gold+free.Gold,saved.Gold);
+        Check.True(LocalDungeonSettlementRules.HasFreeCardClaim(saved,run,result));
+        Check.Equal(2,saved.Receipts[receipt.Key].Grants.Length);
+        Check.True(ReferenceEquals(saved,LocalAssetMutations.PlanChange(account,saved,[],LocalDungeonCompletionRewardRules.Grants(plan),new(Gold:free.Gold),receipt)));
     }
 
     private static async Task PartyTransactions()
