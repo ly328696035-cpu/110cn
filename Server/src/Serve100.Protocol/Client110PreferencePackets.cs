@@ -254,7 +254,7 @@ public static class Client110PreferencePackets
     public static byte[] GuildAllMembersUnavailable() => [0, 0, 0];
 
     // Native ACK 666 (0x53ce220): result==1 -> U32(count=0), marks recent partner list initialized.
-    public static byte[] RecentFriendsEmpty() => [1, 0, 0, 0, 0];
+    public static byte[] RecentFriendsEmpty() => Client110FriendPackets.RecentPartners([]);
 
     // Native ACK 707 (0x3f9e220): result==1 -> 6x I32(count=0) empty purchase-limit tables = 25B.
     public static byte[] ShopPurchaseCountEmpty()

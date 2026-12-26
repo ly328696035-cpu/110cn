@@ -10,7 +10,7 @@ using Serve100.Protocol;
 
 namespace Serve100.Tests;
 
-internal static class LocalAuctionHostTests
+internal static partial class LocalAuctionHostTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
@@ -28,6 +28,8 @@ internal static class LocalAuctionHostTests
         yield return ("110CN B582 search refreshes the whole page once when a lot expires during storage read",()=>PageDeadline(true));
         yield return ("110CN B582 search keeps the same snapshot one second before expiry",()=>PageDeadline(false));
         yield return ("110CN auction job selector reaches name and category queries and protects quotes",JobSearch);
+        yield return ("110CN C05 search uses native job defaults and exact request layouts",JadeSearchLayout);
+        yield return ("110CN C05 search checks minimum jade power before quotes and recovers after rejection",JadeSearchQuotes);
         yield return ("110CN auction quotes match frozen item keys, grade, upgrade, forge and changed options",FilteredQuotes);
         yield return ("110CN B581 110CN category price floor prevents a mismatched index row from receiving a quote",()=>SearchPrice(true));
         yield return ("110CN B581 110CN equal price bounds compare unit price on a two item lot",()=>SearchPrice(false));
@@ -615,7 +617,7 @@ internal static class LocalAuctionHostTests
         public readonly List<WirePacket> Replies=[];
         private readonly Dictionary<RouteKey,IFrameHandler> _routes;
         public LocalAuctionListing Lot=>Store.Owners[2].Account.Characters.Single().Gameplay.Auction.Listings.Single();
-        public AuctionWindow(int listingAge=0)
+        public AuctionWindow(int listingAge=0,ILocalAuctionCatalog? catalog=null)
         {
             long now=Clock.Current.ToUnixTimeSeconds();
             Store=new ExpiryStore(now);
@@ -638,7 +640,7 @@ internal static class LocalAuctionHostTests
                 Replies.Add(PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient));
                 return ValueTask.CompletedTask;
             },(_,_)=>ValueTask.CompletedTask);
-            _routes=new LocalAuctionModule(Store,Store,new Catalog(),Clock).Routes([]).ToDictionary();
+            _routes=new LocalAuctionModule(Store,Store,catalog??new Catalog(),Clock).Routes([]).ToDictionary();
         }
         public Task<string> Search(ushort sequence=1,RouteContext? context=null)
             =>Send(186,new PacketWriter().U8(1).I32(0).U8(0).U8(31).U8(1).U16(0).I32(2681725).Bytes(),sequence,context);

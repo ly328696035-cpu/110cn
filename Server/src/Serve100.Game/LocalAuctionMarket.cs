@@ -14,8 +14,11 @@ public sealed record LocalAuctionMarketState(ImmutableArray<LocalAuctionSale> Sa
 {
     public static LocalAuctionMarketState Empty {get;}=new([],[]);
 }
+// Only the sold item and fill facts cross the boundary to the public market display.
+public sealed record LocalAuctionHistoryRow(LocalItemAsset Item,long OccurredAt,long UnitPrice);
 public interface ILocalAuctionMarketStore
 {
+    Task<ImmutableArray<LocalAuctionHistoryRow>> ReadAuctionHistoryAsync(LocalAuctionSearchPlan plan,long now,CancellationToken token);
     Task<LocalAuctionMarketSnapshot> ReadAuctionMarketAsync(uint itemId,byte subtype,CancellationToken token);
 }
 public sealed record LocalAuctionMarketSnapshot(ImmutableArray<LocalAuctionSale> Sales,ImmutableArray<LocalAuctionDailyPrice> Daily);

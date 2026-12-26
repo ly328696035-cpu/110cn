@@ -422,7 +422,7 @@ internal static class Client110GameplayRoutes
 
         var auction110 = services.GetService<LocalAuctionModule>();
         if (auction110 is not null)
-            builder.AddRangeUnique(auction110.CommandRoutes(), "LocalAuction");
+            builder.AddRangeUnique(auction110.CommandRoutes(client110: true), "LocalAuction");
 
         builder.AddRangeUnique(LocalClientReportModule.Routes(), "LocalClientReport");
         builder.AddRangeUnique(LocalClient100HandshakeModule.HandshakeRoutes(), "LocalClient100Handshake");
@@ -430,7 +430,8 @@ internal static class Client110GameplayRoutes
             Client110BridgeModule.Routes(
                 includeUdpReport: raidDelivery110 is null,
                 includeGuildMembersFallback: false,
-                includeBakalCombatReport: false),
+                includeBakalCombatReport: false,
+                recentPartners: services.GetService<MySqlStateStore>()),
             "Client110Bridge");
         builder.AddRangeUnique(new Client110TrainingRoomModule().Routes(), "Client110TrainingRoom");
         var dnlStore110 = services.GetService<IClient110DungeonAndLifeStore>();

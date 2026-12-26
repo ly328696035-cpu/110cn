@@ -185,6 +185,21 @@ internal static partial class LocalPartyDungeonStoreTests
             foreach (var p in players)
             {
                 var cold = fixture.Cold();
+                var saved = await cold.ReadLocalEntryAsync(p.Account.OwnerGuid, p.Account.Epoch, fixture.Token);
+                var history = saved.Selected!.Gameplay.Client110RecentPartners ?? [];
+                Check.Equal(expected, history.Length);
+                var partners = await cold.ReadRecentPartnersAsync(saved, fixture.Token);
+                Check.Equal(expected, partners.Count);
+                if (expected == 1)
+                {
+                    var other = players.Single(other => other != p);
+                    var identity = LocalClient110FriendIdentity.From(1, other.Account, other.Account.Selected!);
+                    Check.Equal(identity, history.Single().Identity);
+                    Check.Equal(dungeonId, history.Single().Dungeon);
+                    Check.Equal(identity, partners.Single().Identity);
+                    Check.Equal(other.Account.Selected!.Name, partners.Single().Name);
+                    Check.Equal(history.Single(), p.Account.Selected!.Gameplay.Client110RecentPartners!.Value.Single());
+                }
                 var checkIn = await cold.ReadClient110AttendanceEventsAsync(p.Account, fixture.Token);
                 Check.Equal(expected, checkIn?.Weekly2208.DungeonClearCount ?? 0);
                 var state = (await cold.ReadClient110ChnWeeklyMissionAsync(p.Account, fixture.Token))!.FindCharacter(p.Identity.Character)!;

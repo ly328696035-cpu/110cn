@@ -64,14 +64,20 @@ public static class LocalWeiyangEntryRules
         foreach(var row in assets.Items.Where(r=>LocalWeiyangAssetRules.Worn(r)&&r.Slot!=LocalWeiyangAssetRules.RealWear))
         {
             LocalWeiyangAssetRules.ValidateState(row);
-            foreach(var option in row.Attributes.WeiyangOdd!.EnumerateOptions())
-            {
-                if(!LocalWeiyangOddNativeTypes.TryGetKey(option.TypeId,out string key))
-                    throw new InvalidDataException("Worn virtual odd option is unknown");
-                string slot=option.MountingId switch{1=>"[virtual_red]",2=>"[virtual_blue]",3=>"[virtual_green]",_=>throw new InvalidDataException("Worn virtual odd mounting is invalid")};
-                var definition=catalog.GetOption(key,slot)??throw new InvalidDataException("Worn virtual odd option has no prepared definition");
-                total=checked(total+LocalWeiyangOddNativeTypes.GetVirtualOddPower(definition,option.Value));
-            }
+            total=checked(total+VirtualOddPower(row.Attributes.WeiyangOdd!,catalog));
+        }
+        return total;
+    }
+    public static int VirtualOddPower(LocalWeiyangOddState state,ILocalWeiyangOddCatalog catalog)
+    {
+        int total=0;
+        foreach(var option in state.EnumerateOptions())
+        {
+            if(!LocalWeiyangOddNativeTypes.TryGetKey(option.TypeId,out string key))
+                throw new InvalidDataException("Virtual odd option is unknown");
+            string slot=option.MountingId switch{1=>"[virtual_red]",2=>"[virtual_blue]",3=>"[virtual_green]",_=>throw new InvalidDataException("Virtual odd mounting is invalid")};
+            var definition=catalog.GetOption(key,slot)??throw new InvalidDataException("Virtual odd option has no prepared definition");
+            total=checked(total+LocalWeiyangOddNativeTypes.GetVirtualOddPower(definition,option.Value));
         }
         return total;
     }

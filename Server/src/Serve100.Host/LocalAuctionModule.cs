@@ -17,10 +17,13 @@ public sealed partial class LocalAuctionModule(ILocalAuctionStore auctions,ILoca
             ?new(route.Key,new StateHandler(route.Value)):route;
         foreach(var route in CommandRoutes())yield return route;
     }
-    public IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> CommandRoutes()
+    public IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> CommandRoutes(bool client110=false)
     {
         foreach(ushort opcode in new ushort[]{182,183,184,185,186,187,188,189,334})
             yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Handler(this));
+        if(client110)
+            foreach(ushort opcode in new ushort[]{Client110MarketPackets.ByItem,Client110MarketPackets.ByCategory})
+                yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Handler(this));
     }
     private sealed record Publication(LocalSocialParticipant Participant,LocalAuctionActions? Replay=null,LocalAuctionQuotes? Quotes=null) : IModuleOutcome
     {
@@ -56,7 +59,7 @@ public sealed partial class LocalAuctionModule(ILocalAuctionStore auctions,ILoca
     }
     private async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
     {
-        LocalSocialOwners? owners=null;bool commitInvoked=false,sendingSuccess=false;byte subtype=packet.Opcode==334?(byte)0:packet.Body.Length>0&&packet.Body[0]<=1?packet.Body[0]:(byte)0;
+        LocalSocialOwners? owners=null;bool commitInvoked=false,sendingSuccess=false;byte subtype=packet.Opcode is 334 or Client110MarketPackets.ByItem or Client110MarketPackets.ByCategory?(byte)0:packet.Body.Length>0&&packet.Body[0]<=1?packet.Body[0]:(byte)0;
         var action=new LocalAuctionAction(packet.Opcode,packet.Sequence,Convert.ToHexString(packet.Body)){NativeRequestPosition=context.NativeRequestPosition};
         try
         {
@@ -186,6 +189,21 @@ public sealed partial class LocalAuctionModule(ILocalAuctionStore auctions,ILoca
             byte[] reply;byte[]? priceChat=null;ushort replyOpcode=packet.Opcode;LocalAuctionQuotes? nextQuotes=null;
             switch(packet.Opcode)
             {
+                case Client110MarketPackets.ByItem or Client110MarketPackets.ByCategory:
+                {
+                    if(!context.Client110Bridge||auctions is not ILocalAuctionMarketStore market)
+                        throw new InvalidDataException("110CN auction market is unavailable");
+                    var wire=Client110MarketPackets.Read(packet.Opcode,packet.Body);
+                    var query=new LocalAuctionQuery(0,0,wire.Category,wire.Rarity,wire.MinimumLevel,wire.MaximumLevel)
+                    {
+                        Client110=true,ItemIds=wire.TemplateIds.ToImmutableArray(),
+                        MinimumPrice=wire.MinimumPrice,MaximumPrice=wire.MaximumPrice
+                    };
+                    var history=await market.ReadAuctionHistoryAsync(LocalAuctionQueryRules.Prepare(query,catalog),Now,token);
+                    reply=Client110MarketPackets.Reply(history.Select(row=>
+                        new Client110MarketEntry(AuctionItemView(row.Item),checked((uint)row.OccurredAt),checked((int)row.UnitPrice))).ToArray());
+                    break;
+                }
                 case 186:case 187:
                 {
                     if(context.NativeRequestIsNew==false)
@@ -197,7 +215,7 @@ public sealed partial class LocalAuctionModule(ILocalAuctionStore auctions,ILoca
                     bool unsupportedTail=context.Client110Bridge
                         ?HasUnsupportedClient110RawTail(wire.RawTail48)
                         :wire.RawTail48.Any(v=>v!=0);
-                    if(wire.AdvancedFilter164.Any(v=>v!=0)||unsupportedExtra||unsupportedTail)
+                    if(wire.HasUnsupportedAdvancedFilter||unsupportedExtra||unsupportedTail)
                         throw new InvalidDataException("This auction selector requires unsupported advanced item attributes");
                     var query=new LocalAuctionQuery(subtype,wire.Offset,wire.Category,
                         wire.Filters.Length==5?wire.Filters[0]:(byte)8,wire.Filters.Length==5?wire.Filters[3]:(byte)0,
@@ -205,7 +223,8 @@ public sealed partial class LocalAuctionModule(ILocalAuctionStore auctions,ILoca
                         wire.ExtraFlags3.Length>0?wire.ExtraFlags3[0]:(byte)0,
                         wire.ExtraFlags3.Length>0&&wire.ExtraFlags3[1]!=0?wire.ExtraFlags3[1]:(byte)31)
                         {ItemIds=wire.Keys.Select(k=>checked((uint)k.TemplateId)).ToImmutableArray(),OptionKeys=wire.Options.ToImmutableArray(),
-                            Client110=context.Client110Bridge,JobFilter=wire.JobFilter,MinimumPrice=wire.MinPrice,MaximumPrice=wire.MaxPrice};
+                            Client110=context.Client110Bridge,JobFilter=wire.JobFilter,MinimumPrice=wire.MinPrice,MaximumPrice=wire.MaxPrice,
+                            MinimumOddPower=wire.MinimumOddPower};
                     var plan=LocalAuctionQueryRules.Prepare(query,catalog);long now=Now;
                     var result=await auctions.ReadAuctionPageAsync(plan,now,token);
                     long issuedAt=Now;
@@ -275,7 +294,8 @@ public sealed partial class LocalAuctionModule(ILocalAuctionStore auctions,ILoca
             var (code,notice)=FailureFeedback(packet.Opcode,reason);
             // The gold-dialog dispatch table has no message for generic error 0x99.
             if(subtype==1&&code==0x99&&notice is null)notice="金币寄售操作失败，请刷新后重试。";
-            var body=packet.Opcode==334?LocalAuctionPackets.PartialRejected(code):LocalAuctionPackets.Rejected(subtype,code);
+            var body=packet.Opcode is 334 or Client110MarketPackets.ByItem or Client110MarketPackets.ByCategory
+                ?LocalAuctionPackets.PartialRejected(code):LocalAuctionPackets.Rejected(subtype,code);
             var ack=Frame(1,packet.Opcode==187?(ushort)186:packet.Opcode,packet.Sequence,body);
             await Send(context,notice is null?[ack]:[ack,Frame(0,LocalServerNoticePackets.Opcode,packet.Sequence,
                 LocalServerNoticePackets.Announcement(notice))],token);

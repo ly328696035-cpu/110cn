@@ -13,6 +13,7 @@ internal static partial class LocalAuctionMySqlTests
         yield return("Auction MySQL shared crystal sale cancel and expiry conserve both account stacks and revisions",SharedCrystals);
         yield return("Auction MySQL expiry pages select only due active IDs across seller and cursor boundaries",ExpiryPages);
         yield return("110CN auction MySQL filters jobs before counting and paging old and new equipment",JobPages);
+        yield return("110CN C05 search MySQL filters virtual jade power before counting and paging",JadePowerPages);
         yield return("Auction MySQL fixed pages match all legacy filters and bound returned price samples",SearchPages);
         yield return("Auction MySQL count page and price samples retain one snapshot during a concurrent sale",SearchSnapshot);
         foreach(int version in new[]{5,6,7})
@@ -235,10 +236,10 @@ internal static partial class LocalAuctionMySqlTests
         async Task Sql(string sql)
         {await using var db=await database.Factory.OpenAsync(token);using var command=db.CreateCommand();command.CommandText=sql;await command.ExecuteNonQueryAsync(token);}
     }
-    private static async Task<LocalSocialParticipant> Create(MySqlStateStore store,string identity,string name,long gold,long cera,LocalAssetGrant? seedItem,CancellationToken token)
+    internal static async Task<LocalSocialParticipant> Create(MySqlStateStore store,string identity,string name,long gold,long cera,LocalAssetGrant? seedItem,CancellationToken token,Guid? owner=null)
     {
             LocalAccountSnapshot account;
-            using(var login=await store.PrepareLoginAsync(Guid.NewGuid(),identity,token)){login.Commit();account=login.Proposed;}
+            using(var login=await store.PrepareLoginAsync(owner??Guid.NewGuid(),identity,token)){login.Commit();account=login.Proposed;}
             using(var roster=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.CharacterList},false,token)){roster.Commit();account=roster.Proposed;}
             using(var create=await store.PrepareCreateAsync(account,name,new(0,new(ImmutableDictionary<string,long>.Empty.Add("inventory_limit",100000)),new string('A',64)),1,token)){create.Commit();account=create.Proposed;}
             using(var select=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.TownReady,Selected=account.Characters.Single()},false,token)){select.Commit();account=select.Proposed;}

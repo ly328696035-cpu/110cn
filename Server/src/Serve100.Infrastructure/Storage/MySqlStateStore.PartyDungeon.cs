@@ -91,7 +91,9 @@ internal sealed partial class MySqlStateStore : ILocalPartyDungeonStore
                 // owner/epoch/revision and exact asset fences, receipt bytes,
                 // fatigue Battle Pass events and stored-fact verification. The
                 // outer prepared handle exclusively owns this transaction.
-                var prepared=await PrepareGameplayChangeCore(member.Expected,member.Before,member.Character,
+                var character = _client110PartyEnabled
+                    ? Client110RecentPartnerRules.RecordClear(member.Character, hope, clearTime) : member.Character;
+                var prepared=await PrepareGameplayChangeCore(member.Expected,member.Before,character,
                     member.Assets,null,token,sharedWrite:write,battlePassCombat:shared?.BattlePassCombat,petGrowth:shared?.PetGrowth,partyEventAt:clearTime,
                     weiyangProof:weiyangAdmission?.Invoke(index),settlementRun:shared?.NextRun);
                 proposed.Add(new(prepared.ProposedAccount,prepared.ProposedAssets)

@@ -64,9 +64,27 @@ internal sealed partial class MySqlStateStore
                     query.Parameters.AddWithValue($"@options{i}",JsonSerializer.Serialize(plan.OptionIds[i]));
                 }
             }
-            // Keep the matched rows narrow even for a job-filtered search.
-            // Fetch the returned payloads and character names only for the final page.
-            query.CommandText="""
+            // Fetch full payloads and character names only for the final page.
+            int total=0;
+            if(plan.Query.MinimumOddPower>0)
+            {
+                var pageIds=await ReadJadePageIdsAsync(query,source,plan,token);
+                total=pageIds.Total;
+                if(pageIds.Ids.Count==0){await tx.CommitAsync(token);return new(total,[],[]);}
+                query.Parameters.Clear();
+                query.Parameters.AddWithValue("@ids",JsonSerializer.Serialize(pageIds.Ids));
+                query.Parameters.AddWithValue("@total",total);
+                query.CommandText="""
+                    SELECT @total,c.account,c.id,c.name,l.payload
+                    FROM JSON_TABLE(@ids,'$[*]' COLUMNS(listing_id BIGINT PATH '$')) AS p
+                    JOIN local_auction_active_index l ON l.listing_id=p.listing_id
+                    JOIN local_entry_characters c ON c.id=l.character_id
+                    ORDER BY l.unit_price,l.listing_id
+                    """;
+            }
+            else
+            {
+                query.CommandText="""
                 WITH search_matches AS (
                     SELECT l.listing_id,l.unit_price,COUNT(*) OVER () AS total_count
                 """+" "+source+"""
@@ -78,8 +96,9 @@ internal sealed partial class MySqlStateStore
                 LEFT JOIN local_entry_characters c ON c.id=l.character_id
                 ORDER BY p.unit_price,p.listing_id
                 """;
-            query.Parameters.AddWithValue("@limit",LocalAuctionQueryRules.PageSize);query.Parameters.AddWithValue("@offset",plan.Query.Offset);
-            int total=0;var listings=ImmutableArray.CreateBuilder<LocalAuctionListingView>();
+                query.Parameters.AddWithValue("@limit",LocalAuctionQueryRules.PageSize);query.Parameters.AddWithValue("@offset",plan.Query.Offset);
+            }
+            var listings=ImmutableArray.CreateBuilder<LocalAuctionListingView>();
             await using(var reader=await query.ExecuteReaderAsync(token))
             {
                 while(await reader.ReadAsync(token))
@@ -97,6 +116,33 @@ internal sealed partial class MySqlStateStore
             await tx.CommitAsync(token);return new(total,page,sales);
         }
         catch(MySqlException error){token.ThrowIfCancellationRequested();throw new LocalEntryPersistenceException("AuctionSearch",error);}
+    }
+
+    private static async Task<(int Total,List<long> Ids)> ReadJadePageIdsAsync(MySqlCommand query,string source,
+        LocalAuctionSearchPlan plan,CancellationToken token)
+    {
+        // Power depends on the prepared per-color PVF definitions. Stream just
+        // the four saved options and ID in index order, retaining at most one
+        // page. The final payload lookup stays in the same read-only snapshot.
+        query.CommandText="SELECT l.listing_id,JSON_EXTRACT(CONVERT(l.payload USING utf8mb4),'$.Item.Attributes.WeiyangOdd') "
+            +source+"""
+             AND JSON_EXTRACT(CONVERT(l.payload USING utf8mb4),'$.Item.Template.Kind')=@jadeKind
+             AND JSON_EXTRACT(CONVERT(l.payload USING utf8mb4),'$.Item.Template.Weiyang.NativeSubType')=1
+             ORDER BY l.unit_price,l.listing_id
+            """;
+        query.Parameters.AddWithValue("@jadeKind",(int)LocalItemKind.WeiyangOdd);
+        var ids=new List<long>(LocalAuctionQueryRules.PageSize);
+        int total=0;
+        await using var reader=await query.ExecuteReaderAsync(token);
+        while(await reader.ReadAsync(token))
+        {
+            var odd=JsonSerializer.Deserialize<LocalWeiyangOddState>(reader.GetString(1))
+                ??throw new InvalidDataException("Auction jade options are absent");
+            if(!LocalAuctionQueryRules.MatchesOddPower(plan.Query,odd,plan.OddCatalog))continue;
+            if(total>=plan.Query.Offset&&ids.Count<LocalAuctionQueryRules.PageSize)ids.Add(reader.GetInt64(0));
+            total=checked(total+1);
+        }
+        return(total,ids);
     }
 
     private static async Task<ImmutableArray<LocalAuctionSale>> ReadAuctionPageSalesAsync(MySqlConnection db,MySqlTransaction tx,

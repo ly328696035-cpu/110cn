@@ -5,6 +5,8 @@ namespace Serve100.Protocol;
 public sealed record Client110FriendRow(byte Server, ushort ChannelNo, string Name, byte Level, uint Job,
     byte GrowType, byte Status, bool IsOfflineMode = false);
 public sealed record Client110FriendRequest(byte Server, string Name);
+public sealed record Client110RecentPartnerRow(byte Server, ushort ChannelNo, string Name, byte Level,
+    uint Job, byte GrowType, uint Dungeon, uint ClearedAt);
 
 public static class Client110FriendPackets
 {
@@ -14,6 +16,29 @@ public static class Client110FriendPackets
     public const int MaximumNameBytes = 19;
     public const int MaximumRows = 64;
     private static readonly Encoding NameEncoding = CreateNameEncoding();
+
+    public static void ReadRecentPartners(ReadOnlySpan<byte> body)
+    {
+        var reader = new PacketReader(body);
+        reader.End();
+    }
+
+    // ACK666: 0x53ce220 -> 0x3ec7030 -> 0x3ec79d0. The final menu flag is
+    // false for ordinary contacts (0x55f2798); it is independent of presence.
+    public static byte[] RecentPartners(IReadOnlyList<Client110RecentPartnerRow> rows)
+    {
+        if (rows.Count > MaximumRows)
+            throw new ProtocolException("Too many recent 110CN partners");
+        var writer = new PacketWriter().U8(1).U32((uint)rows.Count);
+        foreach (var row in rows)
+        {
+            if (row.Server >= 250 || row.Level == 0 || row.Dungeon == 0)
+                throw new ProtocolException("Invalid recent 110CN partner");
+            writer.U8(row.Server).U16(row.ChannelNo).Block(EncodeName(row.Name))
+                .U8(row.Level).U32(row.Job).U8(row.GrowType).U32(row.Dungeon).U32(row.ClearedAt).U8(0);
+        }
+        return writer.Bytes();
+    }
 
     public static Client110FriendRequest ReadAdd(ReadOnlySpan<byte> body)
     {

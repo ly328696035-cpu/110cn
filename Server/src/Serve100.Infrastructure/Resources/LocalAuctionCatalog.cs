@@ -15,8 +15,10 @@ public sealed partial class LocalAuctionCatalog : ILocalAuctionCatalog
     private readonly Lazy<ImmutableDictionary<uint,long>> _gold;
     private readonly Lazy<ImmutableDictionary<uint,LocalAuctionItemInfo>> _items;
     private readonly Lazy<ImmutableDictionary<ushort,ImmutableHashSet<byte>>> _optionCategories;
-    public LocalAuctionCatalog(PvfResourceProvider resources,LocalPlayerMailPolicy mail)
+    public ILocalWeiyangOddCatalog? OddCatalog {get;}
+    public LocalAuctionCatalog(PvfResourceProvider resources,LocalPlayerMailPolicy mail,ILocalWeiyangOddCatalog? oddCatalog=null)
     {
+        OddCatalog=oddCatalog;
         _mail=mail;_resources=new(resources);
         _gold=new(()=>ParseGoldAmounts(resources.ReadCommerceIndex("stackable").Entries));
         _items=new(()=>ParseItemInfo(resources.ReadAuctionItemInfo(),resources.BudgetPolicy.MaxCommerceTextBytes));

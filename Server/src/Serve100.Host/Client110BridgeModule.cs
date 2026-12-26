@@ -18,7 +18,8 @@ public static class Client110BridgeModule
     public static IEnumerable<KeyValuePair<RouteKey, IFrameHandler>> Routes(
         bool includeUdpReport = true,
         bool includeGuildMembersFallback = true,
-        bool includeBakalCombatReport = true)
+        bool includeBakalCombatReport = true,
+        IClient110RecentPartners? recentPartners = null)
     {
         // Live-captured auxiliary handshakes/queries audited in DNF.exe-0x140000000.mapped.bin
         if (includeUdpReport)
@@ -32,14 +33,11 @@ public static class Client110BridgeModule
         yield return Route(Client110PartyPackets.ExpandingPartyUserInfoOpcode, new ExpandingPartyUserInfoHandler());
         yield return Route(1984, new StaticAckHandler("Client110PartyPromotionUnavailable", [0, 0, 0], 0));
         yield return Route(375, new StaticAckHandler("Client110FairPvpScoreUnavailable", [0, 0, 0], 8));
-        yield return Route(666, new StaticAckHandler("Client110RecentFriendsEmpty", Client110PreferencePackets.RecentFriendsEmpty()));
+        yield return Route(Client110PreferencePackets.RecentFriendsOpcode, new Client110RecentPartnersHandler(recentPartners));
         // 110CN query online player's channel (C798) -> returns real online channel or 3B not-found ACK798.
         yield return Route(Client110PreferencePackets.RequestUserChannelOpcode, new RequestUserChannelHandler());
         // 110CN StoryDigest completion report (C1438, 0B, one-way) -> persists StoryDigestLevel for N1370 on next town entry.
         yield return Route(Client110PreferencePackets.StoryDigestUpdateOpcode, new StoryDigestUpdateHandler());
-        // 110CN auction price-history queries (0x3f6e0c0): return empty success [1, 0] cleanly.
-        yield return Route(1841, new StaticAckHandler("Client110AuctionPriceHistoryEmpty", [1, 0]));
-        yield return Route(1842, new StaticAckHandler("Client110AuctionPriceHistoryEmpty", [1, 0]));
         // 110CN DnfSynopsis read confirmation (C2078, 17B) -> persists ReadSynopses and pushes N2318 so client clears unread state.
         yield return Route(Client110PreferencePackets.SynopsisReadOpcode, new SynopsisReadHandler());
         // 110CN GrowthGuide weapon selection save (C2140, 2B, one-way) -> persists GrowthGuideWeaponSelection and pushes N2435.

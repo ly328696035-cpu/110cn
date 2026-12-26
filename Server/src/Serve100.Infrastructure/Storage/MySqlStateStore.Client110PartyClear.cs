@@ -6,10 +6,14 @@ internal sealed partial class MySqlStateStore
 {
     private Client110AttendanceEventCatalogData? _partyAttendance;
     private Client110GrowthSupportCatalogData? _activeGrowth;
+    private bool _client110PartyEnabled;
 
     internal void BindClient110PartyEvents(Client110AttendanceEventCatalogData? attendance,
         Client110GrowthSupportCatalogData? growth, Client110ChnWeeklyMissionCatalogData? weekly)
-        => (_partyAttendance, _activeGrowth, _client110WeeklyMissions) = (attendance, growth, weekly);
+    {
+        _client110PartyEnabled = true;
+        (_partyAttendance, _activeGrowth, _client110WeeklyMissions) = (attendance, growth, weekly);
+    }
 
     // The coordinator validated the same transition for the whole roster. Account
     // and character locks are already held in stable order by the outer write.

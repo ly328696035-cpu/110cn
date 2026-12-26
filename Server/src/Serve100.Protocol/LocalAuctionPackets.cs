@@ -18,6 +18,10 @@ public sealed record LocalAuctionWireSearchRequest(byte Subtype,int Offset,byte 
     public int MaxPrice { get; init; } = int.MaxValue;
     public byte[] RawTail48 { get; init; } = [];
     public byte JobFilter { get; init; } = byte.MaxValue;
+    public int MinimumOddPower { get; init; }
+    public bool HasUnsupportedAdvancedFilter=>MinimumOddPower>0
+        ?AdvancedFilter164.AsSpan(0,16).ContainsAnyExcept((byte)0)||AdvancedFilter164.AsSpan(20).ContainsAnyExcept((byte)0)
+        :AdvancedFilter164.AsSpan().ContainsAnyExcept((byte)0);
     public string Keyword { get; init; } = "";
 }
 
@@ -270,7 +274,7 @@ public static class LocalAuctionPackets
         if(opcode==SearchOpcode)
         {
             min=r.U8();max=r.U8();byte count=r.U8();category=r.U16();
-            if(count==0)throw new ProtocolException("Auction name search has no item keys");
+            if(count==0||subtype==0&&count>100)throw new ProtocolException("Auction name search has invalid key count");
             keys=new LocalAuctionWireSearchKey[count];
             for(int i=0;i<count;i++){int item=r.I32();keys[i]=new(item,subtype==0?r.I32():0);}
         }
@@ -279,34 +283,35 @@ public static class LocalAuctionPackets
             category=r.U16();filters=r.Raw(5).ToArray();min=filters[1];max=filters[2];
         }
         ushort[] options=[];byte[] extra=[],advanced=[],rawTail48=[];
-        int minPrice=0,maxPrice=int.MaxValue;
+        int minPrice=0,maxPrice=int.MaxValue,minOddPower=0;
         byte jobFilter=byte.MaxValue;
         string keyword="";
         if(subtype==0)
         {
             options=[r.U16(),r.U16(),r.U16()];
             extra=r.Raw(3).ToArray();
-            if(r.Remaining==164)
+            advanced=r.Raw(AdvancedFilterSize110).ToArray();
+            // Mode 4 (60002..60008) stores the minimum virtual jade power
+            // at +16. Other nonzero selector fields are still opaque.
+            if(category is >=60002 and <=60008)
             {
-                // Tolerate legacy 100-cap synthetic payload when testing directly.
-                advanced=r.Raw(164).ToArray();
+                minOddPower=BinaryPrimitives.ReadInt32LittleEndian(advanced.AsSpan(16,4));
+                if(minOddPower<0)throw new ProtocolException("Auction minimum jade power is invalid");
             }
-            else
+            minPrice=r.I32();
+            maxPrice=r.I32();
+            rawTail48=r.Raw(48).ToArray();
+            jobFilter=r.U8();
+            // The native job dropdown returns 99 when no job is selected.
+            if(jobFilter==99)jobFilter=byte.MaxValue;
+            _=r.U32();
+            _=r.U8();
+            if(opcode==SearchOpcode)
             {
-                advanced=r.Raw(AdvancedFilterSize110).ToArray();
-                minPrice=r.I32();
-                maxPrice=r.I32();
-                rawTail48=r.Raw(48).ToArray();
-                jobFilter=r.U8();
-                _=r.U32();
-                _=r.U8();
-                if(opcode==SearchOpcode)
-                {
-                    Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
-                    var encoding=Encoding.GetEncoding(54936,EncoderFallback.ExceptionFallback,DecoderFallback.ExceptionFallback);
-                    try{keyword=encoding.GetString(r.Block(320));}
-                    catch(DecoderFallbackException){throw new ProtocolException("Invalid 110CN auction search keyword encoding");}
-                }
+                Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+                var encoding=Encoding.GetEncoding(54936,EncoderFallback.ExceptionFallback,DecoderFallback.ExceptionFallback);
+                try{keyword=encoding.GetString(r.Block(320));}
+                catch(DecoderFallbackException){throw new ProtocolException("Invalid 110CN auction search keyword encoding");}
             }
         }
         r.End();
@@ -318,6 +323,7 @@ public static class LocalAuctionPackets
             MaxPrice=maxPrice==0?int.MaxValue:maxPrice,
             RawTail48=rawTail48,
             JobFilter=jobFilter,
+            MinimumOddPower=minOddPower,
             Keyword=keyword
         };
     }
