@@ -657,22 +657,19 @@ public static partial class Client110BakalRaidModule
                 }
 
                 outbound.Add((Client110BakalRaidPackets.DungeonStatesNoticeOpcode, BuildDungeonStatesN572(raid)));
-                CompleteRaidAndOpenAuctionLocked(raid, outbound, waitForEndingMovie: _options.EventDrivenEndingEnabled);
+                PlanRaidClearLocked(raid, outbound, waitForEndingMovie: _options.EventDrivenEndingEnabled);
 
                 clearedWireRaidId = raid.WireRaidId;
                 memberSessions = raid.Members.Select(m => m.SessionId).ToList();
                 // 触发 C42 的当前成员刚刚由内层退图模块发出了 N23+N24，尚未发送 C35 落地营地 Stage==3，
                 // 必须同步登记 PendingClearResultReplaySessions，确保其落地营地首个 C35 必弹翻牌界面。
-                if (_options.EventDrivenEndingEnabled)
-                {
-                    if (IsEndingCampLocation(context.Session.Snapshot))
-                        MarkEndingCampReturnSent(context);
-                }
-                else
-                {
+                if (!_options.EventDrivenEndingEnabled)
                     raid.PendingClearResultReplaySessions.Add(context.Session.Id);
-                }
             }
+
+            if (!await IssueRaidClearAsync(clearedWireRaidId, context)) return false;
+            if (_options.EventDrivenEndingEnabled && IsEndingCampLocation(context.Session.Snapshot))
+                MarkEndingCampReturnSent(context);
 
             // 若触发者在非主营地区域（如待机室），确保其落点对齐主营地 Area 2
             var selfPos = context.Session.Snapshot.Get<LocalChannelState>()?.Position;

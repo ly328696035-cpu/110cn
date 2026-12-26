@@ -91,14 +91,15 @@ public static partial class Client110BakalRaidModule
                 foreach (var party in raid.Parties)
                     if (party.ActiveDungeonId == BakalFinalStrikeDungeonId)
                         party.ActiveDungeonId = 0;
-                CompleteRaidAndOpenAuctionLocked(raid,
+                var plan = PlanRaidClearLocked(raid,
                     [
                         (Client110BakalRaidPackets.DungeonStatesNoticeOpcode, BuildDungeonStatesN572(raid)),
                         (Client110BakalRaidPackets.RaidChangedNoticeOpcode,
                             Client110BakalRaidPackets.RaidChanged110Members(raid.WireRaidId, BuildMembers110(raid)))
                     ], waitForEndingMovie: true);
-                raid.CardCompletion!.InRoomEndingRecipients.UnionWith(recipients);
+                plan.Completion!.InRoomEndingRecipients.UnionWith(recipients);
             }
+            if (!await IssueRaidClearAsync(wireRaidId, reference)) return;
             // Completing the raid cancels the preceding presentation timer's token.
             await RecordAuctionDiagnosticAsync(reference, "Client110BakalLastStrikeBannerDue", $"raid={wireRaidId}; readyDelayMs=21260");
             await NotifyRaidClearedMembersAsync(reference, 0, wireRaidId, memberSessionsOverride: null, CancellationToken.None);

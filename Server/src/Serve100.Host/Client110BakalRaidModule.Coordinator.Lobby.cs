@@ -123,7 +123,7 @@ public static partial class Client110BakalRaidModule
                 ushort index = _nextRaidIndex;
                 _nextRaidIndex = index == ushort.MaxValue ? (ushort)1 : (ushort)(index + 1);
                 uint candidate = LocalRaidPackets.ComposeId(index, channel, serverGroup);
-                if (!_raidsByWireId.ContainsKey(candidate))
+                if (!_raidsByWireId.ContainsKey(candidate) && !_settlements.ContainsKey(candidate))
                     return candidate;
             }
             return 0;

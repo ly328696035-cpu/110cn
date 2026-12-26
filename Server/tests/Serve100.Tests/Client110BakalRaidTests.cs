@@ -98,6 +98,14 @@ public static partial class Client110BakalRaidTests
             BakalStrictGatesAndNonBakalPassThrough);
         yield return ("110CN Bakal Raid flip and auction rewards persist via system mail, push 188B N97+N99 idempotently and claim via C95",
             () => BakalFlipAndAuctionRewardsPersistViaSystemMailAndPush188N97());
+        yield return ("110CN Bakal durable flip signs the batch before results and waits for the presentation",
+            () => DurableFlip(FlipFault.None));
+        yield return ("110CN Bakal durable flip rolls back before issue and resumes the same batch",
+            () => DurableFlip(FlipFault.BeforeCommit));
+        yield return ("110CN Bakal durable flip replays a lost issue reply and recovers on a cold town login",
+            () => DurableFlip(FlipFault.LostReply));
+        yield return ("110CN Bakal durable flip survives a restart immediately after an uncertain commit",
+            () => DurableFlip(FlipFault.LostReplyThenRestart));
         yield return ("110CN Bakal keeps earned flip rewards when the raid ends while the presentation is pending",
             () => BakalFlipAndAuctionRewardsPersistViaSystemMailAndPush188N97(disbandDuringPresentation: true));
         yield return ("110CN Bakal Raid full pipeline unlocks open-events/quests, syncs camp position on start/warp, and clears dungeon back to camp",
@@ -788,9 +796,10 @@ public static partial class Client110BakalRaidTests
         Client110BakalRaidModule.Client110BakalRaidCoordinator coordinator,
         byte level = 110,
         Func<WirePacket, RouteContext, ValueTask<RouteResult>>? innerFallback = null,
-        Action<WirePacket>? observeOutbound = null)
+        Action<WirePacket>? observeOutbound = null,
+        ICommandExecutor? executor = null)
     {
-        var session = new GameSession(64, new SeedExecutor());
+        var session = new GameSession(64, executor ?? new SeedExecutor());
         var stats = new LocalCharacterStats(new Dictionary<string, long>
         {
             ["hp_max"] = 10000, ["mp_max"] = 8000, ["strength"] = 500, ["vitality"] = 500,
@@ -1131,7 +1140,7 @@ public static partial class Client110BakalRaidTests
         public void RequireNpc(LocalCharacter character, uint npc) => throw new InvalidDataException("Unused");
     }
 
-    internal sealed class InMemoryBakalMailStore : ILocalEntryStore, ILocalAssetsStore
+    internal class InMemoryBakalMailStore : ILocalEntryStore, ILocalAssetsStore
     {
         private readonly Dictionary<ushort, LocalAssetsSnapshot> _assetsByChar = [];
         public LocalAccountSnapshot Account { get; private set; } = null!;

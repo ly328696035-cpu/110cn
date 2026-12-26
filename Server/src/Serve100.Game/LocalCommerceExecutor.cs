@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Collections.Immutable;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace Serve100.Game;
 
@@ -75,6 +76,41 @@ public sealed record LocalSystemMailCommand(string DeliveryKey,LocalSystemMailDr
     public LocalCommerceOwnerScope? ExpectedScope { get; init; }
     public Client110PendingMail? PendingMail { get; init; }
     public LocalBakalQuestClear? BakalClear { get; init; }
+
+    public bool MatchesPending(LocalAccountSnapshot account)
+        => PendingMail is { } row && ExpectedScope is { } scope
+            && scope.Account == account.Account && scope.Owner == account.OwnerGuid && scope.Epoch == account.Epoch
+            && scope.CharacterId == account.Selected?.Id && row.Account == scope.Account && row.CharacterId == scope.CharacterId
+            && row.DeliveryKey == DeliveryKey && row.PreferDirectBag == PreferDirectBag && row.Draft == Draft
+            && row.BakalClear == BakalClear;
+
+    internal string DirectRewardInput()
+        => JsonSerializer.Serialize(new { Draft.Gold, Items = Draft.Attachments.Select(g => new { g.Template.TemplateId, g.Count }) });
+
+    internal string DirectRewardResult(List<(uint TemplateId, uint Count, long Deadline)>? expired)
+    {
+        if (expired is null) return BakalClear is null ? "{}" : JsonSerializer.Serialize(BakalClear);
+        // Existing quest receipts have the clear fields at the root. Keep them
+        // there even if a weekly reward expired while the owner was offline.
+        var result = BakalClear is null ? new JsonObject() : JsonSerializer.SerializeToNode(BakalClear)!.AsObject();
+        result["Expired"] = JsonSerializer.SerializeToNode(expired.Select(x => new { x.TemplateId, x.Count, x.Deadline }));
+        return result.ToJsonString();
+    }
+
+    public bool MatchesDirectReceipt(LocalRewardReceipt receipt, bool replay)
+    {
+        if (receipt.Key != $"direct-reward:{DeliveryKey}" ||
+            (!(replay && receipt.Input == "{}") && receipt.Input != DirectRewardInput()))
+            return false;
+        if (BakalClear is null) return true;
+        try
+        {
+            if (JsonNode.Parse(receipt.Result) is not JsonObject result) return false;
+            result.Remove("Expired");
+            return JsonNode.DeepEquals(result, JsonSerializer.SerializeToNode(BakalClear));
+        }
+        catch (JsonException error) { throw new InvalidDataException("Malformed Bakal reward receipt", error); }
+    }
 }
 public sealed record LocalGoldDebitCommand(string DeliveryKey,uint Amount,string Reason="") : LocalCommerceCommand(0)
 {
@@ -228,8 +264,6 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
 {
     private readonly TimeProvider _time=timeProvider??TimeProvider.System;
     // Retry can rebuild acquisition timestamps and option rolls. Compare the promised reward, not the generated core.
-    private static string DirectRewardInput(LocalSystemMailDraft draft)
-        =>JsonSerializer.Serialize(new { draft.Gold, Items=draft.Attachments.Select(g=>new { g.Template.TemplateId,g.Count }) });
     private static string GoldDebitReceiptKey(string deliveryKey) => $"gold-debit:{deliveryKey}";
     private static string GoldDebitInput(uint amount)=>JsonSerializer.Serialize(new { Amount=amount });
     private static bool MatchesAmount(LocalRewardReceipt receipt,uint amount)
@@ -984,15 +1018,12 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     var mailbox=LocalMailboxRules.ChangeVisible(character.Gameplay.Mailbox,change.Ids,change.State,checked((uint)nowUnixSeconds));
                     nextCharacter=character with {Gameplay=character.Gameplay with {Mailbox=mailbox}};status=LocalCommerceStatus.MailChanged;break;
                 case LocalSystemMailCommand delivery:
-                    if (delivery.PendingMail is { } pending &&
-                        (delivery.ExpectedScope is null || !Client110PendingMail.Ready(context.Snapshot, context.SessionId)
-                            || pending.Account != account.Account || pending.CharacterId != character.Id
-                            || pending.DeliveryKey != delivery.DeliveryKey || pending.PreferDirectBag != delivery.PreferDirectBag
-                            || pending.Draft != delivery.Draft))
+                    if (delivery.PendingMail is not null &&
+                        (!Client110PendingMail.Ready(context.Snapshot, context.SessionId) || !delivery.MatchesPending(account)))
                         return Failure(LocalCommerceStatus.LeaseLost, "Pending reward recipient or input changed");
                     if (delivery.BakalClear is { } bakal)
                     {
-                        if (!delivery.PreferDirectBag || delivery.ExpectedScope is null || delivery.PendingMail is not null || delivery.Draft.Gold != 0)
+                        if (!delivery.PreferDirectBag || delivery.ExpectedScope is null || delivery.Draft.Gold != 0)
                             throw new InvalidDataException("Bakal progress requires the scoped raid flip delivery");
                         bakal.Validate(character.Id, delivery.DeliveryKey);
                     }
@@ -1000,8 +1031,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     if(before.Receipts.TryGetValue(directReceiptKey,out var direct))
                     {
                         if(delivery.Draft.Attachments.IsDefault||delivery.Draft.Attachments.Length>100
-                            ||direct.Input!="{}"&&direct.Input!=DirectRewardInput(delivery.Draft)
-                            ||delivery.BakalClear is not null&&direct.Result!=JsonSerializer.Serialize(delivery.BakalClear))
+                            ||!delivery.MatchesDirectReceipt(direct, replay: true))
                             throw new InvalidDataException("Delivery key belongs to a different direct reward");
                         long priorMail=character.Gameplay.Mailbox.DeliveryReceipts.GetValueOrDefault(delivery.DeliveryKey)?.MailId??0;
                         return new("LocalCommerce",new LocalCommerceOutcome(LocalCommerceStatus.MailDelivered,account,before,MailId:priorMail));
@@ -1073,16 +1103,10 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     }
                     (currentAssets,contractGrant)=LocalContractActivation.ActivateNewInventoryContracts(before,currentAssets,clock?.Invoke()??DateTimeOffset.UtcNow);
                     // Even complete overflow needs the original request, independent of regenerated attachment timestamps.
-                    string deliveredResult=expiredRewards is null?"{}":JsonSerializer.Serialize(new
-                    {
-                        Expired=expiredRewards.Select(x=>new { x.TemplateId,x.Count,x.Deadline })
-                    });
                     if (delivery.BakalClear is { } clear)
-                    {
                         nextCharacter = LocalBakalQuestRules.Apply(nextCharacter, clear);
-                        deliveredResult = JsonSerializer.Serialize(clear);
-                    }
-                    currentAssets=LocalReceiptChanges.Add(currentAssets,new(directReceiptKey,DirectRewardInput(delivery.Draft),deliveredResult));
+                    currentAssets=LocalReceiptChanges.Add(currentAssets,new(directReceiptKey,delivery.DirectRewardInput(),
+                        delivery.DirectRewardResult(expiredRewards)));
                     next=currentAssets;status=LocalCommerceStatus.MailDelivered;break;
                 case LocalGoldDebitCommand goldDebit:
                     if(string.IsNullOrWhiteSpace(goldDebit.DeliveryKey)||goldDebit.DeliveryKey.Length>200

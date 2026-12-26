@@ -1057,6 +1057,7 @@ internal static class Program
                 .Concat(Group(nameof(Client110BakalRound2BattleTests),Client110BakalRound2BattleTests.Cases()))
                 .Concat(Group(nameof(Client110BakalRound2AuctionTests),Client110BakalRound2AuctionTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(Client110BakalRound2AuctionTests),Client110BakalRound2AuctionTests.MySqlCases()):[])
+                .Concat(suite=="full"?Group(nameof(Client110BakalPendingMailTests),Client110BakalPendingMailTests.Cases()):[])
                 .Concat(Group(nameof(Client110RaidFlowBattleTests),Client110RaidFlowBattleTests.Cases()))
                 .Concat(Group(nameof(Client110RaidFlowMembersTests),Client110RaidFlowMembersTests.Cases()))
                 .Concat(Group(nameof(Client110RaidFlowAuctionTests),Client110RaidFlowAuctionTests.Cases()))

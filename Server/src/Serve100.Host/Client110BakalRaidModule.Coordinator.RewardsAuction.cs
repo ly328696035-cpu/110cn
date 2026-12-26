@@ -125,7 +125,10 @@ public static partial class Client110BakalRaidModule
             await Task.WhenAll(recipients.Select(async peer =>
             {
                 using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(2));
-                await FlushQueuedRewardsIfReadyAsync(peer, 0, deadline.Token);
+                if (PendingMail is not null)
+                    await FlushPersistedMailAsync(peer, 0, deadline.Token);
+                else
+                    await FlushQueuedRewardsIfReadyAsync(peer, 0, deadline.Token);
             }));
         }
 
@@ -746,7 +749,8 @@ public static partial class Client110BakalRaidModule
             if (PendingMail is null) return;
             try
             {
-                await Client110PendingMailDelivery.FlushAsync(PendingMail, peer, sequence, token);
+                await ResumeDeferredClearAsync(peer, sequence, token, forRecipient: true);
+                await Client110PendingMailDelivery.FlushAsync(PendingMail, peer, sequence, token, CanDeliverFlip);
             }
             catch (Exception error) when (!token.IsCancellationRequested && peer.Session.UncertainCommit is null)
             {
@@ -1136,7 +1140,7 @@ public static partial class Client110BakalRaidModule
                 list.Add((Client110BakalRaidPackets.RaidFlag3F0NoticeOpcode, Client110BakalRaidPackets.RaidFlag3F0N2309(0)));
             // N574 closes the native movie. Do not replay it while the team film is active.
             if (raid.CardCompletion is not { MovieEnded: false })
-                list.Add((Client110BakalRaidPackets.StateNoticeOpcode, Client110BakalRaidPackets.State(raid.StateRaw, 0)));
+                list.Add((Client110BakalRaidPackets.StateNoticeOpcode, Client110BakalRaidPackets.State(raid.WireState, 0)));
             if (raid.StateRaw == RaidStateRunning)
             {
                 uint remainingPotions = viewerSessionId is Guid vid && raid.FindMember(vid) is { } viewer
@@ -1163,19 +1167,16 @@ public static partial class Client110BakalRaidModule
             return list;
         }
 
-        private void CompleteRaidAndOpenAuctionLocked(
+        private BakalSettlement PlanRaidClearLocked(
             BakalRaidInstance raid,
             List<(ushort Opcode, byte[] Body)> outbound,
             bool waitForEndingMovie = false)
         {
-            raid.StopWaveLoop();
-            raid.ChargedTicketMembers.Clear();
             ClearAllRetreatPenaltiesLocked(raid);
-            raid.StateRaw = RaidStateCleared;
             var completion = waitForEndingMovie && _options.EventDrivenEndingEnabled
                 ? new BakalCardCompletion()
                 : null;
-            raid.CardCompletion = completion;
+            var plan = new BakalSettlement(raid, completion, outbound, waitForEndingMovie);
             var completedAt = _clock.GetUtcNow();
             long nowSec = completedAt.ToUnixTimeSeconds();
             uint clearSeconds = (uint)Math.Clamp(nowSec - raid.StartedAtUnixSec, 1, _options.RaidDurationSeconds);
@@ -1183,7 +1184,7 @@ public static partial class Client110BakalRaidModule
             if (raid.Members.Count > 0)
             {
                 outbound.Add((Client110BakalRaidPackets.RaidChangedNoticeOpcode,
-                    Client110BakalRaidPackets.RaidChanged110Metadata(BuildMetadata110(raid))));
+                    Client110BakalRaidPackets.RaidChanged110Metadata(BuildMetadata110(raid) with { StateRaw = RaidStateCleared })));
             }
             if (completion is null)
                 outbound.Add((Client110BakalRaidPackets.StateNoticeOpcode,
@@ -1224,7 +1225,7 @@ public static partial class Client110BakalRaidModule
             {
                 outbound.Add((Client110BakalRaidPackets.RewardCardsNoticeOpcode, partyCardsN587));
                 outbound.Add((Client110BakalRaidPackets.RewardCardsNoticeOpcode, squadCardsN587));
-                raid.CachedClearResultReplayNotices =
+                plan.Replay =
                 [
                     (Client110BakalRaidPackets.CombatReportResultNoticeOpcode, combatReportN2308),
                     (Client110BakalRaidPackets.ResultNoticeOpcode, resultN588),
@@ -1249,20 +1250,19 @@ public static partial class Client110BakalRaidModule
                     raid.Symbols[SymbolBakalAnger], raid.LeaderSessionId == member.SessionId, member.ReviveCount != 0,
                     raid.LastActiveBuffId != Client110BakalRaidPackets.BuffIdNone, member.FirstBakalEncounter);
                 string deliveryKey = clear.DeliveryKey;
-                if (completion is not null && !_enqueuedDeliveryKeys.Contains(deliveryKey))
-                    _pendingFlipRewardPresentations.Add(deliveryKey,
-                        new(raid, completion, (member.Account, member.CharacterId)));
-                EnqueueRewardLocked(member.Account, member.CharacterId, new Client110LegionRewardGrant(
+                plan.Grants.Add((member.Account, member.CharacterId, new Client110LegionRewardGrant(
                     DeliveryKey: deliveryKey,
                     ContentCode: "bakal_raid_flip",
                     MailSender: "机械崛起：巴卡尔攻坚战",
                     MailTitle: raid.IsHard ? "巴卡尔攻坚战（困难）通关翻牌奖励" : "巴卡尔攻坚战通关翻牌奖励",
                     MailBody: "已成功讨伐暴龙王巴卡尔，请查收通关翻牌奖励。",
-                    Items: items) { FlipRules = rules[i], BakalClear = clear });
+                    Items: items) { FlipRules = rules[i], BakalClear = clear }));
             }
 
-            if (completion is null)
-                AppendAuctionOpeningNoticesLocked(raid, outbound, waitForEndingMovie, _options.AuctionInitialGraceSeconds);
+            _settlements.Add(raid.WireRaidId, plan);
+            raid.StateRaw = RaidStateSettling;
+            raid.StopWaveLoop();
+            return plan;
         }
 
         private void AppendAuctionOpeningNoticesLocked(
@@ -1629,21 +1629,10 @@ public static partial class Client110BakalRaidModule
                 for (int i = 0; i < queued; i++)
                 {
                     Client110LegionRewardGrant grant = queue.Dequeue();
-                    if (_pendingFlipRewardPresentations.TryGetValue(grant.DeliveryKey, out var presentation))
-                    {
-                        if (_raidsByWireId.TryGetValue(presentation.Raid.WireRaidId, out var raid)
-                            && ReferenceEquals(raid, presentation.Raid)
-                            && raid.StateRaw == RaidStateCleared
-                            && (raid.CardCompletion is null || ReferenceEquals(raid.CardCompletion, presentation.Completion)))
-                        {
-                            queue.Enqueue(grant);
-                            continue;
-                        }
-
-                        // A removed raid has no presentation to finish. Keep the earned grant deliverable to its owner.
-                        _pendingFlipRewardPresentations.Remove(grant.DeliveryKey);
-                    }
-                    batch.Add(grant);
+                    if (CanDeliverFlipLocked(grant.DeliveryKey))
+                        batch.Add(grant);
+                    else
+                        queue.Enqueue(grant);
                 }
             }
 
@@ -1806,13 +1795,13 @@ public static partial class Client110BakalRaidModule
                 ulong DeterministicOptionRoll(ulong bound)
                     => bound <= 1 ? 0 : Client110LegionPreBakalModule.DeterministicDraw($"{grant.DeliveryKey}:opt:{itemIndex}", 0, (uint)Math.Min(bound, uint.MaxValue)) % bound;
                 attachments.Add(Client110LegionPreBakalModule.BuildDirectRewardGrant(
-                    template, count, _clock.GetUtcNow(),
+                    template, count, grant.BakalClear?.CompletedAt ?? _clock.GetUtcNow(),
                     qualitySeed: equipmentQualitySeed,
                     optionLevelRule: !grant.FlipRules.IsDefault ? grant.FlipRules[i] : Client110LegionPreBakalModule.ResolveContentOptionLevelRule(grant.ContentCode, grant.MailTitle),
                     random: DeterministicOptionRoll));
             }
 
-            if ((!grant.FlipRules.IsDefault && missingIds.Count != 0) || (attachments.Count == 0 && grant.Gold == 0))
+            if (((grant.BakalClear is not null || !grant.FlipRules.IsDefault) && missingIds.Count != 0) || (attachments.Count == 0 && grant.Gold == 0))
             {
                 await context.RecordResultAsync("Client110BakalRewardTemplateMissing", JsonSerializer.Serialize(new
                 {

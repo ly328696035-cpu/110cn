@@ -131,6 +131,7 @@ public static partial class Client110BakalRaidModule
 
             if (raidClearedByLastBlow)
             {
+                if (!await IssueRaidClearAsync(clearedWireRaidId, context)) return 0;
                 await NotifyRaidClearedMembersAsync(context, sequence, clearedWireRaidId, memberSessions, token);
                 if (_options.EventDrivenEndingEnabled)
                 {
@@ -263,6 +264,9 @@ public static partial class Client110BakalRaidModule
                         if (!keepRunning)
                             break;
 
+                        if (raidClearedByLastBlow && !await IssueRaidClearAsync(wireRaidId, initiatorContext))
+                            break;
+
                         if (notices is { Count: > 0 } && memberSessions.Count > 0)
                         {
                             var frames = new byte[notices.Count][];
@@ -284,6 +288,7 @@ public static partial class Client110BakalRaidModule
 
                             if (raidClearedByLastBlow && anchorPeer is not null)
                             {
+                                await NotifyRaidClearedMembersAsync(anchorPeer, 0, wireRaidId, memberSessions, CancellationToken.None);
                                 if (_options.EventDrivenEndingEnabled)
                                 {
                                     await PublishEndingPresentationAsync(wireRaidId, anchorPeer, 0).ConfigureAwait(false);
@@ -784,7 +789,7 @@ public static partial class Client110BakalRaidModule
                 raid.LastBlowUnlockedUnixSec = 0;
                 raid.ClearedDungeons.Add(BakalFinalStrikeDungeonId);
                 raid.DungeonStates[BakalFinalStrikeDungeonId] = DungeonStateCleared;
-                CompleteRaidAndOpenAuctionLocked(raid, outbound, waitForEndingMovie: _options.EventDrivenEndingEnabled);
+                PlanRaidClearLocked(raid, outbound, waitForEndingMovie: _options.EventDrivenEndingEnabled);
                 raidClearedByLastBlow = true;
                 return outbound;
             }

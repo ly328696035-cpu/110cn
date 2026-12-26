@@ -433,7 +433,7 @@ public static partial class Client110BakalRaidModule
                 Id: raid.WireRaidId,
                 TitleBytes: raid.TitleBytes,
                 RaidType: Client110BakalRaidPackets.RaidType,
-                StateRaw: raid.StateRaw,
+                StateRaw: raid.WireState,
                 SubstateRaw: raid.StateRaw == RaidStateRecruiting ? (byte)0xFF : (byte)0,
                 Raw40: 0,
                 Flags: flags,
@@ -1903,6 +1903,7 @@ public static partial class Client110BakalRaidModule
             public byte RecruitRolesRaw { get; set; }
             public Guid LeaderSessionId { get; set; }
             public byte StateRaw { get; set; } = RaidStateRecruiting;
+            public byte WireState => StateRaw == RaidStateSettling ? RaidStateRunning : StateRaw;
             public long CreatedAtUnixSec { get; }
             public long StartedAtUnixSec { get; private set; }
             public uint DurationSeconds { get; private set; } = 3600;
@@ -1926,7 +1927,7 @@ public static partial class Client110BakalRaidModule
             public long EmptySinceUnixSec { get; set; }
             public CancellationTokenSource? EmptyHoldCts { get; set; }
 
-            public bool CanRestoreDisconnectedMember => StateRaw is RaidStateRunning or RaidStateStandbyVote
+            public bool CanRestoreDisconnectedMember => StateRaw is RaidStateRunning or RaidStateStandbyVote or RaidStateSettling
                 || (StateRaw == RaidStateCleared
                     && (Auction is { Closed: false } || (Auction is null && CardCompletion is not null)));
 

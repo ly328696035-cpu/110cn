@@ -9,6 +9,8 @@ internal sealed partial class MySqlStateStore : IClient110PendingMailStore
 {
     private const string PendingMailPrefix = "client110-pending-mail:v1:";
     private static string PendingMailKey(string account, ushort id) => $"{PendingMailPrefix}{id}:{account}";
+    private static string PendingMailIssueKey(Client110PendingMail row)
+        => $"{PendingMailPrefix}issued:{row.CharacterId}:{row.Account}:{row.DeliveryKey}";
 
     public async Task<ImmutableArray<Client110PendingMail>> ReadPendingMailAsync(string account, ushort characterId, CancellationToken token)
     {
@@ -27,6 +29,7 @@ internal sealed partial class MySqlStateStore : IClient110PendingMailStore
         if (rows.Any(row => row.Account != account || row.CharacterId != id) ||
             rows.DistinctBy(row => row.DeliveryKey).Count() != rows.Length)
             throw new InvalidDataException("Pending mail contains an inconsistent recipient or duplicate reward");
+        foreach (var row in rows) row.Validate();
         return [.. rows];
     }
 
@@ -50,8 +53,17 @@ internal sealed partial class MySqlStateStore : IClient110PendingMailStore
     {
         var batch = rows.Select(row => row.Freeze()).ToImmutableArray();
         if (batch.IsEmpty) return;
-        if (batch.Any(row => row.DeliveryKey.StartsWith("bakal-raid:", StringComparison.Ordinal)))
-            throw new InvalidDataException("Bakal auction rewards must be issued with the buyer debit");
+        if (batch[0].BakalClear is { } raid)
+        {
+            if (batch.Any(row => row.BakalClear is not { } clear || clear.RaidId != raid.RaidId
+                    || clear.StartedAtUnixSec != raid.StartedAtUnixSec || !clear.CompletedAt.EqualsExact(raid.CompletedAt)
+                    || clear.Mode != raid.Mode || clear.Anger != raid.Anger || clear.UsedCommanderBuff != raid.UsedCommanderBuff)
+                || batch.DistinctBy(row => row.CharacterId).Count() != batch.Length
+                || batch.Count(row => row.BakalClear?.RaidLeader == true) > 1)
+                throw new InvalidDataException("Bakal flips must belong to distinct members of a single settlement");
+        }
+        else if (batch.Any(row => row.DeliveryKey.StartsWith("bakal-raid:", StringComparison.Ordinal)))
+            throw new InvalidDataException("Bakal payouts require a separate flip settlement or auction debit");
         using var write = await _lease.BeginWriteAsync(token, IsolationLevel.ReadCommitted);
         await LockPendingMailRecipientsAsync(write, batch, token);
         await QueuePendingMailAsync(write, batch, standalone: true, token);
@@ -72,7 +84,7 @@ internal sealed partial class MySqlStateStore : IClient110PendingMailStore
                 // fingerprint past delivery so a lost COMMIT reply cannot requeue them.
                 if (standalone)
                 {
-                    string key = $"{PendingMailPrefix}issued:{id}:{account}:{row.DeliveryKey}";
+                    string key = PendingMailIssueKey(row);
                     var issued = await ReadReturnValueAsync<string>(write.Connection, write.Transaction, key, token);
                     string fingerprint = row.Fingerprint();
                     if (issued is not null)
@@ -106,11 +118,12 @@ internal sealed partial class MySqlStateStore : IClient110PendingMailStore
                 throw new InvalidDataException("Auction mail is missing the matching gold debit");
             rows = debit.AuctionMail.Select(row => row.Freeze()).ToImmutableArray();
         }
-        else if (command is LocalSystemMailCommand { PendingMail: { } row } delivery &&
-            row.Account == account.Account && row.CharacterId == owner.Id && row.DeliveryKey == delivery.DeliveryKey &&
-            row.PreferDirectBag == delivery.PreferDirectBag && row.Draft == delivery.Draft &&
-            (row.PreferDirectBag ? next.Receipts.ContainsKey($"direct-reward:{row.DeliveryKey}") :
-                character.Gameplay.Mailbox.DeliveryReceipts.ContainsKey(row.DeliveryKey)))
+        else if (command is LocalSystemMailCommand { PendingMail: { } row } delivery && delivery.MatchesPending(account) &&
+            (row.PreferDirectBag
+                ? !before.Receipts.ContainsKey($"direct-reward:{row.DeliveryKey}")
+                    && next.Receipts.TryGetValue($"direct-reward:{row.DeliveryKey}", out var direct)
+                    && delivery.MatchesDirectReceipt(direct, replay: false)
+                : character.Gameplay.Mailbox.DeliveryReceipts.ContainsKey(row.DeliveryKey)))
             rows = [row];
         else throw new InvalidDataException("Pending reward requires its exact owner and delivery receipt");
 
@@ -129,8 +142,12 @@ internal sealed partial class MySqlStateStore : IClient110PendingMailStore
             {
                 var pending = await ReadPendingMailAsync(write.Connection, write.Transaction, account.Account, owner.Id, token);
                 var entry = pending.SingleOrDefault(entry => entry.DeliveryKey == rows[0].DeliveryKey);
-                if (entry is null || entry.Fingerprint() != rows[0].Fingerprint())
+                string fingerprint = rows[0].Fingerprint();
+                if (entry is null || entry.Fingerprint() != fingerprint)
                     throw new InvalidDataException("Pending reward was consumed or its contents changed");
+                if (entry.BakalClear is not null && await ReadReturnValueAsync<string>(write.Connection, write.Transaction,
+                    PendingMailIssueKey(entry), token) != fingerprint)
+                    throw new InvalidDataException("Bakal flip no longer matches the issued reward");
                 await SaveReturnValueAsync(write, PendingMailKey(account.Account, owner.Id), pending.Remove(entry), token);
             }
             return prepared;

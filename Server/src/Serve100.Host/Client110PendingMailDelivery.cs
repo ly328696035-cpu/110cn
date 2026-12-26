@@ -4,7 +4,8 @@ namespace Serve100.Host;
 
 internal static class Client110PendingMailDelivery
 {
-    internal static async ValueTask FlushAsync(IClient110PendingMailStore store, RouteContext context, ushort sequence, CancellationToken token)
+    internal static async ValueTask FlushAsync(IClient110PendingMailStore store, RouteContext context, ushort sequence, CancellationToken token,
+        Func<LocalBakalQuestClear, bool>? canDeliverFlip = null)
     {
         var session = context.Session;
         var snapshot = session.Snapshot;
@@ -21,10 +22,12 @@ internal static class Client110PendingMailDelivery
         foreach (var row in rows)
         {
             if (!Current()) return;
+            // Legion shares the mailbox. Only the Bakal coordinator knows when its cards can be granted.
+            if (row.BakalClear is not null && canDeliverFlip?.Invoke(row.BakalClear) != true) continue;
             var before = session.Snapshot.Get<LocalAssetsSnapshot>();
             uint created = checked((uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds());
             var result = await session.SubmitAsync(new LocalSystemMailCommand(row.DeliveryKey, row.Draft, created, row.PreferDirectBag)
-                { ExpectedScope = scope, PendingMail = row }, token);
+                { ExpectedScope = scope, PendingMail = row, BakalClear = row.BakalClear }, token);
             if (result.Outcome is not LocalCommerceOutcome { Result: LocalCommerceStatus.MailDelivered } outcome)
             {
                 await context.RecordResultAsync("Client110RewardPending", $"{row.DeliveryKey}: {result.Outcome?.Status}");
