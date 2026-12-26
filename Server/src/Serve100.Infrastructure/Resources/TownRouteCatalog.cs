@@ -887,7 +887,7 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
     private static bool SaintLandStoryRoad(Snapshot snapshot, AreaKey source, AreaKey target, byte level, LocalCharacter? character)
     {
         if (source.Town != 80 || source.Area is not (0 or 3) || target != new AreaKey(97,0)
-            || level < 101 || character is null || character.Town != source.Town || character.Area != source.Area
+            || character is null || character.Town != source.Town || character.Area != source.Area
             || (character.Gameplay.Quests.Cleared.GetValueOrDefault((ushort)12411) == 0
                   && !(level == 101 && character.Client110LevelAcceleration
                       && snapshot.Areas.TryGetValue(target, out var saintLand)
