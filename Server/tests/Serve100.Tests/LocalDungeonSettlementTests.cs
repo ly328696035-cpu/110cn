@@ -50,6 +50,7 @@ internal static partial class LocalDungeonSettlementTests
     internal const string StormWrathMenuCase="110CN Storm Wrath C70 refreshes menu after layout and replay without rewards or exit side effects";
     public static IEnumerable<(string,Func<Task>)> MySqlCases()
     {
+        yield return ("110CN GrowthSupport weekly 22 MySQL solo real kills survive rollback, batch and replay up to 400", BladeWeeklyKills);
         if(Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is {Length:>0} pvf && Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is {Length:>0} profile)
             yield return("110CN Chaos Gate Q12391 real layered boss completes exactly once without movie actors",()=>ChaosGateLayeredEnding(pvf,profile));
         yield return (StormWrathReturnCase,StormWrathReturnAfterCardCompletion);

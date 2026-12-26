@@ -48,7 +48,7 @@ internal sealed partial class MySqlStateStore:ILocalGuildPartyDungeonStore
                         throw new InvalidDataException("Guild party event has already consumed this character qualification");
                 }
                 var prepared=await PrepareGameplayChangeCore(member.Expected,member.Before,member.Character,member.Assets,null,token,
-                    sharedWrite:write,battlePassCombat:member.BattlePassCombat,petGrowth:member.PetGrowth);
+                    sharedWrite:write,battlePassCombat:member.BattlePassCombat,petGrowth:member.PetGrowth,partyEventAt:clearTime);
                 proposed.Add(new(prepared.ProposedAccount,prepared.ProposedAssets)
                 {
                     BattlePassProgress=prepared.BattlePassProgress,

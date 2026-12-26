@@ -28,7 +28,10 @@ internal static partial class LocalPartyDungeonStoreTests
             ])
         };
         if (!checkpoint)
+        {
             fixture.Store.BindClient110PartyEvents(attendance, growth, weekly);
+            fixture.Store.InitializeClient110MainMission(new([], [], [100002950], [], 1, [], "proper"));
+        }
         foreach(var session in new[]{first,second})
         {
             var account=fixture.Members.Single(m=>m.Account.OwnerGuid==session.Id).Account;
@@ -150,7 +153,7 @@ internal static partial class LocalPartyDungeonStoreTests
                 Check.Equal((ushort)expected, state.Slots[3].Progress);
                 var blade = (await cold.ReadClient110GrowthSupportAsync(p.Account, fixture.Token))!.SongOfBlade851.GetProgress(p.Identity.Character);
                 Check.Equal(countsForBladeDaily ? expected : 0, blade.GetProgress(17));
-                Check.Equal(expected * 15, blade.GetProgress(22));
+                Check.Equal(dungeonId == 100002950 ? expected + 1 : 0, blade.GetProgress(22));
             }
         }
         await Call(leader, new LocalDungeonMoveCommand(1, 0));
@@ -170,6 +173,8 @@ internal static partial class LocalPartyDungeonStoreTests
         Check.True(clear.Accepted, clear.Reason ?? clear.Status);
         Check.True(clear.Members.Length == 2 && clear.Members.All(m => m.ClearProgress is
             { Attendance.Weekly2208.DungeonClearCount: 1, Weekly: not null, Growth: not null }));
+        foreach (var m in clear.Members)
+            Check.Equal(dungeonId == 100002950 ? 2 : 0, m.ClearProgress!.Growth!.SongOfBlade851.GetProgress(m.Identity.Character).GetProgress(22));
         await CheckProgress(1);
         await Call(leader, boss);
         await CheckProgress(1);

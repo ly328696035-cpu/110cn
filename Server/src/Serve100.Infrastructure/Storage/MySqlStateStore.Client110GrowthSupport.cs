@@ -106,6 +106,29 @@ internal sealed partial class MySqlStateStore : IClient110GrowthSupportStore
         }
     }
 
+    // Death receipts and party clears already hold the account lock. Use their transaction
+    // so rollback, cold reads and repeated reports have the same result for kills and missions.
+    private async Task<Client110GrowthSupportState?> RecordBladeProgressAsync(MySqlWriteTransaction write,
+        LocalAccountSnapshot account, LocalAssetsSnapshot assets, uint dungeonId,
+        Client110GrowthProgressKind kind, int delta, DateTimeOffset now, CancellationToken token)
+    {
+        if (_activeGrowth is not { SongOfBlade851: not null } catalog
+            || Client110GrowthSupportRules.LegionAndRaidManagedDungeonIds.Contains(dungeonId))
+            return null;
+        string key = GrowthSupportAccountKey(account.Account);
+        var previous = await ReadGrowthSupportValueAsync(write.Connection, write.Transaction, key, token);
+        if (previous?.SongOfBlade851.FindCharacter(account.Selected!.Id) is null)
+            return null;
+        var plan = Client110GrowthSupportRules.Plan(account, assets, previous,
+            new(0, Client110GrowthSupportOperation.SongOfBlade851GameplayProgress,
+                ProgressKind: kind, ProgressTargetId: dungeonId, ProgressDelta: delta), catalog, null, now);
+        if (plan.AssetsChanged || plan.MailDelivered)
+            throw new InvalidDataException("Dungeon mission progress cannot grant assets");
+        if (!Client110GrowthSupportRules.SameState(previous, plan.Next))
+            await SaveGrowthSupportValueAsync(write, key, plan.Next, token);
+        return plan.Next;
+    }
+
     private static string GrowthSupportAccountKey(string account) => Client110GrowthSupportPrefix + account;
 
     private static async Task<Client110GrowthSupportState?> ReadGrowthSupportValueAsync(

@@ -214,9 +214,31 @@ internal sealed partial class MySqlStateStore : IClient110MainMissionStore
 
     private async Task<Action?> ObserveClient110MainMissionAsync(MySqlWriteTransaction write, LocalAccountSnapshot account,
         LocalAccountSnapshot updated, LocalAssetsSnapshot before, LocalAssetsSnapshot next, LocalAssetsSnapshot materialized, LocalInventoryAction? inventoryAction,
-        LocalBattlePassCombatProof? combat, CancellationToken token)
+        LocalBattlePassCombatProof? combat, DateTimeOffset? partyEventAt, CancellationToken token)
     {
-        if (_mainMissionCatalog is not { } catalog || account.Selected is not { Level: >= 100 } character) return null;
+        if (_mainMissionCatalog is not { } catalog || account.Selected is not { } character) return null;
+
+        // Share the existing 110CN recommended dungeon list and the verified player-death
+        // classifications. A party member or a coalesced batch carries its own receipt proof.
+        var dungeon = combat?.BeforeRun.Definition;
+        var classifications = dungeon is not null && (character.Level >= 100 || _activeGrowth?.SongOfBlade851 is not null)
+            && catalog.ProperDungeons.Contains(checked((int)dungeon.Id))
+            ? combat!.MainMissionKills(account, before, next, _mainMissionNamedMonster) : [];
+        if (!classifications.IsEmpty)
+        {
+            try
+            {
+                await RecordBladeProgressAsync(write, updated, materialized, dungeon!.Id,
+                    Client110GrowthProgressKind.MonsterKill, classifications.Length, partyEventAt ?? _clock.GetUtcNow(), token);
+            }
+            catch (Exception ex) when (ex is InvalidDataException or JsonException)
+            {
+                // A damaged event row is a persistence failure, not an unavailable combat proof.
+                throw new LocalEntryPersistenceException("BladeWeeklyKill", ex);
+            }
+        }
+
+        if (character.Level < 100) return null;
         var events = new List<(Client110MainMissionGoal Goal, int Target, int Count, int MonsterType)>();
         if (inventoryAction == LocalInventoryAction.Disassemble)
         {
@@ -226,9 +248,8 @@ internal sealed partial class MySqlStateStore : IClient110MainMissionStore
             if (count > 0) events.Add((Client110MainMissionGoal.Disassemble, 0, count, -1));
         }
 
-        if (combat?.BeforeRun.Definition is { } dungeon && catalog.ProperDungeons.Contains(checked((int)dungeon.Id)))
+        if (dungeon is not null)
         {
-            var classifications = combat.MainMissionKills(account, before, next, _mainMissionNamedMonster);
             if (classifications.Length == 1)
             {
                 events.Add((Client110MainMissionGoal.ProperKill, checked((int)dungeon.Id), 1, classifications[0]));

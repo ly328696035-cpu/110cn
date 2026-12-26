@@ -1151,7 +1151,8 @@ internal static class Client110GrowthSupportTests
                 new(10, 2, "clear dimension cloister", [], 1, new(CoinId, 50), new(CoinId, 50), "通关次元回廊"),
                 new(12, 2, "dungeon clear", [100003305], 1, new(CoinId, 50), new(CoinId, 50), "通关均衡仲裁者"),
                 new(13, 2, "clear raid", [8], 1, new(CoinId, 50), new(CoinId, 50), "通关巴卡尔攻坚战"),
-                new(17, 4, "clear proper dungeon", [], 4, new(CoinId, 10), new(CoinId, 10), "通关普通地下城或风暴逆鳞(普通)或均衡仲裁者地下城")
+                new(17, 4, "clear proper dungeon", [], 4, new(CoinId, 10), new(CoinId, 10), "通关普通地下城或风暴逆鳞(普通)或均衡仲裁者地下城"),
+                new(22, 3, "kill monster proper dungeon", [], 400, new(CoinId, 10), new(CoinId, 10), "消灭推荐地下城的怪物")
             ]
         };
         var catalog = baseCatalog with { SongOfBlade851 = richSong851 };
@@ -1198,7 +1199,7 @@ internal static class Client110GrowthSupportTests
         foreach (uint midId in new[] { 100002985u, 100003180u, 100003150u, 100003154u })
         {
             await Client110GrowthSupportModule.RecordDungeonClearAsync(
-                ctx, 10, midId, catalog, festival, () => now, includeProperMonsterKills: false, default);
+                ctx, 10, midId, catalog, festival, () => now, default);
         }
         var midState = (await growthStore.ReadClient110GrowthSupportAsync(ownedAccount, default))!.SongOfBlade851.GetProgress(readyChar.Id);
         Check.Equal(0, midState.GetProgress(3));
@@ -1210,9 +1211,9 @@ internal static class Client110GrowthSupportTests
         // 2. 伊斯大陆 4 龙全通 (100003223) + 次元回廊 3 Boss 全通 (100003213)
         sentFrames.Clear();
         await Client110GrowthSupportModule.RecordDungeonClearAsync(
-            ctx, 11, 100003223u, catalog, festival, () => now, includeProperMonsterKills: false, default);
+            ctx, 11, 100003223u, catalog, festival, () => now, default);
         await Client110GrowthSupportModule.RecordDungeonClearAsync(
-            ctx, 12, 100003213u, catalog, festival, () => now, includeProperMonsterKills: false, default);
+            ctx, 12, 100003213u, catalog, festival, () => now, default);
         var legionState = (await growthStore.ReadClient110GrowthSupportAsync(ownedAccount, default))!.SongOfBlade851.GetProgress(readyChar.Id);
         Check.Equal(1, legionState.GetProgress(3));
         Check.Equal(1, legionState.GetProgress(10));
@@ -1224,14 +1225,14 @@ internal static class Client110GrowthSupportTests
 
         // 3. 机械崛起：开战全通 (100003219) -> 仅点亮 idx=5 (clear bakal)，不点亮 idx=13 (clear raid [8])
         await Client110GrowthSupportModule.RecordDungeonClearAsync(
-            ctx, 13, 100003219u, catalog, festival, () => now, includeProperMonsterKills: false, default);
+            ctx, 13, 100003219u, catalog, festival, () => now, default);
         var preBakalState = (await growthStore.ReadClient110GrowthSupportAsync(ownedAccount, default))!.SongOfBlade851.GetProgress(readyChar.Id);
         Check.Equal(1, preBakalState.GetProgress(5));
         Check.Equal(0, preBakalState.GetProgress(13));
 
         // 4. 巴卡尔攻坚战全团通关 (100003165) -> 点亮 idx=13 (clear raid [8])
         await Client110GrowthSupportModule.RecordDungeonClearAsync(
-            ctx, 14, 100003165u, catalog, festival, () => now, includeProperMonsterKills: false, default);
+            ctx, 14, 100003165u, catalog, festival, () => now, default);
         var raidState = (await growthStore.ReadClient110GrowthSupportAsync(ownedAccount, default))!.SongOfBlade851.GetProgress(readyChar.Id);
         Check.Equal(1, raidState.GetProgress(5));
         Check.Equal(1, raidState.GetProgress(13));
@@ -1240,21 +1241,22 @@ internal static class Client110GrowthSupportTests
         // 5. 风暴每周、神界高级本和未知图不推进每日任务。
         foreach (uint id in new[] { 100003221u, 100003312u, 42u })
             await Client110GrowthSupportModule.RecordDungeonClearAsync(
-                ctx, 15, id, catalog, festival, () => now, includeProperMonsterKills: true, default);
+                ctx, 15, id, catalog, festival, () => now, default);
         var excluded = (await growthStore.ReadClient110GrowthSupportAsync(ownedAccount, default))!.SongOfBlade851.GetProgress(readyChar.Id);
         Check.Equal(0, excluded.GetProgress(17));
 
         // 6. 常规推荐本均衡仲裁者 (100003305) -> 点亮 idx=12 且推进 idx=17 (clear proper dungeon)
         await Client110GrowthSupportModule.RecordDungeonClearAsync(
-            ctx, 15, 100003305u, catalog, festival, () => now, includeProperMonsterKills: true, default);
+            ctx, 15, 100003305u, catalog, festival, () => now, default);
         var normalState = (await growthStore.ReadClient110GrowthSupportAsync(ownedAccount, default))!.SongOfBlade851.GetProgress(readyChar.Id);
         Check.Equal(1, normalState.GetProgress(12));
         Check.Equal(1, normalState.GetProgress(17));
         foreach (uint id in new[] { 100002950u, 100003306u, 100003295u, 100002951u })
             await Client110GrowthSupportModule.RecordDungeonClearAsync(
-                ctx, 16, id, catalog, festival, () => now, includeProperMonsterKills: true, default);
+                ctx, 16, id, catalog, festival, () => now, default);
         var capped = (await growthStore.ReadClient110GrowthSupportAsync(ownedAccount, default))!.SongOfBlade851.GetProgress(readyChar.Id);
         Check.Equal(4, capped.GetProgress(17));
+        Check.Equal(0, capped.GetProgress(22)); // 单独通关通知没有任何有效击杀。
     }
 
     private static byte ReadN1589FirstLoginClaimed(byte[] body)
@@ -1383,6 +1385,12 @@ internal static class Client110GrowthSupportTests
         Check.Equal((short)110, catalog.SongOfBlade851.RewardLevel);
         Check.Equal(24, catalog.SongOfBlade851.Missions.Length);
         Check.True(catalog.SongOfBlade851.BladeJobs.SetEquals(BuildSampleCatalog().SongOfBlade851!.BladeJobs));
+        var proper = Client110MainMissionResources.Load(pvf, templates).ProperDungeons;
+        Check.True(proper.Contains(100002950) && proper.Contains(100003305) && proper.Contains(100003312));
+        Check.True(!proper.Contains(42) && !proper.Contains(100003165));
+        var weeklyKill = catalog.SongOfBlade851.Missions.Single(m => m.Index == 22);
+        Check.Equal("kill monster proper dungeon", weeklyKill.MissionType);
+        Check.True(weeklyKill.Category == 3 && weeklyKill.GoalCount == 400);
         var daily = catalog.SongOfBlade851.Missions.Single(m => m.Index == 17);
         Check.Equal("clear proper dungeon", daily.MissionType);
         Check.True(daily.RequireConditions.IsEmpty && daily.GoalCount == 4 && daily.Category == 4);
@@ -1391,6 +1399,16 @@ internal static class Client110GrowthSupportTests
         // 从已指定角色的相同进度独立核对各路线，避免四次封顶掩盖误判。
         var ch = account.Selected!;
         var selected = Client110GrowthSupportState.Empty with { SongOfBlade851 = new([new(0, ch.Id, ch.Name, true)]) };
+        var kills = new Client110GrowthSupportCommand(1, Client110GrowthSupportOperation.SongOfBlade851GameplayProgress,
+            ProgressKind: Client110GrowthProgressKind.MonsterKill, ProgressTargetId: 100002950, ProgressDelta: 3);
+        var fresh = Client110GrowthSupportRules.Plan(account, assets, selected, kills, catalog, templates, now).Next;
+        Check.Equal(3, fresh.SongOfBlade851.GetProgress(ch.Id).GetProgress(22));
+        Check.Equal(0, fresh.SongOfBlade851.GetProgress(ch.Id).GetProgress(17));
+        foreach (var invalid in new[] { kills with { ProgressDelta = 0 }, kills with { ProgressDelta = -1 }, kills with { ProgressTargetId = 0 } })
+            Check.Equal(3, Client110GrowthSupportRules.Plan(account, assets, fresh, invalid, catalog, templates, now)
+                .Next.SongOfBlade851.GetProgress(ch.Id).GetProgress(22));
+        var nextWeek = Client110GrowthSupportRules.Plan(account, assets, fresh, kills, catalog, templates, now.AddDays(7)).Next;
+        Check.Equal(3, nextWeek.SongOfBlade851.GetProgress(ch.Id).GetProgress(22));
         (uint Id, int Daily, int Core)[] routes =
         [
             (100002950, 1, 0), (100002951, 1, 0), (100003306, 1, 0), (100003311, 1, 0),

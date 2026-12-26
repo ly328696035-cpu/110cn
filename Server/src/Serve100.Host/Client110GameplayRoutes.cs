@@ -297,7 +297,7 @@ internal static class Client110GameplayRoutes
         Func<RouteContext, ushort, uint, CancellationToken, ValueTask>? onGrowthContentCleared110 =
             growthSupportCatalog110 is not null
                 ? (ctx, seq, dgnId, ct) => Client110GrowthSupportModule.RecordDungeonClearAsync(
-                    ctx, seq, dgnId, growthSupportCatalog110, festival110, clock110, includeProperMonsterKills: false, ct)
+                    ctx, seq, dgnId, growthSupportCatalog110, festival110, clock110, ct)
                 : null;
         var restaurantStore = festival110.GetActiveEventIds().Contains(Client110DumplingHouseState.EventId)
             ? services.GetService<IClient110DumplingHouseStore>() : null;

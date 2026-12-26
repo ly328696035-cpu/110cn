@@ -1025,7 +1025,6 @@ public static class Client110GrowthSupportModule
         Client110GrowthSupportCatalogData catalog,
         Client110FestivalCatalog festival,
         Func<DateTimeOffset> clock,
-        bool includeProperMonsterKills,
         CancellationToken token)
     {
         if (!context.Client110Bridge || catalog.SongOfBlade851 is null || dungeonId == 0u)
@@ -1051,19 +1050,6 @@ public static class Client110GrowthSupportModule
                     ProgressDelta: 1),
                 token);
 
-            if (includeProperMonsterKills)
-            {
-                finalEffect = await context.Session.SubmitAsync(
-                    new Client110GrowthSupportCommand(
-                        sequence,
-                        Client110GrowthSupportOperation.SongOfBlade851GameplayProgress,
-                        CurrentFame: fame,
-                        ProgressKind: Client110GrowthProgressKind.MonsterKill,
-                        ProgressTargetId: dungeonId,
-                        ProgressDelta: 15),
-                    token);
-            }
-
             if (finalEffect.Outcome is Client110GrowthSupportOutcome { Accepted: true } outcome
                 && outcome.State.SongOfBlade851.FindCharacter(ch.Id) is not null)
             {
@@ -1087,7 +1073,7 @@ public static class Client110GrowthSupportModule
             return;
         if (committed is null)
         {
-            await RecordDungeonClearAsync(context, sequence, dungeon.Id, catalog, festival, clock, includeProperMonsterKills: true, token);
+            await RecordDungeonClearAsync(context, sequence, dungeon.Id, catalog, festival, clock, token);
             return;
         }
         if (committed.Growth is { } growth && context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected is { } ch

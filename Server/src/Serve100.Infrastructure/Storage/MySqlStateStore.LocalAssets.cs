@@ -231,7 +231,7 @@ internal sealed partial class MySqlStateStore : ILocalAssetsStore, ILocalMedalGe
         LocalAccountStoryPlan? accountStory=null,LocalAccountQuestCompletionPlan? accountQuest=null,LocalAccountQuestSyncPlan? accountQuestSync=null,LocalEpicBookSelection? epicBook=null,ILocalCommerceCatalog? epicBookCatalog=null,LocalCardUpgradePlan? cardUpgrade=null,
         LocalInventoryAction? inventoryAction=null,LocalMedalGemEquipPlan? medalGem=null,
         LocalClient110AccountFlagPlan? accountFlag=null,Client110AccountFlagCatalog? accountFlagCatalog=null,
-        bool allowAccountCargoUpgrade=false,bool allowBattlePassUpdate=false)
+        bool allowAccountCargoUpgrade=false,bool allowBattlePassUpdate=false, DateTimeOffset? partyEventAt=null)
     {
         try
         {
@@ -956,7 +956,7 @@ internal sealed partial class MySqlStateStore : ILocalAssetsStore, ILocalMedalGe
             await ObserveClient110ReturnAsync(write,current,actual,nextCharacter,next,inventoryAction,token);
             await RefillDumplingsForSettlementAsync(write,current,nextCharacter,actual,next,token);
             await ObserveClient110AchievementsAsync(write, current, nextCharacter, actual, next, token);
-            Action? mainMissionCommitted = await ObserveClient110MainMissionAsync(write,current,proposed,actual,next,materialized,inventoryAction,battlePassCombat,token);
+            Action? mainMissionCommitted = await ObserveClient110MainMissionAsync(write,current,proposed,actual,next,materialized,inventoryAction,battlePassCombat,partyEventAt,token);
             write.StageMetrics.ObserveDone = Stopwatch.GetTimestamp();
             if (_fastRuntimePath && gmGrant is null)
             {

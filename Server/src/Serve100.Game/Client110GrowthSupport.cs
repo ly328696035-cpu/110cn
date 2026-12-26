@@ -811,6 +811,9 @@ public static class Client110GrowthSupportRules
                 var map = cp.MissionProgress!.ToBuilder();
                 var claimed = cp.ClaimedMissions.ToBuilder();
                 bool changed = false;
+                if (request.ProgressKind == Client110GrowthProgressKind.MonsterKill
+                    && (request.ProgressDelta <= 0 || request.ProgressTargetId == 0))
+                    break;
                 int delta = Math.Max(1, request.ProgressDelta);
 
                 foreach (var m in cfg.Missions)
@@ -819,7 +822,7 @@ public static class Client110GrowthSupportRules
                         continue;
                     string key = m.Index.ToString(CultureInfo.InvariantCulture);
                     int cur = map.TryGetValue(key, out int existing) ? existing : 0;
-                    int nextVal = Math.Min(m.GoalCount, cur + delta);
+                    int nextVal = (int)Math.Min(m.GoalCount, (long)cur + delta);
                     if (nextVal != cur)
                     {
                         map[key] = nextVal;

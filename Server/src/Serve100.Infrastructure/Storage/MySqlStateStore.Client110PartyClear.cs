@@ -5,11 +5,11 @@ namespace Serve100.Infrastructure.Storage;
 internal sealed partial class MySqlStateStore
 {
     private Client110AttendanceEventCatalogData? _partyAttendance;
-    private Client110GrowthSupportCatalogData? _partyGrowth;
+    private Client110GrowthSupportCatalogData? _activeGrowth;
 
     internal void BindClient110PartyEvents(Client110AttendanceEventCatalogData? attendance,
         Client110GrowthSupportCatalogData? growth, Client110ChnWeeklyMissionCatalogData? weekly)
-        => (_partyAttendance, _partyGrowth, _client110WeeklyMissions) = (attendance, growth, weekly);
+        => (_partyAttendance, _activeGrowth, _client110WeeklyMissions) = (attendance, growth, weekly);
 
     // The coordinator validated the same transition for the whole roster. Account
     // and character locks are already held in stable order by the outer write.
@@ -20,7 +20,7 @@ internal sealed partial class MySqlStateStore
         if (member is not { BeforeRun.DungeonCleared: false, NextRun.DungeonCleared: true }
             || member.BeforeRun.RunId == Guid.Empty || member.BeforeRun.RunId != member.NextRun.RunId
             || member.NextRun.Definition is not { Id: > 0 } dungeon
-            || (_partyAttendance is null && _partyGrowth is null && _client110WeeklyMissions is null))
+            || (_partyAttendance is null && _activeGrowth is null && _client110WeeklyMissions is null))
             return null;
 
         var account = prepared.ProposedAccount;
@@ -43,28 +43,8 @@ internal sealed partial class MySqlStateStore
             }
         }
 
-        Client110GrowthSupportState? growth = null;
-        if (_partyGrowth is { SongOfBlade851: not null } growthCatalog
-            && !Client110GrowthSupportRules.LegionAndRaidManagedDungeonIds.Contains(dungeon.Id))
-        {
-            string key = GrowthSupportAccountKey(account.Account);
-            var previous = await ReadGrowthSupportValueAsync(write.Connection, write.Transaction, key, token);
-            if (previous?.SongOfBlade851.FindCharacter(character.Id) is not null)
-            {
-                var clear = new Client110GrowthSupportCommand(0, Client110GrowthSupportOperation.SongOfBlade851GameplayProgress,
-                    ProgressKind: Client110GrowthProgressKind.DungeonClear, ProgressTargetId: dungeon.Id, ProgressDelta: 1);
-                var after = Client110GrowthSupportRules.Plan(account, assets, previous, clear, growthCatalog, null, now);
-                var kills = clear with { ProgressKind = Client110GrowthProgressKind.MonsterKill, ProgressDelta = 15 };
-                var next = Client110GrowthSupportRules.Plan(account, assets, after.Next, kills, growthCatalog, null, now);
-                if (after.AssetsChanged || after.MailDelivered || next.AssetsChanged || next.MailDelivered)
-                    throw new InvalidDataException("Party mission progress cannot grant assets");
-                if (!Client110GrowthSupportRules.SameState(previous, next.Next))
-                {
-                    growth = next.Next;
-                    await SaveGrowthSupportValueAsync(write, key, growth, token);
-                }
-            }
-        }
+        var growth = await RecordBladeProgressAsync(write, account, assets, dungeon.Id,
+            Client110GrowthProgressKind.DungeonClear, 1, now, token);
 
         var weekly = await RecordWeeklyClearAsync(write, account.Account, character.Id, character.Name,
             Client110ChnWeeklyMissionRules.DungeonClear(0, member.NextRun), now, token);
