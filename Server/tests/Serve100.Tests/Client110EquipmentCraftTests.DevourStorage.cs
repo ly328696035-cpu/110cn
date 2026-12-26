@@ -65,7 +65,9 @@ public static partial class Client110EquipmentCraftTests
         var row = ack[19..];
         Check.Bytes(Client110AssetsPackets.ItemRow(LocalAssetsModule.ItemView(published)), row);
         Check.Equal(24048u, BinaryPrimitives.ReadUInt32LittleEndian(row.AsSpan(6)));
-        Check.Equal((byte)0x40, (byte)(row[119] & 0x40));
+        // This is an ordinary fixed-option epic. Bit 6 marks Mist Gear only.
+        Check.Equal((byte)0, (byte)(row[119] & 0x40));
+        Check.Equal((byte)0, row[166]);
         Check.Bytes(new PacketWriter(8).U16(505).U16(506).U16(40012).U16(40022).Bytes(), row[154..162]);
         Check.Equal(3UL, BinaryPrimitives.ReadUInt64LittleEndian(row.AsSpan(167)));
 
