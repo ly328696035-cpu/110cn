@@ -1,11 +1,21 @@
 using System.Collections.Immutable;
+using System.Security.Cryptography;
 
 namespace Serve100.Game;
 
+public sealed record LocalClient110WeaponUpgrade(LocalItemTemplate Weapon, int SuccessRate, LocalItemTemplate? FailureMaterial);
 public sealed record LocalClient110RecipeDefinition(uint TemplateId, int MinimumLevel,
-    ImmutableArray<(uint TemplateId, uint Count)> Materials, LocalItemTemplate Product, uint ProductCount);
+    ImmutableArray<(uint TemplateId, uint Count)> Materials, LocalItemTemplate Product, uint ProductCount)
+{
+    public LocalClient110WeaponUpgrade? WeaponUpgrade { get; init; }
+}
 public sealed record LocalClient110RecipeCommand(ushort Sequence, ushort Slot, ushort Count,
-    LocalItemAsset Source, LocalClient110RecipeDefinition Definition, uint QualitySeed = 1) : SessionCommand;
+    LocalItemAsset Source, LocalClient110RecipeDefinition Definition, uint QualitySeed = 1) : SessionCommand
+{
+    public LocalItemAsset? Weapon { get; init; }
+    public int? Draw { get; init; }
+    public bool FailedUpgrade => Definition.WeaponUpgrade is { } upgrade && Draw >= upgrade.SuccessRate;
+}
 public sealed record LocalClient110PortableEnchantCommand(ushort Sequence, LocalItemAsset Card, LocalItemAsset Target,
     LocalItemAsset Device, LocalEquipmentEnchantDefinition Enchant, LocalEquipmentCraftEquipmentDefinition Equipment) : SessionCommand;
 public sealed record LocalClient110WorkshopPlan(SessionCommand Request, LocalAssetsSnapshot Assets, DateTimeOffset Time,
@@ -17,12 +27,48 @@ public sealed record LocalClient110WorkshopOutcome(string Status, LocalAccountSn
     ImmutableArray<LocalAssetDebit> Debits = default, uint ProductId = 0, LocalClient110WorkshopReplay? Replay = null,
     string? Reason = null) : IModuleOutcome
 {
+    public bool FailedUpgrade { get; init; }
     public ImmutableArray<IModuleState> StateChanges => Status == "Used" && Assets is not null && Replay is not null
         ? [Account, Assets, Replay] : [];
 }
 
-public sealed class LocalClient110RecipeEnchantExecutor(ILocalAssetsStore store, ICommandExecutor inner) : ICommandExecutor
+public sealed class LocalClient110RecipeEnchantExecutor(ILocalAssetsStore store, ICommandExecutor inner,
+    Func<int, int>? recipeDraw = null) : ICommandExecutor
 {
+    public static LocalItemAsset? RecipeWeapon(LocalAssetsSnapshot before, LocalClient110RecipeDefinition definition)
+    {
+        if (definition.WeaponUpgrade is not { } upgrade) return null;
+        // C25 没有武器槽位。即使第二把被锁定，也不能替玩家决定消耗哪一把。
+        var matches = LocalItemRules.All(before).Where(item => item.Location == 0
+            && item.Template.TemplateId == upgrade.Weapon.TemplateId && LocalItemQuickSlots.OpenInventory(item, before)).ToArray();
+        return matches.Length == 1 ? matches[0] : throw new InvalidDataException("Recipe needs exactly one matching bag weapon");
+    }
+
+    private static LocalItemAsset WithoutCardStage(LocalItemAsset item) =>
+        item.Attributes.EnchantUpgradeCount == 0 ? item : item with
+        {
+            Attributes = item.Attributes with { EnchantUpgradeCount = 0 }, Raw119 = item.Raw119.SetItem(18, 0)
+        };
+
+    private static LocalItemAsset ValidateWeapon(LocalAssetsSnapshot before, LocalClient110RecipeCommand request)
+    {
+        var upgrade = request.Definition.WeaponUpgrade!;
+        var weapon = RecipeWeapon(before, request.Definition)!;
+        var a = weapon.Attributes;
+        var transferable = new LocalItemAttributes(a.QualitySeed, a.Durability, a.Reinforcement, a.Forge,
+            a.AmplificationType, a.AmplificationValue, a.Enchantment) { EnchantUpgradeCount = a.EnchantUpgradeCount };
+        if (request.Count != 1 || request.Definition.ProductCount != 1 || request.Definition.Product.Kind != LocalItemKind.Weapon
+            || request.Weapon is null || !LocalItemRules.Same(request.Weapon, weapon) || weapon.Count != 1
+            || weapon.Template.Kind != LocalItemKind.Weapon || weapon.Template.ResourceHash != upgrade.Weapon.ResourceHash
+            || weapon.Template.TradePolicy is not null || weapon.Template.RentalWeapon || weapon.Template.InitialSealed
+            || upgrade.SuccessRate is not (1000 or 10000)
+            || (upgrade.SuccessRate == 10000 ? request.Draw is not null : request.Draw is not (>= 0 and < 10000))
+            || a != transferable || !LocalEquipmentCraftRules.Ordinary(weapon)
+            || !LocalItemTradeRules.MatchesEquipmentCore(weapon) || !LocalItemRules.SupportedNew(WithoutCardStage(weapon)))
+            throw new InvalidDataException("Weapon is changed, protected, or has attributes not covered by this upgrade");
+        return weapon;
+    }
+
     public static (LocalAssetsSnapshot Assets, ImmutableArray<LocalAssetDebit> Debits) PlanRecipe(
         LocalAccountSnapshot account, LocalAssetsSnapshot before, LocalClient110RecipeCommand request, DateTimeOffset now)
     {
@@ -37,6 +83,10 @@ public sealed class LocalClient110RecipeEnchantExecutor(ILocalAssetsStore store,
             throw new InvalidDataException("Recipe design or count is not eligible");
         var debits = ImmutableArray.CreateBuilder<LocalAssetDebit>();
         debits.Add(new(source.InstanceId, request.Count, source));
+        var weapon = definition.WeaponUpgrade is null ? null : ValidateWeapon(before, request);
+        // 失败表退回原武器时，保留同一实例和全部属性，不先删除再创建。
+        if (weapon is not null && !request.FailedUpgrade)
+            debits.Add(new(weapon.InstanceId, 1, weapon));
         foreach (var material in definition.Materials)
         {
             uint left = checked(material.Count * request.Count);
@@ -54,10 +104,29 @@ public sealed class LocalClient110RecipeEnchantExecutor(ILocalAssetsStore store,
             if (left != 0) throw new InvalidDataException("Required recipe materials are missing");
         }
         var frozenDebits = debits.ToImmutable();
+        if (request.FailedUpgrade)
+        {
+            ImmutableArray<LocalAssetGrant> returns = definition.WeaponUpgrade!.FailureMaterial is { } material
+                ? [LocalGiftBoxRules.Grant(material, 1, now)] : [];
+            return (LocalAssetMutations.PlanChange(account, before, frozenDebits, returns, new(),
+                preferQuickSlots: false, debitTime: now), frozenDebits);
+        }
         var grant = LocalGiftBoxRules.Grant(definition.Product, checked(definition.ProductCount * request.Count),
             now, request.QualitySeed);
-        return (LocalAssetMutations.PlanChange(account, before, frozenDebits, [grant], new(),
-            preferQuickSlots: false, debitTime: now), frozenDebits);
+        var assets = LocalAssetMutations.PlanChange(account, before, frozenDebits, [grant], new(),
+            preferQuickSlots: false, debitTime: now);
+        if (weapon is not null)
+        {
+            var inherited = grant.Attributes with
+            {
+                Reinforcement = weapon.Attributes.Reinforcement, Forge = weapon.Attributes.Forge,
+                AmplificationType = weapon.Attributes.AmplificationType, AmplificationValue = weapon.Attributes.AmplificationValue,
+                Enchantment = weapon.Attributes.Enchantment, EnchantUpgradeCount = weapon.Attributes.EnchantUpgradeCount
+            };
+            assets = LocalItemRules.WithItems(assets, LocalItemRules.All(assets).Select(row => row.InstanceId == Guid.Empty
+                && row.Template == definition.Product ? LocalEquipmentCraftRules.WithAttributes(row, inherited) : row));
+        }
+        return (assets, frozenDebits);
     }
 
     public static (LocalAssetsSnapshot Assets, ImmutableArray<LocalAssetDebit> Debits) PlanEnchant(
@@ -117,6 +186,10 @@ public sealed class LocalClient110RecipeEnchantExecutor(ILocalAssetsStore store,
     public static LocalAssetsSnapshot RestoreEnchantTarget(LocalAssetsSnapshot before, LocalAssetsSnapshot next,
         LocalClient110WorkshopPlan plan)
     {
+        // 完整计划已逐字段重算。普通新物品校验只需剥离已由该计划核验的原卡升级次数。
+        if (plan.Request is LocalClient110RecipeCommand { FailedUpgrade: false, Weapon.Attributes.EnchantUpgradeCount: > 0 } recipe)
+            return LocalItemRules.WithItems(next, LocalItemRules.All(next).Select(row => row.InstanceId == Guid.Empty
+                && row.Template == recipe.Definition.Product ? WithoutCardStage(row) : row));
         if (plan.Request is not LocalClient110PortableEnchantCommand enchant) return next;
         var original = LocalItemRules.All(before).Single(row => row.InstanceId == enchant.Target.InstanceId);
         return LocalItemRules.WithItems(next, LocalItemRules.All(next)
@@ -156,20 +229,36 @@ public sealed class LocalClient110RecipeEnchantExecutor(ILocalAssetsStore store,
                 return Reject("Replay");
             LocalEquipmentCraftRules.RequireTown(account, townScene);
             var now = DateTimeOffset.UtcNow;
-            var plan = command is LocalClient110RecipeCommand recipe ? PlanRecipe(account, before, recipe, now)
+            var frozen = command;
+            (LocalAssetsSnapshot Assets, ImmutableArray<LocalAssetDebit> Debits) plan;
+            if (command is LocalClient110RecipeCommand { Definition.WeaponUpgrade.SuccessRate: < 10000 } chance)
+            {
+                // 先证明两种结果都能容纳，防止利用满包强制抽到指定结果。事务复核只读已确定的抽取值。
+                var won = PlanRecipe(account, before, chance with { Draw = 0 }, now);
+                var lost = PlanRecipe(account, before, chance with { Draw = 9999 }, now);
+                int draw = recipeDraw?.Invoke(10000) ?? RandomNumberGenerator.GetInt32(10000);
+                if (draw is < 0 or >= 10000) throw new InvalidDataException("Recipe draw outside the resource denominator");
+                var rolled = chance with { Draw = draw };
+                frozen = rolled;
+                plan = rolled.FailedUpgrade ? lost : won;
+            }
+            else plan = command is LocalClient110RecipeCommand recipe ? PlanRecipe(account, before, recipe, now)
                 : PlanEnchant(account, before, (LocalClient110PortableEnchantCommand)command, now);
             if (plan.Debits.Length > byte.MaxValue)
                 return Reject("Rejected", "Too many recipe material slots");
             var character = account.Selected!;
-            var write = await store.PrepareClient110WorkshopAsync(account, before, new(command, plan.Assets, now, townScene), token);
+            var write = await store.PrepareClient110WorkshopAsync(account, before, new(frozen, plan.Assets, now, townScene), token);
             try
             {
                 LocalPreparedGameplayProof.Validate(write, account, before, character, plan.Assets);
                 var saved = write.ProposedAssets;
                 var nextReplay = new LocalClient110WorkshopReplay(command, saved.Revision, saved.AccountRevision, saved.CharacterId);
+                var used = frozen as LocalClient110RecipeCommand;
+                bool failed = used?.FailedUpgrade == true;
+                uint product = failed ? used!.Definition.WeaponUpgrade!.FailureMaterial?.TemplateId ?? 0
+                    : used?.Definition.Product.TemplateId ?? 0;
                 var success = new CommandEffect("Client110RecipeEnchant", new LocalClient110WorkshopOutcome("Used",
-                    write.ProposedAccount, saved, plan.Debits,
-                    command is LocalClient110RecipeCommand used ? used.Definition.Product.TemplateId : 0, nextReplay));
+                    write.ProposedAccount, saved, plan.Debits, product, nextReplay) { FailedUpgrade = failed });
                 return new("Client110RecipeEnchant", Prepared: new LocalDungeonPreparedEffect(write, success,
                     Reject("PersistenceFailure", "Commit rolled back")));
             }

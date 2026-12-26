@@ -11,7 +11,7 @@ namespace Serve100.Tests;
 /// <summary>
 /// 110CN 强化、增幅、锻造、安全打造、异界净化/清除、便携器、保护券与祝福券全链路回归测试。
 /// </summary>
-public static class Client110EquipmentCraftTests
+public static partial class Client110EquipmentCraftTests
 {
     private static readonly string HashA = new('A', 64);
     private static readonly string HashB = new('B', 64);
@@ -77,6 +77,8 @@ public static class Client110EquipmentCraftTests
         {
             yield return ("110CN C25 fusion recipes craft account boxes and open every C160 choice without an auction fee",
                 () => FusionRecipes(pvf, profile));
+            yield return ("110CN C25 weapon upgrade reads native costs, inherits four fields and protects ambiguous inputs",
+                () => Client110ExpiryTestScope.Run(true, () => WeaponRecipeResources(pvf, profile)));
             yield return ("110CN C25 complex recipes preserve one auction transfer and the wear binding on all abyss designs",
                 () => AbyssRecipes(pvf, profile));
             yield return ("110CN C25 complex recipes keep all sea jar weights and check C27 pet capacity before drawing",
@@ -99,6 +101,9 @@ public static class Client110EquipmentCraftTests
         {
             yield return ("110CN C25 fusion recipes roll back and preserve the selectable box after MySQL reconnect",
                 () => RecipeStorage(pvf, profile, 10341767));
+            foreach (bool win in new[] { true, false })
+                yield return ($"110CN C25 weapon upgrade {(win ? "success" : "failure")} settles once through ACK, rollback and MySQL reload",
+                    () => Client110ExpiryTestScope.Run(true, () => WeaponRecipeStorage(pvf, profile, win)));
             yield return ("110CN C25 complex recipes preserve the abyss weapon and trade proof through MySQL rollback and reconnect",
                 () => RecipeStorage(pvf, profile, 490030410));
             yield return ("110CN C25 complex recipes roll back the sea jar and send one persisted C27 egg after MySQL reconnect",
@@ -433,11 +438,12 @@ public static class Client110EquipmentCraftTests
     {
         public QuestCinematicTests.Fixture Fixture { get; set; } = null!;
         public ICommandExecutor? Inner { get; init; }
+        public Func<int, int>? RecipeDraw { get; init; }
         public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command, CommandContext context, CancellationToken token)
             => command is ObserveFrameCommand { Name: "WorkshopBootstrap" }
                 ? ValueTask.FromResult(new CommandEffect("WorkshopBootstrap",
                     new LocalSocialOutcome("Seeded", [Fixture.Account, Fixture.Assets, Fixture.Replay])))
-                : new LocalClient110RecipeEnchantExecutor(Fixture.AssetsStore, Inner ?? new FoundationExecutor())
+                : new LocalClient110RecipeEnchantExecutor(Fixture.AssetsStore, Inner ?? new FoundationExecutor(), RecipeDraw)
                     .ExecuteAsync(command, context, token);
     }
 

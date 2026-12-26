@@ -26,13 +26,17 @@ public sealed class LocalClient110WorkshopCatalog(PvfResourceProvider resources,
     public LocalClient110RecipeDefinition ReadRecipe(uint id)
     {
         var script = new GiftResourceScript(_texts.Text(_texts.Resolve("stackable", id)));
+        bool upgrade = script.Fields.Any(field => field.Name == "success rate");
         if (script.Section("stackable type") != "`[recipe]` 1"
             || script.Section("usable job") != "`[all]`"
             || script.Section("need skill").Length != 0
             || script.Section("maintain ability") is not ("" or "`normal`")
-            || !script.Fields.All(field => RecipeFields.Contains(field.Name) || id == SeaTreasureMap && field.Name == "stack limit"))
+            || !script.Fields.All(field => RecipeFields.Contains(field.Name) || id == SeaTreasureMap && field.Name == "stack limit"
+                || upgrade && field.Name is "success rate" or "fail output" or "/fail output" or "purchase limit" or "/purchase limit"))
             throw new InvalidDataException("Unsupported ordinary recipe resource");
-        var materials = ReadPairs(script.Section("input item")).Concat(ReadPairs(script.Section("need material")))
+        // [need material] 是商店购买图纸时的成本，C25 只扣 [input item]。
+        _ = ReadPairs(script.Section("need material"));
+        var materials = ReadPairs(script.Section("input item"))
             .GroupBy(row => row.Id).Select(group => (group.Key, group.Aggregate(0u, (count, row) => checked(count + row.Count))))
             .ToImmutableArray();
         var output = ReadPairs(script.Section("output item"));
@@ -40,8 +44,7 @@ public sealed class LocalClient110WorkshopCatalog(PvfResourceProvider resources,
             throw new InvalidDataException("Recipe materials or deterministic output are unavailable");
         var product = output[0];
         templates.Prepare(materials.Select(row => row.Key).Append(product.Id));
-        if (materials.Any(row => templates.Get(row.Key) is not { Kind: LocalItemKind.Stackable })
-            || templates.Get(product.Id) is not { } template
+        if (templates.Get(product.Id) is not { } template
             || template.Kind is not (LocalItemKind.Stackable or LocalItemKind.Equipment or LocalItemKind.Weapon)
             || template.AccountCommonInventory || LocalItemRules.BagLocation(template) != 0)
             throw new InvalidDataException("Recipe requires unsupported material or result state");
@@ -69,7 +72,53 @@ public sealed class LocalClient110WorkshopCatalog(PvfResourceProvider resources,
         string levelText = script.Section("minimum level");
         int level = levelText.Length == 0 ? 1 : int.Parse(levelText, CultureInfo.InvariantCulture);
         if (level is < 1 or > 255) throw new InvalidDataException("Recipe level is unsupported");
-        return new(id, level, materials, template, product.Count);
+        LocalClient110WeaponUpgrade? weaponUpgrade = null;
+        if (upgrade)
+        {
+            if (product.Count != 1 || template.Kind != LocalItemKind.Weapon || materials[0].Item2 != 1
+                || templates.Get(materials[0].Key) is not { Kind: LocalItemKind.Weapon } weapon)
+                throw new InvalidDataException("Recipe requires one weapon and one replacement weapon");
+            weaponUpgrade = ReadWeaponUpgrade(script, weapon, productScript);
+            materials = materials.RemoveAt(0);
+            if (productScript.Section("attach type") == "`[sealing]`")
+            {
+                string text = _texts.Text(productPath);
+                var tokens = LocalPvfItemTemplates.HasQualificationField(text) ? _texts.WeaponRequirementTokens(productPath) : null;
+                template = LocalPvfGiftItemTemplates.ParseGiftBoxAcquisition(product.Id, true, text,
+                    _texts.Hash(productPath), tokens, isClient110: true);
+                if (!template.InitialSealed || template.Kind != LocalItemKind.Weapon)
+                    throw new InvalidDataException("Recipe did not resolve a sealed weapon reward");
+            }
+        }
+        if (materials.Any(row => templates.Get(row.Key) is not { Kind: LocalItemKind.Stackable }
+            || row.Key == weaponUpgrade?.FailureMaterial?.TemplateId))
+            throw new InvalidDataException("Recipe requires unsupported materials");
+        return new(id, level, materials, template, product.Count) { WeaponUpgrade = weaponUpgrade };
+    }
+
+    private LocalClient110WeaponUpgrade ReadWeaponUpgrade(GiftResourceScript recipe, LocalItemTemplate weapon,
+        GiftResourceScript product)
+    {
+        var original = new GiftResourceScript(_texts.Text(_texts.Resolve("equipment", weapon.TemplateId)));
+        var failure = ReadPairs(recipe.Section("fail output"));
+        int chance = recipe.Section("success rate") switch { "1000" => 1000, "10000" => 10000, _ => 0 };
+        if (chance == 0 || recipe.Section("maintain ability") != "`normal`"
+            || original.Section("equipment type") != product.Section("equipment type")
+            || original.Section("attach type") != "`[trade]`"
+            || product.Section("attach type") is not ("`[trade]`" or "`[sealing]`")
+            || original.Fields.Concat(product.Fields).Any(f => f.Name is "trade limit" or "trade only auction" or "trade limit max"
+                or "remodel group" or "random option" or "usable period" or "expiration date")
+            || failure.Length > 2 || chance < 10000 && failure.Length == 0
+            || failure.Length > 0 && failure[0] != (weapon.TemplateId, 1u))
+            throw new InvalidDataException("Unsupported weapon recipe upgrade or failure return");
+        LocalItemTemplate? material = null;
+        if (failure.Length == 2)
+        {
+            if (failure[1] is not (10308622u or 10150748u, 1u)
+                || (material = templates.Get(failure[1].Id)) is not { Kind: LocalItemKind.Stackable, FirstBagSlot: 121 })
+                throw new InvalidDataException("Unknown weapon recipe failure material");
+        }
+        return new(weapon, chance, material);
     }
 
     public (LocalEquipmentEnchantDefinition Enchant, LocalEquipmentCraftEquipmentDefinition Equipment) ReadPortableEnchant(
