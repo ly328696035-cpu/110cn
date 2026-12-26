@@ -343,6 +343,8 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         {
             case LocalQuestKind.ClientAction:break;
             case LocalQuestKind.RaidPhaseClear:
+                if(isClient110&&id==16001&&(grade!="side"||subtype!=0||data is not [0,6,5,-1,1,6,5,-1]))
+                    throw new InvalidDataException("Unsupported Siroco side quest phase objective");
                 if(!isClient110||id==8746)
                 {
                     if(grade!="daily mission"||subtype!=3||!data.SequenceEqual(new[]{0,6,2,-1,1,6,2,-1})

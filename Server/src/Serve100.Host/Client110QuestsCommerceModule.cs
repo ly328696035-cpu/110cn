@@ -484,12 +484,13 @@ public static class Client110QuestsCommerceModule
             return;
         }
 
+        bool checkRaid = LocalSirocoQuestRules.HasActive(character);
         if (account.Phase == LocalEntryPhase.TownReady
-            && (LocalAccountQuestRules.NeedsSync(account, quests)
+            && (checkRaid || LocalAccountQuestRules.NeedsSync(account, quests)
                 || LocalQuestsRules.NeedsCrossVersionRebind(character, quests)
                 || LocalQuestsRules.NeedsGrowthGuideSync(character, quests)))
         {
-            var rebound = await context.Session.SubmitAsync(new LocalDailyQuestRefreshCommand(), token);
+            var rebound = await context.Session.SubmitAsync(new LocalDailyQuestRefreshCommand(checkRaid), token);
             if (rebound.Outcome is LocalGameplayOutcome { Result: LocalGameplayStatus.Initialized, Account: { Selected: { } updated } refreshed })
             {
                 account = refreshed;
