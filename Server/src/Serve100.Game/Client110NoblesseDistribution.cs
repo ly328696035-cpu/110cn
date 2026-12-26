@@ -23,21 +23,35 @@ public sealed record Client110NoblesseDistribution(
     // A legacy board may have committed only a prefix of recipients. Even a claimed
     // or deleted mail has a durable receipt. Check its original payload before
     // reusing the receipt, and never move a previously delivered batch elsewhere.
-    private bool LegacyBatch(string key, ushort recipient, out int batch)
+    private bool LegacyBatch(string key, ushort recipient, out int batch, out uint created)
     {
         batch = 0;
+        created = 0;
         if (Expected.RewardRunId != Guid.Empty) return false;
         string prefix = $"noblesse110:char:{recipient}:ts:";
         if (!key.StartsWith(prefix, StringComparison.Ordinal)) return false;
         string[] fields = key[prefix.Length..].Split(':');
         return fields.Length is 3 or 5 && fields[1] == "seq"
-            && uint.TryParse(fields[0], NumberStyles.None, CultureInfo.InvariantCulture, out _)
+            && uint.TryParse(fields[0], NumberStyles.None, CultureInfo.InvariantCulture, out created)
             && fields[2] == Sequence.ToString(CultureInfo.InvariantCulture)
             && (fields.Length == 3 || fields[3] == "b"
                 && int.TryParse(fields[4], NumberStyles.None, CultureInfo.InvariantCulture, out batch));
     }
 
-    public ImmutableArray<LocalCharacter> Plan(LocalAccountSnapshot account, Client110NoblessePersistedState saved)
+    public sealed record Settlement(ImmutableArray<LocalCharacter> Recipients, ushort Actor, long Week, bool AllReceiptsThisWeek)
+    {
+        public Client110AdvancedDungeonWeeklyState? WeeklyUpdate(Client110AdvancedDungeonWeeklyState? previous)
+        {
+            const uint id = Client110AdvancedDungeonWeeklyRules.NoblesseBoardFinalDungeonId;
+            // 旧版周汇总没有场次。已全部投递时仅补本周可以证明的下限，不把旧周或不明时间的奖励算入本周。
+            if (Recipients.IsEmpty && (!AllReceiptsThisWeek
+                || Client110AdvancedDungeonWeeklyRules.ReadUsage(previous, Week, Actor, id).RewardUsed > 0))
+                return null;
+            return Client110AdvancedDungeonWeeklyRules.RecordClearReward(previous, Week, Actor, id);
+        }
+    }
+
+    public Settlement Plan(LocalAccountSnapshot account, Client110NoblessePersistedState saved)
     {
         // Earlier saves sometimes omit the unused tail of the four reward slots.
         static IEnumerable<Client110NoblessePersistedRewardSlot> Slots(Client110NoblessePersistedState board)
@@ -61,6 +75,9 @@ public sealed record Client110NoblesseDistribution(
                 || m.Draft.Gold != 0 || m.Draft.Attachments.IsDefaultOrEmpty || m.Draft.Attachments.Length > 24))
             throw new InvalidDataException("Noblesse recipient or attachment batch is invalid");
 
+        static long WeekOf(uint time) => Client110AdvancedDungeonWeeklyRules.CurrentWeek(DateTimeOffset.FromUnixTimeSeconds(time));
+        long week = WeekOf(SettledAt);
+        bool allReceiptsThisWeek = Expected.RewardRunId == Guid.Empty;
         var changed = ImmutableArray.CreateBuilder<LocalCharacter>();
         foreach (var character in account.Characters.Where(c => recipients.Contains(c.Id)))
         {
@@ -73,13 +90,17 @@ public sealed record Client110NoblesseDistribution(
                 string prefix = $"noblesse110:{Expected.ActiveCharacterId}:run:{Expected.RunCounter}:seq:{Sequence}:to:{character.Id}:batch:";
                 foreach (string key in mailbox.DeliveryReceipts.Keys)
                 {
-                    if (!LegacyBatch(key, character.Id, out int batch)
+                    if (!LegacyBatch(key, character.Id, out int batch, out uint created)
                         && !(key.StartsWith(prefix, StringComparison.Ordinal)
                             && int.TryParse(key.AsSpan(prefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out batch)))
                         continue;
                     if (batch >= batches.Length)
                         throw new InvalidDataException("Noblesse legacy delivery cannot be reassigned");
                     _ = LocalMailboxRules.Deliver(character.Id, mailbox, key, batches[batch].Draft, Created);
+                    if (created == 0)
+                        created = mailbox.Mails.FirstOrDefault(m => m.DeliveryKey == key)?.Created
+                            ?? (uint)Math.Max(0, saved.PendingDeliveryTime);
+                    allReceiptsThisWeek &= created != 0 && WeekOf(created) == week;
                     delivered.Add(batch);
                 }
             }
@@ -95,7 +116,7 @@ public sealed record Client110NoblesseDistribution(
             if (!ReferenceEquals(character.Gameplay.Mailbox, mailbox))
                 changed.Add(character with { Gameplay = character.Gameplay with { Mailbox = mailbox } });
         }
-        return changed.ToImmutable();
+        return new(changed.ToImmutable(), actor.Id, week, allReceiptsThisWeek);
     }
 
     public Client110NoblessePersistedState Consume(Client110NoblessePersistedState saved)
@@ -105,11 +126,6 @@ public sealed record Client110NoblesseDistribution(
             StateTimestamp = 0, BoardInitialized = false, ActiveDungeonId = 0, Areas = [],
             LastRunSucceeded = false, UsedEnhancedTicket = false, PendingAssignments = [], PendingDeliveryTime = 0
         };
-
-    public Client110AdvancedDungeonWeeklyState RecordReward(Client110AdvancedDungeonWeeklyState? previous)
-        => Client110AdvancedDungeonWeeklyRules.RecordClearReward(previous,
-            Client110AdvancedDungeonWeeklyRules.CurrentWeek(DateTimeOffset.FromUnixTimeSeconds(SettledAt)),
-            checked((ushort)Expected.ActiveCharacterId), Client110AdvancedDungeonWeeklyRules.NoblesseBoardFinalDungeonId);
 
     public async ValueTask<bool> CommitAsync(GameSession session, IClient110AdvancedDungeonStore store,
         LocalCommerceOwnerScope scope, CancellationToken token)

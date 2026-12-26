@@ -461,7 +461,8 @@ public sealed class InMemoryClient110AdvancedDungeonStore : IClient110AdvancedDu
         var saved = _noblesse.GetValueOrDefault(name) ?? Client110NoblessePersistedState.Empty;
         var next = account;
         var nextAssets = assets;
-        foreach (var recipient in distribution.Plan(account, saved))
+        var settlement = distribution.Plan(account, saved);
+        foreach (var recipient in settlement.Recipients)
         {
             var changed = recipient with
             {
@@ -484,7 +485,8 @@ public sealed class InMemoryClient110AdvancedDungeonStore : IClient110AdvancedDu
             {
                 if (!ReferenceEquals(saved, _noblesse.GetValueOrDefault(name)))
                     throw new LocalEntryPersistenceException("NoblesseBoardChanged", new LocalEntryLeaseException());
-                _weekly[name] = distribution.RecordReward(_weekly.GetValueOrDefault(name));
+                if (settlement.WeeklyUpdate(_weekly.GetValueOrDefault(name)) is { } updated)
+                    _weekly[name] = updated;
                 _noblesse[name] = consumed;
                 foreach (var mail in distribution.Mails)
                 {

@@ -212,7 +212,8 @@ internal sealed partial class MySqlStateStore : IClient110AdvancedDungeonStore
 
             // Keep the actual selected actor throughout. An offline recipient only
             // changes its own profile, never the active actor's bag or wallet.
-            foreach (var recipient in distribution.Plan(current.Account, board).OrderBy(c => c.Id))
+            var settlement = distribution.Plan(current.Account, board);
+            foreach (var recipient in settlement.Recipients.OrderBy(c => c.Id))
             {
                 var change = new LocalSocialCharacterChange(recipient, current.Assets);
                 ValidateSocialChange(current, change);
@@ -222,7 +223,8 @@ internal sealed partial class MySqlStateStore : IClient110AdvancedDungeonStore
             }
             await RegisterAssetUidsAsync(write, allocated, token);
             await SaveReturnValueAsync(write, boardKey, distribution.Consume(board), token);
-            await SaveReturnValueAsync(write, weeklyKey, distribution.RecordReward(weekly), token);
+            if (settlement.WeeklyUpdate(weekly) is { } updated)
+                await SaveReturnValueAsync(write, weeklyKey, updated, token);
             var saved = await ReadLocalSnapshot(write.Connection, write.Transaction, token, account.Account,
                 validateGlobalAssets: false);
             await VerifySocialSaved(write, current, saved, token);

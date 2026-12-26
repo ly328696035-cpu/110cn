@@ -156,6 +156,7 @@ public static partial class Client110NoblesseCodeModule
         state.ActiveMemberIndex = Math.Clamp(saved.ActiveMemberIndex, 0, 3);
         state.ActiveDungeonId = 0;
         state.LastRunSucceeded = saved.LastRunSucceeded;
+        state.VictoryNeedsSave = false;
         state.UsedEnhancedTicket = saved.UsedEnhancedTicket;
         state.RunCounter = (uint)Math.Max(0, saved.RunCounter);
         state.RewardDeliverySequence = saved.RewardDeliverySequence;
@@ -251,6 +252,18 @@ public static partial class Client110NoblesseCodeModule
                 return false;
             lock (state.SyncRoot)
             {
+                // 同一角色重选时，退图存盘失败的胜利仅能接续本场仍在进行的存档。
+                if (state.VictoryNeedsSave && state.HasPendingRewards
+                    && state.HydratedOwner is { } prior && prior.Account == owner.Account && prior.CharacterId == owner.CharacterId
+                    && saved.ActiveCharacterId == owner.CharacterId && saved.RunCounter == state.RunCounter
+                    && saved.RewardRunId == state.RewardRunId && saved.RewardDeliverySequence == state.RewardDeliverySequence
+                    && saved.BoardInitialized && saved.RoomState is 0 or 1 && !saved.LastRunSucceeded
+                    && saved.PendingAssignments.IsDefaultOrEmpty)
+                {
+                    state.HydratedOwner = owner;
+                    return true;
+                }
+
                 // 同一账号只有一份棋盘。重新开局时须沿用其他角色已完成的场次和发奖序号。
                 if (state.HydratedOwner != owner || saved.RunCounter > state.RunCounter
                     || saved.RewardDeliverySequence > state.RewardDeliverySequence
@@ -258,7 +271,7 @@ public static partial class Client110NoblesseCodeModule
                         && saved.RewardDeliverySequence == state.RewardDeliverySequence)
                     || (saved.LastRunSucceeded && !state.LastRunSucceeded && saved.RewardDeliverySequence == state.RewardDeliverySequence))
                 {
-                    if (saved.HasSavedData)
+                    if (saved.HasSavedData || state.VictoryNeedsSave)
                         ApplyPersistedStateLocked(state, saved);
                     state.HydratedOwner = owner;
                 }
