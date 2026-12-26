@@ -6,6 +6,106 @@ namespace Serve100.Tests;
 
 internal static class Client110EquipmentBookGuideTests
 {
+    internal static async Task CustomOption(string pvf, string profile)
+    {
+        const ushort id = 21346;
+        const uint reward = 10349194;
+        using var provider = new PvfResourceProvider(pvf, profile, budgetPolicy: ResourceBudgetPolicy.Client110);
+        var catalog = new LocalQuestCatalog(provider);
+        catalog.Prepare([id]);
+        var guide = catalog.Get(id)!;
+        Check.True(guide.AccountShared && LocalGrowthGuideEquipmentRules.Supports(guide));
+        Check.False(LocalQuestsRules.ClientActionCanSelfConfirm(guide));
+        var items = new LocalPvfItemTemplates(provider);
+        items.Prepare([reward]);
+        var book = new Client110GrowthCatalog(provider, items);
+        var shirt = book.CustomEquipmentLotteryCandidates().Select(book.PrepareEquipmentTemplate)
+            .First(row => row is { WornSlot: 14, MinimumLevel: 105 })!;
+        uint template = shirt.TemplateId;
+        var pool = book.ValidCustomOptions(template, 14);
+        var now = DateTimeOffset.UtcNow;
+        LocalAssetGrant Grant(int start)
+        {
+            var grant = LocalGiftBoxRules.Grant(shirt, 1, now);
+            var options = new LocalEpic110OptionState(120000, pool[start], pool[start+1], pool[start+2], pool[start+3]);
+            return grant with { Attributes = grant.Attributes with { Epic110Options = options } };
+        }
+        await using var f = await QuestCinematicTests.Fixture.CreateMySql(catalog: catalog);
+        var hero = LocalQuestsRules.SyncGrowthGuideActive(f.Account.Selected! with { Level = 110 }, catalog);
+        Check.Equal(1u, LocalQuestsRules.Remaining(hero, f.Assets, guide, catalog));
+        var old = hero.Gameplay.Quests;
+        var callback = old.Active[id] with { Remaining = [0], Receipts = ["client-action:0"] };
+        var stock = LocalCustomOptionCollectionRules.AddOptions(hero.Gameplay, 14, [pool[0]]);
+        await f.Save(hero with { Gameplay = stock with { Quests = old with { Active = old.Active.SetItem(id, callback) } } });
+        var seed = LocalAssetMutations.PlanChange(f.Account, f.Assets, [], [Grant(0), Grant(4)],
+            new(Gold: 2_000_000L - f.Assets.Gold));
+        using (var write = await f.AssetsStore.PrepareGameplayChangeAsync(f.Account, f.Assets, f.Account.Selected!, seed, default))
+            write.Commit();
+        await f.Reconnect(Guid.NewGuid());
+        var progression = new LocalProgressionCatalog(provider);
+        progression.Prepare([hero.Job]);
+        var quest = new LocalQuestsExecutor(f.AssetsStore, catalog, progression, items.Get, new FoundationExecutor());
+        var growth = new LocalClient110GrowthExecutor(f.AssetsStore, book, new FoundationExecutor());
+        uint Remaining(LocalGameplayProfile state) =>
+            LocalQuestsRules.Remaining(f.Account.Selected! with { Gameplay = state }, f.Assets, guide, catalog);
+        async Task Claim(LocalGameplayStatus expected, bool commit = false)
+        {
+            var effect = await quest.ExecuteAsync(new LocalQuestCompleteCommand(id), f.Context(), default);
+            using var write = effect.Prepared;
+            var result = (LocalGameplayOutcome)(write?.Success ?? effect).Outcome!;
+            Check.True(result.Result == expected, $"Q{id} {result.Result} {result.Reason}");
+            Check.Equal(commit, write is not null);
+            if (commit) Check.True(write!.Commit() is null);
+        }
+        var before = f.Account.Selected!.Gameplay;
+        Check.Equal(1u, Remaining(before));
+        Check.Throws<InvalidDataException>(() => LocalQuestsRules.Trigger(f.Account.Selected!, f.Assets, guide, 0, 1, catalog));
+        await Claim(LocalGameplayStatus.Rejected);
+        var pair = LocalItemRules.All(f.Assets).Where(i => i.Template.TemplateId == template).ToArray();
+        var source = pair.Single(i => i.Attributes.Epic110Options!.Option0 == pool[0]);
+        var target = pair.Single(i => i.InstanceId != source.InstanceId);
+        var full = before;
+        foreach (var option in pool.Take(4))
+            full = full with { CustomOptionCollection = full.CustomOptionCollection.SetItem(
+                LocalCustomOptionCollectionRules.Key(14, option), LocalCustomOptionCollectionRules.MaxOptionCount) };
+        Check.Equal(1u, Remaining(LocalCustomOptionCollectionRules.CollectFromCustomEquipment(full, source, book)));
+        Check.Equal(0u, Remaining(LocalCustomOptionCollectionRules.CollectFromCustomEquipment(before, source, book)));
+        LocalGameplayProfile Plan(SessionCommand request) =>
+            LocalClient110GrowthRules.Plan(f.Account, f.Assets, request, book, now.ToUnixTimeSeconds(), 7).Character.Gameplay;
+        var feed = new LocalClient110OptionGrowthCommand(1, 0, target.Slot, template, source.Slot, template, 0, 0, 0);
+        Check.Equal(0u, Remaining(Plan(feed)));
+        Check.Equal(1u, Remaining(Plan(feed with { GrowType = 2, IsPerfectOrTransfer = 1 })));
+        var send = new LocalClient110OptionTransmitCommand(2, 0, target.Slot, template, 0, source.Slot, template, 0, 0, 0);
+        var sent = Plan(send);
+        Check.Equal(0u, Remaining(sent));
+        Check.Equal(1u, LocalCustomOptionCollectionRules.GetCount(sent, 14, pool[0]));
+        Check.Equal(1u, Remaining(Plan(send with { DictionaryOptionId = pool[0] })));
+        var extract = new LocalClient110CollectionExtractCommand(3, template, source.Slot);
+        foreach (bool commit in new[] { false, true })
+        {
+            var effect = await growth.ExecuteAsync(extract, f.Context(), default);
+            using (var write = effect.Prepared)
+            {
+                Check.True(write is not null);
+                if (commit) Check.True(write!.Commit() is null);
+            }
+            await f.Reconnect(Guid.NewGuid());
+            var loaded = f.Account.Selected!.Gameplay;
+            Check.Equal(commit ? 0u : 1u, Remaining(loaded));
+            Check.Equal(commit ? 2u : 1u, LocalCustomOptionCollectionRules.GetCount(loaded, 14, pool[0]));
+            Check.Equal(!commit, LocalItemRules.All(f.Assets).Any(i => i.InstanceId == source.InstanceId));
+            if (!commit) await Claim(LocalGameplayStatus.Rejected);
+        }
+        await Claim(LocalGameplayStatus.Completed, commit: true);
+        await f.Reconnect(Guid.NewGuid());
+        Check.True(f.Account.Adventure.AccountClearedQuests.Contains(id));
+        var cleared = LocalQuestsRules.SyncGrowthGuideActive(f.Account.Selected!, catalog);
+        Check.False(cleared.Gameplay.Quests.Active.ContainsKey(id));
+        Check.True(cleared.Gameplay.Quests.Cleared.ContainsKey(id));
+        await Claim(LocalGameplayStatus.Completed);
+        Check.Equal(1L, LocalItemRules.All(f.Assets).Where(i => i.Template.TemplateId == reward).Sum(i => (long)i.Count));
+    }
+
     internal static async Task Settlement(string pvf, string profile)
     {
         using var provider = new PvfResourceProvider(pvf, profile, budgetPolicy: ResourceBudgetPolicy.Client110);

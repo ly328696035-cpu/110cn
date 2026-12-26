@@ -199,7 +199,14 @@ public static class LocalCustomOptionCollectionRules
             collected.Add(optId);
         }
 
-        return collected.Count == 0 ? profile : AddOptions(profile, wornSlot, collected);
+        if (collected.Count == 0) return profile;
+        var updated = AddOptions(profile, wornSlot, collected);
+        // Q21346 requires an actual deposit from equipment. Existing stock,
+        // capped entries and the option selected for transmission do not count.
+        return catalog is { HasCollectionCatalog: true }
+            && collected.Any(id => GetCount(updated, wornSlot, id) > GetCount(profile, wornSlot, id))
+            ? LocalGrowthGuideEquipmentRules.RecordCustomOption(updated)
+            : updated;
     }
 
     public static bool HasChanged(LocalGameplayProfile? before, LocalGameplayProfile? after)
