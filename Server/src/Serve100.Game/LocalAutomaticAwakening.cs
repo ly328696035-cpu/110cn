@@ -14,6 +14,13 @@ public sealed record LocalAutomaticAwakeningRecoverCommand(bool PreserveCommerce
 
 public static class LocalAutomaticAwakeningRules
 {
+    // The quest and the actual rank costs decide whether a second awakening
+    // is automatic. Active/passive only determines where a new skill belongs.
+    private static bool HasSecondDiscount(LocalSkillDefinition skill,LocalGameplayProfile profile)
+        =>profile.Initialized&&profile.Progression.GrowType>>4>=2&&skill.OrdinarySp
+            &&skill.SecondFitness.Contains(2)&&skill.QuestDiscount is {} discount
+            &&discount.Amounts.Any(n=>n>0)&&profile.Quests.Cleared.GetValueOrDefault(discount.QuestId)>0;
+
     // Native reason12 also covers second-awakening skills whose quest discount
     // makes their SP cost zero. These ranks must be supplied by the server;
     // the skill window deliberately refuses manual changes in that state.
@@ -31,10 +38,7 @@ public static class LocalAutomaticAwakeningRules
             for(int rank=1;rank<=fixedCap;rank++)if(skill.Cost(rank,profile.Quests)!=0)return 0;
             return checked((byte)fixedCap);
         }
-        if(!profile.Initialized||profile.Progression.GrowType>>4<2||!skill.Active||!skill.OrdinarySp
-            ||!skill.SecondFitness.Contains(2)||skill.QuestDiscount is not {} discount
-            ||!discount.Amounts.Any(n=>n>0)||profile.Quests.Cleared.GetValueOrDefault(discount.QuestId)==0
-            ||!skill.Available(profile))return 0;
+        if(!HasSecondDiscount(skill,profile)||!skill.Available(profile))return 0;
         int cap=skill.Cap(level,profile.Progression.GrowType,skillMaster);
         for(int rank=1;rank<=cap;rank++)if(skill.Cost(rank,profile.Quests)!=0)return 0;
         return checked((byte)cap);
@@ -59,7 +63,7 @@ public static class LocalAutomaticAwakeningRules
             if(previous is not null)rows[rows.FindIndex(s=>s.Id==definition.Id)]=previous with {Level=rank};
             else
             {
-                ushort slot=LocalSkillsRules.Allocate(used,true,job);used.Add(slot);rows.Add(new(definition.Id,rank,slot));
+                ushort slot=LocalSkillsRules.Allocate(used,definition.Active,job);used.Add(slot);rows.Add(new(definition.Id,rank,slot));
             }
         }
         if(rows is null)return profile;
@@ -69,9 +73,7 @@ public static class LocalAutomaticAwakeningRules
     private static bool ForeignFreeRank(LocalSkillDefinition skill,LocalGameplayProfile profile,byte rank)
     {
         int branch=profile.Progression.GrowType&15;
-        if(profile.Progression.GrowType>>4<2||branch>5||skill.FreeLevel>0||!skill.Active||!skill.OrdinarySp
-            ||!skill.SecondFitness.Contains(2)||skill.SecondMaximum.IsEmpty||skill.QuestDiscount is not {} discount
-            ||!discount.Amounts.Any(n=>n>0)||profile.Quests.Cleared.GetValueOrDefault(discount.QuestId)==0)return false;
+        if(branch>5||skill.FreeLevel>0||skill.SecondMaximum.IsEmpty||!HasSecondDiscount(skill,profile))return false;
         int primary=skill.GrowMaximum.Length==1?skill.GrowMaximum[0]:branch<skill.GrowMaximum.Length?skill.GrowMaximum[branch]:0;
         if(primary>0||Enumerable.Range(0,3).Any(stage=>skill.SecondMaximum[branch*3+stage]>0))return false;
         // Remove only an explicitly foreign, fully discounted awakening. Do
