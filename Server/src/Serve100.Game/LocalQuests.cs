@@ -13,6 +13,11 @@ public sealed record LocalQuestDungeonEvent(string Key,int Dungeon,LocalQuestDun
 {
     // The accepted combat owner supplies the frozen spawn type, never C33.
     public byte MonsterType {get;init;}
+    public short DuskyOperation {get;init;}
+
+    internal static LocalQuestDungeonEvent Cleared(LocalDungeonState run,uint mapId)
+        =>new($"dungeon-clear:{run.RunId:N}",checked((int)run.Definition!.Id),LocalQuestDungeonEventKind.DungeonCleared,
+            MapId:mapId,Difficulty:run.Definition.Difficulty) { DuskyOperation=run.DuskyOperation };
 }
 public sealed record LocalQuestTarget(int Job,int Grow,int Awakening)
 {public bool Matches(LocalCharacter c)=> (Job<0||Job==c.Job)&&(Grow<0||Grow==(c.Gameplay.Progression.GrowType&15))&&(Awakening<0||Awakening==(c.Gameplay.Progression.GrowType>>4));}
@@ -554,6 +559,11 @@ public static partial class LocalQuestsRules
     public static bool IsDungeonObjective(LocalQuestDefinition q)=>q.Kind is LocalQuestKind.ClearMap
         or LocalQuestKind.HuntEnemy or LocalQuestKind.HuntMonster or LocalQuestKind.ClearCondition
         or LocalQuestKind.ClearDungeonIndex or LocalQuestKind.LegionContentClear;
+    private static bool MatchesLegionClear(LocalQuestDefinition quest,LocalQuestDungeonEvent evidence)
+        =>quest.ObjectiveType=="legion operation clear" && quest.Data is [103,17,_]
+            ?evidence.Dungeon==100003433 && evidence.DuskyOperation==17
+            :!quest.Data.IsEmpty && MatchesClient110LegionDungeon(quest.Data[0],evidence.Dungeon);
+
     internal static bool MatchesClient110LegionDungeon(int legionId,int dungeonId)=>legionId switch
     {
         0=>dungeonId is 100002985 or 100002986 or 100002987 or 100002988 or 100003223,
@@ -1491,7 +1501,7 @@ public static partial class LocalQuestsRules
             {next[0]--;changed=true;}
             else if(q.Kind==LocalQuestKind.ClearDungeonIndex&&evidence.Kind==LocalQuestDungeonEventKind.DungeonCleared&&MatchesClearDungeonIndex(q,evidence.Dungeon)&&next[0]>0)
             {next[0]--;changed=true;}
-            else if(q.Kind==LocalQuestKind.LegionContentClear&&evidence.Kind==LocalQuestDungeonEventKind.DungeonCleared&&!q.Data.IsEmpty&&MatchesClient110LegionDungeon(q.Data[0],evidence.Dungeon)&&next[0]>0)
+            else if(q.Kind==LocalQuestKind.LegionContentClear&&evidence.Kind==LocalQuestDungeonEventKind.DungeonCleared&&MatchesLegionClear(q,evidence)&&next[0]>0)
             {next[0]=Math.Min(next[0],LegionCount(q))-1;changed=true;}
             else if(q.Client110Verified&&q.Kind==LocalQuestKind.RaidPhaseClear&&q.Id!=8746&&evidence.Kind==LocalQuestDungeonEventKind.DungeonCleared&&next[0]>0)
             {next[0]--;changed=true;}

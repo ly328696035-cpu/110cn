@@ -146,7 +146,9 @@ public static partial class Client110LegionPreBakalTests
         yield return ("110CN Pre-Bakal C2064 two-phase countdown (state=1) auto-advances to state=2 and teleports into 100003219 without second NPC click",
             PreBakalCountdownState1AutoTeleportsIntoDungeon);
         yield return ("110CN Dusky Island liberation 15->16->17 stageSlots/OperParam layout, pre-N29 sync and 2-player LeaderSlot%8 boss control align",
-            DuskyIslandLiberationStageSlotsOperParamAndPartyBossControlAlign);
+            () => DuskyIslandLiberation(2));
+        yield return ("110CN Dusky Island liberation solo Q22544 advances only on the final boss with card 17",
+            () => DuskyIslandLiberation(1));
         yield return ("110CN Dusky 2-player leader post-clear C72 returns follower to waiting room, unblocks phase-2 C2044, blocks non-leader retreat & aligns C45/C37",
             DuskyTwoPlayerClearedLeaderC72ReturnsFollowerAndBlocksNonLeaderRetreat);
         yield return ("110CN Legion clear cards use N2260 independent slots {0,1,6,10}, emit gold-card Field0C=1, and grant 1 valor trace per phase",
@@ -2716,12 +2718,14 @@ public static partial class Client110LegionPreBakalTests
             int preBakalStartCountdownMs = 0,
             Func<int, IReadOnlyList<byte[]>, bool>? permitBatch = null,
             Action<int>? onEntryCommit = null,
-            Action<int, string>? onRouteResult = null)
+            Action<int, string>? onRouteResult = null,
+            LocalQuestDefinition? acceptedQuest = null)
         {
             var catalog = Client110LegionBakalCatalog.Default;
             var towns = new GateFreeSpecialTownRoutes();
             var dungeonCatalog = new MapDungeonCatalog(dungeons);
-            var quests = new EmptyQuestCatalog();
+            ILocalQuestCatalog quests = acceptedQuest is null ? new EmptyQuestCatalog()
+                : new StubQuestCatalog(acceptedQuest, tolerateCrossVersion: true);
 
             var sharedStore = new InMemoryRewardMailStore();
             var templates = new MutableRewardTemplates();
@@ -2769,6 +2773,8 @@ public static partial class Client110LegionPreBakalTests
                     string accountName = $"cloud:{1001 + i}";
                     var character = MakeTestCharacter(level: 110, town: 38, area: 1, id: charId, name: $"Mate{i}");
                     var initAssets = new LocalAssetsSnapshot(session.Id, 1, character.Id, character.Revision, []) { Gold = 50_000, Coin = 5 };
+                    if (acceptedQuest is not null)
+                        character = LocalQuestsRules.Accept(character, initAssets, acceptedQuest, quests);
                     var initAccount = new LocalAccountSnapshot(accountName, session.Id, 1, LocalEntryPhase.Selected, [character], character);
                     var initChannel = new LocalChannelState(LocalChannelKind.SpecialLobby, Ready: true, Position: new LocalTownPoint(townId, initialArea, 562, 234, 0))
                     {
@@ -5042,7 +5048,7 @@ public static partial class Client110LegionPreBakalTests
     // -------------------------------------------------------------------------
     // Case 30: 幽暗岛因果毁灭 (15->16->17) N2468 stageSlots/OperParam 字节契约 + 首房 N29 前置同步 + 组队 Boss 控制权 % 8 对齐
     // -------------------------------------------------------------------------
-    private static async Task DuskyIslandLiberationStageSlotsOperParamAndPartyBossControlAlign()
+    private static async Task DuskyIslandLiberation(int memberCount)
     {
         var catalog = Client110LegionBakalCatalog.Default;
         uint[] dungeonIds =
@@ -5084,25 +5090,32 @@ public static partial class Client110LegionPreBakalTests
             catalog.DuskyIsland.TotalRewardItemId
         ];
 
+        var quest = new LocalQuestDefinition(22544, LocalQuestKind.LegionContentClear, 0, [103, 17, 1], SampleHash,
+            110, 110, -1, -1, -1, "sub", 0, [], [], [], [], [], [], [], [], null)
+            { Client110Verified = true, ObjectiveType = "legion operation clear" };
         await using var fx = await MultiPlayerLegionFixture.CreateAsync(
-            memberCount: 2,
+            memberCount: memberCount,
             channelId: catalog.DuskyIsland.ChannelType,
             townId: catalog.DuskyIsland.TownId,
             initialArea: 2,
             dungeons: dungeons,
-            rewardTemplateIds: rewardIds);
+            rewardTemplateIds: rewardIds, acceptedQuest: quest);
 
         ushort seq = 1;
-        for (int i = 0; i < 2; i++)
-            Check.Equal("LocalPartyPeerRegistered", (await fx.SendAsync(i, 2, BuildUdpRegister((ushort)(7601 + i)), seq++)).Outcome);
+        int leader = memberCount - 1;
+        if (memberCount == 2)
+        {
+            for (int i = 0; i < 2; i++)
+                Check.Equal("LocalPartyPeerRegistered", (await fx.SendAsync(i, 2, BuildUdpRegister((ushort)(7601 + i)), seq++)).Outcome);
 
-        // 0 号建队 (semiRaidType=20 幽暗岛) 邀请 1 号加入，再将队长移交给槽位 1 (LeaderSlot == 1)，验证非 0 队长槽位 % 8 控制权对齐
-        Check.Equal("LocalPartyCreated", (await fx.SendAsync(0, 12, BuildC12LegionParty(semiRaidType: 20), seq++)).Outcome);
-        byte[] c10 = new PacketWriter(13).U16(fx.Characters[1].Id).U8(0).U32(0x33445566u).U16(0).U32(0).Bytes();
-        Check.Equal("LocalPartyInvited", (await fx.SendAsync(0, 10, c10, seq++)).Outcome);
-        byte[] c11 = new PacketWriter(7).U16(fx.Characters[0].Id).U8(0).U32(0).Bytes();
-        Check.Equal("LocalPartyJoined", (await fx.SendAsync(1, 11, c11, seq++)).Outcome);
-        Check.Equal("LocalPartyLeaderTransferred", (await fx.SendAsync(0, 121, [1], seq++)).Outcome);
+            // 0 号建队 (semiRaidType=20 幽暗岛) 邀请 1 号加入，再将队长移交给槽位 1 (LeaderSlot == 1)，验证非 0 队长槽位 % 8 控制权对齐
+            Check.Equal("LocalPartyCreated", (await fx.SendAsync(0, 12, BuildC12LegionParty(semiRaidType: 20), seq++)).Outcome);
+            byte[] c10 = new PacketWriter(13).U16(fx.Characters[1].Id).U8(0).U32(0x33445566u).U16(0).U32(0).Bytes();
+            Check.Equal("LocalPartyInvited", (await fx.SendAsync(0, 10, c10, seq++)).Outcome);
+            byte[] c11 = new PacketWriter(7).U16(fx.Characters[0].Id).U8(0).U32(0).Bytes();
+            Check.Equal("LocalPartyJoined", (await fx.SendAsync(1, 11, c11, seq++)).Outcome);
+            Check.Equal("LocalPartyLeaderTransferred", (await fx.SendAsync(0, 121, [1], seq++)).Outcome);
+        }
 
         static (short OperIndex, byte IsLocked, short OperParam, byte IsLib) ReadSlot(ReadOnlySpan<byte> n2468, int offset)
             => (
@@ -5114,11 +5127,11 @@ public static partial class Client110LegionPreBakalTests
         static short[] ReadStageIds(ReadOnlySpan<byte> n2468)
             => [ReadSlot(n2468, 0x2f).OperIndex, ReadSlot(n2468, 0x2f + 10).OperIndex, ReadSlot(n2468, 0x2f + 20).OperIndex];
 
-        // 1) 新队长 (player 1) 发 C2042 开战：未选牌时 stageSlots 必须全为 [0, 0, 0]，候选卡片槽 +0x02(IsLocked)==0 且 +0x04 为真实参数
+        // 1) 队长或单人 发 C2042 开战：未选牌时 stageSlots 必须全为 [0, 0, 0]，候选卡片槽 +0x02(IsLocked)==0 且 +0x04 为真实参数
         fx.ClearAll();
         byte[] c2042 = BuildC2042((uint)Client110LegionType.DuskyIsland);
-        Check.Equal("Client110LegionStarted", (await fx.SendAsync(1, 2042, c2042, seq++)).Outcome);
-        byte[] start2468 = fx.Sent[1].Last(f => f.Class == 0 && f.Opcode == 2468).Body;
+        Check.Equal("Client110LegionStarted", (await fx.SendAsync(leader, 2042, c2042, seq++)).Outcome);
+        byte[] start2468 = fx.Sent[leader].Last(f => f.Class == 0 && f.Opcode == 2468).Body;
         Check.Equal(121, start2468.Length);
         Check.True(ReadStageIds(start2468).SequenceEqual(new short[] { 0, 0, 0 }), "Before selecting phase-0 card, stageSlots must be [0,0,0]");
         for (int s = 0; s < 4; s++)
@@ -5143,30 +5156,30 @@ public static partial class Client110LegionPreBakalTests
             if (phase == 1)
             {
                 // 验证重选重置：先选第 1 档普通卡片，再发 action=4 重置，stageSlots 必须回退为 [15, 0, 0]
-                short normalCard = ReadSlot(fx.Sent[1].Last(f => f.Class == 0 && f.Opcode == 2468).Body, 0x4d + 10).OperIndex;
+                short normalCard = ReadSlot(fx.Sent[leader].Last(f => f.Class == 0 && f.Opcode == 2468).Body, 0x4d + 10).OperIndex;
                 fx.ClearAll();
-                Check.Equal("Client110DuskyOperSelected", (await fx.SendAsync(1, 2142, BuildC2046OrC2079(2u, normalCard), seq++)).Outcome);
-                byte[] temp2468 = fx.Sent[1].Last(f => f.Class == 0 && f.Opcode == 2468).Body;
+                Check.Equal("Client110DuskyOperSelected", (await fx.SendAsync(leader, 2142, BuildC2046OrC2079(2u, normalCard), seq++)).Outcome);
+                byte[] temp2468 = fx.Sent[leader].Last(f => f.Class == 0 && f.Opcode == 2468).Body;
                 Check.True(ReadStageIds(temp2468).SequenceEqual(new short[] { 15, normalCard, 0 }), "Selecting normal card on phase-1 must set stageSlots[1]");
                 Check.True(ReadSlot(temp2468, 0x2f + 10).OperParam > 0, "Selected normal card in stageSlots[1] must carry OperParam at +0x04");
 
                 fx.ClearAll();
-                Check.Equal("Client110DuskyOperSelected", (await fx.SendAsync(1, 2142, BuildC2046OrC2079(4u, -1), seq++)).Outcome);
-                byte[] reset2468 = fx.Sent[1].Last(f => f.Class == 0 && f.Opcode == 2468).Body;
+                Check.Equal("Client110DuskyOperSelected", (await fx.SendAsync(leader, 2142, BuildC2046OrC2079(4u, -1), seq++)).Outcome);
+                byte[] reset2468 = fx.Sent[leader].Last(f => f.Class == 0 && f.Opcode == 2468).Body;
                 Check.True(ReadStageIds(reset2468).SequenceEqual(new short[] { 15, 0, 0 }), "Reroll action=4 on phase-1 must clear stageSlots[1] back to 0");
             }
 
             // 确认选择当前阶段因果毁灭卡片 (15 / 16 / 17)
             short libCard = expectedLiberationCards[phase];
             fx.ClearAll();
-            Check.Equal("Client110DuskyOperSelected", (await fx.SendAsync(1, 2142, BuildC2046OrC2079(2u, libCard), seq++)).Outcome);
+            Check.Equal("Client110DuskyOperSelected", (await fx.SendAsync(leader, 2142, BuildC2046OrC2079(2u, libCard), seq++)).Outcome);
             short[] expectedStages =
             [
                 phase >= 0 ? (short)15 : (short)0,
                 phase >= 1 ? (short)16 : (short)0,
                 phase >= 2 ? (short)17 : (short)0
             ];
-            for (int m = 0; m < 2; m++)
+            for (int m = 0; m < memberCount; m++)
             {
                 byte[] sel2468 = fx.Sent[m].Last(f => f.Class == 0 && f.Opcode == 2468).Body;
                 Check.True(ReadStageIds(sel2468).SequenceEqual(expectedStages),
@@ -5177,9 +5190,9 @@ public static partial class Client110LegionPreBakalTests
             // C2044 入场：验证 N2468 严格排在首房 N29 之前，且仅发送 1 帧 N2468
             fx.ClearAll();
             Check.Equal("Client110LegionEnterAccepted",
-                (await fx.SendAsync(1, 2044, BuildC2044((uint)Client110LegionType.DuskyIsland, phase), seq++)).Outcome);
+                (await fx.SendAsync(leader, 2044, BuildC2044((uint)Client110LegionType.DuskyIsland, phase), seq++)).Outcome);
 
-            for (int m = 0; m < 2; m++)
+            for (int m = 0; m < memberCount; m++)
             {
                 int idx2468 = fx.Sent[m].FindIndex(f => f.Class == 0 && f.Opcode == 2468);
                 int idx29 = fx.Sent[m].FindIndex(f => f.Class == 0 && f.Opcode == 29);
@@ -5188,31 +5201,40 @@ public static partial class Client110LegionPreBakalTests
                 Check.Equal(1, fx.Sent[m].Count(f => f.Class == 0 && f.Opcode == 2468));
                 Check.True(ReadStageIds(fx.Sent[m][idx2468].Body).SequenceEqual(expectedStages),
                     $"Member {m} pre-N29 N2468 must preserve stageSlots [{string.Join(",", expectedStages)}]");
+                var entered = fx.Sessions[m].Snapshot.Get<LocalDungeonState>()!;
+                Check.Equal(libCard, entered.DuskyOperation);
+                Check.Equal(1u, fx.Sessions[m].Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay.Quests.Active[quest.Id].Remaining.Single());
             }
 
             // 加载首房 -> 切入 (1,0) Boss 房 -> 验证主 Boss ActorId % 8 == LeaderSlot (1)
-            for (int m = 0; m < 2; m++)
+            for (int m = 0; m < memberCount; m++)
                 Check.Equal("LocalDungeonLoaded", (await fx.SendAsync(m, 37, new byte[8], seq++)).Outcome);
 
-            Check.Equal("LocalDungeonRoomStarted", (await fx.SendAsync(1, 45, c45ToBoss, seq++)).Outcome);
-            for (int m = 0; m < 2; m++)
+            Check.Equal("LocalDungeonRoomStarted", (await fx.SendAsync(leader, 45, c45ToBoss, seq++)).Outcome);
+            for (int m = 0; m < memberCount; m++)
                 Check.Equal("LocalDungeonLoaded", (await fx.SendAsync(m, 37, new byte[8], seq++)).Outcome);
 
-            var bossRun = fx.Sessions[1].Snapshot.Get<LocalDungeonState>()!;
+            var bossRun = fx.Sessions[leader].Snapshot.Get<LocalDungeonState>()!;
             ushort bossActorId = LocalDungeonNavigation.SceneActorBase(bossRun);
-            Check.Equal(1, bossActorId % 8);
+            if (memberCount == 2) Check.Equal(leader, bossActorId % 8);
             Check.Equal(bossActorId, LocalDungeonNavigation.SceneActorBase(fx.Sessions[0].Snapshot.Get<LocalDungeonState>()!));
 
             // 击杀 Boss 通关
             byte[] c39 = new PacketWriter(Client110DungeonPackets.MonsterKillBaseBytes)
-                .U32(bossActorId).U16(fx.Characters[1].Id)
+                .U32(bossActorId).U16(fx.Characters[leader].Id)
                 .U64(0).U32(0).U64(0).U32(0).U8(0).Raw(new byte[39])
                 .Bytes();
             fx.ClearAll();
-            await fx.SendAsync(1, 39, c39, seq++);
-            Check.True(fx.Sessions[1].Snapshot.Get<LocalDungeonState>()!.DungeonCleared);
+            await fx.SendAsync(leader, 39, c39, seq++);
+            foreach (var session in fx.Sessions)
+            {
+                Check.True(session.Snapshot.Get<LocalDungeonState>()!.DungeonCleared);
+                var active = session.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay.Quests.Active[quest.Id];
+                Check.Equal(phase == 2 ? 0u : 1u, active.Remaining.Single());
+                Check.Equal(phase == 2 ? 1 : 0, active.Receipts.Count);
+            }
 
-            byte[] clear2468 = fx.Sent[1].Last(f => f.Class == 0 && f.Opcode == 2468).Body;
+            byte[] clear2468 = fx.Sent[leader].Last(f => f.Class == 0 && f.Opcode == 2468).Body;
             if (phase < 2)
             {
                 // 推进到下一阶段待选牌时：已通关阶段保留真实卡片，下一阶段待选槽位必须保持 0！
@@ -5225,7 +5247,7 @@ public static partial class Client110LegionPreBakalTests
             }
 
             // 全队退回等待区
-            for (int m = 0; m < 2; m++)
+            for (int m = 0; m < memberCount; m++)
             {
                 await fx.SendAsync(m, 2045, BuildC2045((uint)Client110LegionType.DuskyIsland, phase, (byte)phase), seq++);
                 await fx.SendAsync(m, 72, [1, 2, 1], seq++);
@@ -5235,7 +5257,7 @@ public static partial class Client110LegionPreBakalTests
         }
 
         // 全通回城后重置归零：[0, 0, 0] 且 contentState == 0
-        byte[] final2468 = fx.Sent[1].Last(f => f.Class == 0 && f.Opcode == 2468).Body;
+        byte[] final2468 = fx.Sent[leader].Last(f => f.Class == 0 && f.Opcode == 2468).Body;
         Check.Equal(0u, BinaryPrimitives.ReadUInt32LittleEndian(final2468.AsSpan(3, 4)));
         Check.True(ReadStageIds(final2468).SequenceEqual(new short[] { 0, 0, 0 }), "Full Dusky clear + return to lobby must reset stageSlots to [0,0,0]");
     }

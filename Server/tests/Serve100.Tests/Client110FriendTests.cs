@@ -11,6 +11,8 @@ internal static partial class Client110FriendTests
 {
     public static IEnumerable<(string Name, Func<Task> Run)> Cases()
     {
+        yield return ("110CN friend presence uses the channel and status in live and account lists", () => FriendPresence(5));
+        yield return ("110CN friend presence distinguishes hidden status from a disconnected character", () => FriendPresence(0));
         yield return ("110CN B370 social two live followers both receive one offline notice", () => DepartureFailure(false));
         yield return ("110CN B370 social a disconnected follower cannot stop subsequent offline notices", () => DepartureFailure(true));
         yield return ("110CN B369 social repeated add preserves a stable public name without another save", () => FriendRefreshRename(false));
@@ -324,8 +326,8 @@ internal static partial class Client110FriendTests
         if (closeFirst) left = left with { SendAsync = (_, _) => throw new IOException("Viewer disconnected") };
         var right = Context(second, out var b);
         await Client110FriendModule.PublishDepartureAsync(source, source.OwnerGuid, () => [left, right], default);
-        Check.Equal(closeFirst ? 0 : 1, a.Count);
-        Check.Equal((ushort)1742, b.Single().Opcode);
+        Check.Equal(closeFirst ? 0 : 2, a.Count);
+        CheckOffline(b, "Friend");
     }
 
     private static async Task FriendLookupRace(ushort replacementId)
@@ -464,6 +466,71 @@ internal static partial class Client110FriendTests
         Check.True(frames.SequenceEqual(expected), "Unexpected character friend delivery: " + string.Join(",", frames));
     }
 
+    private static void CheckOffline(IReadOnlyList<WirePacket> frames, string name)
+    {
+        Check.Equal(2, frames.Count);
+        Check.Equal((ushort)273, frames[0].Opcode);
+        Check.Equal((3, 1, (ushort)0, name, (byte)0), ReadFriendList(frames[0].Body));
+        Check.Equal((ushort)1742, frames[1].Opcode);
+        Check.Equal((byte)0, frames[1].Body[31]);
+    }
+
+    private static async Task FriendPresence(byte status)
+    {
+        var store = new FriendStore();
+        await using var source = new GameSession(16, new LocalClient110FriendExecutor(store, store, store, new SeedExecutor()));
+        var actor = Character(10, "Friend");
+        await SeedAsync(source, store, actor);
+        var live = new LocalChannelState(LocalChannelKind.Town, Ready: true) { SelectionGeneration = 1 };
+        var assets = source.Snapshot.Get<LocalAssetsSnapshot>()!;
+        await source.SubmitAsync(new Seed(store.Account, assets, live, new LocalCommunityStatus(source.Id, 1, actor.Id, 1, status, 1)));
+        await using var follower = new GameSession(16, new SeedExecutor());
+        var viewer = Character(53, "Viewer");
+        viewer = viewer with { Gameplay = viewer.Gameplay with
+            { Client110Friends = [LocalClient110FriendIdentity.From(1, store.Account, actor)] } };
+        var login = new LocalAccountSnapshot("cloud:201", follower.Id, 1, LocalEntryPhase.TownReady, [viewer], viewer);
+        var bag = new LocalAssetsSnapshot(follower.Id, 1, viewer.Id, viewer.Revision, []);
+        await follower.SubmitAsync(new Seed(login, bag, live));
+        var pending = new List<(WirePacket Frame, Func<bool> Current)>();
+        var peer = Context(follower, out var frames) with
+        {
+            TrySendProjection = (batch, current, _) =>
+            {
+                pending.Add((PacketCodec.Decode(batch.Single(), TransportKind.Game, PacketDirection.ServerToClient), current));
+                return true;
+            }
+        };
+        var context = Context(source, out _) with { ChannelId = LocalChannelCatalog.WahrheitId, OnlinePeers = () => [peer] };
+        var entry = new Client110FriendModule().WrapEntry(new ReadyEntry());
+        await entry.HandleAsync(Packet(120, []), context, default);
+        await entry.HandleAsync(Packet(120, []), context, default);
+        var (update, valid) = pending.Single();
+        Check.True(valid());
+        Check.Equal((ushort)273, update.Opcode);
+        Check.Equal((3, 1, LocalChannelCatalog.WahrheitId, actor.Name, status), ReadFriendList(update.Body, hidden: status == 0));
+
+        await using var players = new LocalPlayerConnections(4);
+        players.Register(source);
+        players.Admit(players.BindAuthenticated(source, TransportKind.Game, store.Account.Account, LocalChannelCatalog.WahrheitId,
+            (_, _, _) => ValueTask.CompletedTask, source.Cancel));
+        var accountStore = new InMemoryClient110AccountFriendStore();
+        var friend = new Client110AccountFriendEntry(store.Account.Account, "Adventure", 1, "memo", 1200);
+        await accountStore.MutateSingleAsync(new Client110AccountFriendWriter(login, static () => true),
+            a => a with { Friends = [friend] }, default);
+        await new Client110AccountFriendModule(accountStore).ProjectAllAsync(peer with { Players = players }, 0, default);
+        var accountRow = frames.Single(frame => frame.Opcode == 1364).Body;
+        Check.Equal((byte)1, accountRow[0]);
+        Check.Equal(LocalChannelCatalog.WahrheitId, System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(
+            accountRow.AsSpan(11 + actor.Name.Length)));
+        Check.Equal((byte)(status == 0 ? 1 : 0), accountRow[^7]);
+        Check.Equal(status, accountRow[^5]);
+        if (status == 0)
+            await source.SubmitAsync(new Seed(store.Account, assets, live with { SelectionGeneration = 2 }));
+        else
+            await follower.SubmitAsync(new Seed(login, bag, live with { SelectionGeneration = 2 }));
+        Check.True(!valid(), "Either character reselecting must retire an old presence update");
+    }
+
     private static async Task QueuedDepartureAsync(int change)
     {
         await using var subject = new GameSession(16, new SeedExecutor());
@@ -538,8 +605,7 @@ internal static partial class Client110FriendTests
             Check.True(ReferenceEquals(failure, observed));
         }
         Check.True(departing.Snapshot.Get<LocalAccountSnapshot>()!.Selected is null);
-        Check.Equal((ushort)1742, frames.Single().Opcode);
-        Check.Equal((byte)0, frames.Single().Body[31]);
+        CheckOffline(frames, "Friend");
     }
 
     private sealed class CancelReplyAfterDeparture(LocalAccountSnapshot prior, CancellationTokenSource request,
@@ -613,13 +679,11 @@ internal static partial class Client110FriendTests
         var reconnectContext = Context(reconnect, out var reconnectFrames) with { Players = players };
         var entry = module.WrapEntry(new ReadyEntry());
         await entry.HandleAsync(Packet(120, []), reconnectContext, CancellationToken.None);
-        Check.Equal((0, 1, renamed.Id, renamed.Name, (byte)5), ReadFriendList(reconnectFrames.Single().Body));
+        Check.Equal((0, 1, (ushort)19, renamed.Name, (byte)5), ReadFriendList(reconnectFrames.Single().Body));
         await entry.HandleAsync(Packet(120, []), reconnectContext, CancellationToken.None);
         Check.Equal(1, reconnectFrames.Count);
         await Client110FriendModule.PublishDepartureAsync(friendAccount, onlineFriend.Id, () => [reconnectContext], CancellationToken.None);
-        var presence = reconnectFrames.Last();
-        Check.Equal((ushort)1742, presence.Opcode);
-        Check.Equal((byte)0, presence.Body[31]);
+        CheckOffline(reconnectFrames.Skip(1).ToArray(), renamed.Name);
 
         Func<bool>? departureGuard = null;
         var queuedFollower = reconnectContext with
@@ -704,20 +768,21 @@ internal static partial class Client110FriendTests
             new PacketWriter().U16(1).U8(1).Block(new byte[20]).Bytes()));
     }
 
-    private static (int Kind, int Count, ushort Uid, string Name, byte Status) ReadFriendList(byte[] body)
+    private static (int Kind, int Count, ushort Channel, string Name, byte Status) ReadFriendList(byte[] body, bool hidden = false)
     {
         var reader = new PacketReader(body);
         int kind = reader.I32();
         int count = reader.I32();
         if (count == 0) return (kind, count, 0, string.Empty, 0);
         Check.Equal((byte)1, reader.U8());
-        ushort uid = reader.U16();
+        ushort channel = reader.U16();
         string name = Encoding.GetEncoding(936).GetString(reader.Block(19));
-        reader.Raw(12);
+        reader.Raw(11);
+        Check.Equal((byte)(hidden ? 1 : 0), reader.U8());
         byte status = reader.U8();
         reader.U32();
         reader.End();
-        return (kind, count, uid, name, status);
+        return (kind, count, channel, name, status);
     }
 
     private static async Task SeedAsync(GameSession session, FriendStore store, LocalCharacter character, long epoch = 1)

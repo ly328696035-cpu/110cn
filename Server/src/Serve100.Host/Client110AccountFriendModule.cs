@@ -115,9 +115,7 @@ public sealed class Client110AccountFriendModule(
                 && p.Account.Selected is not null);
             if (peer?.Account.Selected is { } sel)
             {
-                ushort chNo = peer.Identity.ChannelId is >= 1 and <= ushort.MaxValue
-                    ? (ushort)peer.Identity.ChannelId
-                    : (ushort)1;
+                ushort chNo = Client110FriendModule.OnlineChannelNo(peer.Identity.ChannelId);
                 byte communityStatus = LocalCommunityStatus.Current(peer.Snapshot)?.Value ?? LocalCommunityStatus.Online;
                 bool hiddenOffline = communityStatus == 0;
                 rows.Add(new Client110AccountFriendInfoWireRow(
@@ -132,7 +130,8 @@ public sealed class Client110AccountFriendModule(
                     Memo: entry.Memo,
                     OfflineSeconds: 0,
                     IsOfflineMode: hiddenOffline,
-                    GroupIndex: entry.GroupIndex));
+                    GroupIndex: entry.GroupIndex,
+                    StatusFlags: communityStatus));
             }
             else
             {

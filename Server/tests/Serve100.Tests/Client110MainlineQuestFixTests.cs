@@ -1408,7 +1408,7 @@ public static class Client110MainlineQuestFixTests
             Check.Equal(1u, LocalQuestsRules.Remaining(c, f.Bag, q, catalog));
         }
         LocalCharacter Clear(LocalCharacter actor) => LocalQuestsRules.AdvanceDungeon(actor, f.Bag,
-            new("legion-final", 100003431, LocalQuestDungeonEventKind.DungeonCleared, Difficulty: 0), catalog);
+            new("legion-final", 100003433, LocalQuestDungeonEventKind.DungeonCleared, Difficulty: 0) { DuskyOperation = 17 }, catalog);
         Check.Equal(count - 1, LocalQuestsRules.Remaining(Clear(Clear(c)), f.Bag, q, catalog));
         return Task.CompletedTask;
     }

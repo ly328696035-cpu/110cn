@@ -257,7 +257,9 @@ createApp({
             const [ok,v]=await api(r.kind,r.body,true);
             const result=classify(r,ok,v);
             const detail=result==='confirmed'?(v.messageId?'邮件 #'+v.messageId:v.currentCera!=null?'余额 '+fmt(v.currentCera):
-              v.clearedQuests!=null?'清理前置 '+v.clearedQuests+' 条':v.result?.summary||'已回读'):v.error||labels[result];
+              v.chapterKey==='complete_active'&&v.preservedQuests?'本次清理 '+v.clearedQuests+' 条 · 保留 '+v.preservedQuests.length+' 条':
+              v.clearedQuests!=null?'累计完成 '+v.clearedQuests+' 条':
+              v.result?.summary||'已回读'):v.error||labels[result];
             journal(localStorage,[],{...r,status:result,detail});
             if(result!=='confirmed')throw Error(labels[result]+' · '+detail+'。请查看操作记录');
             okCount++;

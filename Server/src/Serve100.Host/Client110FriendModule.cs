@@ -87,45 +87,63 @@ public sealed class Client110FriendModule(Client110AccountFriendModule? accountF
         if (Reconnected())
             return;
 
-        var body = Client110SocialPackets.CommunityStatusNotice(ServerGroup, subject.Name, 0);
-        var frame = PacketCodec.EncodeGame(PacketDirection.ServerToClient, 0,
-            Client110SocialPackets.CommunityStatusNoticeOpcode, 0, body);
+        var offline = new Client110FriendRow(ServerGroup, 0, subject.Name, subject.Level,
+            subject.Job, subject.Gameplay.Progression.GrowType, 0);
+        var status = PacketCodec.EncodeGame(PacketDirection.ServerToClient, 0,
+            Client110SocialPackets.CommunityStatusNoticeOpcode, 0,
+            Client110SocialPackets.CommunityStatusNotice(ServerGroup, subject.Name, 0));
+        await PublishToFollowersAsync(prior, previousSession, peers, [UpdateFrame(offline), status], () => !Reconnected(), token);
+    }
+
+    internal static ushort OnlineChannelNo(int channelId)
+        => channelId is >= 1 and <= ushort.MaxValue ? (ushort)channelId : (ushort)1;
+
+    private static byte[] UpdateFrame(Client110FriendRow row)
+        => PacketCodec.EncodeGame(PacketDirection.ServerToClient, 0, Client110FriendPackets.ListNoticeOpcode, 0,
+            Client110FriendPackets.FriendUpdated([row]));
+
+    private static Client110FriendRow OnlineRow(LocalCharacter subject, int channelId, SessionSnapshot snapshot)
+    {
+        byte status = LocalCommunityStatus.Current(snapshot)?.Value ?? LocalCommunityStatus.Online;
+        return new(ServerGroup, OnlineChannelNo(channelId), subject.Name, subject.Level,
+            subject.Job, subject.Gameplay.Progression.GrowType, status, IsOfflineMode: status == 0);
+    }
+
+    private static async ValueTask PublishToFollowersAsync(LocalAccountSnapshot subject, Guid sourceSession,
+        Func<IReadOnlyList<RouteContext>> peers, byte[][] frames, Func<bool> sourceCurrent, CancellationToken token)
+    {
         foreach (var peer in peers())
         {
-            if (peer.Session.Id == previousSession || !peer.Client110Bridge)
+            if (peer.Session.Id == sourceSession || !peer.Client110Bridge)
                 continue;
             var initial = peer.Session.Snapshot;
-            if (!initial.Active || initial.Get<LocalAccountSnapshot>() is not { Selected: { } selected } owner
-                || !LocalEntryRules.Owns(owner, peer.Session.Id) || !Follows(owner, prior))
+            if (initial.Get<LocalAccountSnapshot>() is not { } owner || !Follows(owner, subject))
                 continue;
-            var recipient = LocalClient110FriendIdentity.From(ServerGroup, owner, selected);
-            long epoch = owner.Epoch;
-            long? generation = initial.Get<LocalChannelState>()?.SelectionGeneration;
-            if (!AcceptsDeparture())
-                continue;
+            var recipient = Recipient.Capture(initial);
+            bool Current() => peer.Session.Snapshot is { Active: true } snapshot
+                && snapshot.Get<LocalAccountSnapshot>() is { Phase: not LocalEntryPhase.Exited, Selected: not null } viewer
+                && LocalEntryRules.Owns(viewer, peer.Session.Id) && recipient == Recipient.Capture(snapshot)
+                && Follows(viewer, subject) && sourceCurrent();
+            if (!Current()) continue;
             try
             {
                 if (peer.TrySendProjection is { } enqueue)
-                    enqueue([frame], AcceptsDeparture, static () => {});
+                    enqueue(frames, Current, static () => {});
                 else if (peer.TrySendBatch is { } batch)
-                    batch([frame], AcceptsDeparture);
+                    batch(frames, Current);
                 else
-                    await peer.SendAsync(frame, token);
+                    foreach (var frame in frames)
+                    {
+                        if (!Current()) break;
+                        await peer.SendAsync(frame, token);
+                    }
             }
             catch (Exception error) when (!token.IsCancellationRequested &&
                 error is IOException or OperationCanceledException or ObjectDisposedException
                     or System.Net.Sockets.SocketException or System.Threading.Channels.ChannelClosedException)
             {
-                // A retiring viewer must not suppress departure for the rest of the list.
+                // A retiring viewer must not suppress notifications to the remaining followers.
             }
-
-            bool AcceptsDeparture()
-                => peer.Session.Snapshot is { Active: true } snapshot
-                    && snapshot.Get<LocalAccountSnapshot>() is { Phase: not LocalEntryPhase.Exited, Selected: { } current } viewer
-                    && LocalEntryRules.Owns(viewer, peer.Session.Id) && viewer.Epoch == epoch
-                    && snapshot.Get<LocalChannelState>()?.SelectionGeneration == generation
-                    && recipient.Matches(viewer, current, ServerGroup) && Follows(viewer, prior)
-                    && !Reconnected();
         }
     }
 
@@ -144,7 +162,19 @@ public sealed class Client110FriendModule(Client110AccountFriendModule? accountF
             await SendListAsync(context, recipient, outcome.Friends, full: true, token);
             if (accountFriends is not null && recipient.Current(context.Session))
                 await accountFriends.ProjectAllAsync(context, 0, token);
-            if (recipient.Current(context.Session)) entry.Identity = recipient;
+            if (!recipient.Current(context.Session)) return result;
+            entry.Identity = recipient;
+            var live = context.Session.Snapshot;
+            if (context.OnlinePeers is { } peers && recipient == Recipient.Capture(live)
+                && live.Get<LocalAccountSnapshot>() is { Phase: not LocalEntryPhase.Exited, Selected: { } subject } self)
+            {
+                var row = OnlineRow(subject, context.ChannelId, live);
+                bool Current() => context.Session.Snapshot is { Active: true } latest
+                    && latest.Get<LocalAccountSnapshot>() is { Phase: not LocalEntryPhase.Exited, Selected: { } actor } owner
+                    && LocalEntryRules.Owns(owner, context.Session.Id) && recipient == Recipient.Capture(latest)
+                    && actor.Name == row.Name && (LocalCommunityStatus.Current(latest)?.Value ?? LocalCommunityStatus.Online) == row.Status;
+                await PublishToFollowersAsync(self, context.Session.Id, peers, [UpdateFrame(row)], Current, token);
+            }
         }
         else
             await context.RecordResultAsync("Client110FriendEntry" + outcome.Status, outcome.Reason);
@@ -168,11 +198,11 @@ public sealed class Client110FriendModule(Client110AccountFriendModule? accountF
             var identity = LocalClient110FriendIdentity.From(ServerGroup, friend.Account, friend.Character);
             var player = online.FirstOrDefault(candidate => candidate.Account.Selected is { } target
                 && identity.Matches(candidate.Account, target, ServerGroup));
-            var character = player?.Account.Selected ?? friend.Character;
-            byte status = player is null ? (byte)0
-                : LocalCommunityStatus.Current(player.Snapshot)?.Value ?? LocalCommunityStatus.Online;
-            return new Client110FriendRow(ServerGroup, player?.Identity.Uid ?? 0, character.Name, character.Level,
-                character.Job, character.Gameplay.Progression.GrowType, status);
+            if (player?.Account.Selected is { } live)
+                return OnlineRow(live, player.Identity.ChannelId, player.Snapshot);
+            var character = friend.Character;
+            return new Client110FriendRow(ServerGroup, 0, character.Name, character.Level,
+                character.Job, character.Gameplay.Progression.GrowType, 0);
         }).ToArray();
         return SendAsync(context, recipient, 0, Client110FriendPackets.ListNoticeOpcode, 0,
             Client110FriendPackets.FriendList(full, rows), token);

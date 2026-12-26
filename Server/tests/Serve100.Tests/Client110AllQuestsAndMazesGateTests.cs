@@ -27,6 +27,8 @@ public static class Client110AllQuestsAndMazesGateTests
             RelaxedStoryMazeMoveWarpsAllClearBossAndScriptedDeaths);
         yield return ("110CN GM Web complete_active emergency jump clears active ordinary and question quests atomically",
             GmWebCompleteActiveQuestsEmergencyJump);
+        yield return ("110CN GM Web complete_active emergency jump preserves awakening, advancement, skill, TP and expert-job quests",
+            GmWebCompleteActiveQuestsPreservesProgression);
         yield return ("110CN gateway no-reply opcodes, C744/C735/C782 padding trim, mixed archer job mask & town speed potion",
             GatewayProtocolGuardTownSpeedPotionAndMixedArcherCashRules);
         yield return ("110CN quest chain fixes: C467 image comm, ExtraCinematicLayers, HuntEnemy(kind=1), dynamic ReachRange, retired prereqs/rewards & dynamic scenery",
@@ -444,6 +446,39 @@ public static class Client110AllQuestsAndMazesGateTests
             new("evt-dusky-2", 100003382, LocalQuestDungeonEventKind.DungeonCleared, Difficulty: 0), catalog);
         Check.Equal(0u, LocalQuestsRules.Remaining(ch, assets, qDusky, catalog));
 
+        var proof = LocalQuestCatalog.Parse(22544, duskyLegionText.Replace("4 2", "103 17 1"),
+            retainUnsupportedEligibility: true, isClient110: true);
+        var proofCatalog = new TestQuestCatalog(true, proof);
+        var fresh = LocalQuestsRules.Accept(CreateTestCharacter(), assets, proof, proofCatalog);
+        Check.Equal(1u, fresh.Gameplay.Quests.Active[22544].Remaining.Single());
+        var legacy = fresh with { Gameplay = fresh.Gameplay with { Quests = fresh.Gameplay.Quests with
+        {
+            Active = fresh.Gameplay.Quests.Active.SetItem(22544, fresh.Gameplay.Quests.Active[22544] with
+            {
+                Remaining = [3u], Receipts = ImmutableHashSet.Create($"dungeon-clear:{Guid.NewGuid():N}")
+            })
+        } } };
+        foreach (var original in new[] { fresh, legacy })
+        {
+            Check.Equal(1u, LocalQuestsRules.Remaining(original, assets, proof, proofCatalog));
+            Check.Throws<InvalidDataException>(() => LocalQuestsRules.RequireCompletedDungeonObjective(original, assets, proof, proofCatalog));
+            foreach (var (dungeon, card) in new[] { (100003431, 15), (100003432, 16), (100003432, 17),
+                (100003433, 0), (100003433, 13), (100003434, 17), (100003382, 17) })
+            {
+                var other = new LocalQuestDungeonEvent("other", dungeon, LocalQuestDungeonEventKind.DungeonCleared)
+                    { DuskyOperation = (short)card };
+                Check.True(ReferenceEquals(original, LocalQuestsRules.AdvanceDungeon(original, assets, other, proofCatalog)));
+            }
+            var final = new LocalQuestDungeonEvent($"dungeon-clear:{Guid.NewGuid():N}", 100003433,
+                LocalQuestDungeonEventKind.DungeonCleared) { DuskyOperation = 17 };
+            Check.True(ReferenceEquals(original, LocalQuestsRules.AdvanceDungeon(original, assets,
+                final with { Kind = LocalQuestDungeonEventKind.RoomCleared }, proofCatalog)));
+            var ready = LocalQuestsRules.AdvanceDungeon(original, assets, final, proofCatalog);
+            Check.Equal(0u, LocalQuestsRules.Remaining(ready, assets, proof, proofCatalog));
+            LocalQuestsRules.RequireCompletedDungeonObjective(ready, assets, proof, proofCatalog);
+            Check.True(ReferenceEquals(ready, LocalQuestsRules.AdvanceDungeon(ready, assets, final, proofCatalog)));
+        }
+
         return Task.CompletedTask;
     }
 
@@ -569,14 +604,62 @@ public static class Client110AllQuestsAndMazesGateTests
             }
         };
 
-        var updated = LocalPastQuestsRules.CompleteActiveQuests(ch);
+        var catalog = new TestQuestCatalog(false, EmergencyQuest(3145), EmergencyQuest(12884));
+        var updated = LocalPastQuestsRules.CompleteActiveQuests(ch, catalog);
         Check.True(updated.Gameplay.Quests.Active.IsEmpty, "All active quests must be cleared from Active");
         Check.Equal((byte)1, updated.Gameplay.Quests.Cleared[3145]);
         Check.Equal((byte)2, updated.Gameplay.Quests.Cleared[12884]); // Answer=1 -> clearFlag=2
         Check.Equal((byte)1, updated.Gameplay.Quests.Cleared[3000]);
 
-        var idempotent = LocalPastQuestsRules.CompleteActiveQuests(updated);
+        var idempotent = LocalPastQuestsRules.CompleteActiveQuests(updated, catalog);
         Check.True(ReferenceEquals(updated, idempotent), "Empty active quest list must be a no-op");
+        return Task.CompletedTask;
+    }
+
+    private static LocalQuestDefinition EmergencyQuest(ushort id, string grade = "side") => new(
+        id, LocalQuestKind.MeetNpc, -1, [1], new('E', 64), 75, 110, -1, 1, -1, grade, 0,
+        [], [], [], [], [], [], [], [], null);
+
+    private static Task GmWebCompleteActiveQuestsPreservesProgression()
+    {
+        var ordinary = EmergencyQuest(3145);
+        var growthGuide = EmergencyQuest(22001, "110lv growth guide") with { Client110Verified = true };
+        var awakening = EmergencyQuest(4929) with
+        {
+            AdvancementChain = 3,
+            AwakeningAward = new LocalQuestAwakening(-1, 1, 2)
+        };
+        var advancement = EmergencyQuest(4930) with { AdvancementChain = 3 };
+        var skillEffect = EmergencyQuest(4931) with { SkillEffects = [new LocalSkillQuestEffect(0, 91, true, false)] };
+        var expertJob = EmergencyQuest(4932) with { ExpertJobAward = 1 };
+        var tpAward = EmergencyQuest(4933) with { TpAward = 5 };
+        var creatureEvolution = EmergencyQuest(4934) with { CreatureEvolutionAward = 1 };
+        var catalog = new TestQuestCatalog(false, ordinary, growthGuide, awakening, advancement, skillEffect, expertJob, tpAward, creatureEvolution);
+        var active = ImmutableDictionary<ushort, LocalActiveQuest>.Empty;
+        foreach (ushort id in new ushort[] { 3145, 4929, 4930, 4931, 4932, 4933, 4934, 22001, 29999 })
+            active = active.Add(id, new LocalActiveQuest("h" + id, [1], []));
+        var character = CreateTestCharacter(level: 110, growType: 17);
+        var original = character with
+        {
+            Gameplay = character.Gameplay with
+            {
+                Quests = new LocalQuestState(active, ImmutableDictionary<ushort, byte>.Empty.Add(3000, 1))
+            }
+        };
+
+        var updated = LocalPastQuestsRules.CompleteActiveQuests(original, catalog);
+        Check.True(!updated.Gameplay.Quests.Active.ContainsKey(3145), "Ordinary active quest must still be clearable");
+        Check.Equal((byte)1, updated.Gameplay.Quests.Cleared[3145]);
+        foreach (ushort id in new ushort[] { 4929, 4930, 4931, 4932, 4933, 4934, 22001, 29999 })
+        {
+            Check.True(updated.Gameplay.Quests.Active.ContainsKey(id), $"Q{id} requires normal settlement and must stay active");
+            Check.Equal((byte)0, updated.Gameplay.Quests.Cleared.GetValueOrDefault(id));
+        }
+        Check.Equal((byte)1, updated.Gameplay.Quests.Cleared[3000]);
+        Check.Equal((byte)17, updated.Gameplay.Progression.GrowType);
+        Check.True(updated.Gameplay.Skills.SequenceEqual(original.Gameplay.Skills));
+        var idempotent = LocalPastQuestsRules.CompleteActiveQuests(updated, catalog);
+        Check.True(ReferenceEquals(updated, idempotent), "Only protected active quests must be a no-op");
         return Task.CompletedTask;
     }
 

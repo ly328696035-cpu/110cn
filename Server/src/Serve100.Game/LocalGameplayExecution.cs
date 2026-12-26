@@ -8,6 +8,7 @@ public sealed record LocalGameplayOutcome(LocalGameplayStatus Result,LocalAccoun
 {
     public string Status=>Result.ToString();
     public ushort? FailureError => Result is LocalGameplayStatus.Rejected or LocalGameplayStatus.PersistenceFailure or LocalGameplayStatus.LeaseLost ? Error : null;
+    public int ClearedActiveQuestCount { get; init; }
     public LocalQuestAcceptReplay? QuestReplay { get; init; }
     public LocalDuelTrainingSkills? TrainingSkills {get;init;}
     public LocalDuelAutoAllocation? AutoAllocation {get;init;}

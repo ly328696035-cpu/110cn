@@ -179,7 +179,7 @@ internal static class MainlineCommunicatorTests
         var bootstrap=new Bootstrap();
         await using var owner=new GameSession(8,bootstrap);
         await using var f=await Fixture.Create(owner.Id,quest,mysql:mysql);
-        var skipped=LocalPastQuestsRules.CompleteActiveQuests(f.F.Account.Selected!);
+        var skipped=LocalPastQuestsRules.CompleteActiveQuests(f.F.Account.Selected!,f.Catalog);
         await f.F.Save(skipped with {Gameplay=skipped.Gameplay with {Quests=skipped.Gameplay.Quests with
             {Cleared=skipped.Gameplay.Quests.Cleared.Add(12123,1)}}});
         Check.Equal((byte)1,f.F.Account.Selected!.Gameplay.Quests.Cleared[Id]);
