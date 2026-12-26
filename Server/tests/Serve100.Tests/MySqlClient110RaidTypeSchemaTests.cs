@@ -7,6 +7,7 @@ internal static class MySqlClient110RaidTypeSchemaTests
 {
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN MySQL raid types preserve fresh cloud activation and first writer proof", FreshActivation);
         yield return ("110CN MySQL raid types create, upgrade and resume without touching accounts or ledgers", Upgrade);
         yield return ("110CN MySQL raid types refuse drift, reversed checks and an incorrect writer identity", RefuseDrift);
     }
@@ -24,6 +25,31 @@ internal static class MySqlClient110RaidTypeSchemaTests
         UPDATE s9a1_storage_state SET format_version=16,phase='Active',
             write_admission_opened=1,writer_generation=24 WHERE singleton=1
         """;
+
+    private static async Task FreshActivation()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var token = deadline.Token;
+        await using var fixture = await MySqlTestDatabase.CreateAsync(token);
+        var factory = fixture.Factory;
+        var initial = await MySqlSchemaMigrations.PrepareAsync(factory, Modules, token, freshCloudOnly: true);
+        var id = initial.DatabaseId;
+        await MySqlReleaseInitialization.InitializeAsync(factory, id, token, initial.Modules);
+        var first = await MySqlStorageActivation.ActivateFreshCloudAsync(factory, id, token, initial.Modules);
+        Check.True(!first.Replayed);
+        await using var db = await factory.OpenAsync(token);
+        await Sql(db, OldCredit, token);
+        await Sql(db, OldAttempt, token);
+        await Sql(db, "UPDATE s9a1_storage_state SET format_version=16 WHERE singleton=1", token);
+        var before = (await MySqlSchemaMigrations.ReadStateAsync(db, null, "", token))!;
+        Check.Equal(before, await MySqlSchemaMigrations.EnableCloudAuthenticationAsync(factory, id, token));
+        Check.Equal(16, await Version(db, token));
+        Check.Equal(before, await MySqlSchemaMigrations.PrepareAsync(factory, Modules, token, id, activeCloudOnly: true));
+        var replay = await MySqlStorageActivation.ActivateFreshCloudAsync(factory, id, token, initial.Modules);
+        Check.Equal(first with { Replayed = true }, replay);
+        await using var writer = await MySqlWriteLease.AcquireAsync(factory, id, token, initial.Modules, 1);
+        Check.Equal(2L, writer.Generation);
+    }
 
     private static async Task Upgrade()
     {
