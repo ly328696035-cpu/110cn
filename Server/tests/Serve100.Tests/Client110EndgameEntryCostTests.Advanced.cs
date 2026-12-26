@@ -174,7 +174,7 @@ internal static partial class LocalPartyDungeonStoreTests
         long week = Client110AdvancedDungeonWeeklyRules.CurrentWeek(now);
         var admission = new Client110PartyEndgameAdmission(world.For(leader)!, dungeon, 36132, now,
             new("adv:test:" + Guid.NewGuid().ToString("N"), "索利达里斯", 30, OptionalTicketIds: [110u]));
-        async Task Verify(byte count)
+        async Task Verify(byte count, bool lastAtLimit = false)
         {
             var cold = fixture.Cold();
             foreach (var p in players)
@@ -182,8 +182,9 @@ internal static partial class LocalPartyDungeonStoreTests
                 var account = await cold.ReadLocalEntryAsync(p.Session.Id, p.Account.Epoch, fixture.Token);
                 var assets = await cold.ReadAssetsAsync(account, fixture.Token);
                 var weekly = await ((IClient110AdvancedDungeonStore)cold).ReadWeeklyAsync(account.Account, fixture.Token);
-                Check.Equal(count, Client110AdvancedDungeonWeeklyRules.ReadUsage(weekly, week, p.Identity.Character, dungeon).EntryUsed);
-                Check.Equal(count, Client110AdvancedDungeonWeeklyRules.ReadUsage(weekly, week, p.Identity.Character,
+                byte used = lastAtLimit && p == players[^1] ? (byte)2 : count;
+                Check.Equal(used, Client110AdvancedDungeonWeeklyRules.ReadUsage(weekly, week, p.Identity.Character, dungeon).EntryUsed);
+                Check.Equal(used, Client110AdvancedDungeonWeeklyRules.ReadUsage(weekly, week, p.Identity.Character,
                     Client110AdvancedDungeonWeeklyRules.WhiteCloudValleyDungeonId).EntryUsed);
                 Check.Equal(10u - count, assets.Items.Single().Count);
                 Check.Equal((ushort)(156 - 30 * count), account.Selected!.Gameplay.Progression.Fatigue);
@@ -195,10 +196,26 @@ internal static partial class LocalPartyDungeonStoreTests
         try { Check.False((await coordinator.AdmitEndgamePartyAsync(leader, admission, fixture.Token)).Accepted); }
         finally { await fixture.Sql("DROP TRIGGER fail_advanced_member"); }
         await Verify(0);
+        // A free-fatigue ticket bypasses the fatigue clock, never the weekly quota clock.
+        var crossedWeek = admission with
+        {
+            Clock = () => now.AddDays(7),
+            Cost = admission.Cost with { FreeFatigueTicketIds = [110u] }
+        };
+        Check.False((await coordinator.AdmitEndgamePartyAsync(leader, crossedWeek, fixture.Token)).Accepted);
+        await Verify(0);
         var success = await coordinator.AdmitEndgamePartyAsync(leader, admission, fixture.Token);
         Check.True(success.Accepted, success.Reason ?? success.Status);
         await Verify(1);
         Check.False((await coordinator.AdmitEndgamePartyAsync(leader, admission, fixture.Token)).Accepted);
         await Verify(1);
+        // Only the last member exhausted the shared quota in the other dungeon.
+        var last = players[^1];
+        await ((IClient110AdvancedDungeonStore)fixture.Store).MutateWeeklyAsync(last.Account.Account,
+            state => Client110AdvancedDungeonWeeklyRules.RecordEntry(state, week, last.Identity.Character,
+                Client110AdvancedDungeonWeeklyRules.WhiteCloudValleyDungeonId), fixture.Token);
+        var fresh = admission with { Cost = admission.Cost with { DeliveryKey = "adv:test:" + Guid.NewGuid().ToString("N") } };
+        Check.False((await coordinator.AdmitEndgamePartyAsync(leader, fresh, fixture.Token)).Accepted);
+        await Verify(1, lastAtLimit: true);
     }
 }
