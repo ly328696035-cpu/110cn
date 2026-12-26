@@ -41,10 +41,14 @@ public sealed partial class LocalClient110WorkshopCatalog(PvfResourceProvider re
             return ReadChanceRecipe(id, script, rule.Kind, rule.Rate);
         // [need material] 是商店购买图纸时的成本，C25 只扣 [input item]。
         _ = ReadPairs(script.Section("need material"));
-        var materials = ReadPairs(script.Section("input item"))
+        var input = ReadPairs(script.Section("input item"));
+        var output = ReadPairs(script.Section("output item"));
+        if (id is 10343729 or 10343730 or >= 10344011 and <= 10344036
+            or >= 10344039 and <= 10344048 or >= 490031184 and <= 490031187)
+            return ReadPetArtifactRecipe(id, script, input, output);
+        var materials = input
             .GroupBy(row => row.Id).Select(group => (group.Key, group.Aggregate(0u, (count, row) => checked(count + row.Count))))
             .ToImmutableArray();
-        var output = ReadPairs(script.Section("output item"));
         if (materials.IsEmpty || output.Length != 1 || materials.Any(row => row.Key == id || row.Key == output[0].Id))
             throw new InvalidDataException("Recipe materials or deterministic output are unavailable");
         var product = output[0];
@@ -94,6 +98,39 @@ public sealed partial class LocalClient110WorkshopCatalog(PvfResourceProvider re
             || row.Key == weaponUpgrade?.FailureMaterial?.TemplateId))
             throw new InvalidDataException("Recipe requires unsupported materials");
         return new(id, level, materials, template, product.Count) { WeaponUpgrade = weaponUpgrade };
+    }
+
+    private LocalClient110RecipeDefinition ReadPetArtifactRecipe(uint id, GiftResourceScript recipe,
+        (uint Id, uint Count)[] input, (uint Id, uint Count)[] output)
+    {
+        // 图纸和成品同品级。材料数量由原始配方提供，同名的绿色装备也必须按各自的产物编号解析。
+        string rarity = recipe.Section("rarity");
+        if (recipe.Section("attach type") != "`[account]`" || recipe.Section("minimum level") != "1"
+            || recipe.Section("maintain ability") != "`normal`"
+            || recipe.Fields.Any(field => field.Name is "success rate" or "bidding start price" or "need material")
+            || input is not [(10343719, _), (10327283, _)] || input[0].Count != input[1].Count
+            || (rarity, input[0].Count) is not (("2", 500) or ("3", 1500)) || output is not [(_, 1)])
+            throw new InvalidDataException("Unsupported pet artifact recipe or materials");
+        templates.Prepare(input.Select(row => row.Id).Append(id));
+        if (templates.Get(id) is not { Kind: LocalItemKind.Stackable, FirstBagSlot: 65 }
+            || input.Any(row => templates.Get(row.Id) is not { Kind: LocalItemKind.Stackable, FirstBagSlot: 121 }))
+            throw new InvalidDataException("Pet artifact recipe or materials are unavailable");
+
+        uint result = output[0].Id;
+        string path = _texts.Resolve("equipment", result), text = _texts.Text(path);
+        var product = new GiftResourceScript(text);
+        if (product.Section("rarity") != rarity || product.Section("item category") != "`no random`"
+            || product.Section("creature minimum level") != "1" || product.Section("attach type") != "`[sealing]`"
+            || product.Section("trade limit") != "1 `[account equipped seal]`"
+            || product.Fields.Any(field => field.Name is "trade limit max" or "trade only auction" or "expiration date"))
+            throw new InvalidDataException("Unsupported sealed pet artifact recipe product");
+        // 复用风暴掉落的宠物装备实例，保留封装状态，不赋予普通物品的交易权限。
+        var artifact = LocalPvfSpecialTemplates.ParseGift(result, text, _texts.Hash(path), out long period);
+        if (artifact.Kind != LocalSpecialItemKind.PetArtifact || !artifact.InitialSealed || period != 0
+            || artifact.ResourceExpiration is not null || artifact.RelativeLifetimeSeconds != 0
+            || artifact.DailyDeletion || artifact.WeeklyDeletionDay is not null)
+            throw new InvalidDataException("Pet artifact recipe requires a permanent sealed artifact");
+        return new(id, 1, input.ToImmutableArray(), null, 1) { PetArtifact = artifact };
     }
 
     private LocalItemTemplate ReadSealedEquipment(uint id, string path, LocalItemKind kind)

@@ -37,16 +37,20 @@ public static class Client110RecipeEnchantPackets
     }
 
     public static byte[] RecipeSettled(IReadOnlyList<(ushort Slot, uint Count)> debits,
-        IReadOnlyList<LocalBagItemView> products, bool created)
+        IReadOnlyList<LocalBagItemView> products, bool created, IReadOnlyList<LocalSpecialItemView>? artifacts = null)
     {
-        var writer = new PacketWriter(4 + 7 * debits.Count + 189 * products.Count)
+        artifacts ??= [];
+        byte count = checked((byte)(products.Count + artifacts.Count));
+        var writer = new PacketWriter(4 + 7 * debits.Count + 189 * count)
             .U8(1).U8(checked((byte)debits.Count));
         foreach (var row in debits)
             writer.U8(0).U16(row.Slot).U32(row.Count);
         // 制作未成功也可能扣材料和发放碎片。首字节表示请求已结算，扣费表后才是制作结果。
-        writer.U8(created ? (byte)1 : (byte)0).U8(checked((byte)products.Count));
+        writer.U8(created ? (byte)1 : (byte)0).U8(count);
         foreach (var product in products)
             writer.U8(0).Raw(Client110AssetsPackets.ItemRow(product));
+        foreach (var artifact in artifacts)
+            writer.U8(7).Raw(Client110MallGiftPackets.SpecialItemRow188(artifact));
         return writer.Bytes();
     }
 

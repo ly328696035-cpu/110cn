@@ -11,8 +11,11 @@ public sealed record LocalClient110RecipeChance(int SuccessRate, long GoldCost, 
         : RemodelWeights.Aggregate(0, (sum, weight) => checked(sum + (int)weight));
 }
 public sealed record LocalClient110RecipeDefinition(uint TemplateId, int MinimumLevel,
-    ImmutableArray<(uint TemplateId, uint Count)> Materials, LocalItemTemplate Product, uint ProductCount)
+    ImmutableArray<(uint TemplateId, uint Count)> Materials, LocalItemTemplate? OrdinaryProduct, uint ProductCount)
 {
+    public LocalSpecialTemplate? PetArtifact { get; init; }
+    public LocalItemTemplate Product => OrdinaryProduct ?? throw new InvalidDataException("Recipe output is a special inventory item");
+    public uint ProductId => PetArtifact?.TemplateId ?? Product.TemplateId;
     public LocalClient110WeaponUpgrade? WeaponUpgrade { get; init; }
     public LocalClient110RecipeChance? Chance { get; init; }
     public int SuccessRate => WeaponUpgrade?.SuccessRate ?? Chance?.SuccessRate ?? 10000;
@@ -24,12 +27,20 @@ public sealed record LocalClient110RecipeCommand(ushort Sequence, ushort Slot, u
     public LocalItemAsset? Weapon { get; init; }
     public int? Draw { get; init; }
     public int? RemodelDraw { get; init; }
+    public ImmutableArray<uint> ExtraQualities { get; init; } = [];
     public bool FailedRoll => Draw >= Definition.SuccessRate;
 }
 public sealed record LocalClient110PortableEnchantCommand(ushort Sequence, LocalItemAsset Card, LocalItemAsset Target,
     LocalItemAsset Device, LocalEquipmentEnchantDefinition Enchant, LocalEquipmentCraftEquipmentDefinition Equipment) : SessionCommand;
 public sealed record LocalClient110WorkshopPlan(SessionCommand Request, LocalAssetsSnapshot Assets, DateTimeOffset Time,
-    LocalChannelTownScene? TownScene);
+    LocalChannelTownScene? TownScene)
+{
+    public LocalSpecialAssetsState? Special { get; init; }
+    public LocalCharacter ApplyTo(LocalCharacter character) => Special is null ? character :
+        character with { Gameplay = character.Gameplay with { SpecialAssets = Special } };
+}
+public sealed record LocalClient110WorkshopChange(LocalAssetsSnapshot Assets, ImmutableArray<LocalAssetDebit> Debits,
+    LocalSpecialAssetsState? Special = null);
 
 public sealed record LocalClient110WorkshopReplay(SessionCommand Request, long Revision, long AccountRevision,
     ushort CharacterId) : IModuleState;
@@ -38,6 +49,7 @@ public sealed record LocalClient110WorkshopOutcome(string Status, LocalAccountSn
     string? Reason = null) : IModuleOutcome
 {
     public bool FailedRoll { get; init; }
+    public ImmutableArray<LocalSpecialAsset> Artifacts { get; init; } = [];
     public ImmutableArray<IModuleState> StateChanges => Status == "Used" && Assets is not null && Replay is not null
         ? [Account, Assets, Replay] : [];
 }
@@ -86,6 +98,15 @@ public sealed class LocalClient110RecipeEnchantExecutor(ILocalAssetsStore store,
         if (chanceRoll && (request.Count != 1 || request.Draw is not (>= 0 and < 10000))
             || !chanceRoll && request.Draw is not null)
             throw new InvalidDataException("Missing or invalid single recipe draw");
+        if (recipe.PetArtifact is { } artifact)
+        {
+            if (recipe.OrdinaryProduct is not null || recipe.WeaponUpgrade is not null || recipe.Chance is not null
+                || request.Weapon is not null || recipe.ProductCount != 1 || artifact.Kind != LocalSpecialItemKind.PetArtifact
+                || !artifact.InitialSealed || request.ExtraQualities.Length + 1 != request.Count)
+                throw new InvalidDataException("Invalid pet artifact recipe");
+        }
+        else if (recipe.OrdinaryProduct is null || !request.ExtraQualities.IsEmpty)
+            throw new InvalidDataException("Invalid ordinary recipe");
         if (recipe.Chance is { } chance)
         {
             var product = recipe.Product;
@@ -128,7 +149,7 @@ public sealed class LocalClient110RecipeEnchantExecutor(ILocalAssetsStore store,
         throw new InvalidDataException("Remodel draw exceeds the recipe distribution");
     }
 
-    public static (LocalAssetsSnapshot Assets, ImmutableArray<LocalAssetDebit> Debits) PlanRecipe(
+    public static LocalClient110WorkshopChange PlanRecipe(
         LocalAccountSnapshot account, LocalAssetsSnapshot before, LocalClient110RecipeCommand request, DateTimeOffset now)
     {
         ValidateRoll(request);
@@ -169,8 +190,19 @@ public sealed class LocalClient110RecipeEnchantExecutor(ILocalAssetsStore store,
         {
             ImmutableArray<LocalAssetGrant> returns = definition.FailureMaterial is { } material
                 ? [LocalGiftBoxRules.Grant(material, definition.Chance?.FailureCount ?? 1, now)] : [];
-            return (LocalAssetMutations.PlanChange(account, before, frozenDebits, returns, cost,
+            return new(LocalAssetMutations.PlanChange(account, before, frozenDebits, returns, cost,
                 preferQuickSlots: false, debitTime: now), frozenDebits);
+        }
+        if (definition.PetArtifact is { } artifact)
+        {
+            var character = account.Selected!;
+            var gifts = ImmutableArray.CreateBuilder<LocalSpecialAssetGrant>(request.Count);
+            gifts.Add(LocalGiftSpecialRewards.Artifact(artifact, now, request.QualitySeed));
+            foreach (var seed in request.ExtraQualities)
+                gifts.Add(LocalGiftSpecialRewards.Artifact(artifact, now, seed));
+            var next = character with { Gameplay = LocalSpecialAssetsRules.PlanGrant(character.Gameplay, gifts.MoveToImmutable()) };
+            var paid = LocalAssetMutations.PlanChange(account, before, frozenDebits, [], cost, nextCharacter: next, debitTime: now);
+            return new(paid, frozenDebits, next.Gameplay.SpecialAssets);
         }
         var grant = CreateProduct(request, now);
         var assets = LocalAssetMutations.PlanChange(account, before, frozenDebits, [grant], cost,
@@ -186,10 +218,10 @@ public sealed class LocalClient110RecipeEnchantExecutor(ILocalAssetsStore store,
             assets = LocalItemRules.WithItems(assets, LocalItemRules.All(assets).Select(row => row.InstanceId == Guid.Empty
                 && row.Template == definition.Product ? LocalEquipmentCraftRules.WithAttributes(row, inherited) : row));
         }
-        return (assets, frozenDebits);
+        return new(assets, frozenDebits);
     }
 
-    public static (LocalAssetsSnapshot Assets, ImmutableArray<LocalAssetDebit> Debits) PlanEnchant(
+    public static LocalClient110WorkshopChange PlanEnchant(
         LocalAccountSnapshot account, LocalAssetsSnapshot before, LocalClient110PortableEnchantCommand request, DateTimeOffset now)
     {
         var rows = LocalItemRules.All(before);
@@ -227,7 +259,7 @@ public sealed class LocalClient110RecipeEnchantExecutor(ILocalAssetsStore store,
         var changed = LocalTitleEnchantCore.WithoutState(target);
         changed = LocalEquipmentCraftRules.WithAttributes(changed,
             changed.Attributes with { Enchantment = card.Template.TemplateId, EnchantUpgradeCount = stage });
-        return (LocalItemRules.WithItems(debited, LocalItemRules.All(debited)
+        return new(LocalItemRules.WithItems(debited, LocalItemRules.All(debited)
             .Select(row => row.InstanceId == target.InstanceId ? changed : row)), debits);
     }
 
@@ -235,11 +267,13 @@ public sealed class LocalClient110RecipeEnchantExecutor(ILocalAssetsStore store,
     {
         var expected = plan.Request switch
         {
-            LocalClient110RecipeCommand recipe => PlanRecipe(account, before, recipe, plan.Time).Assets,
-            LocalClient110PortableEnchantCommand enchant => PlanEnchant(account, before, enchant, plan.Time).Assets,
+            LocalClient110RecipeCommand recipe => PlanRecipe(account, before, recipe, plan.Time),
+            LocalClient110PortableEnchantCommand enchant => PlanEnchant(account, before, enchant, plan.Time),
             _ => throw new InvalidDataException("Invalid recipe or portable enchant write proof")
         };
-        if (!LocalItemRules.SameAssets(expected, plan.Assets))
+        if (!LocalItemRules.SameAssets(expected.Assets, plan.Assets)
+            || (expected.Special is null ? plan.Special is not null
+                : plan.Special is null || !LocalSpecialAssetsRules.SameState(expected.Special, plan.Special)))
             throw new InvalidDataException("Recipe or portable enchant assets differ from their frozen plan");
     }
 
@@ -290,7 +324,7 @@ public sealed class LocalClient110RecipeEnchantExecutor(ILocalAssetsStore store,
             LocalEquipmentCraftRules.RequireTown(account, townScene);
             var now = DateTimeOffset.UtcNow;
             var frozen = command;
-            (LocalAssetsSnapshot Assets, ImmutableArray<LocalAssetDebit> Debits) plan;
+            LocalClient110WorkshopChange plan;
             if (command is LocalClient110RecipeCommand { Definition.SuccessRate: < 10000 } chance)
             {
                 // 先证明两种结果都能容纳，防止利用满包强制抽到指定结果。事务复核只读已确定的抽取值。
@@ -315,8 +349,9 @@ public sealed class LocalClient110RecipeEnchantExecutor(ILocalAssetsStore store,
                 : PlanEnchant(account, before, (LocalClient110PortableEnchantCommand)command, now);
             if (plan.Debits.Length > byte.MaxValue)
                 return Reject("Rejected", "Too many recipe material slots");
-            var character = account.Selected!;
-            var write = await store.PrepareClient110WorkshopAsync(account, before, new(frozen, plan.Assets, now, townScene), token);
+            var proof = new LocalClient110WorkshopPlan(frozen, plan.Assets, now, townScene) { Special = plan.Special };
+            var character = proof.ApplyTo(account.Selected!);
+            var write = await store.PrepareClient110WorkshopAsync(account, before, proof, token);
             try
             {
                 LocalPreparedGameplayProof.Validate(write, account, before, character, plan.Assets);
@@ -325,9 +360,13 @@ public sealed class LocalClient110RecipeEnchantExecutor(ILocalAssetsStore store,
                 var used = frozen as LocalClient110RecipeCommand;
                 bool failed = used?.FailedRoll == true;
                 uint product = failed ? used!.Definition.FailureMaterial?.TemplateId ?? 0
-                    : used?.Definition.Product.TemplateId ?? 0;
+                    : used?.Definition.ProductId ?? 0;
+                // Only the new pet slots belong in ACK25, including when a matching item was already in the bag.
+                var artifacts = plan.Special?.Items.Where(row => row.InstanceId == Guid.Empty)
+                    .Select(added => write.ProposedAccount.Selected!.Gameplay.SpecialAssets.Items
+                        .Single(item => item.Location == added.Location && item.Slot == added.Slot)).ToImmutableArray() ?? [];
                 var success = new CommandEffect("Client110RecipeEnchant", new LocalClient110WorkshopOutcome("Used",
-                    write.ProposedAccount, saved, plan.Debits, product, nextReplay) { FailedRoll = failed });
+                    write.ProposedAccount, saved, plan.Debits, product, nextReplay) { FailedRoll = failed, Artifacts = artifacts });
                 return new("Client110RecipeEnchant", Prepared: new LocalDungeonPreparedEffect(write, success,
                     Reject("PersistenceFailure", "Commit rolled back")));
             }

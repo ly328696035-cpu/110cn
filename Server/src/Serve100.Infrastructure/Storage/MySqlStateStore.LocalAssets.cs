@@ -37,7 +37,7 @@ internal sealed partial class MySqlStateStore : ILocalAssetsStore, ILocalMedalGe
                 ?OrdinaryMoveScope(expected,before,character,next,scene is not null):ScopedAssetRead.Full);
     public ValueTask<IPreparedLocalAssetsWrite> PrepareClient110WorkshopAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before, LocalClient110WorkshopPlan plan, CancellationToken token)
-        =>PrepareGameplayChangeCore(expected,before,expected.Selected!,plan.Assets,null,token,
+        =>PrepareGameplayChangeCore(expected,before,plan.ApplyTo(expected.Selected!),plan.Assets,null,token,
             townScene:plan.TownScene,workshop110:plan);
     public ValueTask<IPreparedLocalAssetsWrite> PrepareAncientHeroLuckyBoxAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
         LocalAncientHeroLuckyBoxPlan plan,ILocalTownRoutes towns,CancellationToken token)

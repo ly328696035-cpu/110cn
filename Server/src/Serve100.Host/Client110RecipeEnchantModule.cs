@@ -50,9 +50,15 @@ internal static class Client110RecipeEnchantModule
                         return await Reject("Recipe request already committed");
                     var source = Find(0, req.Slot);
                     var definition = await Task.Run(() => catalog.ReadRecipe(source.Template.TemplateId), token);
-                    command = new LocalClient110RecipeCommand(packet.Sequence, req.Slot, req.Count, source, definition,
-                        (uint)System.Security.Cryptography.RandomNumberGenerator.GetInt32(1, 999999999))
+                    if (definition.PetArtifact is not null)
                     {
+                        var bag = LocalSpecialAssetsRules.Bag(LocalSpecialItemKind.PetArtifact);
+                        if (req.Count > bag.Last - bag.First + 1) return await Reject("Pet artifact quantity exceeds bag capacity");
+                    }
+                    static uint Quality() => (uint)System.Security.Cryptography.RandomNumberGenerator.GetInt32(1, 999999999);
+                    command = new LocalClient110RecipeCommand(packet.Sequence, req.Slot, req.Count, source, definition, Quality())
+                    {
+                        ExtraQualities = definition.PetArtifact is null ? [] : [.. Enumerable.Range(1, req.Count - 1).Select(_ => Quality())],
                         Weapon = LocalClient110RecipeEnchantExecutor.RecipeWeapon(before, definition)
                     };
                 }
@@ -97,8 +103,12 @@ internal static class Client110RecipeEnchantModule
                     .Select(row => LocalAssetsModule.ItemView(row)).ToArray();
                 // ACK25 applies its debit list on the client. The absolute inventory then reconciles the final counts.
                 await Reply(Client110RecipeEnchantPackets.RecipeSettled(
-                    outcome.Debits.Select(row => (row.Expected!.Slot, row.Count)).ToArray(), products, !outcome.FailedRoll));
+                    outcome.Debits.Select(row => (row.Expected!.Slot, row.Count)).ToArray(), products, !outcome.FailedRoll,
+                    outcome.Artifacts.Select(row => LocalSpecialAssetsModule.ItemView(row)).ToArray()));
                 await Client110FestivalItemsModule.SendOrdinaryBag188Async(context, packet.Sequence, saved, token);
+                if (!outcome.Artifacts.IsEmpty)
+                    await Client110FestivalItemsModule.SendNoticeAsync(context, 13, packet.Sequence,
+                        Client110FestivalItemsModule.PetBagPacket188(outcome.Account.Selected!, saved), token);
             }
             else
             {
