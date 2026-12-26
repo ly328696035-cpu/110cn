@@ -226,7 +226,9 @@ public sealed partial class LocalAuctionModule(ILocalAuctionStore auctions,ILoca
                         wire.ExtraFlags3.Length>0&&wire.ExtraFlags3[1]!=0?wire.ExtraFlags3[1]:(byte)31)
                         {ItemIds=wire.Keys.Select(k=>checked((uint)k.TemplateId)).ToImmutableArray(),OptionKeys=wire.Options.ToImmutableArray(),
                             Client110=context.Client110Bridge,JobFilter=wire.JobFilter,MinimumPrice=wire.MinPrice,MaximumPrice=wire.MaxPrice,
-                            MinimumOddPower=wire.MinimumOddPower};
+                            MinimumOddPower=wire.MinimumOddPower,
+                            OddSelectors=wire.OddSelectors.Select(s=>new LocalAuctionOddSelector(s.TypeId,s.Minimum)).ToImmutableArray(),
+                            CompassSelectors=wire.CompassSelectors.Select(group=>group.ToImmutableArray()).ToImmutableArray()};
                     var plan=LocalAuctionQueryRules.Prepare(query,catalog);long now=Now;
                     var result=await auctions.ReadAuctionPageAsync(plan,now,token);
                     long issuedAt=Now;

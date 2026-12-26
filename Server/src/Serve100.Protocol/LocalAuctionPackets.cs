@@ -12,6 +12,7 @@ public sealed record LocalAuctionWireAverageRequest(byte Subtype,int TemplateId,
     public byte RawTailFlag { get; init; }
 }
 public sealed record LocalAuctionWireSearchKey(int TemplateId,int AveragePrice);
+public readonly record struct LocalAuctionWireOddSelector(byte TypeId,int Minimum);
 public sealed record LocalAuctionWireSearchRequest(byte Subtype,int Offset,byte MinUpgrade,byte MaxUpgrade,ushort Category,byte[] Filters,LocalAuctionWireSearchKey[] Keys,ushort[] Options,byte[] ExtraFlags3,byte[] AdvancedFilter164)
 {
     public int MinPrice { get; init; }
@@ -19,9 +20,10 @@ public sealed record LocalAuctionWireSearchRequest(byte Subtype,int Offset,byte 
     public byte[] RawTail48 { get; init; } = [];
     public byte JobFilter { get; init; } = byte.MaxValue;
     public int MinimumOddPower { get; init; }
-    public bool HasUnsupportedAdvancedFilter=>MinimumOddPower>0
-        ?AdvancedFilter164.AsSpan(0,16).ContainsAnyExcept((byte)0)||AdvancedFilter164.AsSpan(20).ContainsAnyExcept((byte)0)
-        :AdvancedFilter164.AsSpan().ContainsAnyExcept((byte)0);
+    public LocalAuctionWireOddSelector[] OddSelectors {get;init;}=[];
+    public byte[][] CompassSelectors {get;init;}=[];
+    public bool HasUnsupportedAdvancedFilter=>MinimumOddPower==0&&OddSelectors.Length==0&&CompassSelectors.Length==0
+        &&AdvancedFilter164.AsSpan().ContainsAnyExcept((byte)0);
     public string Keyword { get; init; } = "";
 }
 
@@ -261,6 +263,25 @@ public static class LocalAuctionPackets
         r.End();
         return new(subtype,list,slot,item,quantity,bid,buyout,unit,hours,options);
     }
+    private static LocalAuctionWireOddSelector[] ReadOddSelectors(ReadOnlySpan<byte> advanced,bool real)
+    {
+        // 05298360..052985C5 packs selected rows, omitting unselected dropdowns.
+        int count=BinaryPrimitives.ReadUInt16LittleEndian(advanced[4..]);
+        if(count>4||advanced[..4].ContainsAnyExcept((byte)0)||advanced[6..8].ContainsAnyExcept((byte)0)
+            ||advanced[(8+count)..12].ContainsAnyExcept((byte)0)||advanced[(12+count)..16].ContainsAnyExcept((byte)0)
+            ||advanced[(real?16:20)..].ContainsAnyExcept((byte)0))
+            throw new ProtocolException("Invalid auction jade selector layout");
+        var selectors=new LocalAuctionWireOddSelector[count];
+        for(int k=0;k<count;k++)
+        {
+            byte type=advanced[8+k],value=advanced[12+k];
+            if(type==0)throw new ProtocolException("Auction jade selector has no type");
+            // 05286820 already converted the UI input to a native value. Blank bounds
+            // use the lowest representable value: -128 for real jade and 0 for virtual.
+            selectors[k]=new(type,real?unchecked((sbyte)value):(int)value);
+        }
+        return selectors;
+    }
     public static LocalAuctionWireSearchRequest ReadSearch110(ushort opcode,ReadOnlySpan<byte> body)
     {
         if(opcode is not (SearchOpcode or CategorySearchOpcode))throw new ProtocolException("Unknown auction search opcode");
@@ -284,6 +305,8 @@ public static class LocalAuctionPackets
         }
         ushort[] options=[];byte[] extra=[],advanced=[],rawTail48=[];
         int minPrice=0,maxPrice=int.MaxValue,minOddPower=0;
+        LocalAuctionWireOddSelector[] oddSelectors=[];
+        byte[][] compassSelectors=[];
         byte jobFilter=byte.MaxValue;
         string keyword="";
         if(subtype==0)
@@ -291,19 +314,21 @@ public static class LocalAuctionPackets
             options=[r.U16(),r.U16(),r.U16()];
             extra=r.Raw(3).ToArray();
             advanced=r.Raw(AdvancedFilterSize110).ToArray();
-            // Mode 4 (60002..60008) stores the minimum virtual jade power
-            // at +16. Other nonzero selector fields are still opaque.
-            if(category is >=60002 and <=60008)
+            if(category is >=60001 and <=60008)
             {
+                oddSelectors=ReadOddSelectors(advanced,category==60001);
                 minOddPower=BinaryPrimitives.ReadInt32LittleEndian(advanced.AsSpan(16,4));
                 if(minOddPower<0)throw new ProtocolException("Auction minimum jade power is invalid");
             }
+            else if(category is >=60010 and <=60028)
+                compassSelectors=Client110AuctionCompassPackets.Read(advanced);
             minPrice=r.I32();
             maxPrice=r.I32();
             rawTail48=r.Raw(48).ToArray();
             jobFilter=r.U8();
-            // The native job dropdown returns 99 when no job is selected.
-            if(jobFilter==99)jobFilter=byte.MaxValue;
+            // 05281CC6 / 05285E82 initialize a fresh query to 17. The single-key
+            // shortcut at 0528E630 can send it before the dropdown returns 99.
+            if(jobFilter is 17 or 99)jobFilter=byte.MaxValue;
             _=r.U32();
             _=r.U8();
             if(opcode==SearchOpcode)
@@ -324,6 +349,8 @@ public static class LocalAuctionPackets
             RawTail48=rawTail48,
             JobFilter=jobFilter,
             MinimumOddPower=minOddPower,
+            OddSelectors=oddSelectors,
+            CompassSelectors=compassSelectors,
             Keyword=keyword
         };
     }

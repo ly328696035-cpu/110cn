@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Text.Json.Serialization;
 
 namespace Serve100.Game;
@@ -21,6 +22,18 @@ public sealed partial record LocalItemAttributes
 }
 public static class LocalItemTradeRules
 {
+    // Both auction escrow and direct trades must preserve the native equipment
+    // bytes alongside the saved attributes. Older rows can store the whole
+    // packed reinforcement byte, while newer ones carry only the low five bits.
+    internal static bool MatchesEquipmentCore(LocalItemAsset row)
+    {
+        var raw=row.Raw119;
+        var attr=row.Attributes;
+        return (attr.Reinforcement>31?raw[10]:raw[10]&31)==attr.Reinforcement
+            &&raw[87]==attr.Forge&&BinaryPrimitives.ReadUInt32LittleEndian(raw.AsSpan(14,4))==attr.Enchantment
+            &&raw[18]==attr.EnchantUpgradeCount&&raw[19]==attr.VisibleAmplificationType
+            &&BinaryPrimitives.ReadUInt16LittleEndian(raw.AsSpan(20,2))==attr.VisibleAmplificationValue;
+    }
     public static bool SupportedDeadline(LocalItemAsset row,long at)
     {
         var t=row.Template;

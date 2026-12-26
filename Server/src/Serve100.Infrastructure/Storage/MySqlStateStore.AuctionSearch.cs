@@ -66,9 +66,9 @@ internal sealed partial class MySqlStateStore
             }
             // Fetch full payloads and character names only for the final page.
             int total=0;
-            if(plan.Query.MinimumOddPower>0)
+            if(plan.Query.HasOddFilter||plan.Query.HasCompassFilter)
             {
-                var pageIds=await ReadJadePageIdsAsync(query,source,plan,token);
+                var pageIds=await ReadWeiyangPageIdsAsync(query,source,plan,token);
                 total=pageIds.Total;
                 if(pageIds.Ids.Count==0){await tx.CommitAsync(token);return new(total,[],[]);}
                 query.Parameters.Clear();
@@ -118,27 +118,35 @@ internal sealed partial class MySqlStateStore
         catch(MySqlException error){token.ThrowIfCancellationRequested();throw new LocalEntryPersistenceException("AuctionSearch",error);}
     }
 
-    private static async Task<(int Total,List<long> Ids)> ReadJadePageIdsAsync(MySqlCommand query,string source,
+    private static async Task<(int Total,List<long> Ids)> ReadWeiyangPageIdsAsync(MySqlCommand query,string source,
         LocalAuctionSearchPlan plan,CancellationToken token)
     {
-        // Power depends on the prepared per-color PVF definitions. Stream just
-        // the four saved options and ID in index order, retaining at most one
-        // page. The final payload lookup stays in the same read-only snapshot.
-        query.CommandText="SELECT l.listing_id,JSON_EXTRACT(CONVERT(l.payload USING utf8mb4),'$.Item.Attributes.WeiyangOdd') "
-            +source+"""
-             AND JSON_EXTRACT(CONVERT(l.payload USING utf8mb4),'$.Item.Template.Kind')=@jadeKind
-             AND JSON_EXTRACT(CONVERT(l.payload USING utf8mb4),'$.Item.Template.Weiyang.NativeSubType')=1
-             ORDER BY l.unit_price,l.listing_id
-            """;
-        query.Parameters.AddWithValue("@jadeKind",(int)LocalItemKind.WeiyangOdd);
+        // Use the same slot matching as the purchase quote. Only read the typed
+        // attributes until the page is known, in the same read-only snapshot.
+        bool compass=plan.Query.HasCompassFilter;
+        string path=compass?"$.Item.Attributes.WeiyangCompass":"$.Item.Attributes.WeiyangOdd";
+        source+=" AND JSON_EXTRACT(CONVERT(l.payload USING utf8mb4),'$.Item.Template.Kind')=@kind";
+        query.Parameters.AddWithValue("@kind",(int)(compass?LocalItemKind.WeiyangCompass:LocalItemKind.WeiyangOdd));
+        if(!compass)
+        {
+            source+=" AND JSON_EXTRACT(CONVERT(l.payload USING utf8mb4),'$.Item.Template.Weiyang.NativeSubType')=@oddSubtype";
+            query.Parameters.AddWithValue("@oddSubtype",plan.Query.Category==60001?0:1);
+        }
+        query.CommandText=$"SELECT l.listing_id,JSON_EXTRACT(CONVERT(l.payload USING utf8mb4),'{path}') "
+            +source+" ORDER BY l.unit_price,l.listing_id";
         var ids=new List<long>(LocalAuctionQueryRules.PageSize);
         int total=0;
         await using var reader=await query.ExecuteReaderAsync(token);
         while(await reader.ReadAsync(token))
         {
-            var odd=JsonSerializer.Deserialize<LocalWeiyangOddState>(reader.GetString(1))
-                ??throw new InvalidDataException("Auction jade options are absent");
-            if(!LocalAuctionQueryRules.MatchesOddPower(plan.Query,odd,plan.OddCatalog))continue;
+            if(reader.IsDBNull(1))throw new InvalidDataException("Auction Weiyang attributes are absent");
+            string attributes=reader.GetString(1);
+            bool matches=compass
+                ?LocalAuctionCompassFilter.Matches(plan.Query.CompassSelectors,JsonSerializer.Deserialize<LocalWeiyangCompassState>(attributes)
+                    ??throw new InvalidDataException("Auction compass state is absent"))
+                :LocalAuctionQueryRules.MatchesOdd(plan.Query,JsonSerializer.Deserialize<LocalWeiyangOddState>(attributes)
+                    ??throw new InvalidDataException("Auction jade state is absent"),plan.OddCatalog);
+            if(!matches)continue;
             if(total>=plan.Query.Offset&&ids.Count<LocalAuctionQueryRules.PageSize)ids.Add(reader.GetInt64(0));
             total=checked(total+1);
         }

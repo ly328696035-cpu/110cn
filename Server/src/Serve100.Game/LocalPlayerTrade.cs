@@ -3,7 +3,12 @@ using System.Collections.Immutable;
 
 namespace Serve100.Game;
 
-public sealed record LocalPlayerTradeOffer(ushort TradeSlot,LocalItemAsset Source,uint Count);
+public sealed record LocalPlayerTradeOffer(ushort TradeSlot,LocalItemAsset Source,uint Count)
+{
+    // The sort lock belongs to the seller's slot, including any residual stack.
+    // Keep the exact source in the proof and receipts, never in the peer's bag view.
+    public LocalItemAsset ItemForPeer()=>Source.Location==0?LocalInventorySortRules.WithoutBagSortLock(Source):Source;
+}
 public sealed class LocalPlayerTradeItemExpiredException() : Exception("交易中的道具已到期，本次交易已取消。");
 public sealed record LocalPlayerTradeDestination(ushort TradeSlot,ushort Slot,Guid InstanceId,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] byte Location=0);
@@ -131,12 +136,15 @@ public static class LocalPlayerTradeRules
         if(LocalSharedMaterialRules.TrySlot(row.Template.TemplateId,out _)
             &&(!LocalSharedMaterialRules.IsShared(row)||!LocalSharedMaterialRules.Plain(row)))
             return "此共享材料的实例状态无效，无法放入交易栏。";
-        if(row.Attributes.Locked)return "道具已锁定，无法放入交易栏。";
+        if(row.Attributes.Locked||row.Attributes.UnlockAt is not null)return "道具已锁定，无法放入交易栏。";
         if(row.Raw119.IsDefault||row.Raw119.Length!=119||row.Raw119[89]!=0||row.Attributes.Amalgamation is not null||row.Detail.IsDefault)
             return "玩家交易暂不支持此道具的实例属性。";
         if(LocalFixedExpirationPolicy.IsExpired(row,now))return "道具已到期，无法放入交易栏。";
         var rule=policy.Attachment(row.Template.TemplateId);
         if(rule?.TradeOnlyAuction==true)return "此道具仅限拍卖行交易，无法放入交易栏。";
+        if(policy.AllowClient110ExtendedMail&&row.Template.Kind is LocalItemKind.Weapon or LocalItemKind.Equipment
+            &&!LocalItemTradeRules.MatchesEquipmentCore(row))
+            return "装备的强化、锻造、附魔或增幅记录不一致，无法放入交易栏。";
         var verified=policy.TradeTemplate(row.Template.TemplateId);
         bool sealedOffer=(rule?.Rule==LocalMailAttachmentRule.Sealed
             ||rule?.Rule==LocalMailAttachmentRule.TradeLimit&&row.Template.InitialSealed)&&IsSealedTradableEquipment(row);
@@ -146,7 +154,9 @@ public static class LocalPlayerTradeRules
             && rule is {Rule:LocalMailAttachmentRule.Sealed,WisdomTradeTemplate:{} wisdom}
             && wisdom.TemplateId==row.Template.TemplateId && wisdom.ResourceHash==row.Template.ResourceHash
             && wisdom.Kind==row.Template.Kind && wisdom.WornSlot==row.Template.WornSlot
-            && wisdom.MaximumDurability==row.Template.MaximumDurability))
+            && wisdom.MaximumDurability==row.Template.MaximumDurability
+            && wisdom.MinimumLevel==row.Template.MinimumLevel && wisdom.UsableJobs==row.Template.UsableJobs
+            && wisdom.WornSlotIsNative==row.Template.WornSlotIsNative))
             return "玩家交易暂不支持此道具的实例属性。";
         if(sealedOffer&&(BinaryPrimitives.ReadInt32LittleEndian(row.Raw119.AsSpan(56,4))!=(row.Attributes.ExpiresAt??0)
             ||row.Attributes.ExpiresAt is null&&(LocalFixedExpirationPolicy.HasActiveLifetimeRestriction(row.Template)
@@ -243,7 +253,7 @@ public static class LocalPlayerTradeRules
         var destinations=ImmutableArray.CreateBuilder<LocalPlayerTradeDestination>();
         foreach(var offer in offers.OrderBy(o=>o.TradeSlot))
         {
-            var row=offer.Source;ushort first=LocalItemRules.BagFirstSlot(row.Template),last=LocalItemRules.BagLastSlot(row.Template,before);
+            var row=offer.ItemForPeer();ushort first=LocalItemRules.BagFirstSlot(row.Template),last=LocalItemRules.BagLastSlot(row.Template,before);
             byte location=LocalItemRules.BagLocation(row.Template);
             var verified=policy.TradeTemplate(row.Template.TemplateId);
             var transferable=row;
@@ -252,10 +262,7 @@ public static class LocalPlayerTradeRules
                 var template=row.Template with {TradePolicy=verified!.TradePolicy};
                 transferable=row with {Template=template,Attributes=row.Attributes with {TradeState=LocalItemTradeRules.NewState(template)}};
             }
-            // Sorting is a preference of the source bag. Preserve its residual
-            // stack and receipt, but never transfer that preference to the peer.
             var advanced=LocalItemTradeRules.AdvanceTransfer(transferable);
-            if(advanced.Location==0)advanced=LocalInventorySortRules.WithoutBagSortLock(advanced);
             // 小晶块（固定共享材料槽 363..374）必须直接落位或合并到对应的固定共享槽，严禁落入普通材料格。
             if(LocalSharedMaterialRules.TrySlot(advanced.Template.TemplateId,out ushort sharedSlot))
             {

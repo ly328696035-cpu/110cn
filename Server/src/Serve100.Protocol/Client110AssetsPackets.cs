@@ -71,6 +71,10 @@ public static class Client110AssetsPackets
     {
         ArgumentNullException.ThrowIfNull(item);
         var row=ExpandItemRow(LocalAssetsPackets.ItemRow(item), item.Client110Extension);
+        // N15 previews and subsequent inventory rows use the same packed byte
+        // as the 110CN auction display. Reinforcement occupies the low five bits.
+        if(item.Equipment&&item.Reinforcement<=31&&(item.Raw119[10]&31)==item.Reinforcement)
+            row[10]=item.Raw119[10];
         // 110CN N14 -> item+0x5c4. C1421 checks the attach type in the high nibble,
         // distinct from the consumed trade count in the low nibble.
         if(item.BoundByWear)

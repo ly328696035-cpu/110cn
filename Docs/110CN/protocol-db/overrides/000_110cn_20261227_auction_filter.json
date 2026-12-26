@@ -9,12 +9,12 @@
       "domain": "social_life",
       "logical_len": "普通 249 + 8N + DSTR 字节数（含 4 字节长度），寄售 10 + 4N",
       "expects_ack": 1,
-      "client_rvas": ["0x5283dc0", "0x5283ef6", "0x528418a", "0x52842ac", "0x52842f6", "0x528f5d0", "0x528f6db", "0x529699e", "0x52969eb"],
+      "client_rvas": ["0x5283dc0", "0x5283ef6", "0x528418a", "0x52842ac", "0x52842f6", "0x528f5d0", "0x528f6db", "0x529699e", "0x52969eb", "0x5283f01", "0x52842df", "0x528430a", "0x528431d", "0x528de45", "0x528df2e", "0x5281c20", "0x5281cc6", "0x528e630", "0x528e6d6", "0x5281c87", "0x5281cc0", "0xc1c9f7", "0xc20f44", "0xc107a0", "0xc10882", "0xc10886", "0xc1088d", "0xc1ca06", "0xc21054", "0xc2106a"],
       "server_status": "partial",
       "server_handler": "LocalAuctionPackets.ReadSearch110 / LocalAuctionModule / LocalAuctionQueryRules / MySqlStateStore.ReadAuctionPageAsync",
       "wire_layout": "U8 类型、I32 偏移、U8 强化下限、U8 强化上限、U8 模板数 N、U16 分类。普通商品接 N 组 I32 模板号和 I32 缓存均价、3 个 U16 魔法属性、3B 附加条件、168B 高级筛选、62B 尾段、DSTR 关键词。金币寄售仅接 N 个 I32 模板号。",
-      "notes": "普通商品按 Client110PacketCodec 限 1 至 100 个键，关键词最多 320B。0x5283ef6 由职业下拉框收集，0x528f5d0 对 17 个有效项返回职业 0 至 16，未选时 0x528f6db 返回 99。0x52969eb 快捷名称入口固定发 255。两种未选值均按职业不限查询。0x52842ac 和 0x529699e 与 C187 共用 168B 收集器。旧版 164B 截断会丢失职业与价格，不适用于 110CN。",
-      "verified_source": "110CN DNF.exe E33229FD15B3E331AC95D8ADD33F40BD8AAEFA9392C4BFB5173E51DE164DE22B 静态只读核对 + Client110PacketCodec.TryAuctionSearchLength + LocalAuctionTests.Client110JadeSearch.cs。实机待验。"
+      "notes": "普通商品按 Client110PacketCodec 限 1 至 100 个键，关键词最多 320B。0x5283ef6 由职业下拉框收集，0x528f5d0 对 17 个有效项返回职业 0 至 16，未选时 0x528f6db 返回 99。0x52969eb 快捷名称入口固定发 255。0x5281cc6 与 0x5285e82 将职业条件初始化为 17，单键入口 0x528e630..0x528e6d6 没有改写此值即调用 0x5284150。本服 110CN 的职业号只有 0–16，故 17、99、255 都按不限处理。0x52842ac 和 0x529699e 与 C187 共用 168B 收集器。旧版 164B 截断会丢失职业与价格，不适用于 110CN。 168B 未央词条与司南组条件的布局及本服匹配规则见 C187。0x5283f01 常规入口将职业后的 U32 写 0。0x5281c87..0x5281cc0 将 48B 条件设为六个 U16 的 2，后接 36B 零。另一个搜索面板经 0xc1c9f7、0xc20f44 调用 0xc107a0，从 +0x990 起最多读 6 行控件，逐行取首个下拉值、输入整数、第二个下拉值。首值非 2 且整数非 0，或第二值大于 0，即紧凑写入三列 6×U16、6×I32、6×U16。经 0xc1ca06、0x528de45..0x528df2e 复制，0x52842df 发出。0xc21054..0xc2106a 将 +0xa38 下拉项的低 8 位作为职业、算术右移 8 位的结果写入后续 U32。各列涉及的道具字段及比较方式待确认，非默认条件不予放宽。",
+      "verified_source": "110CN DNF.exe E33229FD15B3E331AC95D8ADD33F40BD8AAEFA9392C4BFB5173E51DE164DE22B 静态只读核对 + Client110PacketCodec.TryAuctionSearchLength + LocalAuctionTests.Client110JadeSearch.cs。实机待验。 基址 0x140000000，Capstone 5.0.6 x64。0x5281cc6 的 c6 83 68 03 00 00 11 为初始职业，0xc10882、0xc10886、0xc1088d 的 66 44 89 23、41 89 2e、66 89 43 24 为 48B 三列的写入点。"
     },
     {
       "transport": "game",
@@ -25,12 +25,12 @@
       "domain": "social_life",
       "logical_len": "普通 251，寄售 12",
       "expects_ack": 1,
-      "client_rvas": ["0x52840fc", "0x5284830", "0x5284943", "0x528498d", "0x528544e", "0x52958d6", "0x5298050", "0x529824d", "0x52982f9"],
+      "client_rvas": ["0x52840fc", "0x5284830", "0x5284943", "0x528498d", "0x528544e", "0x52958d6", "0x5298050", "0x529824d", "0x52982f9", "0x5284107", "0x5284a1e", "0x5284a37", "0x526bd10", "0x5286820", "0x5298097", "0x5298110", "0x52981b7", "0x52981f9", "0x5298222", "0x5298238", "0x5298360", "0x52983a5", "0x52983bf", "0x52984c0", "0x52985ab", "0x52985be", "0x52985c5", "0x52816cb", "0x5285e82", "0xc1ca10", "0xc21249", "0xc107a0", "0xc1ca1f", "0x528e14e", "0x5284976", "0xc212d5", "0xc21304", "0xc21318", "0xc21322"],
       "server_status": "partial",
       "server_handler": "LocalAuctionPackets.ReadSearch110 / LocalAuctionModule / LocalAuctionQueryRules / MySqlStateStore.ReadAuctionPageAsync",
       "wire_layout": "U8 类型、I32 偏移、U16 分类、U8 品级、U8 强化下限、U8 强化上限、U8 等级下限、U8 等级上限。普通商品接 3 个 U16 魔法属性、3B 附加条件、168B 高级筛选、62B 尾段。尾段依次为 I32 最低单价、I32 最高单价、48B 条件、U8 职业、U32 和 U8。回复共用 ACK186。",
-      "notes": "0x528544e 按分类选择模式，60001 为辟邪玉，60002 至 60008 为玉荣，60010 至 60028 为司南。玉荣模式 4 的额外输入框使用 0x52958d6 的 dstr 300003028。0x52982f9 将其整数值写到 rsp+0x30，0x529824d 从 rsp+0x20 发送 168B，故最低玉荣力位于该块 +16。仅此字段有值时，按实际玉荣四个词条和颜色资源换算合计，含下限，在计数分页前、生成报价前均核验。其他非零高级词条字段仍明确拒绝。尾段末 5B 的其他取值含义尚未确认。",
-      "verified_source": "110CN DNF.exe E33229FD15B3E331AC95D8ADD33F40BD8AAEFA9392C4BFB5173E51DE164DE22B 静态只读核对 + Docs/Protocols/Auction.md 的 dstr 释义 + LocalWeiyangEntryRules.VirtualOddPower + LocalAuctionTests.Client110JadeSearch.cs。实机待验。"
+      "notes": "0x528544e 将分类 60001 设为模式 3（辟邪玉），60002–60008 为模式 4（玉荣），60010–60028 为模式 5（司南）。0x5298097 先清零 168B，三种模式均在 +4 写已选数量 U16。模式 3 和 4 在 0x5298360..0x52985c5 将最多 4 个已选类型紧凑写入 +8..11，数值从 +12..15 逐项对应。0x5286820 已按词条换算至原始单位。辟邪玉读 I8（未填 −128），玉荣读 U8（未填 0）。0x52958d6 关联 dstr 300003028，0x52982f9 写 +16 的 I32 最低玉荣力。本服按槽位逐条满足含下限条件，相同类型不能重复使用同一条，玉荣力合计另按入场公式核对。模式 5 在 0x5298110..0x5298238 遍历 8 个下拉框，每个已选组从 +8+20×序号写入最多 20 个候选效果 ID，未选组保留空位。本服要求组内任选、组间全部成立，各组各占一个独立的司南效果槽，不计入普通怪物数等附加字段。查询先匹配再计数分页，报价复核完整挂单。上述匹配策略仍待实机。初次职业 17 和另外两种不限标志见 C186。0x5284107 常规入口将职业后 U32 写 0。另一个面板经 0xc1ca10、0xc21249 调用与 C186 相同的 48B 收集器，0xc1ca1f、0x528e14e 转交至 0x5284976 发送。0xc212d5..0xc21304 从下拉项分离职业与后续 U32，同 C186。0xc21318..0xc21322 在单独职业不为 17 时覆盖前者。末 U8 在 0x5284a1e..0x5284a37 经 0x526bd10 按列状态生成，默认 14，列语义待确认。",
+      "verified_source": "110CN DNF.exe E33229FD15B3E331AC95D8ADD33F40BD8AAEFA9392C4BFB5173E51DE164DE22B 静态只读核对 + Docs/Protocols/Auction.md 的 dstr 释义 + LocalWeiyangEntryRules.VirtualOddPower + LocalAuctionTests.Client110JadeSearch.cs。实机待验。 基址 0x140000000，Capstone 5.0.6 x64。0x52983a5 的 88 44 2c 28 3c 00 c6 44 2c 2c 80、0x52985be 的 88 44 2c 2c 及 0x52981f9 的 88 44 0c 28 与 LocalAuctionTests.Client110JadeOptions.cs 及查询规则交叉核对。"
     }
   ]
 }

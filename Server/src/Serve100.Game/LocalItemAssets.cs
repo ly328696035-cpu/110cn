@@ -382,7 +382,9 @@ public static class LocalItemRules
         1,row.Location,row.Slot,row.Attributes??new(row.Weapon.QualitySeed,row.Weapon.Durability,
             row.Raw119.Length==119?row.Raw119[10]:(byte)0,row.Raw119.Length==119?row.Raw119[0x57]:(byte)0,
             row.Raw119.Length==119?row.Raw119[19]:(byte)0,row.Raw119.Length==119?BinaryPrimitives.ReadUInt16LittleEndian(row.Raw119.AsSpan(20,2)):(ushort)0,
-            Binding:row.Raw119.Length==119?row.Raw119[13]:(byte)0),row.Raw119,row.Detail.IsDefault?[]:row.Detail);
+            Enchantment:row.Raw119.Length==119?BinaryPrimitives.ReadUInt32LittleEndian(row.Raw119.AsSpan(14,4)):0,
+            Binding:row.Raw119.Length==119?row.Raw119[13]:(byte)0)
+            {EnchantUpgradeCount=row.Raw119.Length==119?row.Raw119[18]:(byte)0},row.Raw119,row.Detail.IsDefault?[]:row.Detail);
     }
     public static LocalWeaponAsset ToWeapon(LocalItemAsset row)
     {

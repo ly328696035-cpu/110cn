@@ -461,7 +461,7 @@ public sealed partial class LocalPlayerTradeModule(ILocalSocialTransferStore sto
                 ?LocalPlayerTradePackets.OfferChanged110(Client110WeiyangPackets.ExpandItemRow(raw153))
                 :LocalPlayerTradePackets.OfferChanged(raw153);
         }
-        var view=LocalAssetsModule.ItemView(offer.Source) with {Slot=offer.TradeSlot};
+        var view=LocalAssetsModule.ItemView(client110Bridge?offer.ItemForPeer():offer.Source) with {Slot=offer.TradeSlot};
         if(offer.Source.Template.Kind==LocalItemKind.Stackable)view=view with {CountOrQuality=offer.Count};
         return client110Bridge
             ?LocalPlayerTradePackets.OfferChanged110(Client110AssetsPackets.ItemRow(view))

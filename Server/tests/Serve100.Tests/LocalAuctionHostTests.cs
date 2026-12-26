@@ -28,6 +28,10 @@ internal static partial class LocalAuctionHostTests
         yield return ("110CN B582 search refreshes the whole page once when a lot expires during storage read",()=>PageDeadline(true));
         yield return ("110CN B582 search keeps the same snapshot one second before expiry",()=>PageDeadline(false));
         yield return ("110CN auction job selector reaches name and category queries and protects quotes",JobSearch);
+        yield return ("110CN C05 jade reads packed signed and unsigned selector bounds",JadeOptionLayout);
+        yield return ("110CN C05 jade binds independent slots and checks each quote against its selectors",JadeOptionQuotes);
+        yield return ("110CN C05 compass handles sparse groups and overlapping alternatives",CompassGroups);
+        yield return ("110CN C05 compass verifies the final quoted listing and clears failed search",CompassQuotes);
         yield return ("110CN C05 search uses native job defaults and exact request layouts",JadeSearchLayout);
         yield return ("110CN C05 search checks minimum jade power before quotes and recovers after rejection",JadeSearchQuotes);
         yield return ("110CN auction quotes match frozen item keys, grade, upgrade, forge and changed options",FilteredQuotes);
@@ -672,7 +676,7 @@ internal static partial class LocalAuctionHostTests
     private static async Task JobSearch()
     {
         foreach(ushort op in new ushort[]{186,187})
-        foreach(byte job in new byte[]{0,16,255,17})
+        foreach(byte job in new byte[]{0,16,17,18,99,255})
         {
             await using var f=new AuctionWindow();
             await f.BootAsync();
@@ -687,11 +691,11 @@ internal static partial class LocalAuctionHostTests
             wire.Raw(new byte[9+168]).I32(100).I32(100).Raw(new byte[48]).U8(job).U32(0).U8(14);
             if(op==186)wire.U32(0);
             var status=await f.Send(op,wire.Bytes(),route:f.Context with {Client110Bridge=true});
-            bool allowed=job is 0 or 255;
+            bool allowed=job is 0 or 17 or 99 or 255;
             Check.Equal(allowed?"LocalAuctionRead":"LocalAuctionRejected",status);
             Check.Equal(allowed,f.Context.Session.Snapshot.Get<LocalAuctionQuotes>()?.Entries.ContainsKey(lot.Id)==true);
-            if(job==17)Check.Equal(0,f.Store.SearchPlans.Count);
-            else Check.Equal(job,f.Store.SearchPlans.Single().Query.JobFilter);
+            if(job==18)Check.Equal(0,f.Store.SearchPlans.Count);
+            else Check.Equal(job is 17 or 99?byte.MaxValue:job,f.Store.SearchPlans.Single().Query.JobFilter);
         }
     }
 

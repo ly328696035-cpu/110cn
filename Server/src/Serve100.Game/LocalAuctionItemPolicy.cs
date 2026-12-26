@@ -85,11 +85,7 @@ public static class LocalAuctionItemRules
         if(rule.Rule is LocalMailAttachmentRule.Free or LocalMailAttachmentRule.TradeLimit?effectiveRow.Attributes.Binding!=0
             :rule.Rule!=LocalMailAttachmentRule.Sealed||!equipment||effectiveRow.Attributes.Binding!=1||!effectiveRow.Template.InitialSealed)
             throw new InvalidDataException("Auction attachment permission differs from the current seal or binding");
-        if(equipment&&((effectiveRow.Raw119[10]&31)!=(effectiveRow.Attributes.Reinforcement&31)
-            ||effectiveRow.Attributes.Reinforcement>31&&effectiveRow.Attributes.Reinforcement!=effectiveRow.Raw119[10]||effectiveRow.Raw119[87]!=effectiveRow.Attributes.Forge
-            ||BinaryPrimitives.ReadUInt32LittleEndian(effectiveRow.Raw119.AsSpan(14,4))!=effectiveRow.Attributes.Enchantment
-            ||effectiveRow.Raw119[18]!=effectiveRow.Attributes.EnchantUpgradeCount||effectiveRow.Raw119[19]!=effectiveRow.Attributes.VisibleAmplificationType
-            ||BinaryPrimitives.ReadUInt16LittleEndian(effectiveRow.Raw119.AsSpan(20,2))!=effectiveRow.Attributes.VisibleAmplificationValue))
+        if(equipment&&!LocalItemTradeRules.MatchesEquipmentCore(effectiveRow))
             throw new InvalidDataException("Auction native core differs from its complete saved equipment attributes");
     }
     internal static LocalItemAsset PrepareEscrow(LocalItemAsset source,ILocalAuctionPolicy policy,long now)

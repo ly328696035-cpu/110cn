@@ -11,7 +11,10 @@ internal static partial class LocalPlayerTradeTests
     {
         if(Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is {Length:>0} path
             &&Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is {Length:>0} profile)
+        {
             yield return ("110CN wisdom product trade validates sealed PVF identity and rejects opaque or changed offers",()=>Run(()=>WisdomTrade(path,profile)));
+            yield return ("110CN C05 special trade real sealed weapon and title retain native and saved attributes",()=>Run(()=>SpecialTrade(path,profile)));
+        }
         yield return ("110CN B335 trade sealed gear checks missing or mismatching expiry",()=>Run(()=>SealedDeadline(true)));
         yield return ("110CN B335 trade sealed gear preserves the verified expiry and seal",()=>Run(()=>SealedDeadline(false)));
         yield return ("110CN B334 trade can fill the only matching sorted stack without unlocking it",()=>Run(()=>SortedCapacity(false)));
@@ -497,6 +500,10 @@ internal static partial class LocalPlayerTradeTests
             row with {Detail=[1,2,3,4]},row with {Detail=[1,2,3,4,5,6]},row with {Detail=default},
             row with {Attributes=row.Attributes with {Locked=true}},
             row with {Attributes=row.Attributes with {Amalgamation=new LocalAmalgamationState(100120732)}},
+            row with {Attributes=row.Attributes with {UnlockAt=now+600}},
+            row with {Template=row.Template with {MinimumLevel=99}},
+            row with {Template=row.Template with {WornSlotIsNative=false}},
+            row with {Template=row.Template with {UsableJobs=1}},
             row with {Attributes=row.Attributes with {Binding=0},Raw119=row.Raw119.SetItem(13,0)},
             row with {Raw119=row.Raw119.SetItem(13,0)},row with {Raw119=row.Raw119.SetItem(89,1)},
             row with {Template=row.Template with {ResourceHash=new string('B',64)}}})

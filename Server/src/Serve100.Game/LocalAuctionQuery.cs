@@ -2,6 +2,8 @@ using System.Collections.Immutable;
 
 namespace Serve100.Game;
 
+public readonly record struct LocalAuctionOddSelector(byte TypeId,int Minimum);
+
 public sealed record LocalAuctionQuery(byte Subtype,int Offset,ushort Category=0,byte Rarity=8,byte MinimumLevel=0,
     byte MaximumLevel=0,byte MinimumUpgrade=0,byte MaximumUpgrade=31,byte MinimumForge=0,byte MaximumForge=31)
 {
@@ -10,6 +12,10 @@ public sealed record LocalAuctionQuery(byte Subtype,int Offset,ushort Category=0
     public bool Client110 {get;init;}
     public byte JobFilter {get;init;}=byte.MaxValue;
     public int MinimumOddPower {get;init;}
+    public ImmutableArray<LocalAuctionOddSelector> OddSelectors {get;init;}=[];
+    public ImmutableArray<ImmutableArray<byte>> CompassSelectors {get;init;}=[];
+    public bool HasOddFilter=>MinimumOddPower>0||!OddSelectors.IsDefaultOrEmpty;
+    public bool HasCompassFilter=>!CompassSelectors.IsDefaultOrEmpty;
     public int MinimumPrice {get;init;}
     public int MaximumPrice {get;init;}=int.MaxValue;
 }
@@ -54,9 +60,20 @@ public static class LocalAuctionQueryRules
     private static ImmutableArray<ImmutableArray<byte>> Selectors(LocalAuctionQuery query,Func<ushort,ImmutableHashSet<byte>?>? optionIds,
         ILocalWeiyangOddCatalog? oddCatalog)
     {
-        if(query.MinimumOddPower<0||query.MinimumOddPower>0&&(!query.Client110||query.Subtype!=0
-            ||query.Category is <60002 or >60008||oddCatalog is null))
-            throw new InvalidDataException("Auction jade power selector is invalid");
+        if(query.MinimumOddPower<0||query.OddSelectors.IsDefault||query.CompassSelectors.IsDefault
+            ||(query.HasOddFilter||query.HasCompassFilter)&&(!query.Client110||query.Subtype!=0))
+            throw new InvalidDataException("Invalid Weiyang auction selector");
+        if(query.HasOddFilter)
+        {
+            bool real=query.Category==60001;
+            if(query.Category is <60001 or >60008||query.MinimumOddPower>0&&(real||oddCatalog is null)
+                ||query.OddSelectors.Length>4||query.OddSelectors.Any(s=>!LocalWeiyangOddNativeTypes.TryGetKey(s.TypeId,out _)
+                    ||(real?s.Minimum is <-128 or >127:s.Minimum is <0 or >255)))
+                throw new InvalidDataException("Invalid auction jade selector");
+        }
+        if(query.HasCompassFilter&&(query.Category is <60010 or >60028||query.CompassSelectors.Length>8
+            ||query.CompassSelectors.Any(group=>group.IsDefaultOrEmpty||group.Length>20||group.Contains((byte)0))))
+            throw new InvalidDataException("Invalid auction compass selector");
         if(query.JobFilter!=byte.MaxValue&&(!query.Client110||query.Subtype!=0||query.JobFilter>16))
             throw new InvalidDataException("Auction job selector is invalid");
         if(query.Subtype>1||query.Offset<0||query.MinimumPrice<0||query.MaximumPrice<query.MinimumPrice
@@ -79,11 +96,34 @@ public static class LocalAuctionQueryRules
         int upgrade=item.Attributes.Reinforcement&31;
         if(upgrade<query.MinimumUpgrade||upgrade>query.MaximumUpgrade
             ||item.Attributes.Forge<query.MinimumForge||item.Attributes.Forge>query.MaximumForge)return false;
-        if(query.MinimumOddPower>0&&(item.Template.Kind!=LocalItemKind.WeiyangOdd||item.Template.Weiyang?.NativeSubType!=1
-            ||item.Attributes.WeiyangOdd is not {} odd||!MatchesOddPower(query,odd,oddCatalog)))return false;
+        if(query.HasOddFilter&&(item.Template.Kind!=LocalItemKind.WeiyangOdd
+            ||item.Template.Weiyang?.NativeSubType!=(query.Category==60001?0:1)
+            ||item.Attributes.WeiyangOdd is not {} odd||!MatchesOdd(query,odd,oddCatalog)))return false;
+        if(query.HasCompassFilter&&(item.Template.Kind!=LocalItemKind.WeiyangCompass
+            ||item.Attributes.WeiyangCompass is not {} compass||!LocalAuctionCompassFilter.Matches(query.CompassSelectors,compass)))return false;
         if(selectors.IsEmpty)return true;
         var actual=LocalAuctionItemRules.MagicOptionIds(item);
         return selectors.All(selector=>actual.Overlaps(selector));
+    }
+    public static bool MatchesOdd(LocalAuctionQuery query,LocalWeiyangOddState odd,ILocalWeiyangOddCatalog? catalog)
+    {
+        if(!query.OddSelectors.IsEmpty)
+        {
+            // Each dropdown must be satisfied by its own slot. Spend the lowest
+            // qualifying value first so a later stricter bound can still match.
+            var options=odd.EnumerateOptions().ToArray();
+            int left=options.Length;
+            foreach(var selector in query.OddSelectors)
+            {
+                int best=-1;
+                for(int j=0;j<left;j++)
+                    if(options[j].TypeId==selector.TypeId&&options[j].Value>=selector.Minimum
+                        &&(best<0||options[j].Value<options[best].Value))best=j;
+                if(best<0)return false;
+                options[best]=options[--left];
+            }
+        }
+        return query.MinimumOddPower==0||MatchesOddPower(query,odd,catalog);
     }
     public static bool MatchesOddPower(LocalAuctionQuery query,LocalWeiyangOddState odd,ILocalWeiyangOddCatalog? catalog)
         =>LocalWeiyangEntryRules.VirtualOddPower(odd,catalog??throw new InvalidDataException("Auction jade catalog is unavailable"))

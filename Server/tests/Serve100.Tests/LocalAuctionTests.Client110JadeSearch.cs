@@ -11,9 +11,9 @@ internal sealed class Client110JadeCatalog:ILocalAuctionCatalog
     public void Prepare(IEnumerable<uint> ids){}
     // 102 deliberately has stale category metadata. Its escrow is a real jade.
     public LocalAuctionSearchItem? ItemInfo(uint id)=>id switch
-    {102 or 201=>new(2,1,60003),203=>new(3,1,60004),_=>null};
+    {101=>new(2,1,60001),102 or 201=>new(2,1,60003),203=>new(3,1,60004),_=>null};
     public IEnumerable<KeyValuePair<uint,LocalAuctionSearchItem>> SearchItems()
-        =>new uint[]{102,201,203}.Select(id=>new KeyValuePair<uint,LocalAuctionSearchItem>(id,ItemInfo(id)!));
+        =>new uint[]{101,102,201,203}.Select(id=>new KeyValuePair<uint,LocalAuctionSearchItem>(id,ItemInfo(id)!));
     public long GoldAmount(uint id)=>0;
     public long GoldCarryLimit(byte level)=>int.MaxValue;
     public long ItemWeight(uint id)=>1;
@@ -21,7 +21,7 @@ internal sealed class Client110JadeCatalog:ILocalAuctionCatalog
 
     public static LocalAuctionListing Listing(ushort seller,int ordinal,long now,uint id,int blueValue)
     {
-        bool real=id==102;
+        bool real=id is 101 or 102;
         var template=new LocalItemTemplate(id,LocalItemKind.WeiyangOdd,(ushort)(real?0:100),(ushort)(real?99:199),
             ushort.MaxValue,1,0,1,ushort.MaxValue,new('A',64))
             {WeaponQualification=LocalWeaponQualification.None,Weiyang=new(real?0:1,(byte)(id==203?3:2),"[trade]",MountingMask:(byte)(real?1:id==203?12:4))};
@@ -63,6 +63,7 @@ internal static partial class LocalAuctionHostTests
             Check.Equal(byte.MaxValue,wire.JobFilter);
             Check.Equal(70,wire.MinimumOddPower);
             Check.True(!wire.HasUnsupportedAdvancedFilter);
+            Check.Equal(byte.MaxValue,LocalAuctionPackets.ReadSearch110(op,JadeSearchBody(op,0,17)).JobFilter);
             Check.Equal(byte.MaxValue,LocalAuctionPackets.ReadSearch110(op,JadeSearchBody(op,0,255)).JobFilter);
             Check.Equal((byte)16,LocalAuctionPackets.ReadSearch110(op,JadeSearchBody(op,0,16)).JobFilter);
             Check.Throws<ProtocolException>(()=>LocalAuctionPackets.ReadSearch110(op,JadeSearchBody(op,-1)));

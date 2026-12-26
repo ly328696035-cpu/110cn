@@ -5,10 +5,14 @@ using Serve100.Protocol;
 
 namespace Serve100.Tests;
 
-internal static class PlayerTradeHostTests
+internal static partial class PlayerTradeHostTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN C05 special trade title preview and committed bag agree on every attribute",()=>SpecialTitleTrade(0));
+        yield return ("110CN C05 special trade cancellation keeps the offered title and the seller sort preference",()=>SpecialTitleTrade(1));
+        yield return ("110CN C05 special trade disconnect keeps the offered title and the seller sort preference",()=>SpecialTitleTrade(2));
+        yield return ("110CN C05 special trade native mismatch stays out of the peer preview",()=>SpecialTitleTrade(3));
         yield return ("110CN B600 a known old transport position cannot reopen accept quote or cancel a new trade",()=>TradeTransport(true));
         yield return ("110CN B600 a new position after sequence wrap still executes the current trade operation",()=>TradeTransport(false));
         yield return ("110CN B599 registration and confirmation stop when the opposite offer has expired",()=>RegisterTimed(true));
@@ -696,6 +700,7 @@ internal static class PlayerTradeHostTests
     }
     internal sealed class Policy : ILocalPlayerMailPolicy,ILocalItemTemplates
     {
+        public bool AllowClient110ExtendedMail=>true;
         public LocalItemTemplate? WeiyangTradeTemplate(uint id)=>id is >=400410174 and <=400410176?LocalPlayerTradeTests.WeiyangItem((int)(id-400410174)).Template:null;
         public long GoldCarryLimit(byte level)=>10000000;
         public long ItemWeight(uint id)=>1;
