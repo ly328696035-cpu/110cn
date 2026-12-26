@@ -33,7 +33,7 @@ public static partial class Client110EquipmentCraftTests
         foreach (uint id in new uint[] { 490022713, 490025120, 10312801 })
             Check.True(catalog.ReadRecipe(id).Materials.IsEmpty);
         Check.True(catalog.ReadRecipe(10159242).Materials.SequenceEqual([(10159144u, 800u)]));
-        foreach (uint id in new uint[] { 10319562, 10315113, 490024643, 490007857, 5210 })
+        foreach (uint id in new uint[] { 490007857, 5210 })
             Check.Throws<InvalidDataException>(() => catalog.ReadRecipe(id));
 
         var recipe = catalog.ReadRecipe(10308651);

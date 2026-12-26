@@ -77,6 +77,8 @@ public static partial class Client110EquipmentCraftTests
         {
             yield return ("110CN C25 fusion recipes craft account boxes and open every C160 choice without an auction fee",
                 () => FusionRecipes(pvf, profile));
+            yield return ("110CN C25 chance recipes verify every success boundary, refund and remodel level in the live resource",
+                () => Client110ExpiryTestScope.Run(true, () => ChanceRecipeResources(pvf, profile)));
             yield return ("110CN C25 weapon upgrade reads native costs, inherits four fields and protects ambiguous inputs",
                 () => Client110ExpiryTestScope.Run(true, () => WeaponRecipeResources(pvf, profile)));
             yield return ("110CN C25 complex recipes preserve one auction transfer and the wear binding on all abyss designs",
@@ -104,6 +106,11 @@ public static partial class Client110EquipmentCraftTests
             foreach (bool win in new[] { true, false })
                 yield return ($"110CN C25 weapon upgrade {(win ? "success" : "failure")} settles once through ACK, rollback and MySQL reload",
                     () => Client110ExpiryTestScope.Run(true, () => WeaponRecipeStorage(pvf, profile, win)));
+            foreach (var test in new (uint Recipe, bool Win)[]
+                { (10315113, true), (10315113, false), (10319637, true), (10319637, false), (10319562, false),
+                  (490024643, true), (490024643, false), (10325791, false), (490024679, true) })
+                yield return ($"110CN C25 chance recipes MySQL {test.Recipe} {(test.Win ? "success" : "failure")} rolls back, commits, replays and reloads",
+                    () => Client110ExpiryTestScope.Run(true, () => ChanceRecipeStorage(pvf, profile, test.Recipe, test.Win)));
             yield return ("110CN C25 complex recipes preserve the abyss weapon and trade proof through MySQL rollback and reconnect",
                 () => RecipeStorage(pvf, profile, 490030410));
             yield return ("110CN C25 complex recipes roll back the sea jar and send one persisted C27 egg after MySQL reconnect",
@@ -172,9 +179,9 @@ public static partial class Client110EquipmentCraftTests
                 Check.Equal(1u, LocalItemRules.All(opened).Single(i => i.Template.TemplateId == reward.TemplateId).Count);
             }
         }
-        // 带起拍价的概率图和默认升级图仍不能按普通配方制作。
-        foreach (uint id in new uint[] { 490024643, 5210 })
-            Check.Throws<InvalidDataException>(() => catalog.ReadRecipe(id));
+        // A bidding price is not a recipe charge. Default upgrade scripts use another route.
+        Check.Equal(0L, catalog.ReadRecipe(490024643).Chance!.GoldCost);
+        Check.Throws<InvalidDataException>(() => catalog.ReadRecipe(5210));
         return Task.CompletedTask;
     }
 

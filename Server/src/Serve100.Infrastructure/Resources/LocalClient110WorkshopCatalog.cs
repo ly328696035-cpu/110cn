@@ -4,7 +4,7 @@ using Serve100.Game;
 
 namespace Serve100.Infrastructure.Resources;
 
-public sealed class LocalClient110WorkshopCatalog(PvfResourceProvider resources, LocalPvfItemTemplates templates,
+public sealed partial class LocalClient110WorkshopCatalog(PvfResourceProvider resources, LocalPvfItemTemplates templates,
     LocalExpertJobCatalog experts, LocalEquipmentCraftCatalog equipment, LocalCommerceCatalog? commerce = null)
 {
     private readonly CommerceResourceTexts _texts = new(resources);
@@ -26,14 +26,19 @@ public sealed class LocalClient110WorkshopCatalog(PvfResourceProvider resources,
     public LocalClient110RecipeDefinition ReadRecipe(uint id)
     {
         var script = new GiftResourceScript(_texts.Text(_texts.Resolve("stackable", id)));
-        bool upgrade = script.Fields.Any(field => field.Name == "success rate");
+        var chance = ChanceRecipe(id);
+        bool upgrade = chance is null && script.Fields.Any(field => field.Name == "success rate");
         if (script.Section("stackable type") != "`[recipe]` 1"
             || script.Section("usable job") != "`[all]`"
             || script.Section("need skill").Length != 0
             || script.Section("maintain ability") is not ("" or "`normal`")
             || !script.Fields.All(field => RecipeFields.Contains(field.Name) || id == SeaTreasureMap && field.Name == "stack limit"
-                || upgrade && field.Name is "success rate" or "fail output" or "/fail output" or "purchase limit" or "/purchase limit"))
+                || (upgrade || chance is not null) && field.Name is "success rate" or "fail output" or "/fail output"
+                || upgrade && field.Name is "purchase limit" or "/purchase limit"
+                || chance is not null && field.Name is "trade limit" or "max random option enchant" or "remodel random"))
             throw new InvalidDataException("Unsupported ordinary recipe resource");
+        if (chance is { } rule)
+            return ReadChanceRecipe(id, script, rule.Kind, rule.Rate);
         // [need material] 是商店购买图纸时的成本，C25 只扣 [input item]。
         _ = ReadPairs(script.Section("need material"));
         var materials = ReadPairs(script.Section("input item"))
@@ -82,18 +87,24 @@ public sealed class LocalClient110WorkshopCatalog(PvfResourceProvider resources,
             materials = materials.RemoveAt(0);
             if (productScript.Section("attach type") == "`[sealing]`")
             {
-                string text = _texts.Text(productPath);
-                var tokens = LocalPvfItemTemplates.HasQualificationField(text) ? _texts.WeaponRequirementTokens(productPath) : null;
-                template = LocalPvfGiftItemTemplates.ParseGiftBoxAcquisition(product.Id, true, text,
-                    _texts.Hash(productPath), tokens, isClient110: true);
-                if (!template.InitialSealed || template.Kind != LocalItemKind.Weapon)
-                    throw new InvalidDataException("Recipe did not resolve a sealed weapon reward");
+                template = ReadSealedEquipment(product.Id, productPath, LocalItemKind.Weapon);
             }
         }
         if (materials.Any(row => templates.Get(row.Key) is not { Kind: LocalItemKind.Stackable }
             || row.Key == weaponUpgrade?.FailureMaterial?.TemplateId))
             throw new InvalidDataException("Recipe requires unsupported materials");
         return new(id, level, materials, template, product.Count) { WeaponUpgrade = weaponUpgrade };
+    }
+
+    private LocalItemTemplate ReadSealedEquipment(uint id, string path, LocalItemKind kind)
+    {
+        string text = _texts.Text(path);
+        var tokens = LocalPvfItemTemplates.HasQualificationField(text) ? _texts.WeaponRequirementTokens(path) : null;
+        var template = LocalPvfGiftItemTemplates.ParseGiftBoxAcquisition(id, true, text,
+            _texts.Hash(path), tokens, isClient110: true);
+        if (!template.InitialSealed || template.Kind != kind)
+            throw new InvalidDataException("Recipe did not resolve a sealed equipment reward");
+        return template;
     }
 
     private LocalClient110WeaponUpgrade ReadWeaponUpgrade(GiftResourceScript recipe, LocalItemTemplate weapon,
@@ -138,14 +149,15 @@ public sealed class LocalClient110WorkshopCatalog(PvfResourceProvider resources,
         return (enchant, target);
     }
 
-    private static (uint Id, uint Count)[] ReadPairs(string value)
+    private static (uint Id, uint Count)[] ReadPairs(string value, bool leadingGold = false)
     {
         var fields = value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
         if (fields.Length % 2 != 0) throw new InvalidDataException("Malformed recipe PVF rows");
         var rows = new (uint, uint)[fields.Length / 2];
         for (int i = 0; i < rows.Length; i++)
         {
-            if (!uint.TryParse(fields[i * 2], NumberStyles.None, CultureInfo.InvariantCulture, out uint id) || id == 0
+            if (!uint.TryParse(fields[i * 2], NumberStyles.None, CultureInfo.InvariantCulture, out uint id)
+                || id == 0 && !(leadingGold && i == 0)
                 || !uint.TryParse(fields[i * 2 + 1], NumberStyles.None, CultureInfo.InvariantCulture, out uint count) || count == 0)
                 throw new InvalidDataException("Invalid recipe PVF identity or count");
             rows[i] = (id, count);

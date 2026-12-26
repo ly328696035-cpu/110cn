@@ -87,12 +87,17 @@ internal static class Client110RecipeEnchantModule
             {
                 var existing = LocalItemRules.All(before!).Where(row => row.Template.TemplateId == outcome.ProductId)
                     .ToDictionary(row => row.InstanceId, row => row.Count);
+                // ACK applies debits before products. The refund may replenish the
+                // exact stack just consumed, even when the final count is unchanged.
+                foreach (var debit in outcome.Debits)
+                    if (existing.TryGetValue(debit.InstanceId, out uint count))
+                        existing[debit.InstanceId] = checked(count - debit.Count);
                 var products = LocalItemRules.All(saved).Where(row => row.Location == 0
                         && row.Template.TemplateId == outcome.ProductId && row.Count > existing.GetValueOrDefault(row.InstanceId))
                     .Select(row => LocalAssetsModule.ItemView(row)).ToArray();
                 // ACK25 applies its debit list on the client. The absolute inventory then reconciles the final counts.
                 await Reply(Client110RecipeEnchantPackets.RecipeSettled(
-                    outcome.Debits.Select(row => (row.Expected!.Slot, row.Count)).ToArray(), products, !outcome.FailedUpgrade));
+                    outcome.Debits.Select(row => (row.Expected!.Slot, row.Count)).ToArray(), products, !outcome.FailedRoll));
                 await Client110FestivalItemsModule.SendOrdinaryBag188Async(context, packet.Sequence, saved, token);
             }
             else
