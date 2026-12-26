@@ -64,7 +64,7 @@ internal sealed partial class MySqlStateStore : IClient110ReturnStore
             await LockLocalAccountAsync(write, expected.Account, token);
             await LockAssetCharactersAsync(write, expected.Selected?.Id ?? throw new LocalEntryLeaseException(), null, token);
             if (!await IsReturnMemberAsync(write.Connection, write.Transaction, expected.Account, token))
-                throw new InvalidDataException("The account did not qualify at the return campaign cutoff");
+                throw new InvalidDataException("The account is not eligible for this return campaign");
             string key = ReturnAccountKey(expected.Account);
             var actual = await ReadReturnValueAsync<Client110ReturnState>(write.Connection, write.Transaction, key, token);
             if (_returnCatalog is not { } catalog || !plan.Next.Active(_clock.GetUtcNow().ToUnixTimeSeconds()))
@@ -75,8 +75,10 @@ internal sealed partial class MySqlStateStore : IClient110ReturnStore
             coreStarted = true;
             prepared = await PrepareGameplayChangeCore(expected, before, expected.Selected!, plan.Assets, null, token,
                 sharedWrite: write);
-            if (plan.GuildCoins > 0)
-                await AwardClient110ReturnGuildCoinAsync(write, expected, plan.GuildCoins, _clock.GetUtcNow(), token);
+            // Never consume a claim for a partial or missing currency credit. The
+            // prepared asset write and the guild balance share this transaction.
+            if (plan.GuildCoins > 0 && !await TryAwardClient110GuildCoinAsync(write, expected, plan.GuildCoins, _clock.GetUtcNow(), token))
+                throw new InvalidDataException("Return reward requires current guild membership and room for all guild coins");
             await SaveReturnValueAsync(write, key, plan.Next, token);
             return new ReturnAssetWrite(prepared, plan, _clock);
         }

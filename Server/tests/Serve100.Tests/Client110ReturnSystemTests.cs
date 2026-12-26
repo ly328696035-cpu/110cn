@@ -274,16 +274,22 @@ internal static class Client110ReturnSystemTests
         Check.Equal(0u, Coins(guildState));
         Check.True(!(await store.ReadClient110ReturnAsync(current, token)).State!.ClaimedMissions.Contains(203));
 
-        SetCoins(Client110GuildRules.GetGuildCoinCap(1));
-        var denied = (Client110ReturnOutcome)(await session.SubmitAsync(guildClaim, token)).Outcome!;
-        Check.True(!denied.Accepted);
-        Check.True(!(await store.ReadClient110ReturnAsync(current, token)).State!.ClaimedMissions.Contains(203));
-        SetCoins(0);
+        uint cap = Client110GuildRules.GetGuildCoinCap(1);
+        foreach (uint balance in new[] { cap, cap - 499u })
+        {
+            SetCoins(balance);
+            var denied = (Client110ReturnOutcome)(await session.SubmitAsync(guildClaim, token)).Outcome!;
+            Check.True(!denied.Accepted);
+            Check.Equal(balance, Coins(new Client110GuildStateStore(persistence: cold)));
+            Check.True(Client110ReturnRules.SameState(returnBeforeGuild, (await cold.ReadClient110ReturnAsync(current, token)).State));
+            Check.True(LocalItemRules.SameAssets(currentAssets, await cold.ReadAssetsAsync(current, token)));
+        }
+        SetCoins(cap - 500u);
         var guildPaid = (Client110ReturnOutcome)(await session.SubmitAsync(guildClaim, token)).Outcome!;
         Check.True(guildPaid.Accepted);
-        Check.Equal(500u, Coins(new Client110GuildStateStore(persistence: cold)));
+        Check.Equal(cap, Coins(new Client110GuildStateStore(persistence: cold)));
         Check.True(!((Client110ReturnOutcome)(await session.SubmitAsync(guildClaim, token)).Outcome!).Accepted);
-        Check.Equal(500u, Coins(guildState));
+        Check.Equal(cap, Coins(guildState));
         current = session.Snapshot.Get<LocalAccountSnapshot>()!;
 
         uint Coins(Client110GuildStateStore storage) => storage.Read(guildId, clock.Now,
