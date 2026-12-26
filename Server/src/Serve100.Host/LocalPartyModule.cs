@@ -255,7 +255,7 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
         }
         if(raids is not null)await raids.CloseAsync(context,token);
         if(dungeons is not null)await dungeons.CloseAsync(context,token,Publish);
-        var closed=await world.CloseAsync(context.Session.Id,token);
+        var closed=await world.CloseAsync(context.Session,token);
         Publish(closed,context);
         if(pendingTicket is not null&&world.FindById(pendingTicket.PartyId) is {Members.Length:>0} remaining
             &&remaining.Generation==pendingTicket.PartyGeneration)

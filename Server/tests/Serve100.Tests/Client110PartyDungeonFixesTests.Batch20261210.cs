@@ -10,6 +10,10 @@ internal static partial class Client110PartyDungeonFixesTests
 {
     private static IEnumerable<(string, Func<Task>)> Batch20261210Cases()
     {
+        yield return ("110CN B03 party town rejoin survives roster pruning before disconnect cleanup", () => TownRejoinRetry(RejoinRetry.Pruned));
+        yield return ("110CN B03 party pruned leader returns in the original slot without taking leadership", () => TownRejoinRetry(RejoinRetry.PrunedLeader));
+        yield return ("110CN B03 party dungeon rejoin survives roster pruning before disconnect cleanup",
+            () => RealtimeC166AndDisconnectedMidDungeonRejoinFullLifecycle(DisconnectState.Pruned));
         yield return ("110CN B361 party a queued endpoint retry tolerates a refreshed native peer key", () => TownRejoinRetry(RejoinRetry.PeerRefreshed));
         yield return ("110CN B361 party a queued endpoint retry expires if the teammate is no longer reachable", () => TownRejoinRetry(RejoinRetry.PeerGone));
         yield return ("110CN B360 party a genuinely newer login can refresh a queued rejoin offer", () => TownRejoinRetry(RejoinRetry.FreshMovement));
@@ -609,7 +613,7 @@ internal static partial class Client110PartyDungeonFixesTests
     // Case 10: P1-5 C166->N153 实时血量轮询 + 副本中途掉线重登 N1662(13B)->C1646(4B)->ACK1646(1B/7B) 无损归队通关
     // -------------------------------------------------------------------------
 
-    private enum RejoinRetry { PeerRefreshed, PeerGone, FreshMovement, StaleMovement, DirectStable, DirectEndpoint, DirectReselect, RevisedCharacter, RecreatedBeforeReply, RecreatedCharacter, QueuedWhileFull, FullAtReply, WrongParty, WrongChannel, QueueRefused, OldSelection,
+    private enum RejoinRetry { Pruned, PrunedLeader, PeerRefreshed, PeerGone, FreshMovement, StaleMovement, DirectStable, DirectEndpoint, DirectReselect, RevisedCharacter, RecreatedBeforeReply, RecreatedCharacter, QueuedWhileFull, FullAtReply, WrongParty, WrongChannel, QueueRefused, OldSelection,
         Endpoint, Busy, Selector, LoadingRace, AckFailure, QueuedRecipientSelecting, QueuedLeaderLoading, DeliveredBeforeSelect,
         LateKick, LateKickFailure, KickBeforeClose, LeaveAfterLogin, LateClose,
         ReselectedAfterFull, ReselectedAfterEndpoint, QueuedBeforeOffer, DirectRetryAfterFull,
@@ -623,11 +627,21 @@ internal static partial class Client110PartyDungeonFixesTests
         var world = f.Core.World;
         var party = world.For(f.Leader)!;
         var guest = f.Players[1];
+        if (scenario == RejoinRetry.PrunedLeader)
+            Check.True((await world.TransferLeaderAsync(f.Leader, party, party.Members.Single(m => m.Identity == guest.Identity))).Accepted);
         async Task Disconnect()
         {
             guest.Session.Cancel();
             await guest.Session.Completion.WaitAsync(TimeSpan.FromSeconds(5));
+            if (scenario is RejoinRetry.Pruned or RejoinRetry.PrunedLeader)
+            {
+                // An independent world command can retire an inactive member before TCP dispatches ClosedAsync.
+                Check.Equal(1, (await world.PruneAsync()).Events.Length);
+                Check.Equal(f.Leader.Session.Id, world.For(f.Leader)!.Leader);
+                Check.True(world.ForDisconnectedSession(guest.Session, 20) is null);
+            }
             await f.Module.ClosedAsync(f.Contexts[1], default);
+            Check.True(world.ForDisconnectedSession(guest.Session, 19) is null);
         }
         if (twoTeams)
         {
@@ -1044,11 +1058,12 @@ internal static partial class Client110PartyDungeonFixesTests
         await Reply(context, party.Id, 0);
         var rejoined = world.For(player.Identity)!;
         Check.Equal(party.Generation, rejoined.Generation);
+        Check.Equal(f.Leader.Session.Id, rejoined.Leader);
         Check.Equal((byte)1, rejoined.Members.Single(m => m.Identity.Session == session).Slot);
         Check.True(offers.All(offer => !offer.Current()));
     }
 
-    private enum DisconnectState { Current, Reselected, ChangedEpoch, ReselectedAfterOffer, AckFailure }
+    private enum DisconnectState { Pruned, Current, Reselected, ChangedEpoch, ReselectedAfterOffer, AckFailure }
 
     private static async Task RealtimeC166AndDisconnectedMidDungeonRejoinFullLifecycle(DisconnectState state)
     {
@@ -1121,6 +1136,8 @@ internal static partial class Client110PartyDungeonFixesTests
         await guest.Session.Completion.WaitAsync(TimeSpan.FromSeconds(5));
         Check.False(originalIdentity.IsCurrent(false));
         Check.True(f.Core.World.For(originalIdentity) is null);
+        if (state is DisconnectState.Pruned or DisconnectState.Reselected or DisconnectState.ChangedEpoch)
+            Check.Equal(1, (await f.Core.World.PruneAsync()).Events.Length);
         Check.True(f.Core.World.ForDisconnectedSession(guest.Session, 20) is null);
         await f.Module.ClosedAsync(f.Contexts[1], CancellationToken.None);
         Check.True(f.Core.World.ForDisconnectedSession(guest.Session, 19) is null);

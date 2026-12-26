@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Runtime.CompilerServices;
 
 namespace Serve100.Game;
 
@@ -8,6 +9,9 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
     // The legion runtime owns the counters. Party projection only borrows a read-only view.
     public Func<LocalPartyIdentity, int, (ushort Entries, byte RewardMask)>? ReadLegionProgress { get; set; }
     private readonly GameSession _owner;
+    // An inactive session may be pruned by an unrelated command before TCP finishes
+    // joining its owner. This handoff is not live membership or authority to rejoin.
+    private readonly ConditionalWeakTable<GameSession,LocalPartyRoster> _pruned=new();
     // Shared dungeon admission reserves this exact existing topology owner.
     internal GameSession Owner=>_owner;
     private readonly TimeProvider _clock;
@@ -22,7 +26,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
     {
         if(maximumConnections<1)throw new ArgumentOutOfRangeException(nameof(maximumConnections));
         _clock=timeProvider??TimeProvider.System;
-        _owner=new GameSession(Math.Min(maximumConnections,1024),new Executor(maximumConnections,_clock));
+        _owner=new GameSession(Math.Min(maximumConnections,1024),new Executor(maximumConnections,_clock,RememberPruned));
     }
 
     public void SetWeiyangFunding(Guid partyGeneration,Guid sessionId,int price)
@@ -99,9 +103,20 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
         if(departed.Active||!session.Completion.IsCompletedSuccessfully||session.UncertainCommit is not null)return null;
         var snapshot=_owner.Snapshot;
         if(!snapshot.Active)return null;
-        return snapshot.Get<LocalPartyWorldState>()?.Parties.Values.FirstOrDefault(party=>
-            party.Members.Any(member=>member.Identity.Session==session&&member.Identity.Channel==channel
-                &&member.Identity.MatchesDisconnectedSelection(departed)));
+        if(snapshot.Get<LocalPartyWorldState>() is not {} state)return null;
+        bool Matches(LocalPartyRoster party)=>party.Members.Any(member=>member.Identity.Session==session
+            &&member.Identity.Channel==channel&&member.Identity.MatchesDisconnectedSelection(departed));
+        if(state.Parties.Values.FirstOrDefault(Matches) is {} roster)return roster;
+        return _pruned.TryGetValue(session,out var previous)&&Matches(previous)
+            &&state.Parties.GetValueOrDefault(previous.Id)?.Generation==previous.Generation?previous:null;
+    }
+
+    private void RememberPruned(LocalPartyDelta delta)
+    {
+        if(delta is not {Before:{} before,After:{} after})return;
+        foreach(var member in before.Members)
+            if(!member.Identity.Session.Snapshot.Active&&!after.Members.Contains(member))
+                _pruned.TryAdd(member.Identity.Session,before);
     }
 
     public LocalPartyRoster? ForCharacter(uint characterId)
@@ -195,6 +210,12 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
         =>SubmitAsync(new Rejoin(identity,partyId,expectedGeneration,preferredSlot),token);
     public Task<LocalPartyChange> PruneAsync(CancellationToken token=default)=>SubmitAsync(new Prune(),token);
     public Task<LocalPartyChange> CloseAsync(Guid sessionId,CancellationToken token=default)=>SubmitAsync(new Close(sessionId),token);
+    public async Task<LocalPartyChange> CloseAsync(GameSession session,CancellationToken token=default)
+    {
+        var result=await CloseAsync(session.Id,token);
+        _pruned.Remove(session);
+        return result;
+    }
     public ValueTask DisposeAsync()=>_owner.DisposeAsync();
 
     private async Task<LocalPartyChange> SubmitAsync(SessionCommand command,CancellationToken token)
@@ -249,7 +270,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
     private sealed record Close(Guid SessionId) : SessionCommand;
     private sealed record Requested(SessionCommand Command,CancellationToken RequestToken) : SessionCommand;
 
-    private sealed class Executor(int maximumConnections,TimeProvider clock) : ICommandExecutor
+    private sealed class Executor(int maximumConnections,TimeProvider clock,Action<LocalPartyDelta> rememberPruned) : ICommandExecutor
     {
         public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
         {
@@ -259,6 +280,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
             var previous=context.Snapshot.Get<LocalPartyWorldState>()??LocalPartyWorldState.Empty;
             var transition=new Transition(previous,maximumConnections,clock);
             transition.Prune();
+            int pruned=transition.Events.Count;
             var result=requested.Command switch
             {
                 Set set=>transition.Set(set.Identity,set.Preferences,set.Bound,set.Observed),
@@ -282,6 +304,9 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
             // This is the request-cancellation cutoff. Later request cancellation
             // leaves publication and result delivery to the original owner lifetime.
             cancellation.Token.ThrowIfCancellationRequested();
+            // Only the initial prune is eligible. Kicks, voluntary exits and rollbacks
+            // append later events and must never produce a disconnect ticket.
+            for(int i=0;i<pruned;i++)rememberPruned(transition.Events[i]);
             return ValueTask.FromResult(effect);
         }
     }
@@ -290,6 +315,8 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
     {
         var transition=new Transition(topology,int.MaxValue,_clock);
         var result=transition.Close(sessionId);
+        // One shared departure can remove several simultaneously disconnected members.
+        foreach(var delta in transition.Events)RememberPruned(delta);
         return result with {Publication=transition.State,Events=transition.Events.ToImmutable()};
     }
 
