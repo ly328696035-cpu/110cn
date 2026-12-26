@@ -14,6 +14,7 @@ public sealed class LocalFateCatalog : ILocalFateCatalog
     private const string EventPath=Root+"decisionsuntodestiny.evt";
     private const string Ability100="FECF68CFC317F8B55F60F17C45A539516D4A22B8BE1FF44FAC41D19577A39245";
     private const string Ability110="69B8A3F5C44C8E3419ABBF92E480A744B75241B08B555C674881CE10584823CA";
+    private const string SkillCards110="A89EB469BC2159380ACC071760C57954CA7732CAAD717A3DF91EA95D9F41F815";
     private const string Carrier110="5D6472D20D042B7166EFC5787FC0A83CCA3CD0C0B0B0E770B32670F333F39B32";
     private const int Budget=1024*1024;
     private readonly PvfResourceProvider? _provider;
@@ -239,10 +240,6 @@ public sealed class LocalFateCatalog : ILocalFateCatalog
         string ability=source.Ability();
         foreach(string tag in new[]{"camp passive equipment","equipment limit table","type probability","equipment subtype probability","type price","equipment subtype price"})
             Require(Matches(ability,@"^\["+Regex.Escape(tag)+@"\][ \t]*$").Length>0,"Activity ability definition lacks a required source table");
-        // The large client-owned random-attribute grammar is deliberately qualified
-        // by the audited target member identity. A changed or truncated table needs
-        // another review; merely finding one header is not sufficient authorization.
-        ValidateAbilityHash(source.IsClient110,source.AbilityHash);
         // The source owns the client-side effect machinery; this snapshot owns its
         // exact identity and the typed equipment references, not an invented buff table.
         const string carrierPath=Root+"monster/itemdropmonster/action/proc.act";
@@ -284,8 +281,15 @@ public sealed class LocalFateCatalog : ILocalFateCatalog
         return new(definition,maps.ToImmutable());
     }
 
-    internal static void ValidateAbilityHash(bool isClient110,string hash)
-        =>Require(hash==(isClient110?Ability110:Ability100),"Activity random-attribute table is not the reviewed source definition");
+    internal static string ValidateAbilityHash(bool isClient110,string hash)
+    {
+        Require(isClient110 ? hash is Ability110 or SkillCards110 : hash==Ability100,
+            "Activity random-attribute table is not the reviewed source definition");
+        // Skill cards are native, run-local effects. Neither the chosen skill nor the shop
+        // offer ID is persisted. Both reviewed tables have identical saved run semantics.
+        // Keep the exact probe for diagnostics and parse prices from the loaded table.
+        return isClient110 ? Ability110 : Ability100;
+    }
 
     internal static void ValidateClient110IconMarks(string text)
     {
@@ -541,7 +545,6 @@ public sealed class LocalFateCatalog : ILocalFateCatalog
         private readonly Dictionary<string,ResourceProbe> _probes=new(StringComparer.OrdinalIgnoreCase);
         private int _characters;
         public bool IsClient110=>provider?.BudgetPolicy.IsClient110==true;
-        public string AbilityHash { get; private set; }="";
         public ImmutableArray<ResourceProbe> Probes=>_probes.Values.OrderBy(probe=>probe.Path,StringComparer.Ordinal).ToImmutableArray();
         public string Text(string path)
         {
@@ -582,9 +585,10 @@ public sealed class LocalFateCatalog : ILocalFateCatalog
         public string Ability()
         {
             string path=Root+"etc/decisionsuntodestinyability.co";
-            if(provider is null){string syntheticText=Text(path);AbilityHash=Hash(path);return syntheticText;}
-            string text=provider.ReadFateAbilityText();var probe=provider.ProbeFateAbility();
-            _probes.Add(path,probe);_identity[path]=probe.Sha256;AbilityHash=probe.Sha256;return text;
+            string text=provider is null ? Text(path) : provider.ReadFateAbilityText();
+            if(provider is not null)_probes.Add(path,provider.ProbeFateAbility());
+            _identity[path]=ValidateAbilityHash(IsClient110,_probes[path].Sha256);
+            return text;
         }
         public string RuleHash()
         {

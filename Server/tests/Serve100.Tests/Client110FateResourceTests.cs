@@ -6,12 +6,14 @@ namespace Serve100.Tests;
 internal static class Client110FateResourceTests
 {
     private const string Ability110="69B8A3F5C44C8E3419ABBF92E480A744B75241B08B555C674881CE10584823CA";
+    private const string SkillCards110="A89EB469BC2159380ACC071760C57954CA7732CAAD717A3DF91EA95D9F41F815";
     private const string Carrier110="5D6472D20D042B7166EFC5787FC0A83CCA3CD0C0B0B0E770B32670F333F39B32";
 
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return ("110CN Fate resources distinguish unregistered, partial and complete entrances",Registration);
         yield return ("110CN Fate resources bind ability and carrier identities to the correct client",Identity);
+        yield return ("110CN Fate skill cards accept only reviewed versions and preserve saved runs",SkillCards);
         yield return ("110CN Fate resources reject ambiguous or malformed activity icon blocks",Icons);
     }
 
@@ -48,6 +50,15 @@ internal static class Client110FateResourceTests
             Check.Throws<InvalidDataException>(()=>Enabled());
             index.Add(id,path);
         }
+        return Task.CompletedTask;
+    }
+
+    private static Task SkillCards()
+    {
+        Check.Equal(Ability110,LocalFateCatalog.ValidateAbilityHash(true,Ability110));
+        Check.Equal(Ability110,LocalFateCatalog.ValidateAbilityHash(true,SkillCards110));
+        Check.Throws<InvalidDataException>(()=>LocalFateCatalog.ValidateAbilityHash(true,SkillCards110[..^1]+"0"));
+        Check.Throws<InvalidDataException>(()=>LocalFateCatalog.ValidateAbilityHash(true,SkillCards110[..^1]));
         return Task.CompletedTask;
     }
 
@@ -102,7 +113,13 @@ internal static class Client110FateResourceTests
         Check.Equal((ushort)8884,fate.Town.EntryQuest);
         Check.Equal(19,catalog.PreparedMaps.Count);Check.Equal(30,fate.NodeMaps.Count);
         Check.Equal(24,fate.Collection.Length);Check.Equal((35,65),(fate.DropWeight,fate.NoDropWeight));
-        Check.True(catalog.ResourceProbes.Any(p=>p.Sha256==Ability110));
+        var ability=catalog.ResourceProbes.Single(p=>p.Sha256 is Ability110 or SkillCards110);
+        bool revised=ability.Sha256==SkillCards110;
+        foreach(var (job,previous,current) in new (byte,int,int)[]{(0,101,348),(3,72,85),(4,128,301)})
+        {
+            Check.Equal(100,fate.ShopPrices[(job,1,revised?current:previous)]);
+            Check.True(!fate.ShopPrices.ContainsKey((job,1,revised?previous:current)));
+        }
         Check.True(catalog.ResourceProbes.Any(p=>p.Sha256==Carrier110));
         Check.True(catalog.ResourceProbes.Any(p=>p.Path=="map/common/(r)gate_seria.map"));
         Check.Equal(16,fate.ShopPrices.Keys.Select(key=>key.Job).Distinct().Count());
