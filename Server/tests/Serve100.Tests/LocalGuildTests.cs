@@ -677,8 +677,17 @@ internal static partial class LocalGuildTests
         await using var player = new GuildClient();
         await player.Select();
         var builder = new RouteTableBuilder();
-        builder.AddUnique(RouteTableBuilder.GameKey(247), new InnerRoute(
-            () => switched ? SelectPeer(player, 9) : Task.CompletedTask, "LocalGuildCargoChanged"), "Deposit");
+        builder.AddUnique(RouteTableBuilder.GameKey(247), new InnerRoute(async () =>
+        {
+            // The transfer has saved its history. A switch during ACK cannot move it or create another.
+            var actor = player.Session.Snapshot.Get<LocalAccountSnapshot>()!.Selected!;
+            player.Store.Mutate(actor.Gameplay.Guild!.Id, GuildNow, rec =>
+            {
+                rec.CargoHistory.Add(new() { CharacterName=actor.Name, ItemId=3037, Count=2 });
+                return true;
+            });
+            if (switched) await SelectPeer(player, 9);
+        }, "LocalGuildCargoChanged"), "Deposit");
         Client110GuildRuntimeBridge.Apply(builder, player.Store, null);
         var body = new PacketWriter().U8(0).U16(121).U32(3037).U32(2).U16(1).Bytes();
         await builder.Build().Single(r => r.Key.Opcode == 247).Value.HandleAsync(

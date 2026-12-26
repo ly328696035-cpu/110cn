@@ -242,45 +242,6 @@ public static class Client110GuildManageModule
         }, persist: true);
     }
 
-    /// <summary>
-    /// 记录公会仓库存取历史（action: 0=存入, 1=取出；保留最新 50 条）。
-    /// </summary>
-    public static void RecordCargoHistory(
-        Client110GuildStateStore extStore,
-        uint guildId,
-        byte action,
-        string characterName,
-        uint itemId,
-        uint count,
-        DateTimeOffset? now = null)
-    {
-        ArgumentNullException.ThrowIfNull(extStore);
-        if (guildId == 0 || itemId == 0)
-            return;
-
-        DateTimeOffset ts = now ?? DateTimeOffset.UtcNow;
-        long unix = ts.ToUnixTimeSeconds();
-
-        extStore.Mutate(guildId, ts, rec =>
-        {
-            rec.CargoHistory.Add(new Client110GuildCargoHistoryRow
-            {
-                Timestamp = unix,
-                Action = action,
-                CharacterName = characterName ?? "",
-                ItemId = itemId,
-                Count = count
-            });
-            if (rec.CargoHistory.Count > Client110GuildRules.MaxCargoHistoryCount)
-            {
-                rec.CargoHistory.RemoveRange(
-                    0,
-                    rec.CargoHistory.Count - Client110GuildRules.MaxCargoHistoryCount);
-            }
-            return true;
-        }, persist: true);
-    }
-
     // =========================================================================
     // 路由处理器
     // =========================================================================
@@ -715,7 +676,7 @@ public static class Client110GuildManageModule
 
             var entries = extStore.Read(membership.Id, now, rec =>
             {
-                return rec.CargoHistory
+                return rec.CargoHistory.AsEnumerable().Reverse()
                     .OrderByDescending(r => r.Timestamp)
                     .Take(Client110GuildRules.MaxCargoHistoryCount)
                     .Select(r => new Client110GuildCargoHistoryEntry(

@@ -46,10 +46,6 @@ internal static class Client110GuildRuntimeBridge
         WrapIfPresent(builder, 36, inner => new EnterGuildHallHandler(inner,extStore,guilds));
         WrapIfPresent(builder, 339, inner => Client110GuildHallModule.WrapGuildInfoRefresh(inner, extStore, guilds));
 
-        // 4. 公会仓库存/取历史记账钩子（C247=存入, C248=取出）
-        WrapIfPresent(builder, 247, inner => new CargoHistoryWrapHandler(inner, extStore, action: 0));
-        WrapIfPresent(builder, 248, inner => new CargoHistoryWrapHandler(inner, extStore, action: 1));
-
         // 5. 110CN 副本通关自动产出公会经验/资金/硬币/贡献钩子（C46）
         WrapIfPresent(builder, 46, inner => new DungeonClearGuildAwardHandler(inner, extStore, guilds));
 
@@ -94,34 +90,6 @@ internal static class Client110GuildRuntimeBridge
             => context.Client110Bridge
                 ? bridge110.HandleAsync(packet, context, token)
                 : fallback.HandleAsync(packet, context, token);
-    }
-
-    private sealed class CargoHistoryWrapHandler(IFrameHandler inner, Client110GuildStateStore extStore, byte action) : IFrameHandler
-    {
-        public async ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)
-        {
-            // Cargo may have committed before its ACK and bag projection finished.
-            // The later selection did not make this deposit or withdrawal.
-            var selected = context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected;
-            var result = await inner.HandleAsync(packet, context, token);
-            if (!context.Client110Bridge || result.Outcome != "LocalGuildCargoChanged")
-                return result;
-
-            uint guildId = selected?.Gameplay.Guild?.Id ?? 0u;
-            if (guildId == 0 || selected is null)
-                return result;
-
-            try
-            {
-                var req = LocalGuildCargoPackets.Read(packet.Opcode, packet.Body);
-                Client110GuildManageModule.RecordCargoHistory(extStore, guildId, action, selected.Name, req.TemplateId, Math.Max(1u, req.Count));
-            }
-            catch
-            {
-                // 日志记录失败绝不阻断仓库业务结果
-            }
-            return result;
-        }
     }
 
     private sealed class DungeonClearGuildAwardHandler(

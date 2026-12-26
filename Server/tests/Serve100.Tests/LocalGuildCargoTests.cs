@@ -23,7 +23,7 @@ internal static class LocalGuildCargoTests
     }
     public static IEnumerable<(string,Func<Task>)> MySqlCases()
     {
-        yield return("Guild cargo MySQL atomic full stack split rollback stale snapshot and cold read",Persistence);
+        yield return("110CN Guild cargo MySQL atomic full stack split rollback stale snapshot and cold read with persistent transfer history",Persistence);
         yield return("Guild cargo exact v1 migration preserves the legacy account balance",Schema);
         yield return("Guild cargo real TCP query push pop commit and complete153 projection",Tcp);
     }
@@ -182,11 +182,39 @@ internal static class LocalGuildCargoTests
         {create.Commit();f.Account=create.ProposedAccount;f.Assets=create.ProposedAssets;}
         var policy=new Policy(new string('A',64));store.BindGuildCargoPolicy(policy);
         var cargo=await store.ReadGuildCargoAsync(f.Account,default);Check.Equal(8U,(uint)cargo.Capacity);
+        var extensions = new Client110GuildStateStore(persistence:store);
+        var now = DateTimeOffset.UtcNow;
+        var actor = f.Account.Selected!.Name;
+        extensions.Mutate(cargo.GuildId, now, rec =>
+        {
+            rec.CargoHistory.Add(new() { Timestamp=1, Action=1, CharacterName="Old", ItemId=45, Count=9 });
+            return true;
+        });
+        Client110GuildCargoHistoryRow[] History() => extensions.Read(cargo.GuildId, now, rec => rec.CargoHistory.ToArray());
         var bag=LocalItemRules.All(f.Assets).Single(i=>i.Template.TemplateId==110);
         var request=new LocalGuildCargoCommand(247,0,bag.Slot,110,3,0);
         var plan=LocalGuildCargoRules.Plan(f.Account,f.Assets,cargo,request,policy);
         using(var rollback=await store.PrepareGuildCargoAsync(f.Account,f.Assets,cargo,plan,policy,default))
             Check.Equal(3U,rollback.Cargo.Items.Single().Count);
+        Check.Equal(1, History().Length);
+        await Check.ThrowsAsync<OperationCanceledException>(async() =>
+        {
+            using var canceled = await store.PrepareGuildCargoAsync(f.Account,f.Assets,cargo,plan,policy,new CancellationToken(true));
+        });
+        // A failed history write must not leave a successful inventory transfer.
+        await f.ExecuteMySqlAsync("""
+            CREATE TRIGGER guild_history_fail BEFORE UPDATE ON foundation_state FOR EACH ROW BEGIN
+                IF NEW.`key`='client110:guild:extension:v1' THEN
+                    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='synthetic guild history failure';
+                END IF;
+            END
+            """);
+        await Check.ThrowsAsync<LocalEntryPersistenceException>(async() =>
+        {
+            using var rejected = await store.PrepareGuildCargoAsync(f.Account,f.Assets,cargo,plan,policy,default);
+        });
+        await f.ExecuteMySqlAsync("DROP TRIGGER guild_history_fail");
+        Check.Equal(1, History().Length);
         Check.True(LocalGuildCargoRules.Same(cargo,await store.ReadGuildCargoAsync(f.Account,default)));
         Check.True(LocalItemRules.SameAssets(f.Assets,await f.AssetsStore.ReadAssetsAsync(f.Account,default)));
         using(var write=await store.PrepareGuildCargoAsync(f.Account,f.Assets,cargo,plan,policy,default))
@@ -195,6 +223,11 @@ internal static class LocalGuildCargoTests
         Check.Equal(7U,LocalItemRules.All(f.Assets).Single(i=>i.InstanceId==bag.InstanceId).Count);
         var cold=await f.ColdMySqlStoreAsync();cold.BindGuildCargoPolicy(policy);
         Check.True(LocalGuildCargoRules.Same(cargo,await cold.ReadGuildCargoAsync(f.Account,default)));
+        var coldHistory = new Client110GuildStateStore(persistence:cold)
+            .Read(cargo.GuildId, now, rec => rec.CargoHistory.ToArray());
+        Check.Equal(2, coldHistory.Length);
+        Check.True(coldHistory[0] is { Timestamp:1, Action:1, CharacterName:"Old", ItemId:45, Count:9 });
+        Check.True(coldHistory[1] is { Timestamp:>1, Action:0, ItemId:110, Count:3 } && coldHistory[1].CharacterName==actor);
         var staleCargo=cargo;
         var pop=LocalGuildCargoRules.Plan(f.Account,f.Assets,cargo,new(248,0,0,110,3),policy);
         using(var write=await store.PrepareGuildCargoAsync(f.Account,f.Assets,cargo,pop,policy,default))
@@ -205,6 +238,9 @@ internal static class LocalGuildCargoTests
         {using var rejected=await store.PrepareGuildCargoAsync(f.Account,f.Assets,staleCargo,stalePlan,policy,default);});
         var executor=new LocalGuildCargoExecutor(store,f.AssetsStore,policy,new FoundationExecutor());
         var history=LocalGuildCargoReplay.Empty(f.Account,cargo.GuildId);
+        var afterPop = History();
+        Check.Equal(3, afterPop.Length);
+        Check.True(afterPop[2] is { Action:1, ItemId:110, Count:3 } && afterPop[2].CharacterName==actor);
         async Task<LocalGuildCargoOutcome> Execute(LocalGuildCargoCommand operation)
         {
             var states=ImmutableDictionary<Type,IModuleState>.Empty.Add(typeof(LocalAccountSnapshot),f.Account)
@@ -232,12 +268,33 @@ internal static class LocalGuildCargoTests
         Check.Equal(8U,LocalItemRules.All(f.Assets).Single(i=>i.InstanceId==bag.InstanceId).Count);
         Check.Equal(LocalGuildCargoStatus.Rejected,(await Execute(nextCycle with{Count=2,NativeRequestIsNew=false})).Result);
         Check.Equal(LocalGuildCargoStatus.Rejected,(await Execute(nextCycle with{NativeRequestPosition=65542,Sequence=6,NativeRequestIsNew=false})).Result);
+        Check.Equal(LocalGuildCargoStatus.Rejected,(await Execute(nextCycle with{Count=0,NativeRequestPosition=65542,Sequence=6})).Result);
+        Check.Equal(LocalGuildCargoStatus.Changed,(await Execute(new(249,0,0,110,0,2,0,7,65543,true))).Result);
+        var records = History();
+        Check.Equal(5, records.Length);
+        Check.True(records.Skip(3).All(row => row is { Action:0, ItemId:110, Count:1 } && row.CharacterName==actor));
         await f.ExecuteMySqlAsync("CREATE TRIGGER guild_cargo_fail BEFORE INSERT ON local_guild_cargo_items FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='synthetic guild cargo rollback'");
         var failure=LocalGuildCargoRules.Plan(f.Account,f.Assets,cargo,new(247,0,bag.Slot,110,1,1),policy);
         await Check.ThrowsAsync<LocalEntryPersistenceException>(async()=>
         {using var rejected=await store.PrepareGuildCargoAsync(f.Account,f.Assets,cargo,failure,policy,default);});
         Check.True(LocalItemRules.SameAssets(f.Assets,await f.AssetsStore.ReadAssetsAsync(f.Account,default)));
         Check.True(LocalGuildCargoRules.Same(cargo,await store.ReadGuildCargoAsync(f.Account,default)));
+        Check.Equal(5, History().Length);
+        await f.ExecuteMySqlAsync("DROP TRIGGER guild_cargo_fail");
+        extensions.Mutate(cargo.GuildId, now, rec =>
+        {
+            while (rec.CargoHistory.Count < Client110GuildRules.MaxCargoHistoryCount)
+                rec.CargoHistory.Add(new() { Timestamp=2, ItemId=46, Count=1, CharacterName="Earlier" });
+            return true;
+        });
+        // A full-stack withdrawal trims only the oldest row.
+        Check.Equal(LocalGuildCargoStatus.Changed,(await Execute(new(248,0,2,110,2,Sequence:8,NativeRequestPosition:65544,NativeRequestIsNew:true))).Result);
+        var trimmed = History();
+        Check.Equal(Client110GuildRules.MaxCargoHistoryCount, trimmed.Length);
+        Check.True(trimmed[0] is { Action:0, ItemId:110, Count:3 } && trimmed[0].CharacterName==actor);
+        Check.True(trimmed[^1] is { Action:1, ItemId:110, Count:2 } && trimmed[^1].CharacterName==actor);
+        Check.Equal(0,cargo.Items.Length);
+        Check.Equal(10U,LocalItemRules.All(f.Assets).Single(i=>i.InstanceId==bag.InstanceId).Count);
     }
     private static async Task Schema()
     {

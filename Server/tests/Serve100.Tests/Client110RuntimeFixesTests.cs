@@ -7776,11 +7776,22 @@ public static class Client110RuntimeFixesTests
             Check.Equal(0, sentMaster.Count(p => p.Class == 1 && p.Opcode == 826));
 
             // C262 仓库历史 (57B/条) + C739 贡献历史 (48B/条) + C738 出勤详情 + C754 推荐公会
-            Client110GuildManageModule.RecordCargoHistory(extStore, 1001u, 0, chMaster.Name, 3037u, 100u, fixedNow);
+            extStore.Mutate(1001u, fixedNow, rec =>
+            {
+                long stamp = fixedNow.ToUnixTimeSeconds();
+                rec.CargoHistory.Add(new() { Timestamp=stamp, Action=0, CharacterName=chMaster.Name, ItemId=3037, Count=100 });
+                rec.CargoHistory.Add(new() { Timestamp=stamp, Action=1, CharacterName=chMaster.Name, ItemId=3037, Count=2 });
+                return true;
+            });
             sentMaster.Clear();
             await manageMap[262].HandleAsync(new(TransportKind.Game, PacketDirection.ClientToServer, 1, 262, 23, false, [], []), ctxMaster, CancellationToken.None);
             var ack262 = sentMaster.Single(p => p.Class == 1 && p.Opcode == 262);
-            Check.Equal(5 + 57, ack262.Body.Length);
+            Check.Equal(5 + 2 * 57, ack262.Body.Length);
+            Check.Equal((byte)2, ack262.Body[5 + 4]); // Most recent transfer first, even within a second.
+            Check.Equal(3037u, BinaryPrimitives.ReadUInt32LittleEndian(ack262.Body.AsSpan(5 + 35, 4)));
+            Check.Equal(2u, BinaryPrimitives.ReadUInt32LittleEndian(ack262.Body.AsSpan(5 + 39, 4)));
+            Check.Equal((byte)1, ack262.Body[5 + 57 + 4]);
+            Check.Equal(100u, BinaryPrimitives.ReadUInt32LittleEndian(ack262.Body.AsSpan(5 + 57 + 39, 4)));
 
             sentMaster.Clear();
             await manageMap[739].HandleAsync(new(TransportKind.Game, PacketDirection.ClientToServer, 1, 739, 24, false, [], []), ctxMaster, CancellationToken.None);
@@ -7854,7 +7865,9 @@ public static class Client110RuntimeFixesTests
                 Check.Equal(0x00030007u, rec.Mark32);
                 Check.Equal(0x00001234u, rec.GradePermissions[3]);
                 Check.Equal(20, rec.ChatHistory.Count);
-                Check.Equal(1, rec.CargoHistory.Count);
+                Check.Equal(2, rec.CargoHistory.Count);
+                Check.True(rec.CargoHistory[0] is { Action:0, ItemId:3037, Count:100 });
+                Check.True(rec.CargoHistory[1] is { Action:1, ItemId:3037, Count:2 });
                 Check.Equal((byte)3, rec.Members[chMaster.Id].TrainerBuffStates[0]);
                 Check.True(rec.Hongbaos.Count == 1 && rec.Hongbaos[0].Takers.Count == 1);
                 return true;

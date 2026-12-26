@@ -55,7 +55,10 @@ internal sealed partial class MySqlStateStore:ILocalGuildCargoStore
         LocalGuildCargoSnapshot cargo,LocalGuildCargoPlan plan,ILocalGuildCargoPolicy policy,CancellationToken token)
     {
         if(!ReferenceEquals(_guildCargoPolicy,policy))throw new InvalidDataException("Guild cargo policy differs from its frozen owner");
-        LocalGuildCargoRules.ValidatePlan(expected,before,cargo,plan,policy);MySqlWriteTransaction? write=null;
+        LocalGuildCargoRules.ValidatePlan(expected,before,cargo,plan,policy);
+        bool recordHistory = Client110GuildExtensionReady && plan.Request.Opcode is 247 or 248;
+        if (recordHistory) RequireGuildExtensionOutsideMutation();
+        MySqlWriteTransaction? write=null;
         try
         {
             write=await BeginLocalAccountWriteAsync(token,expected.Account);
@@ -90,6 +93,27 @@ internal sealed partial class MySqlStateStore:ILocalGuildCargoStore
             await VerifySocialSaved(write,changed.Participant,saved,token);
             var savedCargo=await ReadGuildCargoCoreAsync(write.Connection,write.Transaction,guild.Id,policy,token);
             if(!LocalGuildCargoRules.Same(savedCargo,materialized))throw new InvalidDataException("Guild cargo persisted a different complete transfer");
+            // ValidatePlan tied the exact template and quantity to both containers under lock.
+            // Save before handing the caller its prepared commit, independently of ACK delivery.
+            if (recordHistory)
+            {
+                await MutateGuildExtensionAsync(write, snapshot =>
+                {
+                    var now = _clock.GetUtcNow();
+                    var history = Client110GuildStateStore.PrepareGuild(snapshot, guild.Id, now).CargoHistory;
+                    history.Add(new Client110GuildCargoHistoryRow
+                    {
+                        Timestamp = now.ToUnixTimeSeconds(),
+                        Action = plan.Request.Opcode == 247 ? (byte)0 : (byte)1,
+                        CharacterName = current.Account.Selected!.Name,
+                        ItemId = plan.Request.TemplateId,
+                        Count = plan.Request.Count
+                    });
+                    if (history.Count > Client110GuildRules.MaxCargoHistoryCount)
+                        history.RemoveRange(0, history.Count - Client110GuildRules.MaxCargoHistoryCount);
+                    return true;
+                }, token);
+            }
             token.ThrowIfCancellationRequested();return prepared;
         }
         catch(Exception ex)
