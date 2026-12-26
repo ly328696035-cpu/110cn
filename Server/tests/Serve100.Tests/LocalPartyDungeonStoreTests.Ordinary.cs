@@ -5,8 +5,7 @@ namespace Serve100.Tests;
 
 internal static partial class LocalPartyDungeonStoreTests
 {
-    private static Task OrdinaryPartyDeath()=>OrdinaryPartyDeath(false);
-    private static async Task OrdinaryPartyDeath(bool checkpoint)
+    private static async Task OrdinaryPartyDeath(bool checkpoint, uint dungeonId = 42, bool countsForBladeDaily = false)
     {
         await using var first=new GameSession(16,new LocalPartyDungeonCoordinatorTests.Publisher());
         await using var second=new GameSession(16,new LocalPartyDungeonCoordinatorTests.Publisher());
@@ -16,8 +15,8 @@ internal static partial class LocalPartyDungeonStoreTests
         var weekly = Client110ChnWeeklyMissionTests.SampleCatalog() with
         {
             LimitLevel = 1,
-            DungeonTypesById = ImmutableDictionary<uint, ImmutableHashSet<string>>.Empty.Add(42, ["dark temple dungeon"]),
-            ProperDungeonIds = [42]
+            DungeonTypesById = ImmutableDictionary<uint, ImmutableHashSet<string>>.Empty.Add(dungeonId, ["dark temple dungeon"]),
+            ProperDungeonIds = [dungeonId]
         };
         var attendance = Client110AttendanceEventCatalogData.Empty with { Weekly2208 = new(7, 4, 1, 3, [], [], null) };
         var growth = Client110GrowthSupportCatalogData.Empty with
@@ -77,7 +76,7 @@ internal static partial class LocalPartyDungeonStoreTests
         var towns=new LocalPartyDungeonCoordinatorTests.Towns();
         var catalog=new LocalPartyDungeonCoordinatorTests.DungeonCatalog();
         var rooms=catalog.Definition.Rooms.Select(r=>r with {Monsters=r.Monsters.Select(m=>m with {BlocksRoom=true}).ToImmutableArray()}).ToImmutableArray();
-        catalog.Definition=catalog.Definition with {ResourceHash=new('A',64),Start=rooms[0],Rooms=rooms};
+        catalog.Definition=catalog.Definition with {Id=dungeonId,ResourceHash=new('A',64),Start=rooms[0],Rooms=rooms};
         var quests=new LocalGuildPartyDungeonTests.Quests();
         ICommandExecutor Planner(ILocalAssetsStore assets,ILocalGuildDungeonStore guild)
         {
@@ -103,7 +102,7 @@ internal static partial class LocalPartyDungeonStoreTests
             }
             finally{await fixture.Sql("DROP TRIGGER fail_checkpoint_entry");}
         }
-        await Call(leader,new LocalDungeonEnterCommand(42,true,0));
+        await Call(leader,new LocalDungeonEnterCommand(dungeonId,true,0));
         if(checkpoint)foreach(var player in players)
         {
             Check.True(player.Account.Selected!.Gameplay.DungeonCheckpoint is null);
@@ -150,7 +149,7 @@ internal static partial class LocalPartyDungeonStoreTests
                 Check.Equal((ushort)expected, state.Slots[0].Progress);
                 Check.Equal((ushort)expected, state.Slots[3].Progress);
                 var blade = (await cold.ReadClient110GrowthSupportAsync(p.Account, fixture.Token))!.SongOfBlade851.GetProgress(p.Identity.Character);
-                Check.Equal(expected, blade.GetProgress(17));
+                Check.Equal(countsForBladeDaily ? expected : 0, blade.GetProgress(17));
                 Check.Equal(expected * 15, blade.GetProgress(22));
             }
         }
