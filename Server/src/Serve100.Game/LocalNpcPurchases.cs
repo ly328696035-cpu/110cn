@@ -17,6 +17,10 @@ public sealed record LocalNpcPurchaseDefinition(LocalItemTemplate Product,Immuta
     // the actual inventory template: the opening path still checks [usable job].
     public bool AccountGiftBox {get;init;}
     public long? ShelfWeek {get;init;}
+    // For 110CN equipment, [minimum level] belongs to wearing the item.
+    public bool SeparateEquipmentPurchaseLevel {get;init;}
+    public int BuyerMinimumLevel => SeparateEquipmentPurchaseLevel && Product.Kind is LocalItemKind.Equipment or LocalItemKind.Weapon
+        ? MinimumLevel : Math.Max(Product.MinimumLevel,MinimumLevel);
 }
 public abstract record LocalNpcTradeProof(DateTimeOffset PurchasedAt);
 public sealed record LocalNpcPurchaseProof(LocalNpcBuyCommand Request,DateTimeOffset PurchasedAt,uint QualitySeed)
@@ -68,7 +72,7 @@ public static class LocalNpcPurchaseRules
             ||offer.Equipment&&count!=1
             ||!LocalItemRules.PermitsJob(product,buyer.Job)
                 &&!(rule.AccountGiftBox&&!offer.Equipment&&product.PvfGiftItem&&rule.Limit is {Account:true})
-            ||buyer.Level<Math.Max(product.MinimumLevel,rule.MinimumLevel)
+            ||buyer.Level<rule.BuyerMinimumLevel
             ||proof.QualitySeed!=(product.Kind==LocalItemKind.Stackable?0:proof.QualitySeed)
             ||product.Kind!=LocalItemKind.Stackable&&proof.QualitySeed is 0 or >=999999999
             ||rule.Payments.IsDefault||rule.Payments.Length>2

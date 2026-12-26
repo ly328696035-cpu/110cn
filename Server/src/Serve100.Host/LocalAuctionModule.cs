@@ -205,7 +205,7 @@ public sealed partial class LocalAuctionModule(ILocalAuctionStore auctions,ILoca
                         wire.ExtraFlags3.Length>0?wire.ExtraFlags3[0]:(byte)0,
                         wire.ExtraFlags3.Length>0&&wire.ExtraFlags3[1]!=0?wire.ExtraFlags3[1]:(byte)31)
                         {ItemIds=wire.Keys.Select(k=>checked((uint)k.TemplateId)).ToImmutableArray(),OptionKeys=wire.Options.ToImmutableArray(),
-                            Client110=context.Client110Bridge,MinimumPrice=wire.MinPrice,MaximumPrice=wire.MaxPrice};
+                            Client110=context.Client110Bridge,JobFilter=wire.JobFilter,MinimumPrice=wire.MinPrice,MaximumPrice=wire.MaxPrice};
                     var plan=LocalAuctionQueryRules.Prepare(query,catalog);long now=Now;
                     var result=await auctions.ReadAuctionPageAsync(plan,now,token);
                     long issuedAt=Now;
@@ -217,8 +217,9 @@ public sealed partial class LocalAuctionModule(ILocalAuctionStore auctions,ILoca
                     }
                     if(result.Listings.Any(v=>v.Listing.CreatedAt>issuedAt||v.Listing.ExpiresAt<=issuedAt))
                         throw new InvalidDataException("Auction page contains an unavailable listing; search again");
-                    if(subtype==0&&result.Listings.Any(v=>v.Listing.UnitPrice<query.MinimumPrice||v.Listing.UnitPrice>query.MaximumPrice))
-                        throw new InvalidDataException("Auction page price differs from the search range");
+                    if(subtype==0&&result.Listings.Any(v=>v.Listing.UnitPrice<query.MinimumPrice
+                        ||v.Listing.UnitPrice>query.MaximumPrice||!query.MatchesJob(v.Listing)))
+                        throw new InvalidDataException("Auction page differs from the requested price or job");
                     nextQuotes=LocalAuctionQuoteRules.Issue(current.Account,result.Listings.Select(v=>v.Listing),packet.Sequence,context.NativeRequestPosition,currentTownScene)
                         with {SelectionGeneration=owners.Snapshot(context).Get<LocalChannelState>()?.SelectionGeneration};
                     var priceKeys=result.Listings.Select(v=>LocalAuctionPriceKey.From(v.Listing)).ToHashSet();

@@ -22,6 +22,8 @@ internal static partial class MySqlRaidTests
         yield return("MySQL raid commits four and sixteen members once with durable replay",Admission);
         yield return("MySQL raid cancellation abandonment and late SQL failure roll back all member costs and ledgers",Rollback);
         yield return("MySQL raid uncertain COMMIT retains original and historical facts survive owner takeover",UnknownCommit);
+        yield return("110CN B05 MySQL Siroco personal phase rewards survive subparty owner change",()=>SubpartyRewards(false));
+        yield return("110CN B05 MySQL Ozma personal cumulative rewards survive subparty owner change",()=>SubpartyRewards(true));
         yield return("MySQL 110CN hard Siroco weekly mission commits with final entitlement and survives replay",HardSirocoWeekly);
         yield return("MySQL raid all-member completion rollback and exact offline claim preserve allocated UID receipts",CompletionAndClaim);
         yield return("MySQL Ozma film legacy frozen raid manifest replays and claims through its bound source without redrawing",OzmaFilmLegacyClaims);
@@ -86,22 +88,27 @@ internal static partial class MySqlRaidTests
         private readonly List<GameSession> _sessions=[];
         public static LocalItemTemplate Ticket=>new(501,LocalItemKind.Stackable,57,104,ushort.MaxValue,100,0,1,1,new('C',64));
         public static async Task<Fixture> Create(int count,Func<StageProgram,ILocalRaidSourceRewardCatalog>? rewardFactory=null,bool weeklyTicket=false,bool twoStages=false,
-            Client110ChnWeeklyMissionCatalogData? weekly=null)
+            Client110ChnWeeklyMissionCatalogData? weekly=null,byte? client110Raid=null)
         {
             var started=weeklyTicket?DateTimeOffset.UtcNow:new DateTimeOffset(2026,11,13,0,0,0,TimeSpan.Zero);
             var database=await MySqlTestDatabase.CreateAsync();
             var lease=await MySqlLocalEntryTests.Activate(database);var store=new MySqlStateStore(lease);
             if(weekly is not null)store.BindClient110PartyEvents(null,null,weekly);
             var members=ImmutableArray.CreateBuilder<LocalRaidSharedAdmissionMember>();var sessions=new List<GameSession>();
+            bool ozma=client110Raid==7;
+            byte level=client110Raid.HasValue?(byte)110:(byte)100;
+            var lobby=ozma
+                ?new LocalRaidLobbyDefinition(7,76,100,12829,new(98,1,800,200,5),new(98,2,900,260,5),767,768,1,12,true,false,new('D',64)){MaximumParties=3,NormalEntryCosts=[new(501,1)]}
+                :new LocalRaidLobbyDefinition(6,67,95,8935,new(83,1,820,200,5),new(83,2,900,260,5),767,768,1,16,false,false,new('D',64)){MaximumParties=8,NormalEntryCosts=[new(501,1)]};
             for(int index=1;index<=count;index++)
             {
                 var session=new GameSession(8,new Idle());sessions.Add(session);LocalAccountSnapshot account;
                 using(var login=await store.PrepareLoginAsync(session.Id,"cloud:"+index,default)){login.Commit();account=login.Proposed;}
                 using(var list=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.CharacterList},false,default)){list.Commit();account=list.Proposed;}
-                var profile=new LocalGameplayProfile([],new(0,0,0,1,156,156,0,100,100),LocalQuestState.Empty with {Cleared=LocalQuestState.Empty.Cleared.Add(8935,1)},true);
+                var profile=new LocalGameplayProfile([],new(0,0,0,1,156,156,0,100,100),LocalQuestState.Empty with {Cleared=LocalQuestState.Empty.Cleared.Add(lobby.RequiredQuest,1)},true);
                 var stats=new LocalCharacterStats(ImmutableDictionary<string,long>.Empty.Add("inventory_limit",100000).Add("hp_max",100).Add("mp_max",100));
                 using(var create=await store.PrepareCreateAsync(account,"JOINT"+(char)('A'+index),new(2,stats,new('A',64)){Gameplay=profile},1,default)){create.Commit();account=create.Proposed;}
-                await MySqlCounterTests.ExecuteAsync(database.Factory,"UPDATE local_entry_characters SET level=100 WHERE id="+account.Characters[0].Id,default);
+                await MySqlCounterTests.ExecuteAsync(database.Factory,$"UPDATE local_entry_characters SET level={level} WHERE id={account.Characters[0].Id}",default);
                 account=await store.ReadLocalEntryAsync(session.Id,account.Epoch,default);
                 using(var select=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.TownReady,Selected=account.Characters[0]},false,default)){select.Commit();account=select.Proposed;}
                 var assets=await store.ReadAssetsAsync(account,default);
@@ -115,18 +122,18 @@ internal static partial class MySqlRaidTests
                     using var write=await store.PrepareClient110ChnWeeklyMissionAsync(account,assets,selection,default);
                     write.Commit();account=write.ProposedAccount;assets=write.ProposedAssets;
                 }
-                var identity=new LocalPlayerIdentity(session,account.Account,session.Id,account.Epoch,account.Selected!.Id,1,67,67,1);
-                members.Add(new(identity,account,assets,new(LocalChannelKind.Siroco,true,new(83,2,900,260,5)){SelectionGeneration=1}));
+                var identity=new LocalPlayerIdentity(session,account.Account,session.Id,account.Epoch,account.Selected!.Id,1,lobby.ChannelType,lobby.ChannelType,1);
+                members.Add(new(identity,account,assets,new(ozma?LocalChannelKind.Ozma:LocalChannelKind.Siroco,true,lobby.WaitingPoint){SelectionGeneration=1,RelaxedClient110Admission=client110Raid.HasValue}));
             }
-            var inputs=members.ToImmutable();Guid raidId=Guid.NewGuid();var lobby=new LocalRaidLobbyDefinition(6,67,95,8935,new(83,1,820,200,5),new(83,2,900,260,5),767,768,1,16,false,false,new('D',64)){MaximumParties=8,NormalEntryCosts=[new(501,1)]};
-            var raid=new LocalSharedRaid(raidId,1,67,67,6,LocalRaidPhase.Recruiting,[65],7,lobby.SourceHash,10,inputs[0].Identity,
-                inputs.Select((member,index)=>new LocalSharedRaidMember(member.Identity,member.ExpectedAccount.Selected!.Name,2,1,100,(byte)(index/4+1),0,Guid.Empty,member.BeforeAssets.Revision)).ToImmutableArray());
-            var parties=inputs.Chunk(4).Select((group,ordinal)=>new LocalSharedRaidParty(Guid.NewGuid(),(ushort)(ordinal+1),raidId,67,(byte)(ordinal+1),group[0].Identity,group.Select((member,index)=>new LocalSharedRaidPartyMember(member.Identity,(byte)index)).ToImmutableArray(),[80,97,114,116,121,32,58,32,49],uint.MaxValue,5,lobby.SourceHash,10)).ToImmutableArray();
+            var inputs=members.ToImmutable();Guid raidId=Guid.NewGuid();
+            var raid=new LocalSharedRaid(raidId,1,lobby.ChannelType,lobby.ChannelType,lobby.RaidType,LocalRaidPhase.Recruiting,[65],7,lobby.SourceHash,10,inputs[0].Identity,
+                inputs.Select((member,index)=>new LocalSharedRaidMember(member.Identity,member.ExpectedAccount.Selected!.Name,2,1,level,(byte)(index/4+1),0,Guid.Empty,member.BeforeAssets.Revision)).ToImmutableArray());
+            var parties=inputs.Chunk(4).Select((group,ordinal)=>new LocalSharedRaidParty(Guid.NewGuid(),(ushort)(ordinal+1),raidId,lobby.ChannelType,(byte)(ordinal+1),group[0].Identity,group.Select((member,index)=>new LocalSharedRaidPartyMember(member.Identity,(byte)index)).ToImmutableArray(),[80,97,114,116,121,32,58,32,49],uint.MaxValue,5,lobby.SourceHash,10)).ToImmutableArray();
             var at=new StageSourceSpan("synthetic.etc",1,2,new('E',64));var hp=new StageSymbol(2,"fixture HP");
             var dungeon=new StageDungeonDefinition(new(101),null,new(hp,9999),StageDungeonState.Open,1,null,null,null,null,at);
             var stage=new StageDefinition(0,"synthetic",new("fixture.img",0),null,[dungeon],[],[],[],[],[],[],at);
             var source=new StageResourceIdentity("synthetic.etc",new('1',64),new('2',64),"synthetic.etc.symbol",new('3',64),new('4',64)){Archive=new(new('5',64),12345)};
-            var program=new StageProgram(6,source,ImmutableDictionary<string,StageSymbol>.Empty.Add(hp.Name,hp),new(twoStages?2:1,[1800,1200],null,300,3,[0,0,0,0],null,16,8,1,[83,2],300,[]),new(null,[],[],[],[],[]),twoStages?[stage,stage with {WireIndex=1,Name="second"}]:[stage],[]);
+            var program=new StageProgram(lobby.RaidType,source,ImmutableDictionary<string,StageSymbol>.Empty.Add(hp.Name,hp),new(twoStages?2:1,[1800,1200],null,300,3,[0,0,0,0],null,lobby.MaximumMembers,lobby.MaximumParties,1,[lobby.WaitingPoint.Town,lobby.WaitingPoint.Area],300,[]),new(null,[],[],[],[],[]),twoStages?[stage,stage with {WireIndex=1,Name="second"}]:[stage],[]);
             if(weekly is { HardSirocoEnabled:true })
             {
                 raid=raid with {Mode=LocalRaidMode.Hard};
@@ -135,7 +142,7 @@ internal static partial class MySqlRaidTests
             }
             var rewards=rewardFactory?.Invoke(program)??new RewardCatalog(program);store.BindRaidRewardCatalog(rewards);
             await store.RecoverSharedRaidAttemptsAsync(default);
-            var scope=new StageExecutionScope(Guid.NewGuid(),1,raidId,6,0,1,StageRuntimeKernel.SourceIdentity(program));
+            var scope=new StageExecutionScope(Guid.NewGuid(),1,raidId,lobby.RaidType,0,1,StageRuntimeKernel.SourceIdentity(program));
             var image=LocalRaidInitialization.Prepare(program,scope,inputs.Select(member=>member.Identity.Uid).ToImmutableArray(),Guid.NewGuid(),0,started,1,123).Image;
             var fixture=new Fixture{Store=store,Database=database,Lease=lease,Rewards=rewards,Request=new(raid,parties,lobby,program,image,inputs)};fixture._sessions.AddRange(sessions);return fixture;
         }

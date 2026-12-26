@@ -25,6 +25,45 @@ internal static partial class LocalAuctionMySqlTests
         public LocalPlayerMailAttachmentPolicy? Attachment(uint id)=>new(id,new string('A',64),LocalMailAttachmentRule.Free);
     }
 
+    private static async Task JobPages()
+    {
+        using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(90));var token=deadline.Token;
+        await using var database=await MySqlTestDatabase.CreateAsync(token);
+        await using var lease=await MySqlLocalEntryTests.Activate(database);
+        var store=new MySqlStateStore(lease);
+        var catalog=new SearchCatalog();store.BindAssetCarryPolicy(catalog);
+        long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        for(int seller=0;seller<3;seller++)
+        {
+            var account=await Create(store,"cloud:"+(81+seller),"JobSeller"+seller,0,0,null,token);
+            ushort id=account.Account.Selected!.Id;
+            var listings=Enumerable.Range(1,64).Select(i=>
+            {
+                var listing=SearchListing(id,i,now);
+                var item=listing.Item!;
+                ushort mask=listing.ItemId switch {110=>1,111=>0,112=>ushort.MaxValue,_=>32768};
+                return listing with {Item=item with {Template=item.Template with
+                    {UsableJobs=mask,ArcherPermitted=listing.ItemId==111}}};
+            }).ToImmutableArray();
+            await SeedSearchAuction(database,id,new(2000,listings),token);
+        }
+        var all=await store.ReadAuctionBookAsync(null,token);
+        Check.Equal(192,all.Listings.Length);
+        foreach(byte job in new byte[]{0,1,15,16,255})
+        foreach(int skip in new[]{0,60,120})
+        foreach(bool named in new[]{false,true})
+        {
+            var q=new LocalAuctionQuery(0,skip){Client110=true,JobFilter=job,ItemIds=named ? [110u,111u] : []};
+            var expected=LocalAuctionQueryRules.Search(all.Listings,q,catalog.ItemInfo,now);
+            var actual=await store.ReadAuctionPageAsync(LocalAuctionQueryRules.Prepare(q,catalog),now,token);
+            int total=named ? job switch {255=>96,0 or 16=>48,_=>0} : job switch {255=>192,1=>48,_=>96};
+            Check.Equal(total,expected.Total);
+            Check.Equal(total,actual.Total);
+            Check.True(expected.Listings.Select(x=>x.Listing.Id).SequenceEqual(actual.Listings.Select(x=>x.Listing.Id)));
+            Check.True(actual.Listings.All(x=>job==255||LocalItemRules.PermitsJob(x.Listing.Item!.Template,job)));
+        }
+    }
+
     private static async Task SearchPages()
     {
         var statements=new List<string>();

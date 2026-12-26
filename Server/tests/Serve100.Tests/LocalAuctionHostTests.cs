@@ -27,6 +27,7 @@ internal static class LocalAuctionHostTests
         yield return ("110CN B583 a fresh empty search replaces the previous page",()=>SearchOrder(false));
         yield return ("110CN B582 search refreshes the whole page once when a lot expires during storage read",()=>PageDeadline(true));
         yield return ("110CN B582 search keeps the same snapshot one second before expiry",()=>PageDeadline(false));
+        yield return ("110CN auction job selector reaches name and category queries and protects quotes",JobSearch);
         yield return ("110CN B581 110CN category price floor prevents a mismatched index row from receiving a quote",()=>SearchPrice(true));
         yield return ("110CN B581 110CN equal price bounds compare unit price on a two item lot",()=>SearchPrice(false));
         yield return ("110CN B580 clock rollback hides not yet created listings in search and both owner views",()=>FutureListing(true));
@@ -660,6 +661,32 @@ internal static class LocalAuctionHostTests
         {
             Check.Equal("LocalAuctionRead",await f.Send(188,[1],route:f.Context with {Client110Bridge=bridge}));
             Check.Equal((byte)(future?0:1),f.Replies.Last().Body[3]);
+        }
+    }
+
+    private static async Task JobSearch()
+    {
+        foreach(ushort op in new ushort[]{186,187})
+        foreach(byte job in new byte[]{0,16,255,17})
+        {
+            await using var f=new AuctionWindow();
+            await f.BootAsync();
+            var template=new LocalItemTemplate(110,LocalItemKind.Equipment,9,64,14,1,100,1,1,new string('A',64))
+                {WornSlotIsNative=true};
+            var item=new LocalItemAsset(Guid.NewGuid(),template,1,0,9,new(1234,80),new byte[119].ToImmutableArray(),[]);
+            var lot=f.Lot with {Subtype=0,Item=item,ItemId=110,Quantity=1,GoldAmount=0,UnitPrice=100};
+            f.Store.Page=()=>new(1,[new("cloud:2",2,"seller",lot)],[]);
+            var wire=new PacketWriter().U8(0).I32(0);
+            if(op==186)wire.U8(0).U8(31).U8(1).U16(LocalAuctionCategories.Root110).I32(110).I32(-1);
+            else wire.U16(LocalAuctionCategories.Root110).Raw([8,0,31,0,110]);
+            wire.Raw(new byte[9+168]).I32(100).I32(100).Raw(new byte[48]).U8(job).U32(0).U8(14);
+            if(op==186)wire.U32(0);
+            var status=await f.Send(op,wire.Bytes(),route:f.Context with {Client110Bridge=true});
+            bool allowed=job is 0 or 255;
+            Check.Equal(allowed?"LocalAuctionRead":"LocalAuctionRejected",status);
+            Check.Equal(allowed,f.Context.Session.Snapshot.Get<LocalAuctionQuotes>()?.Entries.ContainsKey(lot.Id)==true);
+            if(job==17)Check.Equal(0,f.Store.SearchPlans.Count);
+            else Check.Equal(job,f.Store.SearchPlans.Single().Query.JobFilter);
         }
     }
 

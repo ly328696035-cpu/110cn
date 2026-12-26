@@ -46,6 +46,9 @@ internal static partial class NpcPurchaseTests
     }
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        if(Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is { Length: > 0 } pvf
+            &&Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is { Length: > 0 } profile)
+            yield return ("110CN NPC equipment purchase level keeps wear, quota and payment rules",()=>EquipmentPurchaseLevel(pvf,profile));
         yield return ("110CN B447 ordinary npc cancels the mixed payment when its material expires",()=>PaymentDeadline(true));
         yield return ("110CN B447 ordinary npc commits both payment types while the material remains valid",()=>PaymentDeadline(false));
         yield return ("110CN B446 ordinary npc daily item freezes the next reset instead of a permanent grant",()=>ProductCalendar(true));
@@ -102,6 +105,50 @@ internal static partial class NpcPurchaseTests
         yield return("110CN valor trace merchants in mutually exclusive by-event raid phases stay reachable",ValorTraceByEventPhaseVariants);
         yield return("NPC shop EOF completed tabs retain exact boundaries eligibility and expired-product refusal",ShopEof);
     }
+    private static Task EquipmentPurchaseLevel(string pvf,string profile)
+    {
+        using var provider=new PvfResourceProvider(pvf,profile,budgetPolicy:ResourceBudgetPolicy.Client110);
+        var catalog=new LocalCommerceCatalog(provider);catalog.Prepare();
+        var buyer=new LocalCharacter(1,0,"Buyer",0,69,1,1,new(ImmutableDictionary<string,long>.Empty),38,1,561,234,5,3,new string('A',64))
+            {Gameplay=LocalGameplayProfile.Empty with {Initialized=true}};
+        var account=new LocalAccountSnapshot("local",Guid.NewGuid(),1,LocalEntryPhase.TownReady,[buyer],buyer);
+        var offer=catalog.ResolveNpc(buyer,97,38,2747014);
+        var rule=offer.Purchase!;
+        Check.Equal((byte)70,rule.Product.MinimumLevel);
+        Check.Equal((byte)0,rule.MinimumLevel);
+        Check.Equal(100u,offer.UnitPrice);
+        var pay=rule.Payments.Single();
+        Check.Equal(2749168u,pay.Template.TemplateId);
+        Check.Equal(280u,pay.Count);
+        var grant=LocalGiftBoxRules.Grant(pay.Template,pay.Count,Now);
+        var stack=new LocalItemAsset(Guid.NewGuid(),pay.Template,pay.Count,0,pay.Template.FirstBagSlot,grant.Attributes,grant.Raw119,[]);
+        var before=new LocalAssetsSnapshot(account.OwnerGuid,1,buyer.Id,buyer.Revision,[]){Gold=500,Items=[stack]};
+        var proof=new LocalNpcPurchaseProof(new(1,offer.TemplateId,1,97,38),Now,123456);
+        var plan=LocalNpcPurchaseRules.Plan(account,before,proof,catalog);
+        LocalNpcPurchaseRules.Validate(account,before,buyer,plan.Assets,proof,catalog);
+        var item=LocalItemRules.All(plan.Assets).Single();
+        Check.Equal(400L,plan.Assets.Gold);
+        Check.Equal(offer.TemplateId,item.Template.TemplateId);
+        Check.Equal((byte)70,item.Template.MinimumLevel);
+        Check.Equal((byte)0,item.Location);
+        Check.Throws<InvalidDataException>(()=>LocalNpcPurchaseRules.Plan(account,before with {Gold=99},proof,catalog));
+        Check.Throws<InvalidDataException>(()=>LocalNpcPurchaseRules.Plan(account,before with {Items=[stack with {Count=279}]},proof,catalog));
+        var explicitLimit=rule with {MinimumLevel=70};
+        Check.Throws<InvalidDataException>(()=>LocalNpcPurchaseRules.Plan(account,before,proof,new MaterialShop(offer with {Purchase=explicitLimit})));
+        var weekly=rule with {MinimumLevel=69,Limit=new LocalNpcPurchaseLimit(false,LocalCashPurchasePeriod.Weekly,1)};
+        var limited=new MaterialShop(offer with {Purchase=weekly});
+        var quota=LocalNpcPurchaseRules.Plan(account,before,proof,limited);
+        var current=buyer with {Gameplay=buyer.Gameplay with {NpcPurchases=quota.Character.Gameplay.NpcPurchases}};
+        var claimed=account with {Selected=current,Characters=[current]};
+        Check.Throws<InvalidDataException>(()=>LocalNpcPurchaseRules.Plan(claimed,before,proof,limited));
+        Check.Equal(500L,before.Gold);
+        Check.Equal(280u,before.Items.Single().Count);
+        // These two remote boxes have weekly limits but no confirmed point price.
+        foreach(uint box in new uint[]{10344944,10344945})
+            Check.Throws<InvalidDataException>(()=>catalog.ResolveNpc(buyer,400001265,400000190,box));
+        return Task.CompletedTask;
+    }
+
     private static Task DragonFlameExchange(bool useCargo)
     {
         const uint npc=100001774,shop=100000694,box=10343709,crystal=10340904;

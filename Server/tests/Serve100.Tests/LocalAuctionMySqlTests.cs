@@ -12,6 +12,7 @@ internal static partial class LocalAuctionMySqlTests
         yield return("Auction MySQL escrow purchase rollback offline account CAS cold mail and expiry preserve assets",Transactions);
         yield return("Auction MySQL shared crystal sale cancel and expiry conserve both account stacks and revisions",SharedCrystals);
         yield return("Auction MySQL expiry pages select only due active IDs across seller and cursor boundaries",ExpiryPages);
+        yield return("110CN auction MySQL filters jobs before counting and paging old and new equipment",JobPages);
         yield return("Auction MySQL fixed pages match all legacy filters and bound returned price samples",SearchPages);
         yield return("Auction MySQL count page and price samples retain one snapshot during a concurrent sale",SearchSnapshot);
         foreach(int version in new[]{5,6,7})

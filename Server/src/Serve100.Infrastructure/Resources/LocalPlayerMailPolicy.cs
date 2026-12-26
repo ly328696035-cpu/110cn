@@ -68,7 +68,12 @@ public sealed class LocalPlayerMailPolicy : ILocalPlayerMailPolicy
             var trade=ExtendedTradeTemplate(resource,template);
             var attachment=new LocalPlayerMailAttachmentPolicy(id,metadata.ResourceHash,metadata.Rule,metadata.LifetimeRestricted)
             {
-                TradeOnlyAuction=metadata.TradeOnlyAuction
+                TradeOnlyAuction=metadata.TradeOnlyAuction,
+                // A five-byte remodel detail is meaningful only for a verified wisdom product.
+                WisdomTradeTemplate=owner.AllowClient110ExtendedMail && metadata.Rule==LocalMailAttachmentRule.Sealed
+                    && template.Kind is LocalItemKind.Equipment or LocalItemKind.Weapon
+                    && CommerceResourceTexts.TryRemodelGroup(resource.Script.Section("remodel group"),out _)
+                    ?template:null
             };
             if(trade?.TradePolicy is not null)
                 attachment=attachment with {TradeEnchantLevels=owner.ReadTradeEnchantLevels(resource,trade)};

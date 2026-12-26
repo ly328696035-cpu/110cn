@@ -9,6 +9,9 @@ internal static partial class LocalPlayerTradeTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        if(Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is {Length:>0} path
+            &&Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is {Length:>0} profile)
+            yield return ("110CN wisdom product trade validates sealed PVF identity and rejects opaque or changed offers",()=>Run(()=>WisdomTrade(path,profile)));
         yield return ("110CN B335 trade sealed gear checks missing or mismatching expiry",()=>Run(()=>SealedDeadline(true)));
         yield return ("110CN B335 trade sealed gear preserves the verified expiry and seal",()=>Run(()=>SealedDeadline(false)));
         yield return ("110CN B334 trade can fill the only matching sorted stack without unlocking it",()=>Run(()=>SortedCapacity(false)));
@@ -467,6 +470,44 @@ internal static partial class LocalPlayerTradeTests
         var next=Move().RecipientNext;
         Check.True(LocalItemRules.Same(target with {Count=100},next.Assets!.Items.Single(x=>x.Slot==121)));
         Check.Equal(target.InstanceId,next.Character.Gameplay.PlayerTradeReceipts[proof.TradeId].Destinations.Single().InstanceId);
+    }
+    internal const uint WisdomBelt=100200780;
+    internal static LocalItemAsset SealedWisdom(LocalItemTemplate template,Guid uid)
+    {
+        var raw=new byte[119];raw[13]=1;raw[10]=7;
+        return new(uid,template,1,0,9,new(321,8,7,Binding:1),[..raw],[0,255,19,4,0]);
+    }
+    private static void WisdomTrade(string path,string profile)
+    {
+        using var resources=new PvfResourceProvider(path,profile,budgetPolicy:ResourceBudgetPolicy.Client110);
+        var templates=new LocalPvfItemTemplates(resources);templates.Prepare([WisdomBelt]);
+        var policy=new LocalPlayerMailPolicy(resources,templates);policy.Prepare([WisdomBelt]);
+        var row=SealedWisdom(templates.Get(WisdomBelt)!,Guid.NewGuid());
+        const long now=1770000000;
+        LocalPlayerTradeRules.RequireOffer(row,1,policy,now);
+        var owner=Participant(1,"cloud:1",2000,row);
+        var buyer=Participant(2,"cloud:2",5000);
+        var proof=new LocalPlayerTradeProof(Guid.NewGuid(),[],[new(3,row,1)],1000,0,now);
+        var plan=LocalPlayerTradeRules.Plan(buyer,owner,proof,policy);
+        Check.True(LocalItemRules.Same(row,plan.SenderNext.Assets!.Items.Single()));
+        Check.Equal(4000L,plan.SenderNext.Assets.Gold);
+        Check.Equal(3000L,plan.RecipientNext.Assets!.Gold);
+        foreach(var bad in new[]{
+            row with {Count=2},row with {Raw119=default},
+            row with {Detail=[1,2,3,4]},row with {Detail=[1,2,3,4,5,6]},row with {Detail=default},
+            row with {Attributes=row.Attributes with {Locked=true}},
+            row with {Attributes=row.Attributes with {Amalgamation=new LocalAmalgamationState(100120732)}},
+            row with {Attributes=row.Attributes with {Binding=0},Raw119=row.Raw119.SetItem(13,0)},
+            row with {Raw119=row.Raw119.SetItem(13,0)},row with {Raw119=row.Raw119.SetItem(89,1)},
+            row with {Template=row.Template with {ResourceHash=new string('B',64)}}})
+            Check.Throws<InvalidDataException>(()=>LocalPlayerTradeRules.RequireOffer(bad,1,policy,now));
+        Check.Throws<InvalidDataException>(()=>LocalPlayerTradeRules.RequireOffer(row,2,policy,now));
+        var stale=Participant(1,"cloud:1",2000,row with {Detail=row.Detail.SetItem(2,20)});
+        Check.Throws<InvalidDataException>(()=>LocalPlayerTradeRules.Plan(buyer,stale,proof,policy));
+        var ordinary=row with {Template=row.Template with {TemplateId=999999,ResourceHash=new string('A',64)}};
+        var plainPolicy=new Policy{Rule=LocalMailAttachmentRule.Sealed,AllowClient110ExtendedMail=true};
+        LocalPlayerTradeRules.RequireOffer(ordinary with {Detail=[]},1,plainPolicy,now);
+        Check.Throws<InvalidDataException>(()=>LocalPlayerTradeRules.RequireOffer(ordinary,1,plainPolicy,now));
     }
     private static void SealedDeadline(bool invalid)
     {

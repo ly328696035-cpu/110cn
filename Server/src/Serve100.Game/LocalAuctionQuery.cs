@@ -8,6 +8,9 @@ public sealed record LocalAuctionQuery(byte Subtype,int Offset,ushort Category=0
     public ImmutableArray<uint> ItemIds {get;init;}=[];
     public ImmutableArray<ushort> OptionKeys {get;init;}=[];
     public bool Client110 {get;init;}
+    public byte JobFilter {get;init;}=byte.MaxValue;
+    public bool MatchesJob(LocalAuctionListing listing)=>JobFilter==byte.MaxValue
+        ||listing.Item is {} item&&LocalItemRules.PermitsJob(item.Template,JobFilter);
     public int MinimumPrice {get;init;}
     public int MaximumPrice {get;init;}=int.MaxValue;
 }
@@ -42,6 +45,8 @@ public static class LocalAuctionQueryRules
             &&info.Level>=query.MinimumLevel&&(query.MaximumLevel==0||info.Level<=query.MaximumLevel);
     private static ImmutableHashSet<byte>[] Selectors(LocalAuctionQuery query,Func<ushort,ImmutableHashSet<byte>?>? optionIds)
     {
+        if(query.JobFilter!=byte.MaxValue&&(!query.Client110||query.Subtype!=0||query.JobFilter>16))
+            throw new InvalidDataException("Auction job selector is invalid");
         if(query.Subtype>1||query.Offset<0||query.MinimumPrice<0||query.MaximumPrice<query.MinimumPrice
             ||query.MinimumUpgrade>query.MaximumUpgrade||query.MinimumForge>query.MaximumForge
             ||query.MaximumLevel!=0&&query.MinimumLevel>query.MaximumLevel||query.ItemIds.IsDefault||query.ItemIds.Any(id=>id==0)
@@ -62,7 +67,7 @@ public static class LocalAuctionQueryRules
                 ||keys.Count>0&&!keys.Contains(listing.ItemId))return false;
             if(query.Subtype==1)return true;
             if(listing.UnitPrice<query.MinimumPrice||listing.UnitPrice>query.MaximumPrice)return false;
-            if(listing.Item is not {} item)return false;
+            if(listing.Item is not {} item||!query.MatchesJob(listing))return false;
             if(selectors.Length>0)
             {
                 var actual=LocalAuctionItemRules.MagicOptionIds(item);

@@ -163,7 +163,11 @@ public sealed partial class LocalCommerceCatalog
         return new(item,price,equipment)
         {
             Materials=payments.Select(payment=>new LocalNpcMaterialCost(payment.Template.TemplateId,payment.Count)).ToImmutableArray(),
-            Purchase=new(product,payments.ToImmutable(),limits.FirstOrDefault(),(byte)minimumLevel){AdditionalLimits=limits.Skip(1).ToImmutableArray(),RefundProduct=refundProduct}
+            Purchase=new(product,payments.ToImmutable(),limits.FirstOrDefault(),(byte)minimumLevel)
+            {
+                AdditionalLimits=limits.Skip(1).ToImmutableArray(),RefundProduct=refundProduct,
+                SeparateEquipmentPurchaseLevel=_resources.BudgetPolicy.IsClient110 && equipment && !raidShop
+            }
         };
 
         LocalItemTemplate ReadTemplate(uint id,bool shopProduct=false)

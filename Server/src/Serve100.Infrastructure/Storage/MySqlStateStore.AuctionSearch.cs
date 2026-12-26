@@ -44,14 +44,28 @@ internal sealed partial class MySqlStateStore
                 source+=" AND l.reinforcement BETWEEN @minUpgrade AND @maxUpgrade AND l.forge BETWEEN @minForge AND @maxForge";
                 query.Parameters.AddWithValue("@minUpgrade",plan.Query.MinimumUpgrade);query.Parameters.AddWithValue("@maxUpgrade",plan.Query.MaximumUpgrade);
                 query.Parameters.AddWithValue("@minForge",plan.Query.MinimumForge);query.Parameters.AddWithValue("@maxForge",plan.Query.MaximumForge);
+                // Use the frozen listing template before COUNT and LIMIT. Archer has a
+                // separate flag because the original mask stores only jobs 0 through 15.
+                byte job=plan.Query.JobFilter;
+                if(job!=byte.MaxValue)
+                {
+                    const string jobs="CAST(JSON_EXTRACT(CONVERT(l.payload USING utf8mb4),'$.Item.Template.UsableJobs') AS UNSIGNED)";
+                    if(job==16)
+                        source+=$" AND ({jobs}=65535 OR JSON_EXTRACT(CONVERT(l.payload USING utf8mb4),'$.Item.Template.ArcherPermitted')=CAST('true' AS JSON))";
+                    else
+                    {
+                        source+=$" AND ({jobs} & @jobMask)<>0";
+                        query.Parameters.AddWithValue("@jobMask",1<<job);
+                    }
+                }
                 for(int i=0;i<plan.OptionIds.Length;i++)
                 {
                     source+=$" AND JSON_OVERLAPS(JSON_ARRAY(l.option0,l.option1,l.option2),CAST(@options{i} AS JSON))";
                     query.Parameters.AddWithValue($"@options{i}",JsonSerializer.Serialize(plan.OptionIds[i]));
                 }
             }
-            // Count/sort materializes only indexed scalar facts. Full payloads
-            // and character names are fetched by PK for the final native page.
+            // Keep the matched rows narrow even for a job-filtered search.
+            // Fetch the returned payloads and character names only for the final page.
             query.CommandText="""
                 WITH search_matches AS (
                     SELECT l.listing_id,l.unit_price,COUNT(*) OVER () AS total_count

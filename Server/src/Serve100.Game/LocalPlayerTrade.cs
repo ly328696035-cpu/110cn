@@ -126,13 +126,13 @@ public static class LocalPlayerTradeRules
     {
         if(LocalWeiyangAssetRules.IsWeiyang(row.Template))return WeiyangOfferRejection(row,count,policy);
         if(row.InstanceId==Guid.Empty||row.Location!=0||row.Template.Kind is not (LocalItemKind.Stackable or LocalItemKind.Equipment or LocalItemKind.Weapon)
-            ||count==0||count>row.Count||row.Template.Kind!=LocalItemKind.Stackable&&count!=1)
+            ||count==0||count>row.Count||row.Template.Kind!=LocalItemKind.Stackable&&(count!=1||row.Count!=1))
             return "请从角色背包选择可交易的道具和数量。";
         if(LocalSharedMaterialRules.TrySlot(row.Template.TemplateId,out _)
             &&(!LocalSharedMaterialRules.IsShared(row)||!LocalSharedMaterialRules.Plain(row)))
             return "此共享材料的实例状态无效，无法放入交易栏。";
         if(row.Attributes.Locked)return "道具已锁定，无法放入交易栏。";
-        if(row.Raw119.Length!=119||row.Raw119[89]!=0||row.Attributes.Amalgamation is not null||!row.Detail.IsEmpty)
+        if(row.Raw119.IsDefault||row.Raw119.Length!=119||row.Raw119[89]!=0||row.Attributes.Amalgamation is not null||row.Detail.IsDefault)
             return "玩家交易暂不支持此道具的实例属性。";
         if(LocalFixedExpirationPolicy.IsExpired(row,now))return "道具已到期，无法放入交易栏。";
         var rule=policy.Attachment(row.Template.TemplateId);
@@ -140,6 +140,14 @@ public static class LocalPlayerTradeRules
         var verified=policy.TradeTemplate(row.Template.TemplateId);
         bool sealedOffer=(rule?.Rule==LocalMailAttachmentRule.Sealed
             ||rule?.Rule==LocalMailAttachmentRule.TradeLimit&&row.Template.InitialSealed)&&IsSealedTradableEquipment(row);
+        // Quotation and both owners' final debits share this eligibility check. The
+        // bilateral transfer moves the complete original UID, raw core and detail.
+        if(!row.Detail.IsEmpty && !(sealedOffer && policy.AllowClient110ExtendedMail && row.Detail.Length==5
+            && rule is {Rule:LocalMailAttachmentRule.Sealed,WisdomTradeTemplate:{} wisdom}
+            && wisdom.TemplateId==row.Template.TemplateId && wisdom.ResourceHash==row.Template.ResourceHash
+            && wisdom.Kind==row.Template.Kind && wisdom.WornSlot==row.Template.WornSlot
+            && wisdom.MaximumDurability==row.Template.MaximumDurability))
+            return "玩家交易暂不支持此道具的实例属性。";
         if(sealedOffer&&(BinaryPrimitives.ReadInt32LittleEndian(row.Raw119.AsSpan(56,4))!=(row.Attributes.ExpiresAt??0)
             ||row.Attributes.ExpiresAt is null&&(LocalFixedExpirationPolicy.HasActiveLifetimeRestriction(row.Template)
                 ||rule!.LifetimeRestricted&&!LocalFixedExpirationPolicy.DisableAllItemExpirations&&!LocalFixedExpirationPolicy.DisableFixedExpirations)
@@ -205,7 +213,7 @@ public static class LocalPlayerTradeRules
     private static bool IsSealedTradableEquipment(LocalItemAsset row)
         =>row.Template.Kind is LocalItemKind.Weapon or LocalItemKind.Equipment
             &&row.Attributes.Binding==1&&row.Raw119.Length==119&&row.Raw119[13]==1
-            &&row.Attributes.Amalgamation is null&&row.Detail.IsEmpty
+            &&row.Attributes.Amalgamation is null
             &&(row.Attributes.Epic110Options is null||(row.Attributes.Epic110Options.TransferredMask & ~0x3F)==0);
     private static bool UsesDisplayedTradeCount(LocalItemAsset row,LocalItemTemplate? verified)
         // Missing state is displayed as zero completed trades in the native core.

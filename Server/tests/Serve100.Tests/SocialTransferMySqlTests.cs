@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.Text.Json;
 using Serve100.Game;
 using Serve100.Infrastructure.Storage;
+using Serve100.Infrastructure.Resources;
 
 namespace Serve100.Tests;
 
@@ -9,6 +10,9 @@ internal static partial class SocialTransferMySqlTests
 {
     public static IEnumerable<(string, Func<Task>)> MySqlCases()
     {
+        if(Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is {Length:>0} path
+            &&Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is {Length:>0} profile)
+            yield return ("110CN wisdom product trade MySQL rollback and cold read preserve UID seal and five detail bytes",()=>WisdomTrade(path,profile));
         yield return ("MySQL Weiyang player trade commits dedicated containers UID shared positions and once-account binding atomically",WeiyangTrade);
         yield return ("Cross account player mail atomically preserves full and split UID and rejects stale owners", Mail);
         yield return ("Cross account trade commits both wallets full keys split UID and receipts together", Trade);
@@ -132,6 +136,55 @@ internal static partial class SocialTransferMySqlTests
             await using var db = await database.Factory.OpenAsync(token); using var command = db.CreateCommand();
             command.CommandText = sql; await command.ExecuteNonQueryAsync(token);
         }
+    }
+
+    private static async Task WisdomTrade(string path,string profile)
+    {
+        using var resources=new PvfResourceProvider(path,profile,budgetPolicy:ResourceBudgetPolicy.Client110);
+        const uint id=LocalPlayerTradeTests.WisdomBelt;
+        var templates=new LocalPvfItemTemplates(resources);templates.Prepare([id]);
+        var policy=new LocalPlayerMailPolicy(resources,templates);policy.Prepare([id]);
+        using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(60));var token=deadline.Token;
+        await using var database=await MySqlTestDatabase.CreateAsync(token);
+        await using var lease=await MySqlLocalEntryTests.Activate(database);
+        var store=new MySqlStateStore(lease);store.BindAssetCarryPolicy(policy);
+        var grant=new LocalAssetGrant(templates.Get(id)!,1,new(321,8));
+        var a=await CreateParticipant(store,"cloud:41","WizSender",10000,grant,token);
+        var b=await CreateParticipant(store,"cloud:42","WizBuyer",20000,grant,token);
+        // Seed a pre-existing sealed, remodelled belt in this isolated fixture only.
+        var row=LocalPlayerTradeTests.SealedWisdom(grant.Template,a.Assets!.Items.Single().InstanceId);
+        await using(var db=await database.Factory.OpenAsync(token))
+        {
+            using var seed=db.CreateCommand();
+            seed.CommandText="UPDATE local_item_assets SET attributes_json=@attr,raw119=@raw,detail=@detail WHERE instance_id=@uid";
+            seed.Parameters.AddWithValue("@uid",row.InstanceId.ToString("N"));
+            seed.Parameters.AddWithValue("@attr",JsonSerializer.SerializeToUtf8Bytes(row.Attributes));
+            seed.Parameters.AddWithValue("@raw",row.Raw119.ToArray());
+            seed.Parameters.AddWithValue("@detail",row.Detail.ToArray());
+            Check.Equal(1,await seed.ExecuteNonQueryAsync(token));
+        }
+        a=await store.ReadSocialParticipantAsync(a.Account,token);
+        b=await store.ReadSocialParticipantAsync(b.Account,token);
+        var proof=new LocalPlayerTradeProof(Guid.NewGuid(),[new(3,row,1)],[],0,5000,1770000000);
+        var plan=LocalPlayerTradeRules.Plan(a,b,proof,policy);
+        using(var abandoned=await store.PrepareSocialTransferAsync(plan,token)){}
+        Check.Equal(JsonSerializer.Serialize(a),JsonSerializer.Serialize(await store.ReadSocialParticipantAsync(a.Account,token)));
+        Check.Equal(JsonSerializer.Serialize(b),JsonSerializer.Serialize(await store.ReadSocialParticipantAsync(b.Account,token)));
+        using(var write=await store.PrepareSocialTransferAsync(plan,token))
+        {
+            write.Commit();a=write.ProposedSender;b=write.ProposedRecipient;
+        }
+        var cold=new MySqlStateStore(lease);cold.BindAssetCarryPolicy(policy);
+        var sender=await cold.ReadSocialParticipantAsync(a.Account,token);
+        var buyer=await cold.ReadSocialParticipantAsync(b.Account,token);
+        Check.Equal(15000L,sender.Assets!.Gold);
+        Check.Equal(15000L,buyer.Assets!.Gold);
+        Check.True(sender.Assets.Items.IsEmpty);
+        Check.Equal(2,buyer.Assets.Items.Length);
+        Check.True(LocalItemRules.Same(row with {Slot=10},buyer.Assets.Items.Single(r=>r.InstanceId==row.InstanceId)));
+        Check.True(sender.Account.Selected!.Gameplay.PlayerTradeReceipts.ContainsKey(proof.TradeId));
+        Check.True(buyer.Account.Selected!.Gameplay.PlayerTradeReceipts.ContainsKey(proof.TradeId));
+        Check.Throws<InvalidDataException>(()=>LocalPlayerTradeRules.Plan(sender,buyer,proof,policy));
     }
 
     private static async Task Trade()
