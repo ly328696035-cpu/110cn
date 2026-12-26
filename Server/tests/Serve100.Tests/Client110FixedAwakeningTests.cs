@@ -16,10 +16,12 @@ internal static class Client110FixedAwakeningTests
         yield return("110CN missed first awakening requires a selected eligible event character and a current town roster",MissedFirstEligibility);
         yield return("110CN fixed first awakening recovery preserves both page balances shortcuts ordinary skills and duel state",PagesAndBalances);
         yield return("110CN fixed first awakening prepared rollback and entry recovery commit before N19 then survive reconnect",StorageAndEntry);
+        yield return("110CN creator passive awakening restores zero SP ranks without granting paid skills or bypassing quests",CreatorPassive);
         if(!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("DNF110_PVF_PATH"))
             &&!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH")))
         {
             yield return("110CN actual PVF fixed first awakening job0 level95 grow23 skill85 recovers rank10 without third awakening quests",ActualResources);
+            yield return("110CN actual PVF creator passive awakening recovers ticket pages and preserves duel and contract limits",CreatorTicketPages);
             yield return("110CN actual PVF priest ticket 490033795 and 10319239 complete the scroll before third awakening",PriestTicketSweep);
             yield return("110CN actual PVF priest ticket recovery restores contract and duel pages without a second refund",PriestTicketPages);
             yield return("110CN actual PVF priest ticket recovery rejects unrelated and incomplete histories",PriestTicketGuards);
@@ -244,7 +246,7 @@ internal static class Client110FixedAwakeningTests
         await fixture.Reconnect(Guid.NewGuid());AssertPages(original,fixture.Account.Selected!.Gameplay);
     }
 
-    private static LocalGameplayProfile PriestHistory(uint ticket)=>LocalGameplayProfile.Empty with
+    private static LocalGameplayProfile TicketHistory(uint ticket)=>LocalGameplayProfile.Empty with
     {
         Initialized=true,Progression=LocalProgressionState.Empty with {GrowType=0x31,Sp=570,Tp=4,Hp=100,Mp=80},
         Quests=LocalQuestState.Empty with {Cleared=new ushort[]{12301,6420,6421,6422,6423}.ToImmutableDictionary(id=>id,_=>(byte)1)},
@@ -258,6 +260,68 @@ internal static class Client110FixedAwakeningTests
     private static PvfResourceProvider Resources110()=>new(Environment.GetEnvironmentVariable("DNF110_PVF_PATH")!,
         Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH")!,budgetPolicy:ResourceBudgetPolicy.Client110);
 
+    private sealed class CreatorSkills : ILocalSkillCatalog
+    {
+        private readonly LocalSkillDefinition _space=new(262,false,85,5,[50],[0,0,0,0,0,0],[],[2],
+            [40,40,40,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[150,100],[],0,"SYNTHETIC")
+            {QuestDiscount=new(6413,[150,100])};
+        private readonly LocalSkillDefinition _paid=new(274,false,75,3,[50],[0,0,0,0,0,0],[],[2],
+            [40,40,40,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[80],[],0,"SYNTHETIC")
+            {QuestDiscount=new(6413,[35])};
+        public LocalSkillDefinition? Get(byte job,ushort id)=>job==10?id switch{262=>_space,274=>_paid,_=>null}:null;
+        public ImmutableArray<LocalLearnedSkill> Initial(byte job)=>[];
+        public ImmutableArray<LocalSkillDefinition> AutomaticAwakeningSkills(byte job)=>job==10?[_space,_paid]:[];
+    }
+
+    private static Task CreatorPassive()
+    {
+        var skills=new CreatorSkills();
+        var before=LocalGameplayProfile.Empty with
+        {
+            Initialized=true,Progression=LocalProgressionState.Empty with {GrowType=0x20,Sp=99,Tp=7,Hp=100,Mp=80}
+        };
+        // Event advancement does not itself complete the scroll quest.
+        var advanced=LocalSkillsRules.Advance(10,100,before,0x30,skills);
+        Check.True(advanced.Skills.IsEmpty);
+        var eligible=advanced with {Quests=advanced.Quests with {Cleared=advanced.Quests.Cleared.Add(6413,1)}};
+        var fresh=LocalAutomaticAwakeningRules.RestorePage(10,110,eligible,skills);
+        Check.Equal(new LocalLearnedSkill(262,6,102),fresh.Skills.Single());
+        Check.Equal(eligible.Progression,fresh.Progression);
+        Check.True(ReferenceEquals(fresh,LocalAutomaticAwakeningRules.RestorePage(10,110,fresh,skills)));
+        var old=advanced with {Skills=[new(262,2,105),new(274,1,102)]};
+        var recovered=LocalSkillsRules.ApplyQuestEffects(10,110,old,old with {Quests=eligible.Quests},
+            [new(10,262,true,false),new(10,274,true,false)],skills,true);
+        Check.Equal(new LocalLearnedSkill(262,7,105),recovered.Skills.Single(s=>s.Id==262));
+        Check.Equal(new LocalLearnedSkill(274,1,102),recovered.Skills.Single(s=>s.Id==274));
+        Check.Equal((ushort)(99+150+100+35),recovered.Progression.Sp);
+        return Task.CompletedTask;
+    }
+
+    private static Task CreatorTicketPages()
+    {
+        using var resources=Resources110();
+        var skills=new LocalSkillCatalog(resources);skills.Prepare([10]);
+        Check.True(skills.AutomaticAwakeningSkills(10).Any(s=>s is {Id:262,Active:false}));
+        var history=TicketHistory(490033795);
+        var profile=history with
+        {
+            Progression=history.Progression with {GrowType=0x30},
+            SkillStyles=new(0,new([new(262,2,105)],80,10)),DuelSkills=new([],11,3)
+        };
+        var creator=Character(profile) with {Level=110,Job=10};
+        var account=Account(profile,true) with {Selected=creator,Characters=[creator]};
+        var saved=LocalAutomaticAwakeningRules.Recover(account,skills,Now);
+        Check.True(saved.Quests.Cleared[6413]==1&&saved.Quests.Cleared[12313]==1);
+        Check.True(saved.Skills.Single(s=>s.Id==262) is {Level:7,Slot: >=102});
+        Check.Equal(new LocalLearnedSkill(262,7,105),saved.SkillStyles!.Other.Skills.Single(s=>s.Id==262));
+        Check.True(saved.DuelSkills!.Skills.Single(s=>s.Id==262) is {Level:6,Slot: >=102});
+        Check.Equal(profile.Progression,saved.Progression);
+        var next=creator with {Gameplay=saved};
+        LocalAutomaticAwakeningRules.ValidatePlan(account,next,new(Now),skills);
+        Check.True(ReferenceEquals(saved,LocalAutomaticAwakeningRules.Recover(account with {Selected=next,Characters=[next]},skills,Now)));
+        return Task.CompletedTask;
+    }
+
     private static Task PriestTicketSweep()
     {
         using var resources=Resources110();
@@ -267,7 +331,7 @@ internal static class Client110FixedAwakeningTests
         Check.Equal((byte)1,skills.AdvancementGrants(4,110,0x31).Single(row=>row.Id==240).Level);
         var quests=new LocalQuestCatalog(resources);quests.Prepare([12301,12313,6413,6420,6421,6422,6423]);
         var stackables=resources.ReadIndex("stackable",resources.BudgetPolicy.MaxListBytes);
-        var start=PriestHistory(490033795);
+        var start=TicketHistory(490033795);
         var profile=start with
         {
             QuestTicketCooldowns=ImmutableDictionary<uint,long>.Empty,
@@ -295,7 +359,7 @@ internal static class Client110FixedAwakeningTests
         var skills=new LocalSkillCatalog(resources);skills.Prepare([4]);
         foreach(uint id in new uint[]{490033795,10319239})
         {
-            var profile=PriestHistory(id) with
+            var profile=TicketHistory(id) with
             {
                 Skills=[new(240,21,7)],SkillStyles=new(0,new([new(238,2,5)],80,10)),DuelSkills=new([new(240,2,7)],11,3)
             };
@@ -316,7 +380,7 @@ internal static class Client110FixedAwakeningTests
     {
         using var resources=Resources110();
         var skills=new LocalSkillCatalog(resources);skills.Prepare([4]);
-        var profile=PriestHistory(490033795);var q=profile.Quests;
+        var profile=TicketHistory(490033795);var q=profile.Quests;
         void Unchanged(LocalGameplayProfile input,byte level=110)
         {
             var account=PriestAccount(input);var character=account.Selected! with {Level=level};
@@ -324,7 +388,7 @@ internal static class Client110FixedAwakeningTests
             Check.True(ReferenceEquals(input.Quests,kept.Quests)&&input.Progression==kept.Progression);
             Check.True(kept.Skills.All(row=>row.Id!=238));
         }
-        Unchanged(PriestHistory(490710142));
+        Unchanged(TicketHistory(490710142));
         Unchanged(profile with {QuestTicketCooldowns=ImmutableDictionary<uint,long>.Empty});
         Unchanged(profile,109);
         Unchanged(profile with {Progression=profile.Progression with {GrowType=0x21}});
@@ -341,7 +405,7 @@ internal static class Client110FixedAwakeningTests
         await using var fixture=mysql?await QuestCinematicTests.Fixture.CreateMySql(job:4)
             :await QuestCinematicTests.Fixture.Create("priest-ticket",job:4);
         var priest=fixture.Account.Selected!;
-        var history=PriestHistory(490033795);
+        var history=TicketHistory(490033795);
         var original=priest.Gameplay with
         {
             Skills=[new(240,3,102)],Progression=priest.Gameplay.Progression with {GrowType=0x31,Sp=99},
