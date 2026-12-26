@@ -34,7 +34,7 @@ public static class Client110FriendPackets
         {
             if (row.Server >= 250 || row.Level == 0 || row.Dungeon == 0)
                 throw new ProtocolException("Invalid recent 110CN partner");
-            writer.U8(row.Server).U16(row.ChannelNo).Block(EncodeName(row.Name))
+            writer.U8(row.Server).U16(row.ChannelNo).Block(LocalEntryPackets.EncodeCharacterName(row.Name))
                 .U8(row.Level).U32(row.Job).U8(row.GrowType).U32(row.Dungeon).U32(row.ClearedAt).U8(0);
         }
         return writer.Bytes();

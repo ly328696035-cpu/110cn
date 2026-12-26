@@ -74,7 +74,7 @@
 7. Client110SocialModule.Routes(...)                  [包装 120/143/35/36/1418/623/7/3 同屏可见性；接管聊天 C17/C416]
 8. LocalClientReportModule.Routes()                   [27 个客户端遥测与未开放功能上报]
 9. LocalClient100HandshakeModule.HandshakeRoutes()    [兼容握手 C1554 / C637]
-10. Client110BridgeModule.Routes()                    [静态桩 C2/C140/C666 + 静默观测 C495/C1952/C2159/C2161]
+10. Client110BridgeModule.Routes()                    [C666 最近同行 + 静态桩 C2/C140 + 静默观测 C495/C1952/C2159/C2161]
 ```
 
 ### 2.4 C2S 零填充裁剪白名单速查（共 195 个 Opcode）
@@ -305,7 +305,7 @@
 
 | 优先级 | Opcode | 名称 | 缺口类型 | 全量实测次数 | 最新 Run 次数 | 实测包长范围 | 详细诊断 |
 | :-: | :---: | :--- | :--- | :---: | :---: | :---: | :--- |
-| **P1** | `C666` | `RecentFriendsQuery (C666)` | 固定空/不可用静态桩（StaticAckHandler） | 433 | 69 | 0..0B | 实测全量 433 次（最新 Run 69 次），当前仅返回固定空/拒绝桩包，尚未接入真实 110CN 业务。 |
+| **P1** | `C666` | 最近同行玩家 | Client110RecentPartnersHandler | 433 | 69 | 0B | 2026-12-27 已接入普通组队和公会副本共同通关，查询显示最近 64 位不同角色。旧存档从首次共同通关开始记录，非空列表待实机。 |
 | **P1** | `C2159` | `SilentObserve2159 (C2159)` | 静默旁路（ObservedNoReply，吞掉无业务实现） | 156 | 0 | 25..176B | 实测全量 156 次（最新 Run 0 次），历史曾触发 UnsupportedOpcode 91 次，当前由 Client110BridgeModule.SilentObserveHandler 静默吞掉。 |
 | **P1** | `C1554` | `Client100Handshake1554` | 历史未支持（已合入代码，最新 Run 未复测） | 43 | 0 | 16..16B | 早期运行（68db80b6）出现 37 次 UnsupportedOpcode；代码已在 Client110DungeonModule.RevivalHandler 补齐，但最新 Run 尚未复测。 |
 | **P1** | `C197` | `SaveGameOptions (C197)` | 实测曾触发协议解析/持久化报错（边界回归关注） | 22 | 1 | 510..510B | 实测全量 22 次，历史触发 RejectedProtocol=1，ParseError=[No confirmed wire failure envelope for this local entry rejection: PersistenceFailure (2次)]。 |

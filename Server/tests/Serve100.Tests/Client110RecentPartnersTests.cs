@@ -26,8 +26,10 @@ internal static class Client110RecentPartnersTests
             1, 2, 0, 0, 0,
             1, 0x23, 1, 4, 0, 0, 0, 0xb6, 0xd3, 0xd3, 0xd1, 110, 0, 0, 0, 0, 0x31,
             0x78, 0x56, 0x34, 0x12, 0xab, 0x21, 0x43, 0x65, 0,
-            1, 0, 0, 1, 0, 0, 0, 65, 102, 2, 0, 0, 0, 0x11, 42, 0, 0, 0, 3, 0, 0, 0, 0
-        ], Client110FriendPackets.RecentPartners([row, new(1, 0, "A", 102, 2, 0x11, 42, 3)]));
+            1, 0, 0, 2, 0, 0, 0, 65, 66, 102, 2, 0, 0, 0, 0x11, 42, 0, 0, 0, 3, 0, 0, 0, 0
+        ], Client110FriendPackets.RecentPartners([row, new(1, 0, "AB", 102, 2, 0x11, 42, 3)]));
+        Check.Equal(57, Client110FriendPackets.RecentPartners([row with { Name = new string('A', 30) }]).Length);
+        Check.Throws<ProtocolException>(() => Client110FriendPackets.RecentPartners([row with { Name = new string('A', 31) }]));
         Check.Throws<ProtocolException>(() => Client110FriendPackets.RecentPartners([row with { Server = 250 }]));
         Check.Throws<ProtocolException>(() => Client110FriendPackets.RecentPartners([row with { Name = "A\0B" }]));
         Check.Throws<ProtocolException>(() => Client110FriendPackets.RecentPartners(
@@ -62,10 +64,10 @@ internal static class Client110RecentPartnersTests
         var a = Member(actor);
         var b = Member(Character(102));
         var now = DateTimeOffset.FromUnixTimeSeconds(1700000001);
-        Check.Equal(actor, Client110RecentPartnerRules.RecordClear(actor, [a], now));
-        Check.Equal(actor, Client110RecentPartnerRules.RecordClear(actor, [a, b with { NextRun = b.BeforeRun }], now));
-        Check.Equal(actor, Client110RecentPartnerRules.RecordClear(actor, [a with { BeforeRun = a.NextRun }, b], now));
-        var cleared = Client110RecentPartnerRules.RecordClear(actor, [a, b], now);
+        Check.Equal(actor, Client110RecentPartnerRules.RecordClear([a], now)[0].Character);
+        Check.Equal(actor, Client110RecentPartnerRules.RecordClear([a, b with { NextRun = b.BeforeRun }], now)[0].Character);
+        Check.Equal(actor, Client110RecentPartnerRules.RecordClear([a with { BeforeRun = a.NextRun }, b], now)[0].Character);
+        var cleared = Client110RecentPartnerRules.RecordClear([a, b], now)[0].Character;
         Check.Equal(new Client110RecentPartner(Identity(102), 42, 1700000001), cleared.Gameplay.Client110RecentPartners!.Value.Single());
         Check.True(actor.Gameplay.Client110RecentPartners is null);
         var repeat = Client110RecentPartnerRules.Remember(cleared, "cloud:101",

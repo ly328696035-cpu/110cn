@@ -1,0 +1,36 @@
+{
+  "packets": [
+    {
+      "transport": "game",
+      "direction": "C2S",
+      "opcode": 666,
+      "name_cn": "最近同行玩家列表查询",
+      "name_en": "RecentFriendsQuery",
+      "domain": "entry_assets",
+      "logical_len": 0,
+      "expects_ack": 1,
+      "client_rvas": ["0x53d2343"],
+      "server_status": "implemented",
+      "server_handler": "Client110BridgeModule / Client110RecentPartnersHandler",
+      "wire_layout": "空正文（0B）",
+      "notes": "原始 110CN 请求样本 433 次均为空正文。仅按当前选角读取，新角色和旧档未记录同行时返回 5B 空成功。读完及发送前检查登录和选角代次。",
+      "verified_source": "110CN PROTOCOL_INDEX_110CN 的 C666 样本 + Client110RecentPartnersTests"
+    },
+    {
+      "transport": "game",
+      "direction": "ACK",
+      "opcode": 666,
+      "name_cn": "最近同行玩家列表",
+      "name_en": "RecentPartners",
+      "domain": "entry_assets",
+      "logical_len": "5 + sum(22 + 角色名字节数)",
+      "expects_ack": 0,
+      "client_rvas": ["0x53ce220", "0x3ec7950", "0x3ec7030", "0x3ec79d0", "0x5921540", "0x53d14a4", "0x53d2f4e", "0x53d2fa4", "0x55f5ec0", "0x55f2798"],
+      "server_status": "implemented",
+      "server_handler": "Client110RecentPartnersHandler / Client110FriendPackets.RecentPartners",
+      "wire_layout": "U8(1) + U32(数量) + 数量 × [U8(区服<250) + U16(频道，离线0) + U32(字节数) + GB18030角色名(2..30B) + U8(等级) + U32(职业) + U8(转职觉醒) + U32(副本编号) + U32(通关Unix秒) + U8(普通联系人菜单标志0)]",
+      "notes": "0x3ec7950 先清表，0x3ec7030 按数量重建。0x53d14a4 计算时间差、读取副本，0x53d2f4e 判断在线。尾字节为1时 0x55f5ec0 置菜单 +0x5a 并影响 0x55f021a/025c 两处选项，完整特殊菜单条件未确认。普通联系人沿用 0x55f2798 默认0。按本服策略每角色最多保留64人，并非客户端限制。仅记录已接入的共享组队和公会副本共同通关，不自动加好友，无新增推送。非空列表仍需实机确认。",
+      "verified_source": "本地 110CN DNF.exe E33229FD15B3E331AC95D8ADD33F40BD8AAEFA9392C4BFB5173E51DE164DE22B 静态只读核对 + Client110RecentPartnersTests + LocalPartyDungeonStoreTests.Ordinary"
+    }
+  ]
+}

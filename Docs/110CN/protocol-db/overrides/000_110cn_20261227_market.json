@@ -1,0 +1,99 @@
+{
+  "packets": [
+    {
+      "transport": "game",
+      "direction": "C2S",
+      "opcode": 1841,
+      "name_cn": "拍卖市价按物品查询",
+      "name_en": "AuctionMarketPriceByItemKey",
+      "domain": "social_life",
+      "logical_len": "61 + 8*N",
+      "expects_ack": 1,
+      "client_rvas": [
+        "0x528455a",
+        "0x528457c",
+        "0x52845cb",
+        "0x52845fa",
+        "0x52847ae",
+        "0x52847e4",
+        "0x591e7f0"
+      ],
+      "server_status": "implemented",
+      "server_handler": "LocalAuctionModule / Client110MarketPackets / MySqlStateStore.ReadAuctionHistoryAsync",
+      "wire_layout": "U8(键数 1..100) + N × [U32(模板号) + I32(客户端参考值)] + I32(最低单价) + I32(最高单价) + U32(48) + 48B(全零)",
+      "notes": "只读普通拍卖真实成交，模板和价位过滤在数量上限之前。忽略客户端参考值，不发购买凭据。空命中返回成功零条。",
+      "verified_source": "110CN DNF.exe E33229FD…164DE22B 业务字段只读核对 + LocalAuctionHostTests.Market110.cs，界面待实机"
+    },
+    {
+      "transport": "game",
+      "direction": "ACK",
+      "opcode": 1841,
+      "name_cn": "拍卖市价按物品返回近期成交",
+      "name_en": "AuctionMarketPriceByItemKeyAck",
+      "domain": "social_life",
+      "logical_len": "2 + 224*N",
+      "expects_ack": 0,
+      "client_rvas": [
+        "0x3f6e0c0",
+        "0x3f6e18f",
+        "0x5280640",
+        "0x5264e99",
+        "0x526504d",
+        "0x525f843"
+      ],
+      "server_status": "implemented",
+      "server_handler": "LocalAuctionModule / Client110MarketPackets / MySqlStateStore.ReadAuctionHistoryAsync",
+      "wire_layout": "U8(成功 1) + U8(条数) + N × [物品展示 186B + 独立选项 30B + U32(成交 Unix 秒) + I32(成交单价)]",
+      "notes": "每条成交独立显示。按时间、挂单、成交前版本倒序，最多255条。独立选项 30B 没有独立数据源时为零，物品本身沿用上架展示。局部售出后撤回剩余部分仍按原成交数量和价格展示。",
+      "verified_source": "110CN DNF.exe E33229FD…164DE22B 业务字段只读核对 + LocalAuctionHostTests.Market110.cs，界面待实机"
+    },
+    {
+      "transport": "game",
+      "direction": "C2S",
+      "opcode": 1842,
+      "name_cn": "拍卖市价按分类查询",
+      "name_en": "AuctionMarketPriceByCategory",
+      "domain": "social_life",
+      "logical_len": 65,
+      "expects_ack": 1,
+      "client_rvas": [
+        "0x52846a1",
+        "0x52846b1",
+        "0x52846d8",
+        "0x528470b",
+        "0x5284741",
+        "0x52847ae",
+        "0x52847e4",
+        "0x591e7f0"
+      ],
+      "server_status": "implemented",
+      "server_handler": "LocalAuctionModule / Client110MarketPackets / MySqlStateStore.ReadAuctionHistoryAsync",
+      "wire_layout": "U16(分类) + U8(稀有度，8为全部) + U8(最低等级) + U8(最高等级) + I32(最低单价) + I32(最高单价) + U32(48) + 48B(全零)",
+      "notes": "只读普通拍卖真实成交，模板和价位过滤在数量上限之前。忽略客户端参考值，不发购买凭据。空命中返回成功零条。",
+      "verified_source": "110CN DNF.exe E33229FD…164DE22B 业务字段只读核对 + LocalAuctionHostTests.Market110.cs，界面待实机"
+    },
+    {
+      "transport": "game",
+      "direction": "ACK",
+      "opcode": 1842,
+      "name_cn": "拍卖市价按分类返回近期成交",
+      "name_en": "AuctionMarketPriceByCategoryAck",
+      "domain": "social_life",
+      "logical_len": "2 + 224*N",
+      "expects_ack": 0,
+      "client_rvas": [
+        "0x3f6e0c0",
+        "0x3f6e18f",
+        "0x5280640",
+        "0x5264e99",
+        "0x526504d",
+        "0x525f843"
+      ],
+      "server_status": "implemented",
+      "server_handler": "LocalAuctionModule / Client110MarketPackets / MySqlStateStore.ReadAuctionHistoryAsync",
+      "wire_layout": "U8(成功 1) + U8(条数) + N × [物品展示 186B + 独立选项 30B + U32(成交 Unix 秒) + I32(成交单价)]",
+      "notes": "每条成交独立显示。按时间、挂单、成交前版本倒序，最多255条。独立选项 30B 没有独立数据源时为零，物品本身沿用上架展示。局部售出后撤回剩余部分仍按原成交数量和价格展示。",
+      "verified_source": "110CN DNF.exe E33229FD…164DE22B 业务字段只读核对 + LocalAuctionHostTests.Market110.cs，界面待实机"
+    }
+  ]
+}

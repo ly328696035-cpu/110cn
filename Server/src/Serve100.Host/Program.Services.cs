@@ -605,6 +605,7 @@ public static partial class Program
             guildPartyStore:sp.GetRequiredService<ILocalGuildPartyDungeonStore>(),guildStore:sp.GetRequiredService<ILocalGuildDungeonStore>(),
             guildCatalog:sp.GetRequiredService<ILocalGuildDungeonCatalog>(),
             client110Fame:LocalActorProjection.ResolveClient110Fame,
+            recordClient110RecentPartners:bridge110,
             weiyang:gameplay.ClientDelegatedCombatEnabled?new(
                 sp.GetRequiredService<ILocalWeiyangDungeonCatalog>(),sp.GetRequiredService<ILocalWeiyangRuntimeCatalog>(),
                 sp.GetRequiredService<ILocalWeiyangOddCatalog>(),sp.GetRequiredService<ILocalWeiyangAssetCatalog>()):null));

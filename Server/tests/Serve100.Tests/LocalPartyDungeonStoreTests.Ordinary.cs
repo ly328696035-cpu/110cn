@@ -89,7 +89,7 @@ internal static partial class LocalPartyDungeonStoreTests
                 enableServerQuestDropRolls:false,nativeDropOnly:true);
         }
         var coordinator=new LocalPartyDungeonCoordinator(world,fixture.Store,fixture.Store,fixture.Store,towns,catalog,quests,
-            peerReady:_=>true,guildEventPlannerFactory:Planner);
+            peerReady:_=>true,guildEventPlannerFactory:Planner,recordClient110RecentPartners:true);
         async Task Call(LocalPartyIdentity who,SessionCommand command)
         {var result=await coordinator.ExecuteAsync(who,command,fixture.Token);Check.True(result.Accepted,result.Reason??result.Status);}
         await Call(leader,new LocalDungeonSelectCommand(0));

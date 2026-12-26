@@ -24,23 +24,25 @@ public static class Client110RecentPartnerRules
     public const int Capacity = LocalClient110FriendExecutor.Capacity;
     public const byte Server = 1;
 
-    // Both party writers validate the admitted roster and its shared run before invoking this.
-    public static LocalCharacter RecordClear(LocalCharacter actor,
+    // Freeze the full group once, after the coordinator has bound shared combat progress.
+    public static ImmutableArray<LocalGuildPartyDungeonMemberCommit> RecordClear(
         ImmutableArray<LocalGuildPartyDungeonMemberCommit> members, DateTimeOffset now)
     {
         if (members.Length < 2 || members[0].NextRun.Definition is not { Id: > 0 } dungeon
             || members.Any(m => m.BeforeRun.DungeonCleared || !m.NextRun.DungeonCleared))
-            return actor;
+            return members;
 
         var run = members[0].NextRun.RunId;
         if (run == Guid.Empty || members.Any(m => m.BeforeRun.RunId != run || m.NextRun.RunId != run
             || m.NextRun.Definition?.Id != dungeon.Id || m.NextRun.CharacterId != m.Character.Id))
             throw new InvalidDataException("Recent party clear lost its shared run");
 
-        var self = members.Single(m => m.Character.Id == actor.Id);
-        var others = members.Where(m => m.Expected.Account != self.Expected.Account)
-            .Select(m => LocalClient110FriendIdentity.From(Server, m.Expected, m.Character));
-        return Remember(actor, self.Expected.Account, others, dungeon.Id, checked((uint)now.ToUnixTimeSeconds()));
+        var roster = members.Select(m => LocalClient110FriendIdentity.From(Server, m.Expected, m.Character)).ToArray();
+        var clearedAt = checked((uint)now.ToUnixTimeSeconds());
+        return members.Select(m => m with
+        {
+            Character = Remember(m.Character, m.Expected.Account, roster, dungeon.Id, clearedAt)
+        }).ToImmutableArray();
     }
 
     internal static LocalCharacter Remember(LocalCharacter actor, string owner, IEnumerable<LocalClient110FriendIdentity> others,

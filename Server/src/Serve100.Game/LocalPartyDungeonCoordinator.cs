@@ -16,7 +16,8 @@ public sealed partial class LocalPartyDungeonCoordinator(LocalPartyWorld world,I
     Func<ILocalAssetsStore,ILocalGuildDungeonStore,ICommandExecutor>? guildEventPlannerFactory=null,
     ILocalGuildPartyDungeonStore? guildPartyStore=null,ILocalGuildDungeonStore? guildStore=null,ILocalGuildDungeonCatalog? guildCatalog=null,
     Func<uint>? seedSource=null,LocalWeiyangPartyResources? weiyang=null,
-    Func<LocalAccountSnapshot,LocalCharacter,LocalAssetsSnapshot?,uint>? client110Fame=null)
+    Func<LocalAccountSnapshot,LocalCharacter,LocalAssetsSnapshot?,uint>? client110Fame=null,
+    bool recordClient110RecentPartners=false)
 {
     private readonly TimeProvider _clock=timeProvider??TimeProvider.System;
     public static TimeSpan LoadingTimeout {get;}=TimeSpan.FromSeconds(45);

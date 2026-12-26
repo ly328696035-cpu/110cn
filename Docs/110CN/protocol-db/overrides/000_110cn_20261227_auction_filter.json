@@ -1,0 +1,36 @@
+{
+  "packets": [
+    {
+      "transport": "game",
+      "direction": "C2S",
+      "opcode": 186,
+      "name_cn": "拍卖行按名称查询",
+      "name_en": "AuctionNameSearch",
+      "domain": "social_life",
+      "logical_len": "普通 249 + 8N + DSTR 字节数（含 4 字节长度），寄售 10 + 4N",
+      "expects_ack": 1,
+      "client_rvas": ["0x5283dc0", "0x5283ef6", "0x528418a", "0x52842ac", "0x52842f6", "0x528f5d0", "0x528f6db", "0x529699e", "0x52969eb"],
+      "server_status": "partial",
+      "server_handler": "LocalAuctionPackets.ReadSearch110 / LocalAuctionModule / LocalAuctionQueryRules / MySqlStateStore.ReadAuctionPageAsync",
+      "wire_layout": "U8 类型、I32 偏移、U8 强化下限、U8 强化上限、U8 模板数 N、U16 分类。普通商品接 N 组 I32 模板号和 I32 缓存均价、3 个 U16 魔法属性、3B 附加条件、168B 高级筛选、62B 尾段、DSTR 关键词。金币寄售仅接 N 个 I32 模板号。",
+      "notes": "普通商品按 Client110PacketCodec 限 1 至 100 个键，关键词最多 320B。0x5283ef6 由职业下拉框收集，0x528f5d0 对 17 个有效项返回职业 0 至 16，未选时 0x528f6db 返回 99。0x52969eb 快捷名称入口固定发 255。两种未选值均按职业不限查询。0x52842ac 和 0x529699e 与 C187 共用 168B 收集器。旧版 164B 截断会丢失职业与价格，不适用于 110CN。",
+      "verified_source": "110CN DNF.exe E33229FD15B3E331AC95D8ADD33F40BD8AAEFA9392C4BFB5173E51DE164DE22B 静态只读核对 + Client110PacketCodec.TryAuctionSearchLength + LocalAuctionTests.Client110JadeSearch.cs。实机待验。"
+    },
+    {
+      "transport": "game",
+      "direction": "C2S",
+      "opcode": 187,
+      "name_cn": "拍卖行按分类查询",
+      "name_en": "AuctionCategorySearch",
+      "domain": "social_life",
+      "logical_len": "普通 251，寄售 12",
+      "expects_ack": 1,
+      "client_rvas": ["0x52840fc", "0x5284830", "0x5284943", "0x528498d", "0x528544e", "0x52958d6", "0x5298050", "0x529824d", "0x52982f9"],
+      "server_status": "partial",
+      "server_handler": "LocalAuctionPackets.ReadSearch110 / LocalAuctionModule / LocalAuctionQueryRules / MySqlStateStore.ReadAuctionPageAsync",
+      "wire_layout": "U8 类型、I32 偏移、U16 分类、U8 品级、U8 强化下限、U8 强化上限、U8 等级下限、U8 等级上限。普通商品接 3 个 U16 魔法属性、3B 附加条件、168B 高级筛选、62B 尾段。尾段依次为 I32 最低单价、I32 最高单价、48B 条件、U8 职业、U32 和 U8。回复共用 ACK186。",
+      "notes": "0x528544e 按分类选择模式，60001 为辟邪玉，60002 至 60008 为玉荣，60010 至 60028 为司南。玉荣模式 4 的额外输入框使用 0x52958d6 的 dstr 300003028。0x52982f9 将其整数值写到 rsp+0x30，0x529824d 从 rsp+0x20 发送 168B，故最低玉荣力位于该块 +16。仅此字段有值时，按实际玉荣四个词条和颜色资源换算合计，含下限，在计数分页前、生成报价前均核验。其他非零高级词条字段仍明确拒绝。尾段末 5B 的其他取值含义尚未确认。",
+      "verified_source": "110CN DNF.exe E33229FD15B3E331AC95D8ADD33F40BD8AAEFA9392C4BFB5173E51DE164DE22B 静态只读核对 + Docs/Protocols/Auction.md 的 dstr 释义 + LocalWeiyangEntryRules.VirtualOddPower + LocalAuctionTests.Client110JadeSearch.cs。实机待验。"
+    }
+  ]
+}

@@ -249,6 +249,10 @@ public sealed partial class LocalPartyDungeonCoordinator
                 // and its explicit retryable progress-change result.
                 try
                 {
+                    // Freeze the same complete character profiles for both the writer and
+                    // the subsequent prepared-gameplay proof, including the shared clear.
+                    if(recordClient110RecentPartners && !personal && canonical.DungeonCleared && !previous.Run.DungeonCleared)
+                        plan=plan with {Members=Client110RecentPartnerRules.RecordClear(plan.Members,_clock.GetUtcNow())};
                     if(!guild)write=await partyStore.PrepareSharedPartyGameplayAsync(previous.Roster,plan.Command,plan.Members,token);
                     else
                     {
@@ -268,7 +272,7 @@ public sealed partial class LocalPartyDungeonCoordinator
                     {
                         int index=Enumerable.Range(0,commits.Count).SingleOrDefault(i=>commits[i].Expected.OwnerGuid==projection.Identity.Session.Id,-1);
                         if(index<0)return projection;
-                        var result=write.ProposedMembers[index];var request=commits[index];
+                        var result=write.ProposedMembers[index];var request=plan.Members[index];
                         LocalPreparedGameplayProof.Validate(new ProposedWrite(result),request.Expected,request.Before,request.Character,request.Assets);
                         return projection with
                         {
