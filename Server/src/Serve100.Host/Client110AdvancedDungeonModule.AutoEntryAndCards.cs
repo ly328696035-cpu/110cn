@@ -91,8 +91,9 @@ public static partial class Client110AdvancedDungeonModule
         var liveScope = runtime.ResolveMeisterScope(initialLeader, charId);
         if (!ReferenceEquals(liveScope.State, initialScope.State))
             return (null, null);
-        if (initialScope.Roster is not null
-            && (liveScope.Roster is null || liveScope.Roster.Generation != initialScope.Roster.Generation))
+        if (initialScope.Roster is { } paid
+            && (liveScope.Roster is not { } current || current.Generation != paid.Generation
+                || current.Members.Any(member => !paid.Members.Any(payer => payer.Identity == member.Identity))))
             return (null, null);
         return (initialLeader, liveScope);
     }
@@ -133,7 +134,13 @@ public static partial class Client110AdvancedDungeonModule
                 await Task.Delay(runtime.StartCountdownMs, ct).ConfigureAwait(false);
                 (activeLeader, scope) = ResolveAdvancedCountdownScope(initialScope, leaderContext, runtime);
                 if (activeLeader is null || scope is null)
+                {
+                    await ResetActiveSemiRaidAsync(initialScope, leaderContext, 0, state, runtime.NowUnix(),
+                        CancellationToken.None, expectedRunToken).ConfigureAwait(false);
+                    await leaderContext.RecordResultAsync("Client110AdvancedCountdownRetired",
+                        $"kind={expectedKind}; dungeon={targetDungeonId}").ConfigureAwait(false);
                     return;
+                }
 
                 bool IsCurrent()
                 {

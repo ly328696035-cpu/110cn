@@ -124,7 +124,8 @@ public static partial class Client110AdvancedDungeonModule
         ushort sequence,
         CharacterState state,
         uint now,
-        CancellationToken token)
+        CancellationToken token,
+        Guid? retiredCountdown = null)
     {
         ActiveKind prior;
         byte[]? resetNotice = null;
@@ -132,7 +133,10 @@ public static partial class Client110AdvancedDungeonModule
 
         lock (state.SyncRoot)
         {
+            if (retiredCountdown is { } retired && state.ActiveStartToken != retired)
+                return;
             state.CancelStartCountdownLocked();
+            state.ActiveStartToken = Guid.Empty;
             prior = state.Active;
             state.Active = ActiveKind.None;
             state.ResetMeisterVoteLocked();
@@ -187,6 +191,9 @@ public static partial class Client110AdvancedDungeonModule
             }
         }
 
+        // A retired selection must never receive another character's abort notice.
+        if (retiredCountdown is not null)
+            return;
         if (prior == ActiveKind.GaeBolg)
         {
             await BroadcastGaeBolgInfoAsync(scope, context, sequence, state, now, token);

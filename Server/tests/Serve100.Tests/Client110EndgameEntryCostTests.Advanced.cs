@@ -63,6 +63,47 @@ public static partial class Client110EndgameEntryCostTests
         }
     }
 
+    private static async Task RetiredCountdown()
+    {
+        const uint ticket = 10347350;
+        var store = new Client110BakalRaidTests.InMemoryBakalMailStore();
+        var templates = new SimpleItemTemplates();
+        templates.Add(MakeStackable(ticket, 100));
+        var executor = new LocalCommerceExecutor(store, new Client110BakalRaidTests.DummyCommerceCatalog(),
+            templates, new FoundationExecutor(), clock: () => AdvancedNow);
+        await using var session = new GameSession(32, new SeededExecutor(executor));
+        var (account, before) = AdvancedMember(session.Id, 3001, ticket);
+        store.Seed(account, before);
+        var channel = new LocalChannelState(LocalChannelKind.Town) { SelectionGeneration = 1 };
+        await session.SubmitAsync(new SeedSnapshotCommand(account, before, channel));
+        var retired = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var ctx = AdvancedContext(session, []) with
+        {
+            SendAsync = async (frame, token) =>
+            {
+                var p = PacketCodec.Decode(frame, TransportKind.Game, PacketDirection.ServerToClient);
+                if (p is { Class: 1, Opcode: 2129, Sequence: 1 })
+                    await session.SubmitAsync(new SeedSnapshotCommand(session.Snapshot.Get<LocalAccountSnapshot>()!,
+                        store.CurrentAssets, channel with { SelectionGeneration = 2 }), token);
+            },
+            RecordResultAsync = (status, _) =>
+            {
+                if (status == "Client110AdvancedCountdownRetired") retired.TrySetResult();
+                return ValueTask.CompletedTask;
+            }
+        };
+        var routes = Client110AdvancedDungeonModule.Routes([], () => AdvancedNow, templates, startCountdownMs: 10)
+            .ToDictionary(p => p.Key.Opcode, p => p.Value);
+        ValueTask<RouteResult> Send(ushort op, ushort seq) => routes[op].HandleAsync(Packet(op, seq, []), ctx, default);
+        Check.True((await Send(2129, 1)).Outcome.EndsWith("Started", StringComparison.Ordinal));
+        await retired.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Check.Equal(2u, CountItem(store.CurrentAssets, ticket));
+        Check.True(session.Snapshot.Get<LocalDungeonState>() is null or { Phase: LocalDungeonPhase.Idle });
+        Check.True((await Send(2129, 2)).Outcome.EndsWith("Started", StringComparison.Ordinal));
+        Check.Equal(1u, CountItem(store.CurrentAssets, ticket));
+        await Send(1735, 3);
+    }
+
     private static Task SharedAdvancedStart() => CheckAdvancedParty(false);
     private static Task CanceledAdvancedStart() => CheckAdvancedParty(true);
 
