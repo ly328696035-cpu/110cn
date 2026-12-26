@@ -83,6 +83,8 @@ public static partial class Client110EquipmentCraftTests
                 () => Client110ExpiryTestScope.Run(true, () => OzmaRecipeOptions(pvf, profile)));
             yield return ("110CN C25 artifact recipes validate all sealed products, both material tiers and bag capacity",
                 () => Client110ExpiryTestScope.Run(true, () => ArtifactRecipeResources(pvf, profile)));
+            yield return ("110CN C25 guaranteed soul and savior weapon recipes use exact inputs and preserve crafting",
+                () => Client110ExpiryTestScope.Run(true, () => GuaranteedWeaponRecipes(pvf, profile)));
             yield return ("110CN C25 weapon upgrade reads native costs, inherits four fields and protects ambiguous inputs",
                 () => Client110ExpiryTestScope.Run(true, () => WeaponRecipeResources(pvf, profile)));
             yield return ("110CN C25 complex recipes preserve one auction transfer and the wear binding on all abyss designs",
@@ -115,6 +117,9 @@ public static partial class Client110EquipmentCraftTests
                   (490024643, true), (490024643, false), (10325791, false), (490024679, true) })
                 yield return ($"110CN C25 chance recipes MySQL {test.Recipe} {(test.Win ? "success" : "failure")} rolls back, commits, replays and reloads",
                     () => Client110ExpiryTestScope.Run(true, () => ChanceRecipeStorage(pvf, profile, test.Recipe, test.Win)));
+            foreach (uint id in new uint[] { 10303582, 10159667 })
+                yield return ($"110CN C25 guaranteed weapon {id} uses no roll and persists after MySQL rollback",
+                    () => Client110ExpiryTestScope.Run(true, () => WeaponRecipeStorage(pvf, profile, true, id)));
             yield return ("110CN C25 artifact recipes persist the new pet slot once through MySQL rollback, replay and reload",
                 () => Client110ExpiryTestScope.Run(true, () => ArtifactRecipeStorage(pvf, profile)));
             yield return ("110CN C25 complex recipes preserve the abyss weapon and trade proof through MySQL rollback and reconnect",

@@ -27,13 +27,20 @@ public sealed partial class LocalClient110WorkshopCatalog(PvfResourceProvider re
     {
         var script = new GiftResourceScript(_texts.Text(_texts.Resolve("stackable", id)));
         var chance = ChanceRecipe(id);
-        bool upgrade = chance is null && script.Fields.Any(field => field.Name == "success rate");
+        // These quest upgrades have no [success rate]. Only these two resource families
+        // have a known guaranteed outcome and the ordinary same-weapon inheritance contract.
+        bool soul = id is >= 10303582 and <= 10303616 or 10304074 or 10304076;
+        bool savior = id is >= 10159666 and <= 10159696 or 10300927 or 10300928 or 10303385 or 10303405
+            or 10303659 or 10303731 or 10340732 or 10341710;
+        bool guaranteed = soul || savior;
+        bool upgrade = guaranteed || chance is null && script.Fields.Any(field => field.Name == "success rate");
         if (script.Section("stackable type") != "`[recipe]` 1"
             || script.Section("usable job") != "`[all]`"
             || script.Section("need skill").Length != 0
             || script.Section("maintain ability") is not ("" or "`normal`")
             || !script.Fields.All(field => RecipeFields.Contains(field.Name) || id == SeaTreasureMap && field.Name == "stack limit"
-                || (upgrade || chance is not null) && field.Name is "success rate" or "fail output" or "/fail output"
+                || savior && field is { Name: "maintain socket stat", Value: "" }
+                || (!guaranteed && upgrade || chance is not null) && field.Name is "success rate" or "fail output" or "/fail output"
                 || upgrade && field.Name is "purchase limit" or "/purchase limit"
                 || chance is not null && field.Name is "trade limit" or "max random option enchant" or "remodel random"))
             throw new InvalidDataException("Unsupported ordinary recipe resource");
@@ -87,7 +94,18 @@ public sealed partial class LocalClient110WorkshopCatalog(PvfResourceProvider re
             if (product.Count != 1 || template.Kind != LocalItemKind.Weapon || materials[0].Item2 != 1
                 || templates.Get(materials[0].Key) is not { Kind: LocalItemKind.Weapon } weapon)
                 throw new InvalidDataException("Recipe requires one weapon and one replacement weapon");
-            weaponUpgrade = ReadWeaponUpgrade(script, weapon, productScript);
+            if (guaranteed)
+            {
+                bool valid = soul
+                    ? level == 84 && input is [(_, 1), (10000204, 40), (3167, 250), (3037, 300)]
+                        && script.Section("need material").Length == 0
+                    : level == 90 && input is [(_, 1), (10158964, 10), (10159623, 40), (10157918, 10)]
+                        && ReadPairs(script.Section("need material")) is [(10158964, 10)];
+                if (!valid || script.Section("attach type") != "`[trade]`" || productScript.Section("attach type") != "`[trade]`"
+                    || productScript.Section("rarity") != (soul ? "6" : "4") || weapon.TemplateId == product.Id)
+                    throw new InvalidDataException("Unexpected guaranteed weapon recipe");
+            }
+            weaponUpgrade = ReadWeaponUpgrade(script, weapon, productScript, guaranteed);
             materials = materials.RemoveAt(0);
             if (productScript.Section("attach type") == "`[sealing]`")
             {
@@ -145,13 +163,15 @@ public sealed partial class LocalClient110WorkshopCatalog(PvfResourceProvider re
     }
 
     private LocalClient110WeaponUpgrade ReadWeaponUpgrade(GiftResourceScript recipe, LocalItemTemplate weapon,
-        GiftResourceScript product)
+        GiftResourceScript product, bool guaranteed)
     {
         var original = new GiftResourceScript(_texts.Text(_texts.Resolve("equipment", weapon.TemplateId)));
         var failure = ReadPairs(recipe.Section("fail output"));
-        int chance = recipe.Section("success rate") switch { "1000" => 1000, "10000" => 10000, _ => 0 };
+        int chance = guaranteed ? 10000 : recipe.Section("success rate") switch { "1000" => 1000, "10000" => 10000, _ => 0 };
         if (chance == 0 || recipe.Section("maintain ability") != "`normal`"
             || original.Section("equipment type") != product.Section("equipment type")
+            || guaranteed && (original.Section("rarity") != product.Section("rarity")
+                || original.Section("sub type") != product.Section("sub type"))
             || original.Section("attach type") != "`[trade]`"
             || product.Section("attach type") is not ("`[trade]`" or "`[sealing]`")
             || original.Fields.Concat(product.Fields).Any(f => f.Name is "trade limit" or "trade only auction" or "trade limit max"
