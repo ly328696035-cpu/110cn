@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Reflection;
 using MySqlConnector;
 using Serve100.Game;
@@ -62,13 +63,15 @@ internal static partial class MySqlRaidTests
     }
     private static async Task HardSirocoWeekly()
     {
-        await using var f = await Fixture.Create(3, twoStages: true, hardSiroco: true);
+        var catalog = Client110ChnWeeklyMissionTests.RealCatalog.Value;
+        var weekly = catalog is null ? Client110ChnWeeklyMissionTests.RaidCatalog() : catalog with { HardSirocoEnabled = true };
+        await using var f = await Fixture.Create(3, twoStages: true, weekly: weekly);
         var runtime = await CommittedRewardRuntime(f);
         var members = f.Request.Members;
+        var phaseClears = members.ToImmutableDictionary(m => m.Identity.Uid, _ => 2u);
         var counters = runtime.Participation with
         {
-            PhaseClears = runtime.Participation.PhaseClears.SetItem(0,
-                runtime.Participation.PhaseClears[0].SetItem(members[^1].Identity.Uid, 0))
+            PhaseClears = runtime.Participation.PhaseClears.SetItem(0, phaseClears)
         };
         runtime = runtime with { Participation = counters,
             CompletedPhases = runtime.CompletedPhases.SetItem(0, runtime.CompletedPhases[0] with { Participation = counters }) };
@@ -88,22 +91,76 @@ internal static partial class MySqlRaidTests
         using (var first = await f.Store.PrepareSharedRaidCompletionAsync(new(runtime, 0), default)) first.Commit();
         await AssertProgress(false);
         var firstPhase = runtime.CompletedPhases[0];
+        // All three qualified for phase 0. In phase 1 only two reach the required two clears.
+        var finalCounts = counters with
+        {
+            PhaseClears = counters.PhaseClears.Add(1, phaseClears.SetItem(members[^1].Identity.Uid, 1))
+        };
         var finalPhase = firstPhase with
         {
+            Participation = finalCounts,
             Stage = firstPhase.Stage with { Scope = firstPhase.Stage.Scope with { StageIndex = 1, PhaseGeneration = 2 } },
             CompletedAt = firstPhase.CompletedAt.AddMinutes(1)
         };
-        runtime = runtime with { CompletedPhases = runtime.CompletedPhases.Add(1, finalPhase) };
+        runtime = runtime with { Participation = finalCounts, CompletedPhases = runtime.CompletedPhases.Add(1, finalPhase) };
         f.Sql($"CREATE TRIGGER fail_weekly BEFORE INSERT ON local_raid_reward_entitlements FOR EACH ROW BEGIN IF NEW.character_id={members[^1].Identity.Uid} THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='last participant failure'; END IF; END");
         try { await Check.ThrowsAsync<LocalEntryPersistenceException>(async () =>
             { using var bad = await f.Store.PrepareSharedRaidCompletionAsync(new(runtime, 1), default); }); }
         finally { f.Sql("DROP TRIGGER fail_weekly"); }
         await AssertProgress(false);
-        using (var committed = await f.Store.PrepareSharedRaidCompletionAsync(new(runtime, 1), default)) committed.Commit();
+        using (var committed = await f.Store.PrepareSharedRaidCompletionAsync(new(runtime, 1), default))
+        {
+            Check.True(committed.Completion is { Mode: LocalRaidMode.Hard, StageIndex: 1 });
+            Check.True(committed.Completion.Members.Single(m => m.Member.Uid == members[^1].Identity.Uid)
+                is { ClearCount: 1, Eligible: false });
+            committed.Commit();
+        }
         await AssertProgress(true);
         using (var replay = await f.Store.PrepareSharedRaidCompletionAsync(new(runtime, 1), default))
         { Check.True(replay.Replay); replay.Commit(); }
         await AssertProgress(true);
+        if (catalog is not null)
+            await VerifyWeeklyReward(f, members[0], weekly, finalPhase.CompletedAt);
+    }
+
+    // Exercise the four real weekly rewards and the claim transaction after the raid has committed.
+    private static async Task VerifyWeeklyReward(Fixture f, LocalRaidSharedAdmissionMember member,
+        Client110ChnWeeklyMissionCatalogData weekly, DateTimeOffset now)
+    {
+        var current = await Refresh(f, member);
+        var account = current.ExpectedAccount;
+        var assets = current.BeforeAssets;
+        var state = (await f.Store.ReadClient110ChnWeeklyMissionAsync(account, default))!;
+        var claim = new Client110ChnWeeklyMissionCommand(0, Client110ChnWeeklyMissionOperation.ClaimReward);
+        Client110ChnWeeklyMissionPlan? Plan(Client110ChnWeeklyMissionCommand command) =>
+            Client110ChnWeeklyMissionRules.Plan(command, account, assets, state, weekly, null, now).Plan;
+        Check.True(Plan(claim) is null);
+        // Dark Temple advances both 26 and 35. Then finish Exile (36) and the remaining proper clears (35).
+        foreach (uint id in Enumerable.Repeat(100000179u, 12).Concat(Enumerable.Repeat(100000386u, 2))
+            .Concat(Enumerable.Repeat(100002950u, 10)))
+        {
+            var plan = Plan(new(0, Client110ChnWeeklyMissionOperation.RecordDungeonClear, DungeonId: id))!;
+            using var saved = await f.Store.PrepareClient110ChnWeeklyMissionAsync(account, assets, plan, default);
+            saved.Commit();
+            (account, assets, state) = (saved.ProposedAccount, saved.ProposedAssets, plan.Next);
+        }
+
+        var reward = Plan(claim)!;
+        Check.True(reward.MailDelivered);
+        using (var rolledBack = await f.Store.PrepareClient110ChnWeeklyMissionAsync(account, assets, reward, default)) { }
+        var cold = new MySqlStateStore(f.Lease);
+        Check.True((await cold.ReadLocalEntryAsync(account.OwnerGuid, account.Epoch, default)).Selected!.Gameplay.Mailbox.Mails.IsEmpty);
+        Check.True(Client110ChnWeeklyMissionRules.SameState(state, (await cold.ReadClient110ChnWeeklyMissionAsync(account, default))!));
+        using (var committed = await f.Store.PrepareClient110ChnWeeklyMissionAsync(account, assets, reward, default))
+            committed.Commit();
+        account = await cold.ReadLocalEntryAsync(account.OwnerGuid, account.Epoch, default);
+        assets = await cold.ReadAssetsAsync(account, default);
+        state = (await cold.ReadClient110ChnWeeklyMissionAsync(account, default))!;
+        var mails = account.Selected!.Gameplay.Mailbox.Mails;
+        Check.Equal(4, mails.Length);
+        Check.Equal(1, mails.Count(m => m.Attachments.Single().Asset.Template.TemplateId == 490018344));
+        Check.True(state.FindCharacter(member.Identity.Uid)!.IsRewarded);
+        Check.True(Plan(claim) is null);
     }
 
     private static async Task CompletionAndClaim()

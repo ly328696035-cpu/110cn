@@ -109,14 +109,11 @@ internal static class Client110ChnWeeklyMissionTests
         if (!parsed.Missions[36].ValueList.Contains(100000386u) || parsed.Missions[30].ClearTarget != 40)
             throw new Exception("Sample mission fields mismatch");
 
-        // If local 110CN Script.pvf is available on this dev machine, verify real PVF load end-to-end
-        string pvfPath = Environment.GetEnvironmentVariable("DNF110_PVF_PATH") ?? @"C:\Games\110CN\110CN\Script.pvf";
-        string profilePath = Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") ?? @"C:\Games\110CN\analysis-20261123\startup-recovery\resource-material-scan-20261123-192026\Client110Profile.json";
-        if (File.Exists(pvfPath) && File.Exists(profilePath))
+        if (RealCatalog.Value is { } realCatalog)
         {
-            using var pvf = new PvfResourceProvider(pvfPath, profilePath, budgetPolicy: ResourceBudgetPolicy.Client110);
-            var templates = new LocalPvfItemTemplates(pvf);
-            var realCatalog = Client110ChnWeeklyMissionCatalog.Load(pvf, templates);
+            Check.True(realCatalog.Categories[5].SelectGroups[3].Contains(34));
+            Check.True(realCatalog.Missions[34] is { Type: 12, ClearTarget: 1, DungeonTypes: ["siroco"],
+                RewardItemId: 490018344, RewardCount: 1 });
             if (!realCatalog.IsEnabled || realCatalog.LimitLevel != 96 || realCatalog.OpenQuestId != 8734)
                 throw new Exception("Real 110CN PVF chn_weeklymissionsystem.etc header mismatch");
             if (realCatalog.Missions.Count != 37 || realCatalog.Categories.Count != 5)
@@ -127,6 +124,17 @@ internal static class Client110ChnWeeklyMissionTests
 
         return Task.CompletedTask;
     }
+
+    // Share only the immutable weekly definitions. Individual cases own their accounts and progress.
+    internal static readonly Lazy<Client110ChnWeeklyMissionCatalogData?> RealCatalog = new(() =>
+    {
+        string pvfPath = Environment.GetEnvironmentVariable("DNF110_PVF_PATH") ?? @"C:\Games\110CN\110CN\Script.pvf";
+        string profilePath = Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") ?? @"C:\Games\110CN\analysis-20261123\startup-recovery\resource-material-scan-20261123-192026\Client110Profile.json";
+        if (Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is null &&
+            (!File.Exists(pvfPath) || !File.Exists(profilePath))) return null;
+        using var pvf = new PvfResourceProvider(pvfPath, profilePath, budgetPolicy: ResourceBudgetPolicy.Client110);
+        return Client110ChnWeeklyMissionCatalog.Load(pvf, new LocalPvfItemTemplates(pvf));
+    });
 
     internal static Client110ChnWeeklyMissionCatalogData RaidCatalog()
     {
