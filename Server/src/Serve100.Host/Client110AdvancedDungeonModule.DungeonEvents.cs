@@ -11,6 +11,36 @@ namespace Serve100.Host;
 
 public static partial class Client110AdvancedDungeonModule
 {
+    // One combat request can project multiple frames or no frames at all. The party
+    // host shares the same reservation with the normal response and the no-frame path.
+    private sealed class ClearReservation(RouteContext sender, RuntimeState runtime, uint charId, Guid runId, uint dungeon)
+    {
+        private bool reserved;
+        public DirectClearPlan? Direct { get; private set; }
+        public MeisterScope? Cards { get; private set; }
+
+        public async ValueTask ReserveAsync()
+        {
+            if (reserved || sender.Session.Snapshot.Get<LocalDungeonState>() is not { DungeonCleared: true } run
+                || run.RunId != runId || run.Definition?.Id != dungeon)
+                return;
+
+            // Once combat has committed, a lost sender must not cancel the other players' write.
+            var scope = runtime.ResolveMeisterScope(sender, charId);
+            if (UsesDirectRewards(dungeon))
+                Direct = await ReserveDirectClearAsync(run, scope, sender, runtime, runtime.NowUnix());
+            else if (await ReserveCardClearAsync(run, scope, sender, runtime, CancellationToken.None))
+                Cards = scope;
+            reserved = true;
+        }
+
+        public async ValueTask SendAsync(byte[] frame, CancellationToken token)
+        {
+            await ReserveAsync();
+            await sender.SendAsync(frame, token);
+        }
+    }
+
     private sealed class WrappedHandler(IFrameHandler inner, RuntimeState runtime) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)
@@ -59,8 +89,12 @@ public static partial class Client110AdvancedDungeonModule
             if (charId != 0 && beforeRun is { DungeonCleared: true, Phase: not LocalDungeonPhase.Idle }
                 && UsesDirectRewards(beforeDungeonId) && (executingExit
                     || beforeDungeonId == GaeBolgStageDungeonIds[3] && packet.Opcode == Client110LegionPreBakalPackets.PartyMovieSkipOpcode))
-                await CommitDirectClearAsync(beforeRun, runtime.ResolveMeisterScope(context, charId),
-                    context, packet.Sequence, runtime, runtime.NowUnix(), token);
+            {
+                uint exitTime = runtime.NowUnix();
+                if (await ReserveDirectClearAsync(beforeRun, runtime.ResolveMeisterScope(context, charId),
+                    context, runtime, exitTime) is { } pending)
+                    await PublishDirectClearAsync(pending, context, packet.Sequence, runtime, exitTime, token);
+            }
 
             // C1645 PARTY_MOVIE_SKIP：
             // 1) 机械七战神 1 阶段 (400001561)：DNF.exe 0x15e5955 收到 N2181(phase=0,state=3) 后打开全屏过场窗 0x642 并将本地阶段写 5（不自动发 C72），
@@ -250,15 +284,28 @@ public static partial class Client110AdvancedDungeonModule
                 && Client110AdvancedClearCards.SupportsClearCards(beforeDungeonId) && executingExit)
             {
                 var scope = runtime.ResolveMeisterScope(context, charId);
-                if (await ConfirmCardClearAsync(beforeRun, scope, context, runtime, token) && runtime.AdvancedStore is { } store)
+                if (await ReserveCardClearAsync(beforeRun, scope, context, runtime, token)
+                    && TryFinalizeCardClear(scope, beforeRun.RunId) && runtime.AdvancedStore is { } store)
                     await RefreshWeeklyUsageAsync(scope, context, packet.Sequence, store, runtime.Clock(), token);
+            }
+
+            ClearReservation? clear = null;
+            var dispatch = context;
+            if (charId != 0 && beforeRun is not null && packet.Opcode is 39 or 45 or 46 or 117
+                && (UsesDirectRewards(beforeDungeonId) || Client110AdvancedClearCards.SupportsClearCards(beforeDungeonId)))
+            {
+                clear = new(context, runtime, charId, beforeRun.RunId, beforeDungeonId);
+                if (packet.Opcode == 45)
+                    await clear.ReserveAsync();
+                else
+                    dispatch = context with { SendAsync = clear.SendAsync, AdvancedCombat = (context, clear.ReserveAsync) };
             }
 
             RouteResult? sharedResult = context.SharedDungeonHandler is { } shared
                 && effectivePacket.Opcode is 15 or 16 or 42 or 45 or 72
                 ? await shared(effectivePacket, context, token)
                 : null;
-            RouteResult result = sharedResult ?? await inner.HandleAsync(effectivePacket, context, token);
+            RouteResult result = sharedResult ?? await inner.HandleAsync(effectivePacket, dispatch, token);
 
             if (charId == 0)
                 return result;
@@ -518,14 +565,13 @@ public static partial class Client110AdvancedDungeonModule
             if (packet.Opcode is 39 or 45 or 46 or 117)
             {
                 var afterRun = context.Session.Snapshot.Get<LocalDungeonState>();
-                MeisterScope? cardScope = null;
+                if (clear is not null)
+                    await clear.ReserveAsync();
+                var cardScope = clear?.Cards;
                 if (afterRun is { DungeonCleared: true, Definition: { } clearDefinition }
-                    && Client110AdvancedClearCards.SupportsClearCards(clearDefinition.Id))
-                {
-                    cardScope = runtime.ResolveMeisterScope(context, charId);
-                    if (!await ConfirmCardClearAsync(afterRun, cardScope, context, runtime, token))
-                        return result;
-                }
+                    && Client110AdvancedClearCards.SupportsClearCards(clearDefinition.Id)
+                    && (cardScope is null || !TryFinalizeCardClear(cardScope, afterRun.RunId)))
+                    return result;
                 // 机械七战神 1 阶段 (400001561)：DNF.exe 0x15e5955 实证，击败 Boss 通关瞬间必须广播 N2181(phase=0, state=3)，
                 // 触发客户端关闭战车 UI(0xb2)、销毁载具并拉起过场动画窗 0x642，播完或 ESC 跳过后发 C1645(1) 安全回城切二阶段。
                 if (afterRun is { DungeonCleared: true, Definition.Id: MeisterPhase1DungeonId })
@@ -675,9 +721,8 @@ public static partial class Client110AdvancedDungeonModule
                     await HandleSimpleSemiRaidInDungeonProgressAsync(afterRun, simpleScope, context, packet.Sequence, now, token);
                 }
 
-                if (afterRun is { DungeonCleared: true, Definition.Id: var directId } && UsesDirectRewards(directId))
-                    await CommitDirectClearAsync(afterRun, runtime.ResolveMeisterScope(context, charId),
-                        context, packet.Sequence, runtime, now, token);
+                if (clear?.Direct is { } direct)
+                    await PublishDirectClearAsync(direct, context, packet.Sequence, runtime, now, token);
 
                 // 贵族机要：暮色 (100003315) 图内实时推进 4 领主 / 边路网格进度、记录博尔特自毁补偿，并在通关瞬间幂等入队全队 PVF 奖励 + 广播 N2325(state=3)
                 if (afterRun?.Definition is { Id: NoblesseSemiDungeonId } semiDef)

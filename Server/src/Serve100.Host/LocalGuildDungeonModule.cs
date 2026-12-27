@@ -233,6 +233,10 @@ public sealed class LocalGuildDungeonModule(LocalPartyDungeonCoordinator coordin
                     else await context.SendAsync(Frame(0,488,packet.Sequence,LocalServerNoticePackets.Announcement(ordinary?"副本操作未完成，请确认队伍、房间加载和通关结算状态。":weiyang?"未央操作未完成，请确认全员已完成当前房间或通关结算。":wisdom?"智慧的引导操作未完成，请确认队伍和副本状态。":run.Gate==LocalStormLaneRules.Gate?"风暴航路操作未完成，请确认队伍和副本状态。":LocalOperationHopeAdmission.IsPartyRun(run)?"代号：希望操作未完成，请确认队伍和副本状态。":"公会副本操作未完成，请确认队伍、公会资格和副本状态。")),token);
                     return new(ordinary?"LocalOrdinaryPartyRejected":weiyang?"LocalWeiyangPartyRejected":wisdom?"LocalWisdomPartyRejected":"LocalGuildPartyRejected",result.Reason);
                 }
+                // All participant snapshots are committed now. The shared projection queues
+                // frames per peer and does not pass through the sender's SendAsync.
+                if(context.AdvancedCombat is {} advanced)
+                    await advanced.Reserve();
                 var removals=new List<LocalPartyDungeonResult>();
                 if(command is LocalDungeonDeathCommand&&(ordinary||wisdom||weiyang||run.Gate==LocalStormLaneRules.Gate)
                     &&result.Members.Any(m=>m.Outcome is LocalDungeonCombatOutcome {Result:LocalDungeonCombatStatus.Accepted or LocalDungeonCombatStatus.Replay})

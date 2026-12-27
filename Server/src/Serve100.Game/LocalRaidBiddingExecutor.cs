@@ -2,15 +2,27 @@ using System.Collections.Immutable;
 
 namespace Serve100.Game;
 
-public sealed record LocalRaidBiddingBidCommand(byte KindRaw,uint Price,ushort Sequence):SessionCommand;
-public sealed record LocalRaidBiddingClaimNextCommand:SessionCommand;
+public sealed record LocalRaidBiddingBidCommand(byte KindRaw,uint Price,ushort Sequence):SessionCommand
+{
+    public LocalPlayerIdentity? ExpectedPlayer {get;init;}
+}
+public sealed record LocalRaidBiddingClaimNextCommand:SessionCommand
+{
+    // A 110CN sweep has a fixed recipient and only advances forward, including over full pages of blocked credits.
+    public LocalRaidBiddingClaimCursor? Scan {get;init;}
+}
 public enum LocalRaidBiddingPlayerStatus {None,Accepted,Rejected,Busy,RolledBack,Claimed,CapacityBlocked,Stale}
-public sealed record LocalRaidBiddingClaimCursor(Guid Owner,long Epoch,ushort Uid,long Selection,string? After):IModuleState;
+public sealed record LocalRaidBiddingClaimCursor(Guid Owner,long Epoch,ushort Uid,long Selection,string? After):IModuleState
+{
+    public bool Matches(LocalAccountSnapshot account,LocalChannelState channel)=>Owner==account.OwnerGuid&&Epoch==account.Epoch
+        &&Uid==account.Selected?.Id&&Selection==channel.SelectionGeneration;
+}
 public sealed record LocalRaidBiddingPlayerOutcome(LocalRaidBiddingPlayerStatus Result,LocalAccountSnapshot Account,
     LocalAssetsSnapshot? Assets=null,LocalRaidBiddingReservation? Reservation=null,LocalRaidBiddingTransition? Transition=null,
     string? Reason=null,LocalRaidBiddingClaimCursor? Cursor=null):IModuleOutcome
 {
     public string Status=>Result.ToString();
+    public bool SkippedCapacity {get;init;}
     public ImmutableArray<IModuleState> StateChanges=>Result is LocalRaidBiddingPlayerStatus.Accepted or LocalRaidBiddingPlayerStatus.Claimed
         ?Cursor is {} cursor?[Account,Assets!,cursor]:[Account,Assets!]:Cursor is {} scan?[scan]:[];
 }
@@ -26,10 +38,14 @@ public sealed class LocalRaidBiddingExecutor(ILocalEntryStore entries,ILocalAsse
             =>new("LocalRaidBiddingPlayer",new LocalRaidBiddingPlayerOutcome(status,old,Reservation:reservation,Reason:reason,Cursor:cursor));
         if(!LocalEntryRules.Owns(old,context.SessionId)||old.Selected is null||old.Phase!=LocalEntryPhase.TownReady
             ||context.Snapshot.Get<LocalChannelState>() is not {Ready:true} channel)return Result(LocalRaidBiddingPlayerStatus.Rejected);
+        var scan=(command as LocalRaidBiddingClaimNextCommand)?.Scan;
+        if(scan is not null&&(!scan.Matches(old,channel)
+            ||context.Snapshot.Get<LocalDungeonState>() is {Phase:LocalDungeonPhase.Loading or LocalDungeonPhase.Ready}))
+            return Result(LocalRaidBiddingPlayerStatus.Stale);
         LocalRaidBiddingReservation? reserved=null;
         try
         {
-            if(command is LocalRaidBiddingClaimNextCommand && !await store.HasPendingRaidBiddingCreditAsync(old,token))
+            if(command is LocalRaidBiddingClaimNextCommand && scan?.After is null && !await store.HasPendingRaidBiddingCreditAsync(old,token))
             {
                 var cursor=new LocalRaidBiddingClaimCursor(context.SessionId,old.Epoch,old.Selected.Id,channel.SelectionGeneration,null);
                 return Result(LocalRaidBiddingPlayerStatus.None,cursor:cursor);
@@ -41,6 +57,7 @@ public sealed class LocalRaidBiddingExecutor(ILocalEntryStore entries,ILocalAsse
             if(command is LocalRaidBiddingBidCommand bid)
             {
                 if(!recruiting.TryGetIdentity(context.SessionId,out var identity))return Result(LocalRaidBiddingPlayerStatus.Rejected);
+                if(bid.ExpectedPlayer is {} expected&&expected!=identity)return Result(LocalRaidBiddingPlayerStatus.Stale);
                 var reservation=await recruiting.ReserveBiddingBidAsync(identity,bid.KindRaw,bid.Price,bid.Sequence,
                     checked(context.Snapshot.ProcessedCommands+1),stock.Gold,token);
                 if(reservation.Status!=LocalRaidBiddingStatus.Reserved)return Result(reservation.Status==LocalRaidBiddingStatus.Busy
@@ -61,11 +78,10 @@ public sealed class LocalRaidBiddingExecutor(ILocalEntryStore entries,ILocalAsse
                 }
                 catch{write.Dispose();throw;}
             }
-            var prior=context.Snapshot.Get<LocalRaidBiddingClaimCursor>();
-            string? after=prior is not null&&prior.Owner==context.SessionId&&prior.Epoch==account.Epoch&&prior.Uid==account.Selected!.Id
-                &&prior.Selection==channel.SelectionGeneration?prior.After:null;
+            var prior=scan??context.Snapshot.Get<LocalRaidBiddingClaimCursor>();
+            string? after=prior is not null&&prior.Matches(account,channel)?prior.After:null;
             var credits=await store.ReadRaidBiddingCreditsPageAsync(account,after,token);
-            if(credits.IsEmpty&&after is not null)credits=await store.ReadRaidBiddingCreditsPageAsync(account,null,token);
+            if(scan is null&&credits.IsEmpty&&after is not null)credits=await store.ReadRaidBiddingCreditsPageAsync(account,null,token);
             LocalRaidBiddingClaimCursor Cursor(string? key)=>new(context.SessionId,account.Epoch,account.Selected!.Id,channel.SelectionGeneration,key);
             bool blocked=false;
             foreach(var credit in credits)
@@ -76,8 +92,10 @@ public sealed class LocalRaidBiddingExecutor(ILocalEntryStore entries,ILocalAsse
                 try
                 {
                     LocalPreparedGameplayProof.Validate(write,account,stock,account.Selected!,planned);
+                    var next=Cursor(scan is not null&&credits.Length<64&&credit.Key==credits[^1].Key?null:credit.Key);
                     return new("LocalRaidBiddingClaim",Prepared:new ClaimPrepared(new("LocalRaidBiddingClaim",
-                        new LocalRaidBiddingPlayerOutcome(LocalRaidBiddingPlayerStatus.Claimed,write.ProposedAccount,write.ProposedAssets,Cursor:Cursor(credit.Key))),
+                        new LocalRaidBiddingPlayerOutcome(LocalRaidBiddingPlayerStatus.Claimed,write.ProposedAccount,write.ProposedAssets,Cursor:next)
+                            {SkippedCapacity=blocked}),
                         Result(LocalRaidBiddingPlayerStatus.RolledBack),write));
                 }
                 catch{write.Dispose();throw;}

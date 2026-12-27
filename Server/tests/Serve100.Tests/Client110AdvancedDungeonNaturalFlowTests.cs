@@ -213,7 +213,7 @@ internal static class Client110AdvancedDungeonNaturalFlowTests
         public uint Reward(uint monsterLevel, uint playerLevel, uint type, decimal multiplier) => 0;
     }
 
-    private sealed class Level110Progression : ILocalProgressionCatalog
+    internal sealed class Level110Progression : ILocalProgressionCatalog
     {
         public byte EffectiveMaxLevel => 110;
         public long ThresholdForNext(byte level) => long.MaxValue;

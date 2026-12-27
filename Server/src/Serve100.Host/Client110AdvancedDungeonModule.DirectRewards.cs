@@ -13,9 +13,12 @@ public static partial class Client110AdvancedDungeonModule
     private static bool UsesDirectRewards(uint dungeonId)
         => dungeonId == GaeBolgStageDungeonIds[3] || dungeonId is UnknownForestNormalDungeonId or UnknownForestEvilDungeonId;
 
-    // A failed account write leaves the run available. Its original week and score must survive the next clear/exit.
-    private static async ValueTask CommitDirectClearAsync(LocalDungeonState run, MeisterScope scope,
-        RouteContext sender, ushort sequence, RuntimeState runtime, uint now, CancellationToken token)
+    private sealed record DirectClearPlan(Guid RunId, uint Dungeon, uint Created, uint Score,
+        MeisterScope Scope, List<DirectRecipient> Recipients);
+
+    // Only persist the party reservation here. Inventory, mail and panels must follow combat frames.
+    private static async ValueTask<DirectClearPlan?> ReserveDirectClearAsync(LocalDungeonState run, MeisterScope scope,
+        RouteContext sender, RuntimeState runtime, uint now)
     {
         var state = scope.State;
         uint dungeon = run.Definition!.Id;
@@ -27,7 +30,7 @@ public static partial class Client110AdvancedDungeonModule
         {
             if (state.DirectClear is { } prior && prior.Run == run.RunId)
             {
-                if (prior.Confirmed) return;
+                if (prior.Confirmed) return null;
                 created = prior.Created;
                 score = prior.Score;
             }
@@ -56,7 +59,7 @@ public static partial class Client110AdvancedDungeonModule
                 return previous;
             var draw = DrawDirectReward(run.RunId, actor, dungeon, week, created, score, runtime);
             return Client110AdvancedDungeonWeeklyRules.ReserveDirectReward(previous, draw);
-        }, token);
+        }, CancellationToken.None);
 
         var recipients = new List<DirectRecipient>(members.Length);
         for (int i = 0; i < members.Length; i++)
@@ -67,6 +70,15 @@ public static partial class Client110AdvancedDungeonModule
             var reward = saved[i].DirectRewards.SingleOrDefault(r => r.RunId == run.RunId && r.CharacterId == owner.CharacterId);
             recipients.Add(new(member, owner, reward));
         }
+        return new(run.RunId, dungeon, created, score, scope, recipients);
+    }
+
+    private static async ValueTask PublishDirectClearAsync(DirectClearPlan plan,
+        RouteContext sender, ushort sequence, RuntimeState runtime, uint now, CancellationToken token)
+    {
+        var (runId, dungeon, created, score, scope, recipients) = plan;
+        var state = scope.State;
+        bool gae = dungeon == GaeBolgStageDungeonIds[3];
         foreach (var entry in recipients)
             if (entry.Reward is { Delivered: false } reward)
                 await DeliverDirectRewardAsync(entry.Member.Peer, entry.Member.Peer.Session == sender.Session ? sequence : (ushort)0,
@@ -76,13 +88,13 @@ public static partial class Client110AdvancedDungeonModule
         byte[]? banner = null;
         lock (state.SyncRoot)
         {
-            if (state.DirectClear is not { Confirmed: false } pending || pending.Run != run.RunId)
+            if (state.DirectClear is not { Confirmed: false } pending || pending.Run != runId)
                 return;
             if (gae)
                 notice = CompleteGaeBolgLocked(state, score, recipients);
             else
                 (notice, banner) = CompleteForestLocked(state, dungeon, recipients, now);
-            state.DirectClear = (run.RunId, created, score, true);
+            state.DirectClear = (runId, created, score, true);
         }
         if (gae)
             await BroadcastGaeBolgInfoAsync(scope, sender, sequence, state, now, token, rewardNoticeBefore: notice);

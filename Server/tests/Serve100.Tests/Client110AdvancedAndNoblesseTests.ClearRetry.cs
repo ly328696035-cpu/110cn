@@ -58,16 +58,19 @@ public static partial class Client110AdvancedAndNoblesseTests
         }
     }
 
+    private static ushort ClearPanelNotice(uint dungeon) => dungeon switch
+    {
+        Client110AdvancedDungeonModule.DcodDungeonId => Client110AdvancedDungeonPackets.DcodInfoNoticeOpcode,
+        Client110AdvancedDungeonModule.WhiteCloudValleyDungeonId => Client110AdvancedDungeonPackets.WhiteCloudValleyInfoNoticeOpcode,
+        Client110AdvancedDungeonModule.SolidarisDungeonId => Client110AdvancedDungeonPackets.SolidarisInfoNoticeOpcode,
+        Client110AdvancedDungeonModule.NoblesseSemiDungeonId => Client110AdvancedDungeonPackets.NoblesseSemiInfoNoticeOpcode,
+        Client110AdvancedDungeonModule.MeisterPhase2DungeonId => Client110AdvancedDungeonPackets.MeisterInfoNoticeOpcode,
+        _ => throw new ArgumentOutOfRangeException(nameof(dungeon))
+    };
+
     internal static async Task CheckClearUsage(uint dungeon, string fault)
     {
-        ushort notice = dungeon switch
-        {
-            Client110AdvancedDungeonModule.DcodDungeonId => Client110AdvancedDungeonPackets.DcodInfoNoticeOpcode,
-            Client110AdvancedDungeonModule.WhiteCloudValleyDungeonId => Client110AdvancedDungeonPackets.WhiteCloudValleyInfoNoticeOpcode,
-            Client110AdvancedDungeonModule.SolidarisDungeonId => Client110AdvancedDungeonPackets.SolidarisInfoNoticeOpcode,
-            Client110AdvancedDungeonModule.NoblesseSemiDungeonId => Client110AdvancedDungeonPackets.NoblesseSemiInfoNoticeOpcode,
-            _ => Client110AdvancedDungeonPackets.MeisterClearedGridsNoticeOpcode
-        };
+        ushort notice = fault == "grid" ? Client110AdvancedDungeonPackets.MeisterClearedGridsNoticeOpcode : ClearPanelNotice(dungeon);
         await using var session = new GameSession(64, new SeedExecutor());
         var hero = MakeTestCharacter(110, 140, 2);
         var account = new LocalAccountSnapshot(LocalAccountSnapshot.LocalAccount, session.Id, 1,
@@ -124,14 +127,14 @@ public static partial class Client110AdvancedAndNoblesseTests
     }
 
     private static async Task PartyClearAcrossReset(LocalPartyWorld world, RouteContext lead, RouteContext mate,
-        uint dungeon, string fault)
+        uint dungeon, string fault, ushort? lastHit = null)
     {
         var now = new DateTimeOffset(2026, 12, 30, 21, 59, 59, TimeSpan.Zero);
         uint clearedAt = (uint)now.ToUnixTimeSeconds();
         long week = Client110AdvancedDungeonWeeklyRules.CurrentWeek(now);
         long next = Client110AdvancedDungeonWeeklyRules.CurrentWeek(now.AddSeconds(1));
         Check.True(next != week);
-        // The death is already committed. Only direct rewards should generate mail in the seed executor.
+        // Only direct rewards should generate mail in the seed executor.
         var (item, amount) = dungeon switch
         {
             LocalDungeonCombatRules.GaeBolgF4DungeonId => (10341835u, 180u),
@@ -147,11 +150,6 @@ public static partial class Client110AdvancedAndNoblesseTests
         var def = new LocalDungeonDefinition(dungeon, 110, 0, 0, 0, room) { Rooms = [room], ResourceHash = SampleHash };
         var runId = Guid.NewGuid();
         var store = new BoardProbe.BoardStore();
-        var inner = new DelegateHandler((_, _) => ValueTask.FromResult(new RouteResult("LocalDungeonCombatReplay")));
-        var key = new RouteKey(TransportKind.Game, PacketDirection.ClientToServer, 1, 39);
-        var handler = Client110AdvancedDungeonModule.Routes([new(key, inner)],
-            parties: world, advancedStore: store, clock: () => now, itemTemplates: new DictItemTemplates(templates))
-            .Single(row => row.Key == key).Value;
         var peers = new[] { lead, mate };
         foreach (var peer in peers)
         {
@@ -159,7 +157,7 @@ public static partial class Client110AdvancedAndNoblesseTests
             var account = session.Snapshot.Get<LocalAccountSnapshot>()!;
             var actor = account.Selected!;
             var run = new LocalDungeonState(session.Id, account.Epoch, actor.Id,
-                LocalDungeonPhase.Ready, 356, [dungeon], def) { RunId = runId, Room = room, DungeonCleared = true };
+                LocalDungeonPhase.Ready, 356, [dungeon], def) { RunId = runId, Room = room, DungeonCleared = lastHit is null };
             await session.SubmitAsync(new SeedStateCommand(run,
                 new LocalAssetsSnapshot(session.Id, account.Epoch, actor.Id, actor.Revision, [])));
             await store.MutateWeeklyAsync(account.Account, prior =>
@@ -203,6 +201,17 @@ public static partial class Client110AdvancedAndNoblesseTests
             }
         }
         store.WeeklyFaultAccount = mate.Session.Snapshot.Get<LocalAccountSnapshot>()!.Account;
+        if (lastHit is { } opcode)
+        {
+            await PartyLastHit(world, peers, store, new DictItemTemplates(templates), now, opcode, fault == "before", VerifyParty);
+            return;
+        }
+
+        var inner = new DelegateHandler((_, _) => ValueTask.FromResult(new RouteResult("LocalDungeonCombatReplay")));
+        var key = new RouteKey(TransportKind.Game, PacketDirection.ClientToServer, 1, 39);
+        var handler = Client110AdvancedDungeonModule.Routes([new(key, inner)],
+            parties: world, advancedStore: store, clock: () => now, itemTemplates: new DictItemTemplates(templates))
+            .Single(row => row.Key == key).Value;
         store.WeeklyFault = fault;
         var request = new WirePacket(TransportKind.Game, PacketDirection.ClientToServer, 1, 39, 1, false, [], []);
         await Check.ThrowsAsync<IOException>(async () => { await handler.HandleAsync(request, lead, default); });
@@ -212,6 +221,100 @@ public static partial class Client110AdvancedAndNoblesseTests
         await VerifyParty(1, delivered: true);
         await handler.HandleAsync(request with { Sequence = 3 }, lead, default);
         await VerifyParty(1, delivered: true);
+    }
+
+    private static async Task PartyLastHit(LocalPartyWorld world, RouteContext[] peers, BoardProbe.BoardStore store,
+        DictItemTemplates templates, DateTimeOffset now, ushort opcode, bool refuse, Func<byte, bool, Task> verifyParty)
+    {
+        const ushort actor = 1;
+        ushort combat = opcode == 39 ? (ushort)38 : (ushort)115;
+        byte[] body = opcode == 39
+            ? new PacketWriter(70).U32(actor).U16(301).Raw(new byte[64]).Bytes()
+            : new PacketWriter(39).U16(301).U16(actor).Raw(new byte[35]).Bytes();
+        var request = new WirePacket(TransportKind.Game, PacketDirection.ClientToServer, 1, opcode, 1, false, body, body);
+        var sent = new List<WirePacket>();
+        var sender = peers[0] with
+        {
+            SendAsync = (raw, _) =>
+            {
+                var frame = PacketCodec.Decode(raw, TransportKind.Game, PacketDirection.ServerToClient);
+                sent.Add(frame);
+                if (!refuse && frame.Sequence == 2)
+                    throw new IOException("Lost the first combat reply");
+                return ValueTask.CompletedTask;
+            }
+        };
+        // The inner combat operation commits both party mirrors, then sends the death and clear notices.
+        var inner = new DelegateHandler(async (packet, context) =>
+        {
+            bool finishing = packet.Sequence != 1;
+            if (finishing)
+            {
+                foreach (var peer in peers)
+                {
+                    var run = peer.Session.Snapshot.Get<LocalDungeonState>()!;
+                    if (!run.DungeonCleared)
+                        await peer.Session.SubmitAsync(new SeedStateCommand(run with
+                        {
+                            DungeonCleared = true, DeadActors = run.DeadActors.Add(actor), ClearElapsedMilliseconds = 10000
+                        }));
+                }
+            }
+            byte[] notice = opcode == 39 ? Client110DungeonPackets.DropsN38(actor)
+                : finishing ? LocalDungeonSettlementPackets.BossConfirmed(actor) : LocalDungeonSettlementPackets.ObjectConfirmed(actor);
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient, 0, combat, packet.Sequence, notice), default);
+            if (finishing)
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient, 0, 31, packet.Sequence,
+                    Client110DungeonPackets.DungeonClearedNoticeN31()), default);
+            return new RouteResult("LocalDungeonCombatAccepted");
+        });
+        var key = new RouteKey(TransportKind.Game, PacketDirection.ClientToServer, 1, opcode);
+        var handler = Client110AdvancedDungeonModule.Routes([new(key, inner)], parties: world, advancedStore: store,
+            clock: () => now, itemTemplates: templates).Single(row => row.Key == key).Value;
+        await handler.HandleAsync(request, sender, default);
+        Check.Equal(combat, sent.First().Opcode);
+        await verifyParty(0, false);
+        sent.Clear();
+
+        if (refuse) store.WeeklyFault = "before";
+        await Check.ThrowsAsync<IOException>(async () => { await handler.HandleAsync(request with { Sequence = 2 }, sender, default); });
+        if (refuse)
+        {
+            Check.Equal(0, sent.Count);
+            await verifyParty(0, false);
+            now = now.AddSeconds(1);
+            await handler.HandleAsync(request with { Sequence = 3 }, sender, default);
+            Check.Equal(combat, sent[0].Opcode);
+            Check.Equal((ushort)31, sent[1].Opcode);
+            await verifyParty(1, true);
+            return;
+        }
+
+        Check.Equal(combat, sent.Single().Opcode);
+        await verifyParty(1, false);
+        uint dungeon = sender.Session.Snapshot.Get<LocalDungeonState>()!.Definition!.Id;
+        if (Client110AdvancedClearCards.SupportsClearCards(dungeon))
+        {
+            // The other peer can finish the interrupted combat, including the end panel, once.
+            var mate = peers[1] with { SendAsync = sender.SendAsync };
+            await handler.HandleAsync(request with { Sequence = 3 }, mate, default);
+            await handler.HandleAsync(request with { Sequence = 4 }, sender, default);
+            Check.Equal(1, sent.Count(frame => frame.Opcode == ClearPanelNotice(dungeon)));
+            await verifyParty(1, false);
+        }
+        // Rebuild the host module with the saved account records, losing all run caches.
+        var townKey = new RouteKey(TransportKind.Game, PacketDirection.ClientToServer, 1, 35);
+        var town = new DelegateHandler((_, _) => ValueTask.FromResult(new RouteResult("TownReady")));
+        var fresh = Client110AdvancedDungeonModule.Routes([new(townKey, town)], advancedStore: store,
+            clock: () => now.AddSeconds(1), itemTemplates: templates).Single(row => row.Key == townKey).Value;
+        foreach (var peer in peers)
+        {
+            await peer.Session.SubmitAsync(new SeedStateCommand(LocalDungeonState.Empty));
+            var sync = new WirePacket(TransportKind.Game, PacketDirection.ClientToServer, 1, 35, 3, false, [], []);
+            await fresh.HandleAsync(sync, peer, default);
+            await fresh.HandleAsync(sync with { Sequence = 4 }, peer, default);
+        }
+        await verifyParty(1, true);
     }
 
     internal static async Task AdvancedClearCardSkipAndAutoFreeCardEmitN261()

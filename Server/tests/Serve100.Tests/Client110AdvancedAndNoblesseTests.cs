@@ -111,6 +111,7 @@ public static partial class Client110AdvancedAndNoblesseTests
         yield return ("110CN advanced ordinary-channel party delegates C16/C42 through host, aligns 0xFF N29/N3 and preserves party on retreat", AdvancedOrdinaryChannelSharedHostEntryClampingAndWholePartyRetreat);
         yield return ("110CN GaeBolg direct move preserves the current floor when admission is rejected", GaeBolgDirectMovePreservesFloorOnRejectedAdmission);
         yield return ("110CN GaeBolg shared elevator commits all party members together", GaeBolgSharedElevatorCommitsAllMembersTogether);
+        yield return ("110CN GaeBolg shared clear stores all weekly rewards before combat projection", GaeBolgSharedClearBeforeProjection);
         yield return ("110CN GaeBolg shared final settlement and retreat return the whole party", GaeBolgSharedExitReturnsWholeParty);
         yield return ("110CN PacketCodec trims all 21 M1+M2 C2S zero padding and skips 13B stack headers",
             CodecTrimsAllM1AndM2C2SPadding);
@@ -146,6 +147,14 @@ public static partial class Client110AdvancedAndNoblesseTests
             Client110AdvancedClearCards.UnknownForestNormalDungeonId, Client110AdvancedClearCards.UnknownForestEvilDungeonId
         })
         {
+            foreach (ushort opcode in new ushort[] { 39, 117 })
+            {
+                yield return ($"110CN advanced last hit C{opcode} in {dungeon} keeps both clears after first reply loss",
+                    () => AdvancedPartyFlow((world, lead, mate) => PartyClearAcrossReset(world, lead, mate, dungeon, "disconnect", opcode)));
+                if (dungeon is Client110AdvancedClearCards.WhiteCloudValleyDungeonId or LocalDungeonCombatRules.GaeBolgF4DungeonId)
+                    yield return ($"110CN advanced last hit C{opcode} in {dungeon} waits for both writes before combat replies",
+                        () => AdvancedPartyFlow((world, lead, mate) => PartyClearAcrossReset(world, lead, mate, dungeon, "before", opcode)));
+            }
             yield return ($"110CN advanced party clear {dungeon} last member refusal rolls back all rewards before reset",
                 () => AdvancedPartyFlow((world, lead, mate) => PartyClearAcrossReset(world, lead, mate, dungeon, "before")));
             yield return ($"110CN advanced party clear {dungeon} lost commit reply preserves both rewards across reset",

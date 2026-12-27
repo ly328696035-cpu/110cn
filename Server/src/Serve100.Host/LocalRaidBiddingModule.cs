@@ -7,7 +7,7 @@ namespace Serve100.Host;
 public sealed class LocalRaidBiddingModule(LocalRaidRecruiting recruiting,LocalRaidRecruitDelivery delivery,
     LocalRaidBiddingCoordinator coordinator,TimeProvider? time=null)
 {
-    private sealed class Probe {public ushort Uid;public long Epoch,Next;public bool Blocked;}
+    private sealed class Probe {public LocalRaidBiddingClaimCursor? Recipient;public long Next;public bool Blocked;}
     private readonly ConditionalWeakTable<GameSession,Probe> _probes=new();
     private readonly TimeProvider _time=time??TimeProvider.System;
     public IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner)
@@ -27,9 +27,11 @@ public sealed class LocalRaidBiddingModule(LocalRaidRecruiting recruiting,LocalR
         {
             bool handleLegacyBid=packet.Class==1&&packet.Opcode==1901
                 &&(!context.Client110Bridge||context.ChannelId!=Client110BakalRaidPackets.ChannelId);
+            if(handleLegacyBid&&context.Client110Bridge)return await owner.BidAsync(packet,context,token);
+            bool enteringTown=context.Client110Bridge&&!TownReady(context.Session.Snapshot);
             var result=handleLegacyBid?await owner.BidAsync(packet,context,token)
                 :inner is null?new RouteResult("RaidBiddingOutsideRoute"):await inner.HandleAsync(packet,context,token);
-            await owner.ClaimAsync(packet,context,token);return result;
+            await owner.ClaimAsync(packet,context,enteringTown,token);return result;
         }
     }
     private async ValueTask<RouteResult> BidAsync(WirePacket packet,RouteContext context,CancellationToken token)
@@ -43,7 +45,22 @@ public sealed class LocalRaidBiddingModule(LocalRaidRecruiting recruiting,LocalR
             {
                 await Reply(LocalRaidBiddingPackets.BidRejected(18));return new("RaidBiddingDisplayPending");
             }
-            var result=await context.Session.SubmitAsync(new LocalRaidBiddingBidCommand(bid.KindRaw,bid.Price,packet.Sequence),token);
+            if(context.Client110Bridge)
+            {
+                // A previous empty poll predates an overbid. Settle the current character's credits before testing funds.
+                if(!await CollectAsync(packet,context,token))
+                {
+                    await Reply(LocalRaidBiddingPackets.BidRejected(18));return new("RaidBiddingClaimFailed");
+                }
+                if(!recruiting.TryGetIdentity(context.Session.Id,out var current)||current!=identity
+                    ||recruiting.BiddingFor(current) is not {} active||active.RaidId!=shown.RaidId||active.CurrentLot!=shown.CurrentLot
+                    ||!delivery.HasSentBiddingLot(current,active))
+                {
+                    await Reply(LocalRaidBiddingPackets.BidRejected(18));return new("RaidBiddingDisplayPending");
+                }
+            }
+            var result=await context.Session.SubmitAsync(new LocalRaidBiddingBidCommand(bid.KindRaw,bid.Price,packet.Sequence)
+                {ExpectedPlayer=context.Client110Bridge?identity:null},token);
             var outcome=result.Outcome as LocalRaidBiddingPlayerOutcome??throw new ProtocolException("Missing actual raid auction outcome");
             if(outcome.Reservation is {} reservation)await coordinator.FlushAsync(reservation,CancellationToken.None);
             if(outcome.Result==LocalRaidBiddingPlayerStatus.Accepted)
@@ -66,33 +83,66 @@ public sealed class LocalRaidBiddingModule(LocalRaidRecruiting recruiting,LocalR
         finally{gate.Release();}
         ValueTask Reply(byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,1901,packet.Sequence,body),token);
     }
-    private async ValueTask ClaimAsync(WirePacket packet,RouteContext context,CancellationToken token)
+    private static bool TownReady(SessionSnapshot snapshot)=>snapshot.Get<LocalAccountSnapshot>() is {Selected:not null,Phase:LocalEntryPhase.TownReady}
+        &&snapshot.Get<LocalChannelState>() is {Ready:true}
+        &&snapshot.Get<LocalDungeonState>() is not {Phase:LocalDungeonPhase.Loading or LocalDungeonPhase.Ready};
+
+    private async ValueTask ClaimAsync(WirePacket packet,RouteContext context,bool enteringTown,CancellationToken token)
     {
-        var account=context.Session.Snapshot.Get<LocalAccountSnapshot>();
-        if(account?.Selected is not {} selected||account.Phase!=LocalEntryPhase.TownReady
-            ||context.Session.Snapshot.Get<LocalChannelState>() is not {Ready:true}
-            ||context.Session.Snapshot.Get<LocalDungeonState>() is {Phase:LocalDungeonPhase.Loading or LocalDungeonPhase.Ready})return;
-        var probe=_probes.GetValue(context.Session,static _=>new());long now=_time.GetUtcNow().ToUnixTimeMilliseconds();
-        if(probe.Uid==selected.Id&&probe.Epoch==account.Epoch&&now<probe.Next)return;
+        var snapshot=context.Session.Snapshot;
+        if(!TownReady(snapshot))return;
+        if(!enteringTown&&_probes.TryGetValue(context.Session,out var probe)
+            &&probe.Recipient?.Matches(snapshot.Get<LocalAccountSnapshot>()!,snapshot.Get<LocalChannelState>()!)==true
+            &&_time.GetUtcNow().ToUnixTimeMilliseconds()<probe.Next)return;
         var gate=LocalRevivalModule.ProjectionGate(context.Session);await gate.WaitAsync(token);
-        try
-        {
-            if(probe.Uid!=selected.Id||probe.Epoch!=account.Epoch)probe.Blocked=false;
-            probe.Uid=selected.Id;probe.Epoch=account.Epoch;probe.Next=checked(now+1000);
-            var result=await context.Session.SubmitAsync(new LocalRaidBiddingClaimNextCommand(),token);
-            var claim=result.Outcome as LocalRaidBiddingPlayerOutcome??throw new ProtocolException("Missing actual auction entitlement claim outcome");
-            if(claim.Result==LocalRaidBiddingPlayerStatus.Claimed)
-            {
-                await ProjectAssetsAsync(claim.Assets!,claim.Account.Selected,context,packet.Sequence,token);
-                probe.Blocked=false;delivery.Publish();
-            }
-            else if(claim.Result==LocalRaidBiddingPlayerStatus.CapacityBlocked&&!probe.Blocked)
-            {
-                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalServerNoticePackets.Opcode,packet.Sequence,
-                    LocalServerNoticePackets.Announcement("竞拍拍品或金币权益已保留，请整理背包或腾出金币容量后领取。")),token);probe.Blocked=true;
-            }
-        }
+        try{await CollectAsync(packet,context,token);}
         finally{gate.Release();}
+    }
+
+    // Called under the existing projection gate. Each credit keeps its own durable asset receipt.
+    private async ValueTask<bool> CollectAsync(WirePacket packet,RouteContext context,CancellationToken token)
+    {
+        var snapshot=context.Session.Snapshot;
+        if(!TownReady(snapshot))return false;
+        var account=snapshot.Get<LocalAccountSnapshot>()!;
+        var channel=snapshot.Get<LocalChannelState>()!;
+        var probe=_probes.GetValue(context.Session,static _=>new());
+        if(probe.Recipient?.Matches(account,channel)!=true)probe.Blocked=false;
+        var recipient=new LocalRaidBiddingClaimCursor(context.Session.Id,account.Epoch,account.Selected!.Id,channel.SelectionGeneration,null);
+        probe.Recipient=recipient;probe.Next=0;
+        var scan=context.Client110Bridge?recipient:null;
+        LocalRaidBiddingPlayerOutcome? last=null;
+        bool blocked=false;
+        LocalRaidBiddingPlayerStatus status;
+        do
+        {
+            var result=await context.Session.SubmitAsync(new LocalRaidBiddingClaimNextCommand{Scan=scan},token);
+            var claim=result.Outcome as LocalRaidBiddingPlayerOutcome??throw new ProtocolException("Missing actual auction entitlement claim outcome");
+            status=claim.Result;
+            if(status==LocalRaidBiddingPlayerStatus.Claimed)last=claim;
+            blocked|=claim.SkippedCapacity||status==LocalRaidBiddingPlayerStatus.CapacityBlocked;
+            scan=context.Client110Bridge?claim.Cursor:null;
+        }
+        while(scan?.After is not null&&status is LocalRaidBiddingPlayerStatus.Claimed or LocalRaidBiddingPlayerStatus.CapacityBlocked);
+        snapshot=context.Session.Snapshot;
+        if(!TownReady(snapshot)||!recipient.Matches(snapshot.Get<LocalAccountSnapshot>()!,snapshot.Get<LocalChannelState>()!))return false;
+        if(last is not null)
+        {
+            await ProjectAssetsAsync(last.Assets!,last.Account.Selected,context,packet.Sequence,token);
+            delivery.Publish();
+        }
+        if(blocked&&!probe.Blocked)
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalServerNoticePackets.Opcode,packet.Sequence,
+                LocalServerNoticePackets.Announcement("竞拍拍品或金币权益已保留，请整理背包或腾出金币容量后领取。")),token);
+        probe.Blocked=blocked;
+        if(context.Client110Bridge&&status is not (LocalRaidBiddingPlayerStatus.Claimed or LocalRaidBiddingPlayerStatus.None
+            or LocalRaidBiddingPlayerStatus.CapacityBlocked))
+        {
+            await context.RecordResultAsync("RaidBiddingClaim"+status,null);
+            return false;
+        }
+        probe.Next=checked(_time.GetUtcNow().ToUnixTimeMilliseconds()+1000);
+        return true;
     }
 
     private static async ValueTask ProjectAssetsAsync(LocalAssetsSnapshot assets,LocalCharacter? selected,RouteContext context,ushort sequence,CancellationToken token)

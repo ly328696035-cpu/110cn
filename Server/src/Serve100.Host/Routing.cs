@@ -9,6 +9,7 @@ public sealed record RouteContext(GameSession Session, Func<byte[], Cancellation
     Func<string,string?,ValueTask> RecordResultAsync)
 {
     internal Client110ClearProjector? ProjectPartyClear {get;init;}
+    internal (RouteContext Sender, Func<ValueTask> Reserve)? AdvancedCombat {get;init;}
     internal LocalQuestTicketDto? ItemAction {get;init;}
     internal Guid? PreBakalLivePeerRevivalRun {get;init;}
     internal System.Collections.Immutable.ImmutableArray<LocalDungeonMonster> Client110RoomMonsters {get;init;}=[];

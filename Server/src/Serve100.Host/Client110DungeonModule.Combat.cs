@@ -331,7 +331,9 @@ public static partial class Client110DungeonModule
             && !widePassive
             && !outcome.Drops.IsDefaultOrEmpty)
         {
-            Client110AvatarAutoPickup.ScheduleAfterDrops(autoPickupLiveContext ?? context, outcome.Run, outcome.Account.Selected);
+            // A delayed pickup must never carry a previous combat request's clear callback.
+            var live = autoPickupLiveContext ?? context;
+            Client110AvatarAutoPickup.ScheduleAfterDrops(live.AdvancedCombat?.Sender ?? live, outcome.Run, outcome.Account.Selected);
         }
 
         if (outcome.Result == LocalDungeonCombatStatus.Accepted

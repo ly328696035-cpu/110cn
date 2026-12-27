@@ -1,6 +1,8 @@
 using System.Collections.Immutable;
 using Serve100.Game;
+using Serve100.Host;
 using Serve100.Infrastructure.Storage;
+using Serve100.Protocol;
 
 namespace Serve100.Tests;
 
@@ -38,6 +40,145 @@ internal static partial class MySqlRaidTests
     private static LocalRaidBiddingIntent BiddingIntent(LocalRaidBiddingAuction auction,LocalAccountSnapshot account,byte kind,uint price,ushort sequence)
         =>new(auction.RaidId,auction.CurrentLot,auction.Revision,account.Account,account.Selected!.Id,kind,price,
             account.OwnerGuid,account.Epoch,1,sequence,sequence);
+    private sealed record BridgeSeed(ImmutableArray<IModuleState> StateChanges):SessionCommand,IModuleOutcome
+    {public string Status=>"Seed";}
+    private sealed class BridgeActor:ICommandExecutor
+    {
+        public ICommandExecutor Executor=null!;
+        public int ClaimCalls;
+        public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
+        {
+            if(command is BridgeSeed seed)return ValueTask.FromResult(new CommandEffect("Seed",seed));
+            if(command is LocalRaidBiddingClaimNextCommand)ClaimCalls++;
+            return Executor.ExecuteAsync(command,context,token);
+        }
+    }
+    private sealed class BiddingScene(LocalRaidSharedAdmissionRequest request,TimeProvider time):
+        ILocalRaidLobbyCatalog,ILocalRaidSharedRuntimeServices,IConnectionLifecycle,IFrameHandler
+    {
+        public ImmutableArray<LocalRaidLobbyDefinition> Lobbies=>[request.Lobby];
+        public LocalRaidLobbyDefinition? Get(byte type)=>type==request.Lobby.RaidType?request.Lobby:null;
+        public TimeProvider Time=>time;
+        public StageProgram GetProgram(byte type)=>request.Program;
+        public LocalRaidDungeonDefinition GetDungeon(byte type,byte stage,uint dungeon)=>throw new NotSupportedException();
+        public bool Supports(LocalRaidSharedRuntimeEventKind kind,StageProgram program,LocalRaidDungeonDefinition? dungeon)=>false;
+        public LocalRaidMechanicsPlanner CreatePlanner(LocalRaidSharedPlanningContext context)=>throw new NotSupportedException();
+        public ImmutableArray<StageOwnerFact> Facts(LocalRaidSharedPlanningContext context)=>throw new NotSupportedException();
+        public bool Consumes(StageRuntimeRequest request)=>false;
+        public LocalRaidSharedSourceMaterialization MaterializeExternal(LocalRaidSharedPlanningContext context,StageExecutionPlan plan,
+            LocalRaidMechanicsSnapshot mechanics)=>throw new NotSupportedException();
+        public long? NextDue(LocalRaidSharedRuntime runtime)=>null;
+        public ValueTask OpenedAsync(TransportKind transport,RouteContext context,CancellationToken token)=>ValueTask.CompletedTask;
+        public ValueTask ClosedAsync(TransportKind transport,GameSession session)=>ValueTask.CompletedTask;
+        public ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+            =>ValueTask.FromResult(new RouteResult("Town"));
+    }
+    private enum BridgeCase { Rebid,Town,Rollback,Capacity }
+    private static async Task BiddingBridge110(BridgeCase scenario)
+    {
+        bool rebid=scenario==BridgeCase.Rebid;
+        var actor=new BridgeActor();
+        await using var f=await Fixture.Create(2,client110Raid:7,executor:actor);
+        var s=await BiddingSetup(f);
+        LocalRaidBiddingAuction auction;
+        using(var created=await s.Store.PrepareRaidBiddingCreationAsync(s.Creation,default))
+        {created.Commit();auction=created.Auction;}
+        s.Clock.Now=auction.DueAt;
+        using(var started=await s.Store.PrepareRaidBiddingAdvanceAsync(auction,default))
+        {started.Commit();auction=started.Auction;}
+        var alice=await BiddingMember(f,s.Store,0);var bob=await BiddingMember(f,s.Store,1);
+        using(var bid=await s.Store.PrepareRaidBiddingBidAsync(alice.Account,alice.Assets,auction,BiddingIntent(auction,alice.Account,1,25000,10),default))
+        {bid.Commit();alice=(bid.ProposedAccount,bid.ProposedAssets);auction=bid.Transition.After;}
+        var member=f.Request.Members[0];var session=member.Identity.Session;
+        var scene=new BiddingScene(f.Request,s.Clock);
+        await using var players=new LocalPlayerConnections(4);
+        await using var raids=new LocalRaidRecruiting(scene,players,4,8,scene);
+        await using var delivery=new LocalRaidRecruitDelivery(players,raids,scene);
+        await using var coordinator=new LocalRaidBiddingCoordinator(raids,s.Store,4,s.Clock);
+        actor.Executor=new LocalRaidBiddingExecutor(s.Store,s.Store,s.Store,raids,coordinator,new Idle());
+        await session.SubmitAsync(new BridgeSeed([alice.Account,alice.Assets,member.Channel,LocalDungeonState.Empty]));
+        players.Register(session);
+        players.Admit(players.BindAuthenticated(session,TransportKind.Game,alice.Account.Account,76,
+            (_,_,_)=>ValueTask.CompletedTask,()=>{}));
+        var sent=new List<WirePacket>();
+        var context=new RouteContext(session,(raw,_)=>{
+            sent.Add(PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient));
+            return ValueTask.CompletedTask;},(_,_)=>ValueTask.CompletedTask){Players=players,Client110Bridge=true,ChannelId=76};
+        var module=new LocalRaidBiddingModule(raids,delivery,coordinator,s.Clock);
+        var routes=module.Routes(delivery.Routes([new(new(TransportKind.Game,PacketDirection.ClientToServer,1,120),scene)]))
+            .ToDictionary(pair=>pair.Key.Opcode,pair=>pair.Value);
+        ValueTask<RouteResult> Send(ushort opcode,ushort sequence,byte[] body)=>routes[opcode].HandleAsync(
+            new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode,sequence,false,body,[]),context,default);
+        if(rebid)
+        {
+            await Send(120,11,[]);await Send(120,12,[]);
+            Check.Equal(1,actor.ClaimCalls);
+        }
+        using(var bid=await s.Store.PrepareRaidBiddingBidAsync(bob.Account,bob.Assets,auction,BiddingIntent(auction,bob.Account,1,35000,13),default))
+        {bid.Commit();auction=bid.Transition.After;}
+        if(rebid)
+        {
+            await coordinator.ObserveCommittedCompletionAsync(auction.RaidId);delivery.Publish();
+            Check.True(players.TryGetIdentity(session,out var identity));
+            using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            while(!delivery.HasSentBiddingLot(identity,auction))await Task.Delay(1,deadline.Token);
+            byte[] offer=new PacketWriter(5).U8(1).U32(45000).Bytes();
+            Check.Equal("RaidBiddingAccepted",(await Send(1901,14,offer)).Outcome);
+            Check.Equal("RaidBiddingAccepted",(await Send(1901,14,offer)).Outcome);
+            Check.Equal(45000u,(await s.Store.ReadRaidBiddingAsync(auction.RaidId,default))!.Current.HighestPrice);
+        }
+        else
+        {
+            s.Clock.Now=auction.DueAt;
+            using(var settle=await s.Store.PrepareRaidBiddingAdvanceAsync(auction,default))settle.Commit();
+            Check.Equal(2,(await s.Store.ReadRaidBiddingCreditsPageAsync(alice.Account,null,default)).Length);
+            if(scenario==BridgeCase.Capacity)
+            {
+                async Task Balance(long gold)
+                {
+                    var account=session.Snapshot.Get<LocalAccountSnapshot>()!;
+                    var stock=session.Snapshot.Get<LocalAssetsSnapshot>()!;
+                    using var change=await s.Store.PrepareGameplayChangeAsync(account,stock,account.Selected!,
+                        LocalAssetMutations.PlanChange(account,stock,[],[],new(Gold:gold-stock.Gold)),default);
+                    change.Commit();
+                    await session.SubmitAsync(new BridgeSeed([change.ProposedAccount,change.ProposedAssets]));
+                }
+                await Balance(uint.MaxValue-25000L);
+                await Send(120,13,[]);
+                Check.Equal((long)uint.MaxValue,session.Snapshot.Get<LocalAssetsSnapshot>()!.Gold);
+                var pending=await s.Store.ReadRaidBiddingCreditsPageAsync(session.Snapshot.Get<LocalAccountSnapshot>()!,null,default);
+                Check.Equal(LocalRaidBiddingCreditKind.Dividend,pending.Single().Kind);
+                Check.Equal(1,sent.Count(packet=>packet.Opcode==LocalServerNoticePackets.Opcode));
+                Check.Equal(1,sent.Count(packet=>packet.Class==0&&packet.Opcode==13));
+                sent.Clear();
+                await Balance(50000);
+                s.Clock.Now=s.Clock.Now.AddSeconds(1);
+            }
+            if(scenario==BridgeCase.Rollback)
+            {
+                f.Sql("CREATE TRIGGER fail_ozma_credit BEFORE UPDATE ON local_raid_bidding_credits FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='rollback pending credit'");
+                try{await Check.ThrowsAsync<LocalEntryPersistenceException>(async()=>{await Send(120,13,[]);});}
+                finally{f.Sql("DROP TRIGGER fail_ozma_credit");}
+                Check.Equal(25000L,(await s.Store.ReadAssetsAsync(alice.Account,default)).Gold);
+                Check.Equal(2,(await s.Store.ReadRaidBiddingCreditsPageAsync(alice.Account,null,default)).Length);
+                Check.Equal(0,sent.Count);
+            }
+            await Send(120,14,[]);
+            Check.Equal(85000L,session.Snapshot.Get<LocalAssetsSnapshot>()!.Gold);
+            int probes=actor.ClaimCalls;
+            await Send(120,15,[]);
+            Check.Equal(probes,actor.ClaimCalls);
+            await session.SubmitAsync(new BridgeSeed([member.Channel with {SelectionGeneration=2}]));
+            await Send(120,16,[]);
+            Check.Equal(probes+1,actor.ClaimCalls);
+            Check.Equal(1,sent.Count(packet=>packet.Class==0&&packet.Opcode==13));
+        }
+        var current=session.Snapshot.Get<LocalAccountSnapshot>()!;
+        Check.Equal(rebid?5000L:85000L,session.Snapshot.Get<LocalAssetsSnapshot>()!.Gold);
+        Check.Equal(rebid?5000L:85000L,(await s.Store.ReadAssetsAsync(current,default)).Gold);
+        Check.True(!await s.Store.HasPendingRaidBiddingCreditAsync(current,default));
+        Check.True(sent.Any(packet=>packet.Class==0&&packet.Opcode==13));
+    }
     private static async Task BiddingEscrow()
     {
         await using var f=await Fixture.Create(2);var s=await BiddingSetup(f);

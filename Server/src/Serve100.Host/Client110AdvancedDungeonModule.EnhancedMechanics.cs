@@ -480,7 +480,7 @@ public static partial class Client110AdvancedDungeonModule
     // 6. 五个原生翻牌副本在通关面板或实际退图之前按本局登记周次数，物品由 N35 / C71 发放。
     // -------------------------------------------------------------------------
 
-    private static async ValueTask<bool> ConfirmCardClearAsync(
+    private static async ValueTask<bool> ReserveCardClearAsync(
         LocalDungeonState run, MeisterScope scope, RouteContext sender, RuntimeState runtime, CancellationToken token)
     {
         var state = scope.State;
@@ -509,9 +509,16 @@ public static partial class Client110AdvancedDungeonModule
                     run.Definition!.Id, run.RunId), token);
         }
 
+        return true;
+    }
+
+    // A failed first combat write must leave the end panel available to a replay.
+    private static bool TryFinalizeCardClear(MeisterScope scope, Guid runId)
+    {
+        var state = scope.State;
         lock (state.SyncRoot)
         {
-            if (state.CardClear is not { Confirmed: false } pending || pending.Run != run.RunId) return false;
+            if (state.CardClear is not { Confirmed: false } pending || pending.Run != runId) return false;
             state.CardClear = (pending.Run, pending.At, true);
             return true;
         }

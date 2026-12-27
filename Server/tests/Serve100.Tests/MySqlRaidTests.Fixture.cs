@@ -23,6 +23,10 @@ internal static partial class MySqlRaidTests
             yield return("110CN A02 MySQL quest16001 needs five eligible Siroco settlements per phase",()=>Client110Action(pvf,16001));
         }
         yield return("Siroco quest8746 MySQL Loading accept and durable two-stage settlements daily claim",SirocoQuest);
+        yield return("110CN B05 MySQL Ozma auction C1901 spends a pending refund before rebidding",()=>BiddingBridge110(BridgeCase.Rebid));
+        yield return("110CN B05 MySQL Ozma auction one town frame claims refund and dividend",()=>BiddingBridge110(BridgeCase.Town));
+        yield return("110CN B05 MySQL Ozma auction selection change and SQL rollback preserve credits",()=>BiddingBridge110(BridgeCase.Rollback));
+        yield return("110CN B05 MySQL Ozma auction wallet capacity retains only the unpaid dividend",()=>BiddingBridge110(BridgeCase.Capacity));
         yield return("MySQL raid bidding escrow refunds settlement and permanent claim are one atomic transaction",BiddingEscrow);
         yield return("MySQL raid bidding uncertain bid resolves original intention and survives writer restart",BiddingUnknown);
         yield return("MySQL raid bidding frozen lots and final all-member completion commit together",BiddingAtomicCreation);
@@ -96,7 +100,7 @@ internal static partial class MySqlRaidTests
         private readonly List<GameSession> _sessions=[];
         public static LocalItemTemplate Ticket=>new(501,LocalItemKind.Stackable,57,104,ushort.MaxValue,100,0,1,1,new('C',64));
         public static async Task<Fixture> Create(int count,Func<StageProgram,ILocalRaidSourceRewardCatalog>? rewardFactory=null,bool weeklyTicket=false,bool twoStages=false,
-            Client110ChnWeeklyMissionCatalogData? weekly=null,byte? client110Raid=null,SourceRoster? roster=null)
+            Client110ChnWeeklyMissionCatalogData? weekly=null,byte? client110Raid=null,SourceRoster? roster=null,ICommandExecutor? executor=null)
         {
             var started=weeklyTicket||roster is not null?DateTimeOffset.UtcNow:new DateTimeOffset(2026,11,13,0,0,0,TimeSpan.Zero);
             var database=await MySqlTestDatabase.CreateAsync();
@@ -111,7 +115,7 @@ internal static partial class MySqlRaidTests
             if(roster is not null)lobby=roster.Lobby;
             for(int index=1;index<=count;index++)
             {
-                var session=new GameSession(8,new Idle());sessions.Add(session);LocalAccountSnapshot account;
+                var session=new GameSession(8,executor??new Idle());sessions.Add(session);LocalAccountSnapshot account;
                 using(var login=await store.PrepareLoginAsync(session.Id,"cloud:"+index,default)){login.Commit();account=login.Proposed;}
                 using(var list=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.CharacterList},false,default)){list.Commit();account=list.Proposed;}
                 var profile=new LocalGameplayProfile([],new(0,0,0,1,156,156,0,100,100),LocalQuestState.Empty with {Cleared=LocalQuestState.Empty.Cleared.Add(lobby.RequiredQuest,1)},true);
