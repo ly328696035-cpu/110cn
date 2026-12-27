@@ -26,7 +26,9 @@ public sealed class LocalGuildDungeonModule(LocalPartyDungeonCoordinator coordin
             if(identity is null||run is null||run.GuildParty?.Matches(run)!=true&&!LocalOperationHopeAdmission.IsSharedCombatRun(run))return;
             var commands=new List<SessionCommand>();
             long now=Stopwatch.GetTimestamp();
-            if(run.Death is not null&&!run.DungeonCleared&&cohort.Roster.Members.All(m=>
+            if(cohort.Roster.Leader==context.Session.Id&&_coordinator.RejoinExpired(cohort))
+                commands.Add(new LocalSpecialPartyExpiryCommand(run.RunId));
+            else if(run.Death is not null&&!run.DungeonCleared&&cohort.Roster.Members.All(m=>
                 m.Identity.Session.Snapshot.Get<LocalDungeonState>() is {Phase:LocalDungeonPhase.Ready,Death:not null} memberRun
                 &&memberRun.RunId==run.RunId&&LocalRevivalRules.Due(memberRun,now,Stopwatch.Frequency)))
                 commands.Add(new LocalDeathExpiryCommand(run.RunId,run.DeathCycle));
@@ -38,7 +40,7 @@ public sealed class LocalGuildDungeonModule(LocalPartyDungeonCoordinator coordin
             }
             foreach(var command in commands)
             {
-                var returnAssetsBefore=context.Client110Bridge&&command is LocalDeathExpiryCommand
+                var returnAssetsBefore=context.Client110Bridge&&command is LocalDeathExpiryCommand or LocalSpecialPartyExpiryCommand
                     ?cohort.Roster.Members.ToDictionary(m=>m.Identity.Session.Id,
                         m=>m.Identity.Session.Snapshot.Get<LocalAssetsSnapshot>())
                     :null;

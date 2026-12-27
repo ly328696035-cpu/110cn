@@ -351,7 +351,7 @@ internal static partial class PetEvolutionPersistenceTests
         if (Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is { Length: > 0 } pvf &&
             Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is { Length: > 0 } profile)
         {
-            yield return ("110CN C338 title imprint MySQL verifies both titles, materials, rollback and stale requests",
+            yield return ("110CN C338 title imprint MySQL verifies six title conversions, unsealing, materials, rollback and stale requests",
                 () => TitleImprint(pvf, profile));
             yield return ("110CN C874 weighted pets MySQL 110CN actual pools rollback replay and cold restore",
                 () => WeightedCreature110(pvf, profile));

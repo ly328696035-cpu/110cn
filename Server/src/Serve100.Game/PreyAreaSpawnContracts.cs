@@ -13,6 +13,8 @@ public sealed class PreyAreaSpawnDefinition
     internal PreyAreaSpawnDefinition(StageProgram program,string identity,
         ImmutableDictionary<byte,ImmutableArray<PreyAreaDungeon>> dungeons,ImmutableDictionary<int,int> phase2)
     {Program=program;Identity=identity;Dungeons=dungeons;Phase2Areas=phase2;SourceIdentity=StageRuntimeKernel.SourceIdentity(program);}
+    // Ordinary 110CN has separate reopen and dispatch clocks. Guide uses its own single route.
+    internal bool DispatchesDefence {get;init;}
     internal StageProgram Program {get;}
     public string SourceIdentity {get;}
     public string Identity {get;}
@@ -35,7 +37,12 @@ public sealed class PreyAreaSpawnPolicy
         =>PreyAreaSpawnEngine.Policy(timestampFrequency,emptyAreaTypeRaw,maximumOperations);
 }
 public readonly record struct PreyAreaSpawnMoment(long Tick,long UnixSeconds);
-public sealed record PreyAreaSlot(int Dungeon,int TypeRaw);
+public sealed record PreyDefenceDispatch(int Tower,long Version);
+public sealed record PreyAreaSlot(int Dungeon,int TypeRaw)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public PreyDefenceDispatch? Dispatch {get;init;}
+}
 public sealed record PreyAreaReservation(int Dungeon,int TargetArea,long DueTick,int DeadlineUnixSeconds);
 public sealed record PreyAreaOperationReceipt(long ExpectedVersion,string InputIdentity);
 // Internal owner facts, never authentication or a fabricated party count.

@@ -227,7 +227,7 @@ public sealed class LocalBlackExileModule(LocalPartyWorld world,LocalExileCoordi
                                 else
                                     await LocalDungeonFlow.SendAsync(request with {Sequence=sequence},dungeon,capture,token);
                             }
-                            if(dungeon.Result==LocalDungeonStatus.Loaded&&dungeon.Run.BlackPurgatoryEntry is not null)
+                            if(dungeon.Result==LocalDungeonStatus.Loaded&&(dungeon.Run.BlackPurgatoryEntry is not null||status=="MemberReloaded"))
                             {
                                 // A retreat returns to town and native N29 rebuilds the room on
                                 // continuation. Restore committed removals after C37, without
@@ -242,8 +242,15 @@ public sealed class LocalBlackExileModule(LocalPartyWorld world,LocalExileCoordi
                                     foreach(ushort actor in dead)
                                         _=LocalDungeonCombatRules.ReadCommittedDeath(dungeon.Account,restoredAssets,run,room,actor);
                                     foreach(ushort actor in dead)
-                                        frames.Add(Frame(0,38,sequence,
-                                            capture.Client110Bridge?Client110DungeonPackets.DropsN38(actor):LocalDungeonPackets.DeathNotice(actor)));
+                                    {
+                                        var drops=status=="MemberReloaded"
+                                            ?run.GroundDrops.Values.Where(d=>d.MonsterActor==actor&&d.RoomX==room.X&&d.RoomY==room.Y)
+                                                .OrderBy(d=>d.SceneSlot).Select(Client110DungeonModule.WireDrop110).ToArray()
+                                            :[];
+                                        frames.Add(Frame(0,38,sequence,capture.Client110Bridge
+                                            ?drops.Length>0?Client110DungeonPackets.DropsN38(actor,drops,run.CharacterId):Client110DungeonPackets.DropsN38(actor)
+                                            :LocalDungeonPackets.DeathNotice(actor)));
+                                    }
                                 }
                             }
                             break;

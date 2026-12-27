@@ -87,7 +87,7 @@ public sealed class LocalExileCoordinator(LocalPartyWorld world,ILocalEntryStore
             if(command is LocalExileClockCommand tick&&state?.Challenge!=tick.Challenge)
                 return Reject(roster,state,"The Exile clock belongs to an old challenge");
             var mode=catalog.Get(roster!.Settings.SemiRaidMode);
-            if(mode is null||!LocalExileEntryRules.AllowsMemberCount(mode,roster.Members.Length))return Reject(roster,state,"Exile requires a qualified party count");
+            if(mode is null||!LocalExileEntryRules.AllowsMemberCount(mode,state?.Rejoin?.Members.Length??roster.Members.Length))return Reject(roster,state,"Exile requires a qualified party count");
             var participants=roster.Members.Select(m=>new Participant(m,reservations.Single(r=>r.Session==m.Identity.Session))).ToArray();
             foreach(var p in participants)
             {
@@ -98,6 +98,16 @@ public sealed class LocalExileCoordinator(LocalPartyWorld world,ILocalEntryStore
                 await entryStore.ValidateLocalCharacterAsync(p.Account,token);
             }
             bool leader=sender.Session.Id==roster.Leader;
+            if(state?.Rejoin is {} pause)
+            {
+                var observed=_clock.GetTimestamp();
+                if(_clock.GetUtcNow()>=pause.ExpiresAt||_clock.GetElapsedTime(state.StartedAtTimestamp,observed).TotalSeconds>=mode.Rules.PlayTimeSeconds
+                    ||mode.GetDungeon(state.Run.Definition!.Id) is not {} scene
+                    ||_clock.GetElapsedTime(state.DungeonStartedAtTimestamp,observed).TotalSeconds>=scene.TimeLimitSeconds
+                    ||leader&&command is LocalDungeonReturnCommand or LocalExileFailCommand or LocalDungeonSettlementExitCommand)
+                    return await EndReserved(reservations,owner,publication,state,participants,mode,"Closed",token);
+                return command is LocalExileClockCommand?new(true,"ClockIgnored",null,roster,state,[]):Reject(roster,state,"Waiting for the original Exile member");
+            }
             var actor=participants.Single(p=>p.Member.Identity==sender);
             if(command is LocalDungeonMoveCommand&&(!actor.Living||!leader&&participants.Single(p=>p.Member.Identity.Session.Id==roster.Leader).Living))
                 return Reject(roster,state,"A living member may move the party when its leader is down");
@@ -274,7 +284,7 @@ public sealed class LocalExileCoordinator(LocalPartyWorld world,ILocalEntryStore
                 var plans=new List<Planned>();
                 foreach(var p in participants)
                 {
-                    var account=p.Account!;var assets=await ReadAssets(p,token);var projected=Project(run,account,null);
+                    var account=p.Account!;var assets=await ReadAssets(p,token);var projected=state.WithAdmission(Project(run,account,null));
                     LocalPartyDungeonMemberCommit? commit=null;
                     if(!state.Admitted){var admission=LocalExileEntryRules.Plan(account,assets,state,mode,p.Member.Identity,now);commit=new(account,assets,admission.Character,admission.Assets);}
                     else LocalExileEntryRules.Require(account,assets,state,mode,p.Member.Identity);
@@ -291,6 +301,11 @@ public sealed class LocalExileCoordinator(LocalPartyWorld world,ILocalEntryStore
                 return await EndReserved(reservations,owner,publication,state,participants,mode,"LoadingExpired",token);
             if(participants.Any(p=>p.Run.RunId!=state.Run.RunId||p.Run.ExileEntry?.Matches(p.Run)!=true))return Reject(roster,state,"An Exile member projection lost its admitted source");
             bool loadedCommand=command is LocalDungeonLoadedCommand;
+            if(loadedCommand&&state.Run.Phase==LocalDungeonPhase.Ready&&actor.Run.ReceiptOwner!=Guid.Empty)
+            {
+                LocalExileEntryRules.Require(actor.Account!,await ReadAssets(actor,token),state,mode,sender);
+                return new(true,"MemberReloaded",null,roster,state,[new(sender,new LocalDungeonOutcome(LocalDungeonStatus.Loaded,actor.Account!,actor.Run))]);
+            }
             if(loadedCommand&&state.Run.Phase==LocalDungeonPhase.Loading)
             {
                 var loaded=state.Loaded.Add(sender.Session.Id);
@@ -520,6 +535,7 @@ public sealed class LocalExileCoordinator(LocalPartyWorld world,ILocalEntryStore
     }
     private static LocalDungeonState Project(LocalDungeonState run,LocalAccountSnapshot account,LocalDungeonState? personal)=>run with
     {Owner=account.OwnerGuid,Epoch=account.Epoch,CharacterId=account.Selected!.Id,RewardLevel=account.Selected.Level,
+        ReceiptOwner=personal?.RunId==run.RunId?personal.ReceiptOwner:Guid.Empty,ReceiptEpoch=personal?.RunId==run.RunId?personal.ReceiptEpoch:0,
         Death=personal?.Death,DeathCycle=personal?.DeathCycle??0,LastRevived=personal?.LastRevived??false};
     private static LocalChannelState Waiting(LocalChannelState channel,LocalExileModeDefinition mode)=>channel with
     {Position=new(mode.Rules.WaitingArea.Town,mode.Rules.WaitingArea.Area,mode.Rules.WaitingArea.X,mode.Rules.WaitingArea.Y,5),PendingPlacement=false};

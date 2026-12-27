@@ -29,12 +29,15 @@ internal sealed partial class MySqlStateStore:ILocalRaidPhaseQuestStore
                     JOIN JSON_TABLE(c.manifest,'$.Members[*]' COLUMNS (
                         member_num FOR ORDINALITY,
                         quest_flags INT UNSIGNED PATH '$.QuestFlags' NULL ON EMPTY ERROR ON ERROR
-                    )) AS m ON JSON_CONTAINS(c.manifest,JSON_OBJECT('Eligible',CAST('true' AS JSON),
+                    )) AS m ON JSON_CONTAINS(c.manifest,JSON_OBJECT(
                           'Member',JSON_OBJECT('Uid',CAST(@uid AS UNSIGNED),'Account',@account)),
                           CONCAT('$.Members[',m.member_num-1,']'))
+                      AND (JSON_CONTAINS(c.manifest,CAST('true' AS JSON),CONCAT('$.Members[',m.member_num-1,'].Eligible'))
+                           OR (a.raid_type=3 AND c.stage_index=0 AND m.quest_flags=@interceptors
+                               AND COALESCE(JSON_EXTRACT(c.manifest,'$.Mode'),0)=0))
                     WHERE a.account=@account AND a.character_id=@uid AND
                           ((a.raid_type=6 AND @siroco>0) OR (a.raid_type=7 AND @ozma>0)
-                           OR (a.raid_type=3 AND @prey>0 AND c.stage_index=1)
+                           OR (a.raid_type=3 AND @prey>0)
                            OR (a.raid_type=0 AND @anton>0 AND c.stage_index=1)
                            OR (a.raid_type=1 AND @luke>0 AND c.stage_index=1)
                            OR (a.raid_type=2 AND @fiendwar>0 AND c.stage_index=0))
@@ -56,6 +59,7 @@ internal sealed partial class MySqlStateStore:ILocalRaidPhaseQuestStore
             read.Parameters.AddWithValue("@luke",limits.GetValueOrDefault((byte)1));
             read.Parameters.AddWithValue("@fiendwar",limits.GetValueOrDefault((byte)2));
             read.Parameters.AddWithValue("@prey",limits.GetValueOrDefault((byte)3));
+            read.Parameters.AddWithValue("@interceptors",(ushort)LocalRaidQuestFlags.PreyInterceptors);
             read.Parameters.AddWithValue("@siroco",limits.GetValueOrDefault((byte)6));
             read.Parameters.AddWithValue("@ozma",limits.GetValueOrDefault((byte)7));
             var facts=ImmutableArray.CreateBuilder<LocalRaidQuestPhase>();

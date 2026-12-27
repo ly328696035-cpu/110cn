@@ -276,13 +276,28 @@ public sealed partial class LocalPartyDungeonHost(LocalPartyWorld world,LocalPar
         return new("LocalPartyDungeon"+result.Status,result.Reason);
     }
 
-    internal bool HasActiveCohort(Guid partyGeneration)=>coordinator.HasCohort(partyGeneration);
+    internal bool HasActiveCohort(Guid partyGeneration)=>coordinator.HasCohort(partyGeneration)||coordinator.WaitingForSpecialMember(partyGeneration);
+
+    internal async Task<LocalPartyChange?> SuspendSpecialAsync(RouteContext source,LocalPartyRejoinState resume,
+        DateTimeOffset expiresAt,CancellationToken token)
+    {
+        var change=await coordinator.SuspendSpecialAsync(source.Session,source.ChannelId,resume,expiresAt,token);
+        if(change?.Roster is {} remaining)
+        {
+            byte[] notice=Frame(0,488,0,LocalServerNoticePackets.Announcement("队员掉线，等待原角色归队，最多三分钟。副本计时继续，队长可提前撤退。"));
+            foreach(var member in remaining.Members)
+                if(Find(source,member.Identity) is {} peer)
+                    Queue(peer,[notice],()=>member.Identity.IsCurrent(false)&&coordinator.WaitingForSpecialMember(remaining.Generation));
+        }
+        return change;
+    }
 
     internal bool CanOfferRejoin(LocalPartyRoster roster,LocalPartyRejoinState? resume)
-        =>resume is not null&&coordinator.For(roster.Members[0].Identity) is {} cohort
+        =>resume?.Special==true?coordinator.CanOfferSpecial(roster,resume)
+            :resume is not null&&coordinator.For(roster.Members[0].Identity) is {} cohort
             &&cohort.Roster.Generation==roster.Generation&&resume.CanResume(cohort);
 
-    internal async ValueTask<(bool Accepted,string? Reason)> TryRejoinOrdinaryDungeonAsync(
+    internal async ValueTask<(bool Accepted,string? Reason)> TryRejoinDungeonAsync(
         LocalPartyIdentity rejoining,
         ushort partyId,
         Guid expectedGeneration,
@@ -298,8 +313,9 @@ public sealed partial class LocalPartyDungeonHost(LocalPartyWorld world,LocalPar
         await gate.WaitAsync(token);
         try
         {
-            var result=await coordinator.RejoinOrdinaryAsync(
-                rejoining,partyId,expectedGeneration,preferredSlot,resume,token);
+            var result=resume.Special
+                ?await coordinator.RejoinSpecialAsync(rejoining,partyId,expectedGeneration,preferredSlot,resume,token)
+                :await coordinator.RejoinOrdinaryAsync(rejoining,partyId,expectedGeneration,preferredSlot,resume,token);
             if(!result.Accepted||result.Roster is not {} afterRoster)
                 return (false,result.Reason);
 
@@ -346,7 +362,8 @@ public sealed partial class LocalPartyDungeonHost(LocalPartyWorld world,LocalPar
                 var synthetic=new WirePacket(TransportKind.Game,PacketDirection.ClientToServer,1,Client110PartyPackets.RejoinPartyOpcode,0,false,[],[]);
                 await SendClient110DungeonAsync(synthetic,resumed,capture,0,isRequester:false,partyChanged:true,afterRoster,source,token);
             }
-            Queue(source,rejoinFrames,()=>rejoining.IsCurrent(false)&&coordinator.For(rejoining)?.Run.RunId==resume.RunId);
+            Queue(source,rejoinFrames,()=>rejoining.IsCurrent(false)&&world.For(rejoining)?.Generation==expectedGeneration
+                &&rejoining.Session.Snapshot.Get<LocalDungeonState>()?.RunId==resume.RunId);
             return (true,null);
         }
         finally

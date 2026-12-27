@@ -27,6 +27,7 @@ public sealed record LocalRaidSharedParticipation(
 {
     public ImmutableDictionary<LocalRaidSharedClearKey,LocalRaidSharedClearEvidence> ClearEvidence {get;init;}
         =ImmutableDictionary<LocalRaidSharedClearKey,LocalRaidSharedClearEvidence>.Empty;
+    internal ImmutableDictionary<LocalRaidSharedClearKey,LocalPreyEncounter> PreyEncounters {get;init;}=[];
     internal bool RoxyKilled {get;init;}
     internal ImmutableHashSet<ushort> OzmaRestrictedEntrants {get;init;}=[];
     internal ImmutableHashSet<ushort> OzmaCoinPayers {get;init;}=[];
@@ -47,6 +48,11 @@ public sealed partial class LocalRaidRecruiting
         var count=before.Participation;
         var original=before.Runs.Values.ToDictionary(run=>run.RunId);
         var candidates=after.Runs.Values.ToDictionary(run=>run.RunId);
+        // Both deck boarding and direct admission publish here. Room changes and rejoins
+        // keep the same entered run even if the member vector changes later.
+        if(before.Stage.Scope is {RaidType:3,StageIndex:0}&&proposed is {Occupies:true}
+            &&(!original.TryGetValue(proposed.RunId,out var priorRun)||!priorRun.Entered))
+            count=LocalPreyQuestRules.ObserveEntry(count,after.Mechanics,proposed);
         var clearCandidates=proposed is null?candidates.Values.AsEnumerable():candidates.Values.Append(proposed);
         var cleared=clearCandidates.Where(run=>run.Cleared&&original.TryGetValue(run.RunId,out var old)&&!old.Cleared)
             .Select(run=>run.RunId).ToHashSet();

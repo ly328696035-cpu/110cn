@@ -12,7 +12,9 @@ internal static partial class MySqlRaidTests
             budgetPolicy:ResourceBudgetPolicy.Client110);
         var quests=new LocalQuestCatalog(provider);
         quests.Prepare([8919,8921,8923,8924,7004,7005]);
-        var stages=new LocalRaidStageCatalog(provider,new LocalRaidResourceCatalog(provider));
+        using var archive=File.OpenRead(pvf);
+        var stages=new LocalRaidStageCatalog(provider,new LocalRaidResourceCatalog(provider),
+            new(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(archive)),archive.Length));
         stages.Prepare();
         Check.True(stages.TryGetOrdinary(2,out var program));
         const ushort uid=10;
@@ -40,6 +42,8 @@ internal static partial class MySqlRaidTests
         foreach(int area in new[]{15,17})
             Check.Equal(LocalRaidQuestFlags.NoBaseWarning,Fiend(domain with {CapturedFacilities=[area]}));
 
+        Check.True(stages.TryGetOrdinary(3,out var ordinary));
+        PreyInterceptorTitle(ordinary,clear,quests.Get(8921)!,uid,now);
         var prey=clear with {Stage=stage with {Scope=scope with {RaidType=3,StageIndex=1,PhaseGeneration=2}}};
         var eligible=LocalRaidPhaseQuestRules.Conditions(prey,uid);
         Check.Equal(LocalRaidQuestFlags.NoGrandGarden|LocalRaidQuestFlags.Deathless,eligible);

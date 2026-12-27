@@ -7,6 +7,7 @@ namespace Serve100.Game;
 public sealed record LocalPartyDungeonCohort(LocalPartyRoster Roster,LocalDungeonState Run,
     ImmutableHashSet<Guid> Loaded,long RoomGeneration,long LoadingStarted)
 {
+    internal LocalSpecialPartyPause? Rejoin {get;init;}
     public LocalGuildPartyDungeonPendingEvent? PendingGuildEvent {get;init;}
 }
 

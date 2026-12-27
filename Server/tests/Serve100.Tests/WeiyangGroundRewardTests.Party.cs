@@ -13,6 +13,45 @@ internal static partial class WeiyangGroundRewardTests
     private static async Task TwoPlayerLobby()
     {
         await using var party=await LocalPartyDungeonCoordinatorTests.Fixture.Create(0);
+        await OpenWeiyangParty(party);
+    }
+
+    private static async Task SpecialRejoin()
+    {
+        await using var party=await LocalPartyDungeonCoordinatorTests.Fixture.Create(0);
+        await OpenWeiyangParty(party);
+        var store=party.Store;var leader=party.Players[0];
+        var dungeons=new Dungeon{Party=true,CommonCount=0};
+        var templates=new Templates();var towns=new ChannelTowns();var catalog=new ChannelNoDungeons();var quests=new EmptyQuests();
+        var coordinator=new LocalPartyDungeonCoordinator(party.World,store,store,store,towns,catalog,quests,peerReady:_=>true,
+            guildEventPlannerFactory:(writes,_)=>new LocalDungeonExecutor(store,towns,catalog,new FoundationExecutor(),writes,quests,true),
+            weiyang:new(dungeons,new Runtime(),new Odd(),templates));
+        var compass=new LocalItemAsset(Guid.NewGuid(),templates.Get(501)!,1,48,0,
+            new(0,0){WeiyangCompass=LocalWeiyangCompassPlanner.Generate(dungeons,501,_=>0).State},ImmutableArray.Create(new byte[119]),[]);
+        var saved=store.Accounts[leader.Account.Account];var assets=saved.Assets with {Items=[compass]};
+        store.Accounts[leader.Account.Account]=saved with {Assets=assets};
+        await leader.Publish(assets);
+        var body=new byte[18];body[13]=2;
+        var entry=await coordinator.ExecuteAsync(leader.Identity,new LocalWeiyangDungeonCommand(3,2,0,[..body]));
+        Check.True(entry.Accepted,entry.Reason??"Weiyang admission failed");
+        foreach(var player in party.Players)
+        {
+            var loaded=await coordinator.ExecuteAsync(player.Identity,new LocalDungeonLoadedCommand());
+            Check.True(loaded.Accepted,loaded.Reason??"Weiyang loading failed");
+        }
+        int commits=store.Commits;
+        var returned=await LocalPartyDungeonCoordinatorTests.SpecialRejoin(party.World,store,coordinator,party.Players,1,async()=>
+            Check.True(!(await coordinator.ExecuteAsync(leader.Identity,new LocalDungeonMoveCommand(1,0))).Accepted));
+        Check.Equal(commits,store.Commits);
+        Check.True(!store.Accounts[leader.Account.Account].Assets.Items.Any(i=>i.InstanceId==compass.InstanceId));
+        var moved=await coordinator.ExecuteAsync(leader.Identity,new LocalDungeonMoveCommand(1,0));
+        Check.True(moved.Accepted,moved.Reason??"Weiyang room progression failed");
+        LocalWeiyangEntryRules.RequireCommitted(returned.Account,returned.Session.Snapshot.Get<LocalAssetsSnapshot>()!,
+            returned.Session.Snapshot.Get<LocalDungeonState>()!);
+    }
+
+    private static async Task OpenWeiyangParty(LocalPartyDungeonCoordinatorTests.Fixture party)
+    {
         for(int id=1;id<=2;id++)
         {
             var player=await LocalPartyDungeonCoordinatorTests.Player.Create(id,party.Store,69);

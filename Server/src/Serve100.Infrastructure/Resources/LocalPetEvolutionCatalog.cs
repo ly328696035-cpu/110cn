@@ -25,34 +25,62 @@ public sealed class LocalPetEvolutionCatalog : ILocalPetEvolutionCatalog
         lock (_gate) return _imprints.GetValueOrDefault(ticketId);
     }
 
-    // C338 is separate from item-change tickets. Never expose these recipes through
-    // IsCandidate, where C507 or C874 would omit the second material.
+    // C338 names a specific title and voucher. C507/C874 cannot carry this contract.
     public LocalTitleImprintDefinition PrepareTitleImprint(uint ticketId)
     {
-        if (!_resources.BudgetPolicy.IsClient110 || ticketId is not (490712340 or 490714328))
-            throw new InvalidDataException("Unsupported 110CN title imprint ticket");
+        if (!_resources.BudgetPolicy.IsClient110)
+            throw new InvalidDataException("Title conversion requires 110CN");
         lock (_gate)
         {
             if (_imprints.TryGetValue(ticketId, out var cached)) return cached;
+            var (input, output) = ticketId switch
+            {
+                490707779 => (400330320u, 400330321u),
+                490707780 => (400330321u, 400330322u),
+                490707781 => (400330322u, 400330323u),
+                490712339 => (400330463u, 400330464u),
+                490712340 => (400330465u, 400330466u),
+                490714328 => (400330549u, 400330557u),
+                _ => throw new InvalidDataException("Unsupported 110CN title conversion ticket")
+            };
+            bool adventure = ticketId is 490707779 or 490707780 or 490707781;
+            bool rename = ticketId is 490712340 or 490714328;
             var script = new GiftResourceScript(_resources.Text(_resources.Resolve("stackable", ticketId)));
-            var (input, output) = ticketId == 490714328 ? (400330549u, 400330557u) : (400330465u, 400330466u);
+            // Only the B condition is a use cost. The separate need material block on
+            // 490712339 belongs to the NPC shop purchase, not to this exchange.
+            string[] fields = adventure
+                ? ["A condition item", "/A condition item", "result item", "/result item"]
+                : ["Inven Tab", "A condition item", "/A condition item", "B condition item", "result item", "/result item"];
+            var block = script.Fields.SkipWhile(x => x.Name != "upgrade limit cube info").Skip(1)
+                .TakeWhile(x => x.Name != "/upgrade limit cube info");
             if (script.Section("stackable type") != "`[upgrade limit cube]` 0"
                 || script.Section("action type") != "`[limited cube]`"
-                || GiftResourceScript.Integers(script.Section("Inven Tab")) is not [0, 0]
+                || script.Section("action usable place") != (adventure
+                    ? "`[village]`" : "`[seria room]` `[village]` `[dont use assult]`")
+                || !block.Select(x => x.Name).SequenceEqual(fields)
+                || !adventure && GiftResourceScript.Integers(script.Section("Inven Tab")) is not [0, 0]
                 || GiftResourceScript.Integers(script.Section("A condition item")) is not [var source, 1] || source != input
-                || GiftResourceScript.Integers(script.Section("B condition item")) is not [3037, 10]
+                || !adventure && GiftResourceScript.Integers(script.Section("B condition item")) is not [3037, 10]
                 || GiftResourceScript.Integers(script.Section("result item")) is not [var result, 1, 100] || result != output)
-                throw new InvalidDataException("Title imprint recipe differs from the verified exchange");
+                throw new InvalidDataException("Title conversion recipe differs from the verified exchange");
             var targetScript = new GiftResourceScript(_resources.Text(_resources.Resolve("equipment", output)));
-            if (targetScript.Section("replace item name type") != "`equipped set to my name`"
+            if (targetScript.Section("replace item name type") != (rename ? "`equipped set to my name`" : "")
+                || targetScript.Section("attach type") != "`[trade]`"
                 || GetEquipmentTemplate(ticketId) is not { Kind: LocalItemKind.Stackable, FirstBagSlot: 65 } ticket
                 || GetEquipmentTemplate(input) is not { Kind: LocalItemKind.Equipment, WornSlot: 13, WornSlotIsNative: true } title
                 || GetEquipmentTemplate(output) is not { } upgraded
                 || (title with { TemplateId = output, ResourceHash = upgraded.ResourceHash }) != upgraded)
-                throw new InvalidDataException("Title imprint output is not equivalent to the input title");
-            return _imprints[ticketId] = new(ticket, title, upgraded, 3037, 10);
+                throw new InvalidDataException("Title conversion output is incompatible with the selected title");
+            // A gift keeps InitialSealed on its frozen template even after wear has
+            // cleared the seal on the instance. Compare both exact acquisition forms.
+            var path = _resources.Resolve("equipment", input);
+            var gift = LocalPvfGiftItemTemplates.Parse(input, true, _resources.Text(path), _resources.Hash(path));
+            if (gift != (ticketId == 490712339 ? title with { InitialSealed = true, PvfGiftItem = true } : title))
+                throw new InvalidDataException("Title conversion source has an unexpected acquisition contract");
+            return _imprints[ticketId] = new(ticket, title, upgraded, adventure ? null : new(3037, 10), gift, VillageOnly: adventure);
         }
     }
+
     public LocalItemTemplate? GetEquipmentTemplate(uint id)
     {
         lock (_gate)

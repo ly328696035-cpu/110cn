@@ -57,7 +57,7 @@ public static class LocalWeiyangAltarRules
         try{body=Convert.FromBase64String(input.Body);}
         catch(FormatException error){throw new InvalidDataException("Weiyang altar death receipt body is malformed",error);}
         if(input.Source!=LocalDungeonCombatRules.Source||input.Version!=LocalDungeonCombatRules.Version||input.Class!=1||input.Opcode!=39
-            ||input.Account!=observation.Account||input.OwnerGuid!=run.Owner||input.Epoch!=run.Epoch||input.Character!=run.CharacterId
+            ||input.Account!=observation.Account||input.OwnerGuid!=run.FactOwner||input.Epoch!=run.FactEpoch||input.Character!=run.CharacterId
             ||input.RunId!=run.RunId||input.Dungeon!=run.Definition!.Id||input.MazeIndex!=run.Definition.MazeIndex
             ||input.RoomX!=room.X||input.RoomY!=room.Y||input.MapId!=room.MapId||!input.Maps.SequenceEqual(LocalDungeonCombatRules.RoomMaps(room))
             ||input.Actor!=actor||input.Code!=monster.Code||input.Level!=monster.Level||input.Type!=monster.Type||input.BlocksRoom!=monster.BlocksRoom
@@ -105,7 +105,7 @@ public static class LocalWeiyangAltarRules
     }
     private static LocalWeiyangAltarObservation Build(string account,LocalDungeonState run,LocalDungeonRoom room,ushort actor,
         LocalDungeonMonster monster,LocalWeiyangRunSpawn allocation,string body)
-        =>new(LocalDungeonCombatRules.Source,Policy,account,run.Owner,run.Epoch,run.CharacterId,run.RunId,run.Definition!.Id,
+        =>new(LocalDungeonCombatRules.Source,Policy,account,run.FactOwner,run.FactEpoch,run.CharacterId,run.RunId,run.Definition!.Id,
             run.Definition.MazeIndex,room.X,room.Y,room.MapId,run.WeiyangEntry!.RunPlan.Hash,actor,monster.Code,monster.Level,
             allocation.RoomIndex,allocation.EventPositionIndex,allocation.EventPosition,run.WeiyangEntry.RunPlan.Resources.Dungeon.Source,body);
 }

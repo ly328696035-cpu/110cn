@@ -28,6 +28,13 @@ public sealed record LocalExileState(Guid Challenge,ushort Mode,LocalExilePhase 
     LocalDungeonState Run,ImmutableHashSet<uint> ClearedDungeons,ImmutableDictionary<uint,LocalDungeonState> Runs,
     long StartedAtTimestamp,string SourceHash)
 {
+    // A challenge can span multiple dungeon runs. Retained clear proofs and new deaths
+    // both belong to the original admission, never to the canonical scene's first owner.
+    internal LocalDungeonState WithAdmission(LocalDungeonState run)
+        =>AdmissionOwners.TryGetValue(run.CharacterId,out var admission)
+            ?run with {ReceiptOwner=admission.Owner,ReceiptEpoch=admission.Epoch}:run with {ReceiptOwner=Guid.Empty,ReceiptEpoch=0};
+    internal ImmutableDictionary<ushort,LocalExileAdmissionOwner> AdmissionOwners {get;init;}=ImmutableDictionary<ushort,LocalExileAdmissionOwner>.Empty;
+    internal LocalSpecialPartyPause? Rejoin {get;init;}
     public ImmutableHashSet<Guid> Loaded {get;init;}=ImmutableHashSet<Guid>.Empty;
     public long RoomGeneration {get;init;}
     public long LoadingStartedAtTimestamp {get;init;}

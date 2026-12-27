@@ -9,6 +9,7 @@ public sealed class LocalPartyRejoinState
     private LocalPartyRejoinState(LocalDungeonState run)
     {
         RunId=run.RunId;
+        Special=run.WeiyangEntry is not null||run.ExileEntry is not null||run.BlackPurgatoryEntry is not null;
         Generation=run.SharedPartyGeneration;
         Character=run.CharacterId;
         Owner=run.FactOwner;
@@ -22,6 +23,9 @@ public sealed class LocalPartyRejoinState
         LastRevived=run.LastRevived;
     }
     public Guid RunId {get;}
+    public bool Special {get;}
+    internal bool Matches(LocalDungeonState original)=>Special&&Character==original.CharacterId&&RunId==original.RunId
+        &&Generation==original.SharedPartyGeneration&&Owner==original.FactOwner&&Epoch==original.FactEpoch;
     private Guid Generation {get;}
     private ushort Character {get;}
     private Guid Owner {get;}
@@ -37,12 +41,14 @@ public sealed class LocalPartyRejoinState
     public static LocalPartyRejoinState? Capture(LocalAccountSnapshot account,LocalDungeonState? run)
         =>run is {Phase:LocalDungeonPhase.Ready or LocalDungeonPhase.Loading,Death:null,DungeonCleared:false}
             &&run.Current(account)&&run.RunId!=Guid.Empty&&account.Selected!.Gameplay.Progression.Hp>0
-            &&LocalOperationHopeAdmission.IsOrdinaryPartyRun(run)?new(run):null;
+            &&(LocalOperationHopeAdmission.IsOrdinaryPartyRun(run)||run.Phase==LocalDungeonPhase.Ready
+                &&(LocalOperationHopeAdmission.IsWeiyangPartyRun(run)||run.ExileEntry?.Matches(run)==true
+                    ||run.BlackPurgatoryEntry?.Matches(run)==true))?new(run):null;
 
     // Loading may already have committed this player's move. A room first
     // visited by the party after disconnection cannot silently confer paid access.
     public bool CanResume(LocalPartyDungeonCohort cohort)
-        =>cohort.PendingGuildEvent is null&&cohort.Roster.Generation==Generation
+        =>!Special&&cohort.PendingGuildEvent is null&&cohort.Roster.Generation==Generation
             &&cohort.Run is {Phase:LocalDungeonPhase.Ready,DungeonCleared:false} run
             &&run.SharedPartyGeneration==Generation&&run.RunId==RunId&&LocalOperationHopeAdmission.IsOrdinaryPartyRun(run)
             &&(run.Definition!.RoomFatigueCost==0||run.Visited.IsSubsetOf(Visited));

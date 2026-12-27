@@ -199,8 +199,10 @@ public static partial class LocalRaidRewardRules
         for(int i=0;i<results.Length;i++)
         {
             bool eligible=phase.HasRewards&&results[i].ClearCount>=phase.MinimumClears;
+            // Ordinary Prey phase 0 has no cards. Its interceptor title is independently earned.
+            bool preyTitle=source is {RaidType:3,Mode:LocalRaidMode.Normal}&&phase.StageIndex==0;
             results[i]=results[i] with {Eligible=eligible,SourceRankV1=RankV1(phase.Ranks,results[i].DeathCount),
-                QuestFlags=eligible?LocalRaidPhaseQuestRules.Conditions(captured,results[i].Member.Uid):LocalRaidQuestFlags.None};
+                QuestFlags=eligible||preyTitle?LocalRaidPhaseQuestRules.Conditions(captured,results[i].Member.Uid):LocalRaidQuestFlags.None};
         }
         var random=new FrozenRandom(entropyHex);var now=at;
         int hardCount=source is {RaidType:7,Mode:LocalRaidMode.Normal}?stage.Symbols.GetValueOrDefault(201):0;

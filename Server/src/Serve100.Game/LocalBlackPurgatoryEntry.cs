@@ -137,7 +137,7 @@ public static class LocalBlackPurgatoryEntryRules
         _=Read(assets,DateTimeOffset.UtcNow);var marker=run.BlackPurgatoryEntry;
         if(marker is null||!marker.Matches(run)||!assets.Receipts.TryGetValue(RunKey(marker.ChallengeId),out var saved))throw new InvalidDataException("Black Purgatory scene lacks committed admission");
         var receipt=JsonSerializer.Deserialize<LocalBlackPurgatoryEntryReceipt>(saved.Input)!;
-        if(receipt.FatigueCost!=run.Definition!.EntryFatigueCost||receipt.Owner!=account.OwnerGuid||receipt.Epoch!=account.Epoch||receipt.CharacterId!=account.Selected?.Id
+        if(receipt.FatigueCost!=run.Definition!.EntryFatigueCost||!assets.Current(account)||!run.Current(account)||receipt.Owner!=run.FactOwner||receipt.Epoch!=run.FactEpoch||receipt.CharacterId!=account.Selected?.Id
             ||JsonSerializer.Serialize(receipt.Identity)!=JsonSerializer.Serialize(marker))throw new InvalidDataException("Black Purgatory scene differs from committed original admission");return receipt;
     }
 }

@@ -13,6 +13,7 @@ public sealed record LocalBlackPurgatoryCohort(LocalPartyRoster Roster,ushort Mo
     LocalDungeonState Run,LocalBlackPurgatoryLayout Layout,long ArmedAtTimestamp,long StartedAtTimestamp,
     ImmutableHashSet<Guid> Loaded,long RoomGeneration,long LoadingStarted)
 {
+    internal LocalSpecialPartyPause? Rejoin {get;init;}
     public string SourceHash=>Layout.PolicyHash;
     public ImmutableArray<LocalDungeonState> RetainedScenes {get;init;}=[];
     public int Stage {get;init;}
@@ -95,6 +96,15 @@ public sealed partial class LocalBlackPurgatoryCoordinator(LocalPartyWorld world
                 await entryStore.ValidateLocalCharacterAsync(account,token);
                 if(previous?.Run.Phase is LocalDungeonPhase.Loading or LocalDungeonPhase.Ready
                     &&previous.Phase!=LocalBlackPurgatoryPhase.Retreated&&!SameWorld(previous.Run,participant.Run))return Reject(roster,"A player scene diverged from its canonical Black Purgatory run");
+            }
+            if(previous?.Rejoin is {} pause)
+            {
+                if(command is LocalBlackPurgatoryClockCommand stale&&stale.ChallengeId!=previous.ChallengeId)return Result(previous,"ClockIgnored",[]);
+                if(_time.GetUtcNow()>=pause.ExpiresAt||catalog.Get(previous.Mode) is not {} active
+                    ||_time.GetElapsedTime(previous.StartedAtTimestamp,_time.GetTimestamp()).TotalSeconds>=active.Rules.PlayTimeSeconds
+                    ||sender.Session.Id==roster.Leader&&command is LocalDungeonReturnCommand or LocalBlackPurgatoryFailCommand or LocalDungeonSettlementExitCommand)
+                    return await CloseReserved(participants,reservations,owner,state,previous,LocalBlackPurgatoryPhase.Closed,token);
+                return command is LocalBlackPurgatoryClockCommand?Result(previous,"ClockIgnored",[]):Reject(roster,"Waiting for the original Black Purgatory member");
             }
             var actor=participants.Single(p=>p.Member.Identity==sender);
             // Route authority can pass to a living member for a room move while the leader is down.
@@ -221,6 +231,11 @@ public sealed partial class LocalBlackPurgatoryCoordinator(LocalPartyWorld world
             if(previous.Phase!=LocalBlackPurgatoryPhase.Running)return Reject(roster,"Black Purgatory scene is not running");
             if(command is LocalDungeonLoadedCommand)
             {
+                if(previous.Run.Phase==LocalDungeonPhase.Ready&&actor.Run.ReceiptOwner!=Guid.Empty)
+                {
+                    LocalBlackPurgatoryEntryRules.Require(actor.Account,await assetsStore.ReadAssetsAsync(actor.Account,token),actor.Run);
+                    return Result(previous,"MemberReloaded",[new(sender,new LocalDungeonOutcome(LocalDungeonStatus.Loaded,actor.Account,actor.Run))]);
+                }
                 if(previous.Run.Phase!=LocalDungeonPhase.Loading||previous.Loaded.Contains(sender.Session.Id))return Result(previous,"LoadReplay",[]);
                 var loaded=previous.Loaded.Add(sender.Session.Id);bool released=loaded.Count==participants.Length;
                 var run=released?previous.Run with {Phase=LocalDungeonPhase.Ready,InitializedRooms=previous.Run.InitializedRooms.Add((previous.Run.Room!.X,previous.Run.Room.Y))}:previous.Run;
@@ -442,12 +457,13 @@ public sealed partial class LocalBlackPurgatoryCoordinator(LocalPartyWorld world
         &&expected.Generation==actual.Generation&&expected.Version==actual.Version&&expected.Leader==actual.Leader&&expected.Members.SequenceEqual(actual.Members);
     private static LocalDungeonState Project(LocalDungeonState run,LocalAccountSnapshot account,LocalDungeonState? personal=null)=>run with
         {Owner=account.OwnerGuid,Epoch=account.Epoch,CharacterId=account.Selected!.Id,RewardLevel=account.Selected.Level,
+            ReceiptOwner=personal?.ReceiptOwner??Guid.Empty,ReceiptEpoch=personal?.ReceiptEpoch??0,
             Death=personal?.Death,DeathCycle=personal?.DeathCycle??run.DeathCycle,LastRevived=personal?.LastRevived??run.LastRevived,
             MonsterExperienceTotals=personal?.MonsterExperienceTotals??run.MonsterExperienceTotals,
             GroundDrops=personal?.GroundDrops??run.GroundDrops,NextGroundSlot=personal?.NextGroundSlot??run.NextGroundSlot,
             ClearElapsedMilliseconds=personal?.ClearElapsedMilliseconds??run.ClearElapsedMilliseconds};
-    private static bool SameWorld(LocalDungeonState a,LocalDungeonState b)=>JsonSerializer.Serialize(a with {Owner=Guid.Empty,Epoch=0,CharacterId=0,RewardLevel=0,Death=null,DeathCycle=0,LastRevived=false,MonsterExperienceTotals=[0,0,0,0],GroundDrops=ImmutableDictionary<uint,LocalDungeonGroundDrop>.Empty,NextGroundSlot=1,ClearElapsedMilliseconds=0})
-        ==JsonSerializer.Serialize(b with {Owner=Guid.Empty,Epoch=0,CharacterId=0,RewardLevel=0,Death=null,DeathCycle=0,LastRevived=false,MonsterExperienceTotals=[0,0,0,0],GroundDrops=ImmutableDictionary<uint,LocalDungeonGroundDrop>.Empty,NextGroundSlot=1,ClearElapsedMilliseconds=0});
+    private static bool SameWorld(LocalDungeonState a,LocalDungeonState b)=>JsonSerializer.Serialize(a with {Owner=Guid.Empty,Epoch=0,ReceiptOwner=Guid.Empty,ReceiptEpoch=0,CharacterId=0,RewardLevel=0,Death=null,DeathCycle=0,LastRevived=false,MonsterExperienceTotals=[0,0,0,0],GroundDrops=ImmutableDictionary<uint,LocalDungeonGroundDrop>.Empty,NextGroundSlot=1,ClearElapsedMilliseconds=0})
+        ==JsonSerializer.Serialize(b with {Owner=Guid.Empty,Epoch=0,ReceiptOwner=Guid.Empty,ReceiptEpoch=0,CharacterId=0,RewardLevel=0,Death=null,DeathCycle=0,LastRevived=false,MonsterExperienceTotals=[0,0,0,0],GroundDrops=ImmutableDictionary<uint,LocalDungeonGroundDrop>.Empty,NextGroundSlot=1,ClearElapsedMilliseconds=0});
     private static LocalPartyDungeonMemberProjection Projection(Participant p,string status,LocalDungeonState run,LocalBlackPurgatoryCohort state,bool apply=true,LocalChannelState? channel=null)
         =>new(p.Member.Identity,new LocalBlackPurgatoryOutcome(status,p.Account,p.Snapshot.Get<LocalAssetsSnapshot>(),run,state,apply){Channel=channel});
     private static LocalBlackPurgatoryResult Result(LocalBlackPurgatoryCohort state,string status,ImmutableArray<LocalPartyDungeonMemberProjection> members,bool released=false)

@@ -73,8 +73,7 @@ internal static partial class MySqlRaidTests
         }
         if(type==3)
         {
-            // Tower spawns are not interceptor victories. Even five clears of an initial
-            // defence must not turn this unverified title into an ordinary dungeon award.
+            // Five ordinary dungeon clear notifications cannot substitute for a tower wave.
             var accepted=await Send(0,new LocalQuestAcceptCommand(8921),LocalGameplayStatus.Accepted);
             var c=accepted.Account.Selected!;
             var assets=(await Refresh(f,f.Request.Members[0])).BeforeAssets;
@@ -107,14 +106,27 @@ internal static partial class MySqlRaidTests
                 var counts=members.ToImmutableDictionary(m=>m.Identity.Uid,_=>checked((uint)Math.Max(1,source.MinimumClears)));
                 var participation=runtime.Participation with {PhaseClears=runtime.Participation.PhaseClears.SetItem(phase,counts)};
                 var stage=original.Stage with {Scope=image.Scope with {StageIndex=phase,PhaseGeneration=phase+1}};
+                if(type==3&&phase==0&&n==2)
+                {
+                    var actual=PreyBattles(program,stage.Scope,members[0].Identity.Uid)[7];
+                    participation=actual with {PhaseClears=participation.PhaseClears.SetItem(0,
+                        counts.SetItem(members[0].Identity.Uid,checked((uint)actual.ClearEvidence.Count)))};
+                }
                 var capture=original with {Stage=stage,Participation=participation,CompletedAt=now.AddMinutes(phase+1),QuestRoles=roles,
                     FiendwarConditions=LocalFiendwarQuestRules.AtVictory(stage,runtime.Mechanics.FiendwarDomain)};
                 runtime=runtime with {CompletedPhases=runtime.CompletedPhases.SetItem(phase,capture),Participation=participation};
                 using(var write=await f.Store.PrepareSharedRaidCompletionAsync(new(runtime,phase),default))
                 {
                     Check.True(write.Completion.Members.All(m=>m.Eligible==source.HasRewards));
+                    if(type==3&&phase==0)
+                    {
+                        var member=write.Completion.Members.Single();
+                        Check.False(member.Eligible);
+                        Check.Equal(n==2?LocalRaidQuestFlags.PreyInterceptors:LocalRaidQuestFlags.None,member.QuestFlags);
+                    }
                     write.Commit();
                 }
+                if(type==3&&phase==0&&n==1)await Send(0,new LocalQuestCompleteCommand(8921),LocalGameplayStatus.Rejected);
                 if(phase==0&&n==attempts&&type!=2)
                     await Send(Recipient(ids[0]),new LocalQuestCompleteCommand(ids[0]),LocalGameplayStatus.Rejected);
             }
@@ -133,7 +145,14 @@ internal static partial class MySqlRaidTests
                 }
             }
         }
-        if(type==3)await Send(0,new LocalQuestCompleteCommand(8921),LocalGameplayStatus.Rejected);
+        if(type==3)
+        {
+            var command=new LocalQuestCompleteCommand(8921);
+            var paid=await Send(0,command,LocalGameplayStatus.Completed);
+            Check.Equal(1u,paid.Assets!.Items.Single(i=>i.Template.TemplateId==quests.Get(8921)!.Rewards.Single().Template).Count);
+            var replay=await Send(0,command,LocalGameplayStatus.Completed);
+            Check.True(LocalItemRules.SameAssets(paid.Assets,replay.Assets!));
+        }
         foreach(var q in rows)
         {
             int index=Recipient(q.Id);var cmd=new LocalQuestCompleteCommand(q.Id);

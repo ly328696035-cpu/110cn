@@ -352,11 +352,12 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
                     bool prey=id switch
                     {
                         8919=>data is [2,3,30,2]&&checks is [30],
+                        8921=>data is [0,3,7,13]&&checks is [5],
                         8923=>data is [1,3,10,14]&&checks is [10],
                         8924=>data is [0,3,0,15]&&checks.IsEmpty,
                         _=>true
                     };
-                    if(!prey||id is 8919 or 8923 or 8924&&(grade!="title"||subtype!=0||Tag("reward type")!="item"))
+                    if(!prey||id is 8919 or 8921 or 8923 or 8924&&(grade!="title"||subtype!=0||Tag("reward type")!="item"))
                         throw new InvalidDataException("Unexpected Prey raid title objective");
                 }
                 if(!isClient110||id==8746)

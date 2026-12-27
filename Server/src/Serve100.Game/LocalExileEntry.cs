@@ -67,10 +67,13 @@ public static class LocalExileEntryRules
         LocalExileModeDefinition mode,LocalPartyIdentity identity)
     {
         var entry=ReadLedger(assets).SingleOrDefault(e=>e.Challenge==state.Challenge)??throw new InvalidDataException("Exile challenge has no committed admission");
-        if(entry.Owner!=account.OwnerGuid||entry.Epoch!=account.Epoch||entry.Character!=account.Selected?.Id
-            ||entry.SelectionGeneration!=identity.SelectionGeneration||entry.Mode!=mode.Mode||entry.CounterDungeon!=mode.Rules.EntryCountDungeonId
+        var admission=state.AdmissionOwners.GetValueOrDefault(identity.Character)
+            ??new LocalExileAdmissionOwner(account.OwnerGuid,account.Epoch,identity.SelectionGeneration);
+        if(!assets.Current(account)||identity.Owner!=account.OwnerGuid||identity.Epoch!=account.Epoch||identity.Character!=account.Selected?.Id
+            ||entry.Owner!=admission.Owner||entry.Epoch!=admission.Epoch||entry.Character!=identity.Character
+            ||entry.SelectionGeneration!=admission.Selection||entry.Mode!=mode.Mode||entry.CounterDungeon!=mode.Rules.EntryCountDungeonId
             ||entry.PartyGeneration!=state.Roster.Generation||entry.SourceHash!=mode.SourceHash||entry.SourceHash!=state.SourceHash
-            ||!entry.Members.SequenceEqual(state.Roster.Members.Select(m=>m.Identity.Character)))
+            ||!entry.Members.SequenceEqual(state.Rejoin?.Members??state.Roster.Members.Select(m=>m.Identity.Character).ToImmutableArray()))
             throw new InvalidDataException("Exile challenge differs from its committed source");return entry;
     }
     private static ImmutableArray<LocalExileEntryReceipt> ReadLedger(LocalAssetsSnapshot assets)

@@ -245,8 +245,14 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
                 LocalPartyRejoinState.Capture(account,beforeRun),
                 DateTimeOffset.UtcNow.Add(DisconnectedTicketTtl));
         }
-        if(raids is not null)await raids.CloseAsync(context,token);
-        if(dungeons is not null)await dungeons.CloseAsync(context,token,Publish);
+        var suspended=pendingTicket?.Resume is {Special:true} special&&dungeons is not null
+            ?await dungeons.SuspendSpecialAsync(context,special,pendingTicket.ExpiresAt,token):null;
+        if(suspended is not null)Publish(suspended,context);
+        else
+        {
+            if(raids is not null)await raids.CloseAsync(context,token);
+            if(dungeons is not null)await dungeons.CloseAsync(context,token,Publish);
+        }
         var closed=await world.CloseAsync(context.Session,token);
         Publish(closed,context);
         if(pendingTicket is not null&&world.FindById(pendingTicket.PartyId) is {Members.Length:>0} remaining
@@ -894,7 +900,7 @@ public sealed partial class LocalPartyModule(LocalPartyWorld world,LocalPartyDun
                 await Notice(context,"当前无法返回原副本，请等队友回城后再归队。",token);
                 return new("Client110PartyRejoinRejected","No resumable dungeon for this member");
             }
-            var (rejoinedInDungeon,rejoinFailReason)=await dungeons.TryRejoinOrdinaryDungeonAsync(
+            var (rejoinedInDungeon,rejoinFailReason)=await dungeons.TryRejoinDungeonAsync(
                 identity,
                 ticket.PartyId,
                 ticket.PartyGeneration,

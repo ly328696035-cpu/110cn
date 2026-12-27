@@ -11,7 +11,14 @@ internal static class Client110TitleImprintHandlerTests
     {
         if (Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is { Length: > 0 } pvf
             && Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is { Length: > 0 } profile)
-            yield return ("110CN C338 Host MySQL title imprint rejects stale input and replays the committed bag", () => Run(pvf, profile));
+        {
+            yield return ("110CN C338 Host MySQL title imprint rejects stale input and replays the committed bag",
+                () => Run(pvf, profile, 490714328, 400330549, 400330557, 3));
+            yield return ("110CN C338 Host MySQL unsealed awakening upgrade charges ten fragments once",
+                () => Run(pvf, profile, 490712339, 400330463, 400330464, 3));
+            yield return ("110CN C338 Host MySQL adventure title conversion consumes only the voucher",
+                () => Run(pvf, profile, 490707779, 400330320, 400330321, 13));
+        }
     }
 
     private sealed class Bootstrap(LocalPetEvolutionCatalog catalog) : ICommandExecutor
@@ -24,7 +31,7 @@ internal static class Client110TitleImprintHandlerTests
                 : new LocalPetEvolutionExecutor(Fixture.AssetsStore, catalog, Fixture.Executor()).ExecuteAsync(command, context, token);
     }
 
-    private static async Task Run(string pvf, string profile)
+    private static async Task Run(string pvf, string profile, uint voucher, uint input, uint output, uint remaining)
     {
         bool previous = LocalFixedExpirationPolicy.DisableFixedExpirations;
         try
@@ -35,9 +42,10 @@ internal static class Client110TitleImprintHandlerTests
             var bootstrap = new Bootstrap(catalog);
             await using var session = new GameSession(8, bootstrap);
             await using var f = await QuestCinematicTests.Fixture.CreateMySql(session.Id);
+            if (voucher == 490707779) await f.Position(39, 0, 2000, 240);
             bootstrap.Fixture = f;
             var now = DateTimeOffset.UtcNow;
-            var recipe = catalog.PrepareTitleImprint(490714328);
+            var recipe = catalog.PrepareTitleImprint(voucher);
             var grant = LocalAssetsRules.PlanGrant(f.Account, f.Assets,
                 LocalGiftBoxRules.Grant(recipe.Ticket, 1, now),
                 LocalGiftBoxRules.Grant(recipe.Title, 1, now, 12345),
@@ -62,9 +70,9 @@ internal static class Client110TitleImprintHandlerTests
                     replies.Add(PacketCodec.Decode(bytes, TransportKind.Game, PacketDirection.ServerToClient));
                     return ValueTask.CompletedTask;
                 }, (_, _) => ValueTask.CompletedTask) { Client110Bridge = true };
-            var title = f.Assets.Items.Single(x => x.Template.TemplateId == 400330549);
-            var ticket = f.Assets.Items.Single(x => x.Template.TemplateId == 490714328);
-            byte[] body = new PacketWriter(9).U16(title.Slot).U32(400330549).U16(ticket.Slot).U8(255).Bytes();
+            var title = f.Assets.Items.Single(x => x.Template.TemplateId == input);
+            var ticket = f.Assets.Items.Single(x => x.Template.TemplateId == voucher);
+            byte[] body = new PacketWriter(9).U16(title.Slot).U32(input).U16(ticket.Slot).U8(255).Bytes();
             async Task Dispatch(byte[] request, ushort seq, string status, bool fresh = true)
             {
                 replies.Clear();
@@ -83,7 +91,7 @@ internal static class Client110TitleImprintHandlerTests
                 Check.Equal(2, replies.Count);
                 Check.True(replies[0].Opcode == 13 && replies[0].Class == 0 && replies[0].Sequence == seq);
                 Check.Bytes(Client110AssetsSkillsModule.OrdinaryBagPacket110(f.Assets), replies[0].Body);
-                Check.Bytes(Client110ItemLockPackets.UseLimitCubeAccepted(400330557, title.Slot), ack.Body);
+                Check.Bytes(Client110ItemLockPackets.UseLimitCubeAccepted(output, title.Slot), ack.Body);
             }
 
             long revision = f.Assets.Revision;
@@ -102,8 +110,8 @@ internal static class Client110TitleImprintHandlerTests
             Check.Equal(revision, f.Assets.Revision);
             var persisted = await f.AssetsStore.ReadAssetsAsync(f.Account, default);
             Check.True(!persisted.Items.Any(x => x.InstanceId == ticket.InstanceId));
-            Check.Equal(400330557u, persisted.Items.Single(x => x.InstanceId == title.InstanceId).Template.TemplateId);
-            Check.Equal(3u, persisted.Items.Single(x => x.Template.TemplateId == 3037).Count);
+            Check.Equal(output, persisted.Items.Single(x => x.InstanceId == title.InstanceId).Template.TemplateId);
+            Check.Equal(remaining, persisted.Items.Single(x => x.Template.TemplateId == 3037).Count);
         }
         finally { LocalFixedExpirationPolicy.DisableFixedExpirations = previous; }
     }

@@ -9,6 +9,7 @@ internal static partial class WeiyangGroundRewardTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("110CN B03 special Weiyang rejoin keeps original compass and next room proof",SpecialRejoin);
         yield return("Weiyang 69 two qualified players invite and join in the lobby",TwoPlayerLobby);
         yield return("Weiyang special channel previews a compass from its confirmed entrance without changing saved town",ChannelPreview);
         yield return("Weiyang cleared boss room allows compass preview and direct chain admission while blocking active runs",ClearedBossRoomCompassPreviewAndChainEntry);

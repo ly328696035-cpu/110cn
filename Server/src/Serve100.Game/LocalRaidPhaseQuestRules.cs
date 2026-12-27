@@ -8,14 +8,14 @@ public enum LocalRaidQuestFlags : ushort
 {
     None=0,RaidLeader=1,PartyLeader=2,Deathless=4,NoPhantomClear=8,NoRoxyKill=16,
     NoRestrictedEntry=32,NoCoinSpent=64,ChaosOne=128,ChaosTwo=256,
-    NoGrandGarden=512,NoBaseWarning=1024,NoRadarOrTurret=2048,TeamMember=4096
+    NoGrandGarden=512,NoBaseWarning=1024,NoRadarOrTurret=2048,TeamMember=4096,PreyInterceptors=8192
 }
 internal sealed record LocalRaidQuestRoles(ushort RaidLeader,ImmutableHashSet<ushort> PartyLeaders)
 {
     internal ImmutableHashSet<ushort> PartyMembers {get;init;}=[];
 }
 
-// Each row is an eligible character's committed phase, independent of card delivery.
+// Each row is a character's committed quest-eligible phase, independent of card delivery.
 public sealed record LocalRaidQuestPhase(Guid RaidId,byte RaidType,byte StageIndex,DateTimeOffset CompletedAt)
 {
     public LocalRaidMode Mode {get;init;}
@@ -47,6 +47,7 @@ public static class LocalRaidPhaseQuestRules
         [6757]=new(1,15,0,LocalRaidQuestFlags.RaidLeader),
         [7004]=new(2,5,12,LocalRaidQuestFlags.NoBaseWarning),[7005]=new(2,10,11,LocalRaidQuestFlags.NoRadarOrTurret),
         [8919]=new(3,30,2),[8923]=new(3,10,14,LocalRaidQuestFlags.NoGrandGarden),
+        [LocalPreyQuestRules.Interceptors]=new(3,LocalPreyQuestRules.RequiredDefeats,13,LocalRaidQuestFlags.PreyInterceptors),
         [8924]=new(3,1,15,LocalRaidQuestFlags.Deathless),
         [8728]=new(6,30,2),[8729]=new(6,15,0,LocalRaidQuestFlags.RaidLeader),
         [8730]=new(6,15,1,LocalRaidQuestFlags.PartyLeader),[8731]=new(6,10,16,LocalRaidQuestFlags.NoPhantomClear),
@@ -63,6 +64,7 @@ public static class LocalRaidPhaseQuestRules
         var participation=capture.Participation;
         var scope=capture.Stage.Scope;
         if(scope.RaidType==2)return LocalFiendwarQuestRules.Capture(capture,uid);
+        if(scope is {RaidType:3,StageIndex:0})return LocalPreyQuestRules.InterceptorCredit(capture,uid);
         if(scope.RaidType==7&&scope.StageIndex==0)
             return Chaos(capture);
         if(scope.StageIndex!=1)return LocalRaidQuestFlags.None;
@@ -142,6 +144,7 @@ public static class LocalRaidPhaseQuestRules
         if(mode!=LocalRaidMode.Normal&&!(raid==6&&mode==LocalRaidMode.Hard)&&!(raid==3&&mode==LocalRaidMode.Guide))return -1;
         var required=Objectives[id].Required;
         if((flags&required)!=required)return -1;
+        if(id==LocalPreyQuestRules.Interceptors)return stage==0&&mode==LocalRaidMode.Normal?0:-1;
         if(ObjectiveCount(id)==2)return stage;
         return stage==(raid==2?0:1)?0:-1;
     }
@@ -169,7 +172,8 @@ public static class LocalRaidPhaseQuestRules
                 ||active.Remaining.Length!=ObjectiveCount(id))continue;
             foreach(var c in runtime.SettledCompletions.Values)
             {
-                var member=c.Members.SingleOrDefault(m=>m.Eligible&&m.Member.Account==account.Account&&m.Member.Uid==selected.Id);
+                var member=c.Members.SingleOrDefault(m=>m.Member.Account==account.Account&&m.Member.Uid==selected.Id
+                    &&(m.Eligible||c is {RaidType:3,StageIndex:0,Mode:LocalRaidMode.Normal}&&m.QuestFlags==LocalRaidQuestFlags.PreyInterceptors));
                 if(member is null)continue;
                 int index=ObjectiveIndex(id,c.RaidType,c.StageIndex,c.Mode,member.QuestFlags);
                 if(index>=0&&active.Remaining[index]>0&&c.CompletedAt>since
@@ -209,7 +213,8 @@ public static class LocalRaidPhaseQuestRules
             if(fact.RaidId==Guid.Empty||fact.RaidType is not (0 or 1 or 2 or 3 or 6 or 7)||fact.StageIndex>1||!Enum.IsDefined(fact.Mode))throw new InvalidDataException("Invalid settled raid phase");
             int index=ObjectiveIndex(q.Id,fact.RaidType,fact.StageIndex,fact.Mode,fact.QuestFlags);
             if(index>=0&&fact.CompletedAt>active.RaidAcceptedAt&&remaining[index]>0&&receipts.Add(fact.Key))
-                remaining[index]--;
+                // Q8921's five kills must all be proven by this single settlement.
+                remaining[index]=q.Id==LocalPreyQuestRules.Interceptors?0u:remaining[index]-1;
         }
         if(active.Remaining.SequenceEqual(remaining)&&active.Receipts.SetEquals(receipts))return active;
         return active with {Remaining=remaining.ToImmutableArray(),Receipts=receipts.ToImmutable()};

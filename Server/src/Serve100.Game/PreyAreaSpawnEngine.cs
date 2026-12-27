@@ -106,15 +106,23 @@ internal static class PreyAreaSpawnEngine
         }
         if(fixedAreas.Count!=4||all[1].Length!=4||!fixedAreas.Values.ToHashSet().SetEquals(all[1].Select(d=>d.Id.Value)))
             throw Fail("InvalidDefinition","All four actual phase2 dungeon identities must be declared by the source area writes.");
+        var rules=p.Stages.Single(s=>s.WireIndex==0).Rules;
+        bool HasDispatch(int tower)=>rules.Any(r=>r.EventFilter is StageTimerEndedEvent timer
+                &&timer.Key==new StageTimerKey(StageTimerFamily.Ordinary,1,tower)
+                &&r.OrderedActions.OfType<StageSetDungeonState>().Any(a=>a.Dungeon.Value==tower&&a.State==StageDungeonState.Open))
+            &&rules.Any(r=>r.EventFilter is StageTimerEndedEvent timer
+                &&timer.Key==new StageTimerKey(StageTimerFamily.Ordinary,500,tower)
+                &&r.OrderedActions.OfType<StagePreySpawn>().Any(a=>a.RawValue==tower));
+        bool dispatch=p.Mode==LocalRaidMode.Normal&&HasDispatch(4993)&&HasDispatch(4994);
         string identity=Hash(w=>
         {
-            w.Write("prey-area-definition/v2");w.Write(types.Identity);
+            w.Write(dispatch?"prey-area-definition/tower-defence-v3":"prey-area-definition/v2");w.Write(types.Identity);
             foreach(var pair in all.OrderBy(p=>p.Key)){w.Write(pair.Key);w.Write(pair.Value.Length);foreach(var d in pair.Value){w.Write(d.Id.Value);w.Write(d.DeclaredTypeRaw is not null);w.Write(d.DeclaredTypeRaw??"");w.Write((int)d.Role);w.Write(d.NativeTypeRaw);w.Write(d.RateRaw.HasValue);w.Write(d.RateRaw??0);w.Write(d.HpSymbol.Key);w.Write(d.HpSymbol.Name);w.Write(d.InitialHp);w.Write((int)d.InitialState);w.Write(d.PartyMax);if(p.Mode==LocalRaidMode.Guide)w.Write(d.SingleType??-1);}}
             foreach(var pair in fixedAreas.OrderBy(p=>p.Key)){w.Write(pair.Key);w.Write(pair.Value);}
             foreach(var action in fixedActions.OrderBy(a=>a.Target.Key)){w.Write(action.Target.Key);WriteSpan(w,action.Source);}
             foreach(var s in p.Stages)foreach(var action in s.Rules.SelectMany(r=>r.OrderedActions).Where(a=>a is StagePreyReserveSpawn or StagePreySpawn||ResetAction(a))){w.Write(s.WireIndex);WriteAction(w,action);}
         });
-        return new(p,identity,all.ToImmutable(),fixedAreas.ToImmutable());
+        return new(p,identity,all.ToImmutable(),fixedAreas.ToImmutable()){DispatchesDefence=dispatch};
     }
     internal static PreyAreaSpawnPolicy Policy(long frequency,int empty,int max)
     {
@@ -193,7 +201,10 @@ internal static class PreyAreaSpawnEngine
             ||b.Areas.Count!=20||!b.Areas.Keys.ToHashSet().SetEquals(Enumerable.Range(301,20))||b.Reservations.Count>2
             ||b.LastTick<0||b.LastUnixSeconds is <0 or >int.MaxValue||b.LastStageVersion<0||b.LastPresenceVersion<0||!Digest(b.LastPresenceIdentity))throw Fail("InvalidSnapshot","Area/history/observation bounds are invalid.");
         var known=d.Dungeons[b.Scope.StageIndex].ToDictionary(d=>d.Id.Value);
-        if(b.Areas.Any(p=>p.Value.Dungeon==0?p.Value.TypeRaw!=policy.EmptyAreaTypeRaw:
+        if(b.Areas.Any(p=>p.Value.Dispatch is {} dispatch&&(!d.DispatchesDefence||b.Scope.StageIndex!=0
+                ||dispatch.Tower is not (4993 or 4994)||dispatch.Version<=0||dispatch.Version>b.Version
+                ||known.GetValueOrDefault(p.Value.Dungeon)?.Role!=PreyAreaRole.Defence))
+            ||b.Areas.Any(p=>p.Value.Dungeon==0?p.Value.TypeRaw!=policy.EmptyAreaTypeRaw:
                 !known.TryGetValue(p.Value.Dungeon,out var source)||p.Value.TypeRaw!=source.NativeTypeRaw)
             ||b.Areas.Values.Where(v=>v.Dungeon!=0).Select(v=>v.Dungeon).Distinct().Count()!=b.Areas.Values.Count(v=>v.Dungeon!=0)
             ||b.Scope.StageIndex==0&&b.Areas.Any(p=>p.Key>=317&&p.Value.Dungeon!=0)
@@ -231,7 +242,7 @@ internal static class PreyAreaSpawnEngine
             if(scope.StageIndex==0)
             {
                 var route=LocalRaidModeRules.PreyGuideRoute(seed);
-                var remaining=d.Dungeons[0].Where(row=>row.Role!=PreyAreaRole.MagicTower
+                var remaining=d.Dungeons[0].Where(row=>(d.DispatchesDefence||row.Role!=PreyAreaRole.MagicTower)
                     &&(d.Program.Mode!=LocalRaidMode.Guide||row.SingleType is null||row.SingleType==route)).ToList();var free=Enumerable.Range(301,16).ToList();
                 if(remaining.Count>free.Count)throw Fail("NoCapacity","Unique source initial placements exceed the sixteen ordinary areas.");
                 while(remaining.Count>0)
@@ -319,6 +330,37 @@ internal static class PreyAreaSpawnEngine
         if(!SameHolds(i.Presence.PlacementHolds,holds))throw Fail("InvalidRunProof","Owner must explicitly release placement protection or provide the exact terminal hold.");
         return proof;
     }
+    private static void DispatchDefence(PreyAreaSpawnDefinition d,PreyAreaSpawnSnapshot b,PreyAreaSpawnInput i,int tower,int target,
+        ImmutableDictionary<int,PreyAreaSlot>.Builder areas,ImmutableArray<PreyAreaDungeonDelta>.Builder changes,
+        ref ulong counter,CancellationToken token)
+    {
+        // Timer 1 reopens the fixed tower. Timer 500 dispatches a defence to its reserved cell.
+        // The VM has one HP/state and at most one actual party per defence ID, so never alias it.
+        var origin=d.Dungeons[0].Single(r=>r.Id.Value==tower&&r.Role==PreyAreaRole.MagicTower);
+        if(!b.Areas.Values.Any(v=>v.Dungeon==tower)||b.Areas[target].Dungeon!=0)
+            throw Fail("InvalidReservation","A tower dispatch needs its fixed origin and a vacant reserved cell.");
+        int towerHp=i.Context.Symbols.GetValueOrDefault(origin.HpSymbol.Key);
+        if(towerHp==0&&i.Context.Dungeons[origin.Id]==StageDungeonState.Open)
+            changes.Add(new(origin.Id,origin.HpSymbol,0,origin.InitialHp,StageDungeonState.Open,StageDungeonState.Open,"TowerReopened"));
+        bool Busy(int area)=>i.Presence.Runs.Any(r=>r.Area==area)||i.Presence.PlacementHolds.Any(h=>h.Run.Area==area);
+        var idle=b.Areas.Where(pair=>pair.Value.TypeRaw==5&&!Busy(pair.Key))
+            .Select(pair=>(Area:pair.Key,Source:d.Dungeons[0].Single(row=>row.Id.Value==pair.Value.Dungeon&&row.Role==PreyAreaRole.Defence),
+                Version:pair.Value.Dispatch?.Version??0)).ToArray();
+        // All three IDs may be fighting or displaying results. The wave has no free actor
+        // in that case and the script still advances its own clock. No run or credit is created.
+        if(idle.Length==0)return;
+        // Reuse a defeated unit first, then the oldest idle wave. Break ties by the PVF rates.
+        var pool=idle.GroupBy(x=>(Defeated:i.Context.Dungeons[x.Source.Id]==StageDungeonState.Cleared,x.Version))
+            .OrderByDescending(group=>group.Key.Defeated).ThenBy(group=>group.Key.Version).First()
+            .OrderBy(x=>x.Source.Id.Value).ToArray();
+        int roll=Draw(d,b.Scope,b.OwnerSeed,ref counter,pool.Sum(x=>x.Source.RateRaw!.Value),token);
+        var selected=pool.First(x=>(roll-=x.Source.RateRaw!.Value)<0);
+        var source=selected.Source;
+        areas[selected.Area]=new(0,0);
+        areas[target]=new(source.Id.Value,source.NativeTypeRaw){Dispatch=new(tower,checked(b.Version+1))};
+        changes.Add(new(source.Id,source.HpSymbol,i.Context.Symbols.GetValueOrDefault(source.HpSymbol.Key),source.InitialHp,
+            i.Context.Dungeons[source.Id],StageDungeonState.Open,"TowerDefenceSpawnNoClear"));
+    }
     internal static PreyAreaSpawnPlan Plan(PreyAreaSpawnDefinition d,PreyAreaSpawnSnapshot b,PreyAreaSpawnInput i,PreyAreaSpawnPolicy policy,CancellationToken token)
     {
         token.ThrowIfCancellationRequested();Snapshot(d,b,policy);
@@ -391,19 +433,28 @@ internal static class PreyAreaSpawnEngine
                     int id=((PreyAreaSpawn)i.Command).Action.RawValue;
                     if(!reservations.TryGetValue(id,out var reservation))throw Fail("MissingReservation","SPAWN requires its frozen target and paired deadline.");
                     if(i.Moment.Tick<reservation.DueTick||i.Moment.UnixSeconds<reservation.DeadlineUnixSeconds)throw Fail("ReservationNotDue","Both owner clock deadlines must have arrived.");
-                    int target=reservation.TargetArea;var current=b.Areas.Where(p=>p.Value.Dungeon==id).Select(p=>p.Key).ToArray();
-                    if(Busy(target)||current.Any(Busy))throw Fail("ProtectedPresence","A real active run or explicit owner hold protects the source/target.");
-                    var previous=b.Areas[target];
-                    if(previous.Dungeon!=0&&previous.Dungeon!=id)
+                    int target=reservation.TargetArea;
+                    if(d.DispatchesDefence)
                     {
-                        var retired=d.Dungeons[0].Single(row=>row.Id.Value==previous.Dungeon);
-                        if(retired.Role!=PreyAreaRole.Defence)throw Fail("NoCapacity","Only idle source defence may be replaced by this local policy.");
-                        int hp=i.Context.Symbols.GetValueOrDefault(retired.HpSymbol.Key);
-                        dungeonChanges.Add(new(retired.Id,retired.HpSymbol,hp,hp,i.Context.Dungeons[retired.Id],StageDungeonState.Closed,"LocalRetireIdleDefenceNoClear"));
+                        DispatchDefence(d,b,i,id,target,areas,dungeonChanges,ref counter,token);
+                        reservations.Remove(id);
                     }
-                    foreach(int old in current)if(old!=target)areas[old]=new(0,policy.EmptyAreaTypeRaw);
-                    var spawned=d.Dungeons[0].Single(row=>row.Id.Value==id);areas[target]=new(id,spawned.NativeTypeRaw);reservations.Remove(id);
-                    dungeonChanges.Add(new(spawned.Id,spawned.HpSymbol,i.Context.Symbols.GetValueOrDefault(spawned.HpSymbol.Key),spawned.InitialHp,i.Context.Dungeons[spawned.Id],StageDungeonState.Open,"LocalSpawnResetNoActor"));
+                    else
+                    {
+                        var current=b.Areas.Where(p=>p.Value.Dungeon==id).Select(p=>p.Key).ToArray();
+                        if(Busy(target)||current.Any(Busy))throw Fail("ProtectedPresence","A real active run or explicit owner hold protects the source/target.");
+                        var previous=b.Areas[target];
+                        if(previous.Dungeon!=0&&previous.Dungeon!=id)
+                        {
+                            var retired=d.Dungeons[0].Single(row=>row.Id.Value==previous.Dungeon);
+                            if(retired.Role!=PreyAreaRole.Defence)throw Fail("NoCapacity","Only idle source defence may be replaced by this local policy.");
+                            int hp=i.Context.Symbols.GetValueOrDefault(retired.HpSymbol.Key);
+                            dungeonChanges.Add(new(retired.Id,retired.HpSymbol,hp,hp,i.Context.Dungeons[retired.Id],StageDungeonState.Closed,"LocalRetireIdleDefenceNoClear"));
+                        }
+                        foreach(int old in current)if(old!=target)areas[old]=new(0,policy.EmptyAreaTypeRaw);
+                        var spawned=d.Dungeons[0].Single(row=>row.Id.Value==id);areas[target]=new(id,spawned.NativeTypeRaw);reservations.Remove(id);
+                        dungeonChanges.Add(new(spawned.Id,spawned.HpSymbol,i.Context.Symbols.GetValueOrDefault(spawned.HpSymbol.Key),spawned.InitialHp,i.Context.Dungeons[spawned.Id],StageDungeonState.Open,"LocalSpawnResetNoActor"));
+                    }
                 }
             }
             else if(proof is not null)

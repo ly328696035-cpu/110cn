@@ -7,6 +7,7 @@ internal static partial class BlackPurgatoryEntryTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("110CN B03 special Black Purgatory leader rejoin keeps host and shared kill credit",SpecialRejoin);
         yield return("Black Purgatory unlimited admission exceeds byte counters preserves fatigue and native provenance",Unlimited);
         yield return("Black Purgatory living players continue after a follower or leader death until the last revival window expires",PartyDeath);
         yield return("Black Purgatory changed native death statistics replay the permanent kill without another award",RepeatedDeathStatistics);
@@ -110,6 +111,38 @@ internal static partial class BlackPurgatoryEntryTests
         {Check.Equal((ushort)60,player.Account.Selected!.Gameplay.Progression.Fatigue);Check.Equal(LocalDungeonPhase.Selecting,player.Session.Snapshot.Get<LocalDungeonState>()!.Phase);}
         Check.Equal(armed.State.ChallengeId,f.Coordinator.For(f.Base.Leader)!.ChallengeId);
     }
+    private static async Task SpecialRejoin()
+    {
+        await using var f=await RuntimeFixture.Create(4,0);
+        var b=f.Base;
+        var coordinator=new LocalPartyDungeonCoordinator(b.World,b.Store,b.Store,b.Store,new LocalPartyDungeonCoordinatorTests.Towns(),
+            b.Catalog,peerReady:_=>true,timeProvider:b.Clock,blackCatalog:f.Catalog);
+        var armed=await f.Coordinator.ExecuteAsync(b.Leader,new LocalBlackPurgatoryStartCommand());
+        b.Clock.Advance(TimeSpan.FromSeconds(5));
+        Check.True((await f.Coordinator.ExecuteAsync(b.Leader,new LocalBlackPurgatoryClockCommand(armed.State!.ChallengeId))).Accepted);
+        foreach(var player in b.Players)Check.True((await f.Coordinator.ExecuteAsync(player.Identity,new LocalDungeonLoadedCommand())).Accepted);
+        int commits=f.Store.Commits;
+        var successor=b.Players[1];
+        var replacement=await LocalPartyDungeonCoordinatorTests.SpecialRejoin(b.World,b.Store,coordinator,b.Players,0,async()=>
+            Check.True(!(await f.Coordinator.ExecuteAsync(successor.Identity,new LocalDungeonMoveCommand(1,0))).Accepted));
+        Check.Equal(commits,f.Store.Commits);
+        var restored=f.Coordinator.For(replacement.Identity)!;
+        Check.Equal(4,restored.Loaded.Count);
+        var loaded=await f.Coordinator.ExecuteAsync(replacement.Identity,new LocalDungeonLoadedCommand());
+        Check.Equal("MemberReloaded",loaded.Status);
+        Check.Equal(1,loaded.Members.Length);Check.Equal(commits,f.Store.Commits);
+        var actor=LocalDungeonNavigation.ActorBase(restored.Run);var body=new byte[74];
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(body,actor);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(4),successor.Identity.Character);
+        var kill=await f.Coordinator.ExecuteAsync(successor.Identity,new LocalDungeonDeathCommand(actor,successor.Identity.Character,[..body]));
+        Check.True(kill.Accepted,kill.Reason??"Black kill after rejoin rejected");
+        Check.True((await f.Coordinator.ExecuteAsync(successor.Identity,new LocalDungeonMoveCommand(1,0))).Accepted);
+        foreach(var player in b.Players)Check.True((await f.Coordinator.ExecuteAsync(player.Identity,new LocalDungeonLoadedCommand())).Accepted);
+        LocalBlackPurgatoryEntryRules.Require(replacement.Account,replacement.Session.Snapshot.Get<LocalAssetsSnapshot>()!,
+            replacement.Session.Snapshot.Get<LocalDungeonState>()!);
+        Check.True((await f.Coordinator.CloseAsync(successor.Session.Id)).Accepted);
+    }
+
     private static async Task CombatAndClaim()
     {
         await using var f=await RuntimeFixture.Create(4,0,new(2026,11,19,5,59,0,TimeSpan.FromHours(8)));var armed=await f.Coordinator.ExecuteAsync(f.Base.Leader,new LocalBlackPurgatoryStartCommand());

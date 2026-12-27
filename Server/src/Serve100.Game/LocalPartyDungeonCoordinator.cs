@@ -17,7 +17,7 @@ public sealed partial class LocalPartyDungeonCoordinator(LocalPartyWorld world,I
     ILocalGuildPartyDungeonStore? guildPartyStore=null,ILocalGuildDungeonStore? guildStore=null,ILocalGuildDungeonCatalog? guildCatalog=null,
     Func<uint>? seedSource=null,LocalWeiyangPartyResources? weiyang=null,
     Func<LocalAccountSnapshot,LocalCharacter,LocalAssetsSnapshot?,uint>? client110Fame=null,
-    bool recordClient110RecentPartners=false)
+    bool recordClient110RecentPartners=false,ILocalExileCatalog? exileCatalog=null,ILocalBlackPurgatoryCatalog? blackCatalog=null)
 {
     private readonly TimeProvider _clock=timeProvider??TimeProvider.System;
     public static TimeSpan LoadingTimeout {get;}=TimeSpan.FromSeconds(45);
@@ -75,6 +75,14 @@ public sealed partial class LocalPartyDungeonCoordinator(LocalPartyWorld world,I
         }
         var captured=world.For(sender);
         var capturedCohort=For(sender);
+        if(command is LocalSpecialPartyExpiryCommand expiry&&(capturedCohort?.Rejoin is null||capturedCohort.Run.RunId!=expiry.RunId))
+            return Rejected(captured,"The original special dungeon wait ended");
+        if(capturedCohort?.Rejoin is {} pause)
+        {
+            if(_clock.GetUtcNow()>=pause.ExpiresAt)
+                return await AbortAsync(c=>ReferenceEquals(c.Rejoin,pause),"RejoinExpired",token);
+            return Rejected(captured,"Waiting for the original special dungeon member");
+        }
         if(Superseded(capturedCohort))return new(true,"RoomRequestSuperseded",null,null,[]);
         if(captured is null||captured.Members.Length<2&&!LocalOperationHopeAdmission.IsOrdinaryPartyRun(capturedCohort?.Run))
         {
@@ -99,6 +107,7 @@ public sealed partial class LocalPartyDungeonCoordinator(LocalPartyWorld world,I
             var state=owner.Snapshot.Get<LocalPartyDungeonWorldState>()??LocalPartyDungeonWorldState.Empty;
             var roster=owner.Snapshot.Get<LocalPartyWorldState>()?.For(sender);
             var previous=state.Cohorts.GetValueOrDefault(captured.Generation);
+            if(previous?.Rejoin is not null)return Rejected(roster,"The original special dungeon roster is incomplete");
             if(Superseded(previous))return new(true,"RoomRequestSuperseded",null,null,[]);
             if(release is not null&&(previous!=release||previous.Run.Phase!=LocalDungeonPhase.Loading
                 ||previous.Loaded.Count!=previous.Roster.Members.Length))return new(true,"LoadReplay",null,roster,[]);

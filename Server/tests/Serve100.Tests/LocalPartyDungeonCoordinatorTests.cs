@@ -679,6 +679,12 @@ internal static partial class LocalPartyDungeonCoordinatorTests
             admission.Validate(members);
             return PreparePartyDungeonAsync(members,token);
         }
+        public ValueTask<IPreparedLocalPartyDungeonWrite> PrepareWeiyangPartyEntryAsync(LocalPartyRoster roster,LocalWeiyangDungeonCommand command,
+            ImmutableArray<LocalWeiyangPartyMemberEntry> members,LocalWeiyangPartyResources resources,CancellationToken token)
+        {
+            LocalWeiyangPartyEntryRules.Validate(roster,command,members,resources);
+            return PreparePartyDungeonAsync(members.Select(m=>new LocalPartyDungeonMemberCommit(m.Expected,m.Before,m.Plan.Character,m.Plan.Assets)).ToImmutableArray(),token);
+        }
         public ValueTask<IPreparedLocalPartyDungeonWrite> PrepareSharedPartyGameplayAsync(LocalPartyRoster roster,SessionCommand command,
             ImmutableArray<LocalGuildPartyDungeonMemberCommit> members,CancellationToken token)
         {
@@ -693,7 +699,8 @@ internal static partial class LocalPartyDungeonCoordinatorTests
             {
                 long revision=m.Before.Revision+1;
                 var assets=LocalItemRules.WithItems(m.Assets,LocalItemRules.All(m.Assets).Select(i=>
-                    i.InstanceId==Guid.Empty?i with {InstanceId=Guid.NewGuid()}:i)) with {Revision=revision};
+                    i.InstanceId==Guid.Empty?i with {InstanceId=Guid.NewGuid()}:i)) with {Revision=revision,
+                    AccountRevision=m.Before.AccountRevision+(LocalItemRules.SameSharedAssets(m.Before,m.Assets)?0:1)};
                 var grants=LocalAssetMutations.Granted(m.Before,assets);
                 assets=LocalReceiptChanges.MapNewReceipts(m.Before,assets,r=>r with {Revision=revision,
                     Grants=LocalReceiptChanges.MaterializedGrants(r,assets,grants)});

@@ -180,8 +180,8 @@ public static class LocalWeiyangEntryRules
         LocalWeiyangAdmissionReceipt input;
         try{input=JsonSerializer.Deserialize<LocalWeiyangAdmissionReceipt>(receipt.Input)??throw new InvalidDataException("Weiyang admission input is absent");}
         catch(JsonException error){throw new InvalidDataException("Weiyang admission input is invalid",error);}
-        if(input.Policy!=LocalWeiyangSampling.Policy||input.Account!=account.Account||input.OwnerGuid!=account.OwnerGuid
-            ||input.Epoch!=account.Epoch||input.Character!=account.Selected!.Id||input.RunId!=run.RunId
+        if(input.Policy!=LocalWeiyangSampling.Policy||input.Account!=account.Account||input.OwnerGuid!=run.FactOwner
+            ||input.Epoch!=run.FactEpoch||input.Character!=account.Selected!.Id||input.RunId!=run.RunId
             ||input.Dungeon!=run.Definition!.Id||input.Floor!=entry.RunPlan.Compass.Floor||input.RunPlanHash!=entry.RunPlan.Hash
             ||input.DungeonHash!=run.Definition.ResourceHash||!LocalItemRules.Same(input.Compass,entry.Compass)
             ||!LocalWeiyangPartyProof.Matches(input.Party,entry.Party,run,account.Selected.Id)

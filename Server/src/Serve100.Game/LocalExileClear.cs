@@ -21,7 +21,7 @@ public static class LocalExileClearRules
                 ||saved.ExileEntry is not {} marker||marker.Challenge!=state.Challenge||marker.PartyGeneration!=state.Roster.Generation
                 ||marker.SourceHash!=mode.SourceHash||!marker.MemberCharacters.SequenceEqual(state.Roster.Members.Select(m=>m.Identity.Character)))
                 throw new InvalidDataException("Exile retained clear changed its dungeon challenge or real members");
-            var run=saved with {Owner=account.OwnerGuid,Epoch=account.Epoch,CharacterId=account.Selected!.Id,RewardLevel=account.Selected.Level};
+            var run=state.WithAdmission(saved with {Owner=account.OwnerGuid,Epoch=account.Epoch,CharacterId=account.Selected!.Id,RewardLevel=account.Selected.Level});
             if(!marker.Matches(run))throw new InvalidDataException("Exile retained clear marker does not match its projected run");
             var deaths=ImmutableArray.CreateBuilder<object>();bool terminal=false;
             foreach(var room in LocalDungeonNavigation.OrderedRooms(source.Dungeon))

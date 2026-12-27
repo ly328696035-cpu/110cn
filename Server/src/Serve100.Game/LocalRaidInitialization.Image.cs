@@ -78,12 +78,15 @@ public sealed partial class LocalRaidInitialization
                 ||presence.PlacementHolds.IsDefault||!presence.PlacementHolds.IsEmpty||PreyAreaSpawnEngine.PresenceIdentity(presence)!=areas.LastPresenceIdentity)
                 throw Invalid("Initial areas require their exact explicit fresh presence witness.");
             if(areas.Mode!=image.Mode)throw Invalid("Area mode differs from its initialization image");
-            var declared=image.HpSources.Where(h=>h.Dungeon.Value!=LocalRaidModeRules.PreyTower(image.Mode,0)
+            // Pre-dispatch images contain neither tower. A new ordinary image must contain both.
+            bool towers=image.Mode==LocalRaidMode.Normal&&areas.Areas.Values.Any(a=>a?.Dungeon is 4993 or 4994);
+            var declared=image.HpSources.Where(h=>towers||h.Dungeon.Value!=LocalRaidModeRules.PreyTower(image.Mode,0)
                 &&h.Dungeon.Value!=LocalRaidModeRules.PreyTower(image.Mode,1)
                 &&(image.Mode!=LocalRaidMode.Guide||h.SingleType is null||h.SingleType==LocalRaidModeRules.PreyGuideRoute(image.OwnerSeed)))
                 .Select(h=>h.Dungeon.Value).ToHashSet();
-            if(areas.Areas.Any(p=>p.Value is null||p.Key>=317&&p.Value.Dungeon!=0
-                ||p.Value.Dungeon==0&&p.Value.TypeRaw!=0||p.Value.Dungeon!=0&&(!declared.Contains(p.Value.Dungeon)||p.Value.TypeRaw is not (2 or 4 or 5)))
+            if(areas.Areas.Any(p=>p.Value is null||p.Value.Dispatch is not null||p.Key>=317&&p.Value.Dungeon!=0
+                ||p.Value.Dungeon==0&&p.Value.TypeRaw!=0||p.Value.Dungeon!=0&&(!declared.Contains(p.Value.Dungeon)
+                    ||(p.Value.Dungeon is 4993 or 4994?p.Value.TypeRaw!=1:p.Value.TypeRaw is not (2 or 4 or 5))))
                 ||!areas.Areas.Values.Where(a=>a.Dungeon!=0).Select(a=>a.Dungeon).ToHashSet().SetEquals(declared)
                 ||areas.Areas.Values.Count(a=>a.Dungeon!=0)!=declared.Count)throw Invalid("Area source IDs/types are duplicated, absent or outside the phase0 policy.");
             foreach(var value in AreaValues(areas))AddSeed(expected,value.Symbol,value.Value,AreaKind);

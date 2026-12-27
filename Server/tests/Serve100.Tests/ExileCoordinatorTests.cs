@@ -10,6 +10,7 @@ internal static class ExileCoordinatorTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("110CN B03 special Exile rejoin keeps the original admission through lobby recovery",SpecialRejoin);
         yield return("Exile actual four owners atomically enter and release loading only after all members confirm",FourMemberAdmission);
         yield return("Exile known group commit rollback preserves every owner fatigue counters selector and actors",Rollback);
         yield return("Exile uncertain group commit retires every reserved member and the original party owner",UnknownCommit);
@@ -26,6 +27,37 @@ internal static class ExileCoordinatorTests
         yield return("Exile start selection and entry wait for every real member native recovery confirmation",RecoveryBarrier);
         yield return("Exile dungeon deadline survives room transitions and expires from clock or command",DungeonDeadline);
     }
+    private static async Task SpecialRejoin()
+    {
+        var clock=new LocalPartyDungeonCoordinatorTests.ManualClock();
+        await using var f=await Fixture.Create(0,4,combat:true,timeProvider:clock);
+        var coordinator=new LocalPartyDungeonCoordinator(f.World,f.Memory,f.Memory,f.Memory,new Towns(),new EmptyCatalog(),
+            peerReady:_=>true,timeProvider:clock,exileCatalog:f.Catalog);
+        await f.StartRunning();
+        Check.True((await f.Coordinator.ExecuteAsync(f.Leader,new LocalDungeonSelectCommand(0))).Accepted);
+        Check.True((await f.Enter()).Accepted);
+        foreach(var p in f.Players)Check.True((await f.Coordinator.ExecuteAsync(p.Identity,new LocalDungeonLoadedCommand())).Accepted);
+        int commits=f.Store.Commits;
+        var replacement=await LocalPartyDungeonCoordinatorTests.SpecialRejoin(f.World,f.Memory,coordinator,f.Players,1,async()=>
+            Check.True(!(await f.Coordinator.ExecuteAsync(f.Leader,new LocalDungeonMoveCommand(1,0))).Accepted));
+        Check.Equal(commits,f.Store.Commits);
+        var restored=f.Coordinator.For(replacement.Identity)!;
+        Check.Equal(4,restored.Loaded.Count);
+        var loaded=await f.Coordinator.ExecuteAsync(replacement.Identity,new LocalDungeonLoadedCommand());
+        Check.Equal("MemberReloaded",loaded.Status);
+        Check.Equal(1,loaded.Members.Length);Check.Equal(commits,f.Store.Commits);
+        LocalExileEntryRules.Require(replacement.Account,replacement.Session.Snapshot.Get<LocalAssetsSnapshot>()!,restored,f.Catalog.Get(0)!,replacement.Identity);
+        var ticket=LocalPartyRejoinState.Capture(replacement.Account,replacement.Session.Snapshot.Get<LocalDungeonState>())!;
+        await replacement.Session.DisposeAsync();
+        var paused=await coordinator.SuspendSpecialAsync(replacement.Session,72,ticket,DateTimeOffset.UtcNow.AddMinutes(3),default);
+        Check.True(paused?.Roster is not null);
+        clock.Advance(TimeSpan.FromHours(1));
+        Check.True(!coordinator.CanOfferSpecial(paused!.Roster!,ticket));
+        var closed=await f.Coordinator.TickAsync(restored.Challenge);
+        Check.True(closed.Accepted&&f.Coordinator.For(f.Leader) is null);
+        Check.Equal(LocalDungeonPhase.Idle,f.Players[0].Session.Snapshot.Get<LocalDungeonState>()!.Phase);
+    }
+
     private static async Task FourMemberAdmission()
     {
         await using var f=await Fixture.Create(0,4);

@@ -25,7 +25,7 @@ public static class LocalExileWriteRules
             ||members.Select(m=>m.Expected.Account).Distinct(StringComparer.Ordinal).Count()!=members.Length
             ||members.Select(m=>m.Expected.OwnerGuid).Distinct().Count()!=members.Length
             ||members.Select(m=>m.Character.Id).Distinct().Count()!=members.Length
-            ||state.Mode!=mode.Mode||state.SourceHash!=mode.SourceHash||!LocalExileEntryRules.AllowsMemberCount(mode,state.Roster.Members.Length)
+            ||state.Mode!=mode.Mode||state.SourceHash!=mode.SourceHash||!LocalExileEntryRules.AllowsMemberCount(mode,state.Rejoin?.Members.Length??state.Roster.Members.Length)
             ||(!personal&&!returning&&!state.Roster.Members.Select(m=>m.Identity).SequenceEqual(members.Select(m=>m.Identity)))
             ||(personal||returning)&&members.Any(member=>!state.Roster.Members.Any(m=>m.Identity==member.Identity)))
             throw new InvalidDataException("Exile transaction does not contain its exact real party cohort");
@@ -61,7 +61,7 @@ public static class LocalExileWriteRules
                     ||!state.RewardClearProofs.TryGetValue(member.Character.Id,out string? proof)
                     ||LocalExileClearRules.Proof(account,before,state,mode,member.Identity)!=proof)
                     throw new InvalidDataException("Exile reward has no frozen plan and current complete clear proof");
-                var run=state.Run with {Owner=account.OwnerGuid,Epoch=account.Epoch,CharacterId=member.Character.Id,RewardLevel=account.Selected!.Level};
+                var run=state.WithAdmission(state.Run with {Owner=account.OwnerGuid,Epoch=account.Epoch,CharacterId=member.Character.Id,RewardLevel=account.Selected!.Level});
                 var expected=LocalBlackExileRewardRules.PlanClaim(account,before,state.Challenge,run,reward,plan.ObservedAt,proof);
                 if(!LocalItemRules.SameProfile(expected.Character.Gameplay,member.Character.Gameplay)||!LocalItemRules.SameAssets(expected.Assets,member.Assets))
                     throw new InvalidDataException("Exile reward transaction differs from its complete frozen award");

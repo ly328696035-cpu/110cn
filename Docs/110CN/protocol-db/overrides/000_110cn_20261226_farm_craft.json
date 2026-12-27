@@ -4,7 +4,7 @@
       "transport": "game",
       "direction": "C2S",
       "opcode": 338,
-      "name_cn": "特殊转换券 · 称号刻印",
+      "name_cn": "特殊转换券 · 称号刻印与升级",
       "domain": "inventory_assets",
       "logical_len": 9,
       "client_rvas": [
@@ -15,14 +15,14 @@
       "server_status": "partial",
       "server_handler": "Client110AssetsSkillsModule.UseLimitCube338Handler / LocalPetEvolutionExecutor",
       "wire_layout": "U16(称号槽) + U32(称号模板) + U16(券槽) + U8(255)",
-      "notes": "仅接入 490714328 和 490712340 的确定性刻印。其他形态含历史 8B 样本仍拒绝，禁止推断随机奖池。",
+      "notes": "仅接入固定目标的 490714328、490712340 刻印，490712339 觉醒升级及 490707779 至 490707781 探险记逐级转换。其他形态含历史 8B 样本仍拒绝，禁止推断随机奖池。",
       "verified_source": "110CN DNF.exe E33229FD…164DE22B 只读核对 + Client110TitleImprintHandlerTests"
     },
     {
       "transport": "game",
       "direction": "ACK",
       "opcode": 338,
-      "name_cn": "称号刻印结果",
+      "name_cn": "称号转换结果",
       "domain": "inventory_assets",
       "logical_len": "23 / 3",
       "client_rvas": [
