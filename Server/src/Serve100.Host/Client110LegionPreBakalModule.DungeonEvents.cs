@@ -610,7 +610,8 @@ public static partial class Client110LegionPreBakalModule
             RouteResult result;
             bool handledIndividualPartyMove = false;
             ReadOnlyMemory<byte> partyMoveRoomExtension = default;
-            (byte X, byte Y)? partyMoveClearedSourceRoom = null;
+            LocalDungeonState? partyMoveSource = null;
+            LegionPartyScope? originalParty = null;
             // 军团/开战副本已通关（如开战三龙击杀下发 N2292 后直接退图），若客户端未走普通地下城 C46 结算就发 C72 退出，
             // 仅在明确执行退出/撤退 (action == 1) 时直接走 LocalDungeonReturnCommand 回到特殊大厅，避免 action == 2 预选按钮误销毁活跃副本，
             // 同时避免单人结算执行器抛 "No current committed settlement result to exit"。
@@ -625,11 +626,12 @@ public static partial class Client110LegionPreBakalModule
                 && TryGetCharacter(context, out var movePartyAccount, out var movePartyCharacter)
                 && ResolvePartyScope(runtime, context, movePartyAccount, movePartyCharacter) is { IsMultiMemberParty: true } movePartyScope)
             {
-                var (moveResult, handledIndividual, moveExt, clearedSrc) = await TryHandleManagedPartyMoveRoomAsync(
+                var (moveResult, handledIndividual, moveExt, sourceRun) = await TryHandleManagedPartyMoveRoomAsync(
                     movePartyScope, dispatchPacket, context, token);
                 handledIndividualPartyMove = handledIndividual;
                 partyMoveRoomExtension = moveExt;
-                partyMoveClearedSourceRoom = clearedSrc;
+                partyMoveSource = sourceRun ?? initialRun;
+                originalParty = movePartyScope;
                 result = moveResult ?? await inner.HandleAsync(dispatchPacket, context, token);
             }
             else if (directClearedReturn)
@@ -893,22 +895,16 @@ public static partial class Client110LegionPreBakalModule
             {
                 var runAfterMove = context.Session.Snapshot.Get<LocalDungeonState>();
                 if (scope.IsMultiMemberParty
-                    && !handledIndividualPartyMove
+                    && !handledIndividualPartyMove && partyMoveSource is not null
+                    && originalParty?.Roster?.Generation == scope.Roster!.Generation
                     && runAfterMove?.Definition?.IndividualMapMovement != true
                     && result.Outcome == "LocalDungeonRoomStarted"
-                    && runAfterMove is { Room: { } movedRoom })
+                    && runAfterMove is { Room: not null })
                 {
                     if (partyMoveRoomExtension.IsEmpty && packet.Body.Length >= Client110DungeonPackets.MoveRoomRequestBytes)
                         partyMoveRoomExtension = packet.Body.AsMemory(100, Client110DungeonPackets.RoomExtensionBytes);
                     await MirrorRoomMoveToPartyPeersAsync(
-                        scope,
-                        context,
-                        dungeonAfter,
-                        movedRoom.X,
-                        movedRoom.Y,
-                        token,
-                        roomExtension: partyMoveRoomExtension,
-                        clearedSourceRoom: partyMoveClearedSourceRoom);
+                        scope, context, partyMoveSource, runAfterMove, partyMoveRoomExtension, token);
                 }
 
                 if (dungeonAfter == runtime.Catalog.PreBakal.DungeonId

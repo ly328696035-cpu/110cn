@@ -12,6 +12,7 @@ internal static class RaidSharedHostProjectionTests
     {
         yield return("Shared Prey Siroco and Ozma entry restores the recipient's buff equipment after the final actor rebuild",SceneRestoresBuffEquipment);
         yield return("Shared Scene appends sorted 255-chunked NativeSymbols and Ozma CalculatedPatternHp after room setup",SceneAppendsSortedChunkedNativeSymbols);
+        yield return("110CN Siroco room peers preserve dead and sparse slots and isolate personal returns",SirocoRoomPeers);
         yield return("Shared Scene projects Ozma Normal hardmode count 201 to N28 difficulty 0..3 without affecting Guide or other raids",OzmaNormalSceneProjectsHardmodeCountToWireDifficulty);
         yield return("Shared Plans targets Prey boss room debuff symbols without duplicating same-occurrence positive writes",PreyDebuffTargetAndIdempotence);
         yield return("Shared Plans projects verified Ozma pattern symbols to targeted throne rooms without redundant writes",OzmaPatternTargetAndIdempotence);
@@ -94,6 +95,49 @@ internal static class RaidSharedHostProjectionTests
 
     private static LocalRaidSharedRunFence Fence(StageExecutionScope scope,Guid partyId,Guid runId,long roomGeneration)
         =>new(scope.RaidId,1,scope.PhaseGeneration,partyId,runId,roomGeneration,scope.SourceIdentity,new('1',64));
+
+    private static async Task SirocoRoomPeers()
+    {
+        await using var session=new GameSession(8,new IdleExecutor());
+        await using var peerSession=new GameSession(8,new IdleExecutor());
+        var own=new LocalPlayerIdentity(session,"cloud:1",session.Id,1,101,1,67,67,1);
+        var peer=new LocalPlayerIdentity(peerSession,"cloud:2",peerSession.Id,1,102,1,67,67,1);
+        var character=new LocalCharacter(101,0,"HERO",2,100,0,0,Stats(),59,3,820,200,5,0,new('A',64))
+            {Gameplay=new([],new(0,0,0,1,156,156,0,100,100),LocalQuestState.Empty,true)};
+        var room=new LocalDungeonRoom(0,0,1001,[new(2001,100,3)]);
+        var layout=new LocalDungeonDefinition(101,95,0,0,0,room){Rooms=[room],ResourceHash=new('1',64)};
+        var prepared=new LocalRaidDungeonDefinition(6,1,101,new('2',64),layout,null){Mode=LocalRaidMode.Hard};
+        var run=new LocalRaidSharedRun(Guid.NewGuid(),1,1,own,Guid.NewGuid(),prepared,123,402,403,
+            LocalDungeonPhase.Ready,room,2,true,false,
+            [new(own,2,LocalRaidSharedMemberLife.Ready),new(peer,3,LocalRaidSharedMemberLife.Dead)],[],[]);
+        var ready=LocalRaidSharedFrames.RoomReady(character,own,true,run).ToArray();
+        Check.True(ready.Select(p=>p.Opcode).SequenceEqual(new ushort[]{29,37,30,120,36,3,3,32}));
+        Check.Equal((byte)3,ready[0].Body[^1]);
+        Check.Bytes(LocalRevivalPackets.State(peer.Uid,false),ready[^1].Body);
+        void OwnOnly(LocalRaidSharedRun? parent)
+        {
+            var rows=LocalRaidSharedFrames.RoomReady(character,own,true,parent).ToArray();
+            Check.True(rows.Select(p=>p.Opcode).SequenceEqual(new ushort[]{37,30,120,36,3}));
+            Check.Bytes(LocalDungeonPackets.State(own.Uid),rows[^1].Body);
+        }
+        OwnOnly(null);
+        OwnOnly(run with {AreaTransition=true});
+        OwnOnly(run with {Prepared=prepared with {Mode=LocalRaidMode.Guide}});
+        OwnOnly(run with {Members=run.Members.SetItem(1,run.Members[1] with {Life=LocalRaidSharedMemberLife.Exited})});
+        var parent=run with {Prepared=prepared with {RaidType=7,Mode=LocalRaidMode.Normal}};
+        OwnOnly(parent);
+        var fence=Fence(Scope(7),parent.PartyId,parent.RunId,parent.RoomGeneration);
+        var scene=new LocalRaidSharedPersonalScene(new(fence,Guid.NewGuid(),1,LocalRaidSharedAdmissionRules.Identity(own)),
+            1,Guid.NewGuid(),LocalRaidSharedPersonalSceneKind.NormalEgo,LocalRaidSharedPersonalScenePhase.Ready,
+            room,room,room,404,405,[],1,100,0,0,0,new('3',64));
+        Check.Equal((byte)2,LocalRaidSharedFrames.PersonalRoom(parent,scene,own,client110:true)[^1]);
+        Check.Throws<ProtocolException>(()=>LocalRaidSharedFrames.PersonalRoom(parent,scene,peer,client110:true));
+        Check.Throws<ProtocolException>(()=>LocalRaidSharedFrames.PersonalRoom(parent with {RoomGeneration=3},scene,own,client110:true));
+        Check.False(LocalRaidSharedFrames.InParentRoom(run.Members[0] with {PersonalScene=scene}));
+        var returning=scene with {Phase=LocalRaidSharedPersonalScenePhase.Returned};
+        Check.False(LocalRaidSharedFrames.InParentRoom(run.Members[0] with {PersonalScene=returning}));
+        Check.True(LocalRaidSharedFrames.InParentRoom(run.Members[0] with {PersonalScene=returning with {ParentLoaded=true}}));
+    }
 
     private static async Task SceneAppendsSortedChunkedNativeSymbols()
     {

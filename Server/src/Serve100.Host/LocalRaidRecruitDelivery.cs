@@ -74,8 +74,13 @@ public sealed partial class LocalRaidRecruitDelivery:IConnectionLifecycle,IAsync
     }
     internal LocalRaidRecruiting Recruiting=>_recruiting;
     public int ActiveRecipients {get {lock(_gate)return _recipients.Count;}}
-    internal bool HasPendingSettlement(GameSession session)=>_recruiting.Snapshot.Runtimes.Values.Any(runtime=>
-        LocalRaidSharedSettlementGate.Pending(runtime)&&runtime.Reservation.Raid.Members.Any(member=>member.Identity.Session==session));
+    internal bool HasPendingSettlement(GameSession session)
+    {
+        var state=_recruiting.Snapshot;
+        return state.Runtimes.Values.Any(LocalRaidSharedSettlementGate.Pending)
+            &&_recruiting.TryGetIdentity(session.Id,out var identity)
+            &&LocalRaidSharedSettlementGate.ForIdentity(state,identity) is not null;
+    }
     public ValueTask OpenedAsync(TransportKind transport,RouteContext context,CancellationToken token)
         =>_inner.OpenedAsync(transport,context,token);
     public async ValueTask ClosedAsync(TransportKind transport,GameSession session)

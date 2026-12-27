@@ -76,6 +76,7 @@ public static partial class Client110LegionPreBakalTests
         yield return ("110CN B547 Legion loading does not pair separate challenges", () => LegionLoadedIdentity(true));
         yield return ("110CN B547 Legion loading synchronizes same run", () => LegionLoadedIdentity(false));
         yield return ("110CN B548 Legion room move leaves other challenge untouched", () => LegionMoveIdentity(true));
+        yield return ("110CN B548 Legion room move cannot pull a loading peer from another room in the same run", LegionOtherSourceRoom);
         yield return ("110CN B548 Legion room move advances current teammate", () => LegionMoveIdentity(false));
         yield return ("110CN B549 Legion death is not mirrored to another challenge", () => LegionMonsterIdentity(true));
         yield return ("110CN B549 Legion death clears same run for teammate", () => LegionMonsterIdentity(false));

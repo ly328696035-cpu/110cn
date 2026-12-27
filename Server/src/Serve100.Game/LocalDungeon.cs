@@ -633,6 +633,7 @@ public sealed record LocalDungeonEnterCommand(uint Dungeon, bool NormalOptions, 
 public sealed record LocalDungeonLoadedCommand : SessionCommand
 {
     [JsonIgnore] public Guid? ExpectedPartyRunId { get; init; }
+    [JsonIgnore] public (byte X, byte Y)? ExpectedSourceRoom { get; init; }
     public bool? NativeRequestIsNew { get; init; }
     internal DateTimeOffset ReceivedAt { get; } = DateTimeOffset.UtcNow;
 }
@@ -641,6 +642,7 @@ public sealed record LocalDungeonMoveCommand(byte X,byte Y) : SessionCommand
 {
     [JsonIgnore] public ImmutableArray<byte> MemoryRoomExtension { get; init; } = [];
     [JsonIgnore] public Guid? ExpectedPartyRunId { get; init; }
+    [JsonIgnore] public (byte X, byte Y)? ExpectedSourceRoom { get; init; }
     // Shared movement plans must observe the same side of a landing boundary.
     internal DateTimeOffset ReceivedAt { get; init; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? VillageLandingSentAt { get; init; }
@@ -654,6 +656,7 @@ public sealed record LocalDungeonDrainWisdomLayerCommand(Guid RunId,ushort Seque
 public sealed record LocalDungeonSyncClearedRoomsCommand(ImmutableArray<(byte X,byte Y)> Rooms,bool MarkDungeonCleared=false) : SessionCommand
 {
     [JsonIgnore] public Guid? ExpectedPartyRunId { get; init; }
+    [JsonIgnore] public (byte X, byte Y)? ExpectedSourceRoom { get; init; }
 }
 // Explicitly supplied only by the shared admission planner, before any durable
 // write. Ordinary executors retain their connection-owned random identities.
@@ -1102,15 +1105,18 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
             => new("LocalDungeon",new LocalDungeonOutcome(status,account,state,apply,reason){ActorSpace=actorSpace,Rejection=rejection,RequiredEntryLevel=requiredEntryLevel,
                 Assets=status==LocalDungeonStatus.Rejected?null:refreshedAssets,
                 RefreshAssets=refreshedAssets is not null&&status is LocalDungeonStatus.SelectorAcknowledged or LocalDungeonStatus.EntryReplay or LocalDungeonStatus.RoomReplay});
-        var expectedPartyRun = command switch
+        // 跟随指令可能在队友切房后才出队。同步清房、加载和过门都在修改状态前核对同一来源。
+        (Guid? expectedPartyRun, (byte X, byte Y)? expectedSourceCell) = command switch
         {
-            LocalDungeonLoadedCommand load => load.ExpectedPartyRunId,
-            LocalDungeonMoveCommand movement => movement.ExpectedPartyRunId,
-            LocalDungeonSyncClearedRoomsCommand sync => sync.ExpectedPartyRunId,
-            _ => null
+            LocalDungeonLoadedCommand load => (load.ExpectedPartyRunId, load.ExpectedSourceRoom),
+            LocalDungeonMoveCommand movement => (movement.ExpectedPartyRunId, movement.ExpectedSourceRoom),
+            LocalDungeonSyncClearedRoomsCommand sync => (sync.ExpectedPartyRunId, sync.ExpectedSourceRoom),
+            _ => (null, null)
         };
         if (expectedPartyRun is { } expectedId && (expectedId == Guid.Empty || run.RunId != expectedId))
             return Result(LocalDungeonStatus.Rejected, run, reason: "Party dungeon changed before room synchronization");
+        if (expectedSourceCell is { } expectedCell && (expectedPartyRun is null || run.Room is not { } currentCell || expectedCell != (currentCell.X, currentCell.Y)))
+            return Result(LocalDungeonStatus.Rejected, run, reason: "Party source room changed before synchronization");
         var expectedPriorRun = command switch
         {
             LocalDungeonSelectCommand select => select.ExpectedPriorRun,

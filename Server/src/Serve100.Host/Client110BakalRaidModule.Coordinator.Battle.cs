@@ -169,11 +169,12 @@ public static partial class Client110BakalRaidModule
                     }
                     break;
 
-                case 45:
+                // 同房重放和拒绝已应答请求者，没有新房间可同步给其他会话。
+                case 45 when innerResult.Outcome == "LocalDungeonRoomStarted":
                     ReadOnlyMemory<byte> observedMoveRoomExt = packet.Body.Length >= Client110DungeonPackets.MoveRoomRequestBytes
                         ? packet.Body.AsMemory(100, Client110DungeonPackets.RoomExtensionBytes)
                         : default;
-                    await HandleDungeonRoomMovedObservedAsync(packet.Sequence, context, token, partyLocationChanged, observedMoveRoomExt);
+                    await HandleDungeonRoomMovedObservedAsync(packet.Sequence, context, beforeRun, token, partyLocationChanged, observedMoveRoomExt);
                     break;
 
                 case 39 or 46 or 72 or 117:

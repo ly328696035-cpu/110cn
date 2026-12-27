@@ -188,6 +188,47 @@ internal static class LocalRaidSharedFrames
                 Companions=room.Companions.Select(companion=>new LocalDungeonWireCompanion(companion.Code,companion.Level,companion.Type,companion.ScriptIndex)).ToArray()};
     }
 
+    private static bool SirocoParty(LocalRaidSharedRun run) =>
+        run is {Prepared:{RaidType:6,Mode:LocalRaidMode.Normal or LocalRaidMode.Hard},Members.Length:>1,AreaTransition:false};
+
+    internal static bool InParentRoom(LocalRaidSharedRunMember member) =>
+        member.Life is LocalRaidSharedMemberLife.Ready or LocalRaidSharedMemberLife.Dead
+        &&member.PersonalScene is not ({Active:true} or {AwaitingParentLoad:true});
+
+    internal static IEnumerable<(ushort Opcode,byte[] Body)> RoomReady(LocalCharacter character,
+        LocalPlayerIdentity recipient,bool client110,LocalRaidSharedRun? parent)
+    {
+        // Personal loads use only their own actor. A shared load binds each other physical
+        // slot to the existing room before N30, without creating another set of monsters.
+        var own=parent?.Members.Single(m=>m.Identity==recipient);
+        LocalRaidSharedRunMember[] peers=[];
+        if(client110&&parent is {Entered:true,Phase:LocalDungeonPhase.Ready}&&SirocoParty(parent)
+            &&own is not null&&InParentRoom(own))
+        {
+            peers=parent.Members.Where(m=>m.Identity!=recipient&&InParentRoom(m)).ToArray();
+            if(peers.Length>0)
+            {
+                var wire=WireRun(parent,recipient,create:false);
+                foreach(var peer in peers)
+                    yield return (29,Client110DungeonPackets.RoomStateSharedN29(wire,peer.Slot));
+            }
+        }
+        var view=LocalEntryModule.View(character);
+        yield return (37,LocalEntryModule.CharacterState(character));
+        yield return (30,new byte[5]);
+        yield return (120,LocalEntryPackets.TownScene());
+        yield return (36,client110?Client110EntryPackets.Fatigue(view):LocalEntryPackets.Fatigue(view));
+        yield return (3,LocalDungeonPackets.State(recipient.Uid));
+        foreach(var peer in peers)
+        {
+            yield return (3,LocalDungeonPackets.State(peer.Identity.Uid));
+            if(peer.Life==LocalRaidSharedMemberLife.Dead)
+                yield return (32,LocalRevivalPackets.State(peer.Identity.Uid,false));
+        }
+        if(own?.Life==LocalRaidSharedMemberLife.Dead)
+            yield return (32,LocalRevivalPackets.State(recipient.Uid,false));
+    }
+
     public static ImmutableArray<(ushort Opcode,byte[] Body)> Scene(LocalRaidSharedRun run,LocalPlayerIdentity recipient,
         LocalAccountSnapshot account,RouteContext context,bool entry,bool prepareLoader,bool create,
         OzmaSanitySnapshot? sanity=null,IEnumerable<LocalRaidSharedRun>? runs=null,IReadOnlyDictionary<int,int>? stageSymbols=null,
@@ -259,7 +300,7 @@ internal static class LocalRaidSharedFrames
             rows.Add((28,Client110DungeonPackets.DungeonStateN28(wire)));
             rows.Add((Client110DungeonPackets.ConsumableUseLimitNoticeOpcode,Client110DungeonPackets.ConsumableUseLimitN1584()));
         }
-        rows.Add((29,individualMove?Client110DungeonPackets.RoomStateSharedN29(wire,slot):Client110DungeonPackets.RoomStateN29(wire)));
+        rows.Add((29,individualMove||SirocoParty(run)?Client110DungeonPackets.RoomStateSharedN29(wire,slot):Client110DungeonPackets.RoomStateN29(wire)));
         rows.Add((36,Client110EntryPackets.Fatigue(actor)));
         if(entry)
             rows.Add((120,LocalEntryPackets.TownScene()));
@@ -465,10 +506,14 @@ internal static class LocalRaidSharedFrames
         return rows.ToImmutable();
     }
 
+    internal static bool IsPersonalParent(LocalRaidSharedRun run,LocalRaidSharedPersonalScene scene) =>
+        scene.Fence.Parent.PartyId==run.PartyId&&scene.Fence.Parent.RunId==run.RunId
+        &&scene.Fence.Parent.RoomGeneration==run.RoomGeneration;
+
     public static LocalDungeonWireRun PersonalWireRun(LocalRaidSharedRun parent,LocalRaidSharedPersonalScene scene,
         LocalPlayerIdentity recipient,IReadOnlyDictionary<int,int>? stageSymbols=null)
     {
-        if(scene.Fence.Member!=LocalRaidSharedAdmissionRules.Identity(recipient)||scene.Fence.Parent.RunId!=parent.RunId)
+        if(scene.Fence.Member!=LocalRaidSharedAdmissionRules.Identity(recipient)||!IsPersonalParent(parent,scene))
             throw new ProtocolException("Personal scene has no exact real recipient or parent run");
         var layout=parent.Prepared.Layout;var room=scene.Room;
         return new(layout.Id,layout.MazeIndex,layout.BossX,layout.BossY,room.X,room.Y,room.MapId,parent.Seed,

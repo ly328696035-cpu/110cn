@@ -23,6 +23,9 @@ public sealed partial class LocalRaidRecruitDelivery
         public Guid? ReadyRun;
         public (Guid Run,uint DeathCycle)? LastDeathNotice;
         public long ReadyRoom;
+        public bool NeedsRoomReady(LocalRaidSharedRun run) =>
+            run is {Entered:true,Phase:LocalDungeonPhase.Ready}&&Run==run.RunId&&RoomGeneration==run.RoomGeneration
+            &&(ReadyRun!=run.RunId||ReadyRoom!=run.RoomGeneration);
         public bool Initial,Boarded,PreparationStarted,Ended,DeliveredFailureResult,RememberedGuideResult,TimeoutReturnSent;
         public byte[]? PartyBody,LastSanityBody;
         public byte StageIndex,MetadataState;
@@ -423,15 +426,7 @@ public sealed partial class LocalRaidRecruitDelivery
                 await SharedReturnAsync(recipient,receiver,Guard,token);receipt.Run=null;receipt.LastRun=null;receipt.Personal=null;receipt.PersonalReady=null;receipt.Initialized.Clear();
             }
             await PersonalOccurrenceAsync(recipient,receiver,receipt,runtime,occurrence,affected,Guard,token);
-            if(affected is {Entered:true,Phase:LocalDungeonPhase.Ready} loaded&&receipt.Personal is null
-                &&receipt.Run==loaded.RunId&&receipt.RoomGeneration==loaded.RoomGeneration
-                &&loaded.Members.Single(member=>member.Identity==identity) is {Life:LocalRaidSharedMemberLife.Ready or LocalRaidSharedMemberLife.Dead} loadedMember
-                &&loadedMember.PersonalScene is not {Active:true} and not {AwaitingParentLoad:true}
-                &&(receipt.ReadyRun!=loaded.RunId||receipt.ReadyRoom!=loaded.RoomGeneration))
-            {
-                await SharedRoomReadyAsync(receiver,receipt,runtime,Guard,token,loadedMember.Life==LocalRaidSharedMemberLife.Dead,client110);receipt.ReadyRun=loaded.RunId;receipt.ReadyRoom=loaded.RoomGeneration;
-                receipt.Initialized.Add((loaded.Room.X,loaded.Room.Y));
-            }
+            await DeliverRoomReadyAsync(affected);
             // Never skip a required scene/death prefix after a partial send.
             receipt.Cursor=occurrence.Cursor;
         }
@@ -470,18 +465,7 @@ public sealed partial class LocalRaidRecruitDelivery
             if(currentMember.Life is LocalRaidSharedMemberLife.Ready or LocalRaidSharedMemberLife.Dead)
                 receipt.Initialized.Add((currentEntered.Room.X,currentEntered.Room.Y));
         }
-        if(projection.Run is {Entered:true,Phase:LocalDungeonPhase.Ready} ready
-            &&ready.Members.Single(member=>member.Identity==identity).Life is LocalRaidSharedMemberLife.Ready or LocalRaidSharedMemberLife.Dead
-            &&projection.PersonalScene is not {Active:true} and not {AwaitingParentLoad:true}
-            &&receipt.Run==ready.RunId&&receipt.RoomGeneration==ready.RoomGeneration
-            &&(receipt.ReadyRun!=ready.RunId||receipt.ReadyRoom!=ready.RoomGeneration))
-        {
-            // ACK37 belongs only to its real caller. Native scene activation
-            // waits for every surviving real member to finish this same room.
-            await SharedRoomReadyAsync(receiver,receipt,runtime,Guard,token,ready.Members.Single(member=>member.Identity==identity).Life==LocalRaidSharedMemberLife.Dead,client110);
-            receipt.ReadyRun=ready.RunId;receipt.ReadyRoom=ready.RoomGeneration;
-            receipt.Initialized.Add((ready.Room.X,ready.Room.Y));
-        }
+        await DeliverRoomReadyAsync(projection.Run);
         if(projection.PersonalScene is {Active:true,Phase:LocalRaidSharedPersonalScenePhase.Ready} personal
             &&receipt.Personal?.Fence==personal.Fence&&receipt.PersonalReady!=personal.Fence.SceneId)
         {await SharedRoomReadyAsync(receiver,receipt,runtime,Guard,token,client110:client110);receipt.PersonalReady=personal.Fence.SceneId;}
@@ -514,6 +498,16 @@ public sealed partial class LocalRaidRecruitDelivery
                 await DeliverSettlementAsync(receipt,raid,stageIndex,completion);
             }
         return true;
+
+        async ValueTask DeliverRoomReadyAsync(LocalRaidSharedRun? room)
+        {
+            // Only the caller gets ACK37. History and snapshot share one ready receipt per room.
+            if(room is null||receipt.Personal is not null||!receipt.NeedsRoomReady(room)
+                ||!LocalRaidSharedFrames.InParentRoom(room.Members.Single(m=>m.Identity==identity)))return;
+            await SharedRoomReadyAsync(receiver,receipt,runtime,Guard,token,client110,room);
+            receipt.ReadyRun=room.RunId;receipt.ReadyRoom=room.RoomGeneration;
+            receipt.Initialized.Add((room.Room.X,room.Room.Y));
+        }
 
         async ValueTask DeliverSceneAsync(LocalRaidSharedRun sceneRun,bool entry,bool prepareLoader,bool create,IReadOnlyDictionary<int,int> symbols)
         {

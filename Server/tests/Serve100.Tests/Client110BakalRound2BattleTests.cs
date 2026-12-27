@@ -13,10 +13,14 @@ internal static class Client110BakalRound2BattleTests
 
 public static partial class Client110BakalRaidTests
 {
-    private enum Round2BattleScenario { RetreatAckFailure, ConcurrentRetreat, RetreatEpoch, NativeEntryRetreat, NativeReplacementRetreat, OccupiedDestination, PendingDirectEntry, PendingRoomMove, LateHp, LateDamage, LastStrikeReadiness }
+    private enum Round2BattleScenario { RetreatAckFailure, ConcurrentRetreat, RetreatEpoch, NativeEntryRetreat, NativeReplacementRetreat, OccupiedDestination, PendingDirectEntry, PendingRoomMove, LateHp, LateDamage, LastStrikeReadiness, ParallelRoomMove, StaleRoomRun, RetreatDuringMove, UnchangedRoom }
 
     internal static IEnumerable<(string, Func<Task>)> Round2BattleCases()
     {
+        yield return ("110CN Bakal shared room advances fast followers before a blocked peer", () => RunRound2BattleCaseAsync(Round2BattleScenario.ParallelRoomMove));
+        yield return ("110CN Bakal shared room excludes another run from movement and registration", () => RunRound2BattleCaseAsync(Round2BattleScenario.StaleRoomRun));
+        yield return ("110CN Bakal shared room suppresses pending follower frames during retreat", () => RunRound2BattleCaseAsync(Round2BattleScenario.RetreatDuringMove));
+        yield return ("110CN Bakal shared room replay and rejection only acknowledge the requester", () => RunRound2BattleCaseAsync(Round2BattleScenario.UnchangedRoom));
         yield return ("110CN Bakal last-strike holds for all online runs and uses the latest first load", LastStrikeReadyBarrierAsync);
         yield return ("110CN Bakal C37 and C2072 arm last-strike once for current loaded rooms", () => RunRound2BattleCaseAsync(Round2BattleScenario.LastStrikeReadiness));
         yield return ("110CN Bakal round two retreat completes for survivors when leader ACK fails", () => RunRound2BattleCaseAsync(Round2BattleScenario.RetreatAckFailure));
@@ -172,6 +176,7 @@ public static partial class Client110BakalRaidTests
         var newResumeAck = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var roomCommandEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var resumeRoomCommand = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var fastRoom = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var allContexts = new List<RouteContext>();
         var sessions = new List<GameSession>();
         var framesBySession = new Dictionary<Guid, List<WirePacket>>();
@@ -199,6 +204,11 @@ public static partial class Client110BakalRaidTests
                     _ => false
                 }, roomCommandEntered, resumeRoomCommand);
             }
+            if (uid == 3102 && scenario is Round2BattleScenario.ParallelRoomMove or Round2BattleScenario.RetreatDuringMove)
+                chain = new Round2RoomBarrier(chain, command => command is LocalDungeonMoveCommand { X: 2, Y: 0 },
+                    roomCommandEntered, resumeRoomCommand);
+            if (uid == 3101 && scenario == Round2BattleScenario.RetreatDuringMove)
+                chain = new Round2RoomBarrier(chain, command => command is LocalDungeonReturnCommand, ackEntered, resumeAck);
             var session = new GameSession(65, chain);
             sessions.Add(session);
             var list = new List<WirePacket>();
@@ -253,7 +263,13 @@ public static partial class Client110BakalRaidTests
                 {
                     if (!guard()) return false;
                     foreach (var raw in batch)
-                        list.Add(PacketCodec.Decode(raw, TransportKind.Game, PacketDirection.ServerToClient));
+                    {
+                        var frame = PacketCodec.Decode(raw, TransportKind.Game, PacketDirection.ServerToClient);
+                        list.Add(frame);
+                        if (uid == 3103 && scenario == Round2BattleScenario.ParallelRoomMove
+                            && frame is { Class: 0, Opcode: 29 } && frame.Body[0] == 2)
+                            fastRoom.TrySetResult();
+                    }
                     return true;
                 }
             };
@@ -283,7 +299,7 @@ public static partial class Client110BakalRaidTests
             await DispatchAsync(p1, 11, new PacketWriter(7).U16(3103).U8(10).U32(0).Bytes(), 5);
             await DispatchAsync(p1, 661, BuildC661(0, 3101, 1), 6);
             await DispatchAsync(p1, 661, BuildC661(0, 3102, 1), 7);
-            await DispatchAsync(p1, 661, BuildC661(0, 3103, 2), 8);
+            await DispatchAsync(p1, 661, BuildC661(0, 3103, scenario == Round2BattleScenario.ParallelRoomMove ? 1u : 2u), 8);
 
             ClearAll();
             await DispatchAsync(p1, 658, [], 9);
@@ -368,6 +384,98 @@ public static partial class Client110BakalRaidTests
                     .I32(x).I32(0).I32(0).I32(0).I32(0).I32(0).Bytes();
             static byte[] Hp(byte flag, uint loc, uint hp)
                 => new PacketWriter(23).Raw(Make13ByteGarbage(7)).U8(flag).U32(loc).U32(hp).U8(4).Bytes();
+
+            if (scenario is Round2BattleScenario.ParallelRoomMove or Round2BattleScenario.StaleRoomRun
+                or Round2BattleScenario.RetreatDuringMove or Round2BattleScenario.UnchangedRoom)
+            {
+                Check.Equal("Client110BakalDirectMoveAccepted", (await DispatchAsync(p1, 2061, Enter(100003160, 3), 10)).Outcome);
+                byte[] move = new byte[Client110DungeonPackets.MoveRoomRequestBytes];
+                if (scenario == Round2BattleScenario.UnchangedRoom)
+                {
+                    // 队友的本地过门已提交，队长仍在原房间。重放或拒绝不能反向拉回队友。
+                    await DispatchAsync(p2, 37, new byte[8], 11);
+                    var advanced = await p2.Session.SubmitAsync(new LocalDungeonMoveCommand(2, 0));
+                    Check.True(advanced.Outcome is LocalDungeonOutcome { Result: LocalDungeonStatus.RoomStarted });
+                    ClearAll();
+                    move[0] = 3;
+                    Check.Equal("LocalDungeonRoomReplay", (await DispatchAsync(p1, 45, move, 12)).Outcome);
+                    Check.Equal("LocalDungeonLoaded", (await DispatchAsync(p1, 37, new byte[8], 13)).Outcome);
+                    Check.Equal("LocalDungeonRejected", (await DispatchAsync(p1, 45, move, 14)).Outcome);
+                    var replies = framesBySession[p1.Session.Id].Where(f => f is { Class: 1, Opcode: 45 }).ToArray();
+                    Check.Equal(2, replies.Length);
+                    Check.True(replies[0].Sequence == 12 && replies[0].Body is [1]);
+                    Check.True(replies[1].Sequence == 14 && replies[1].Body is [0, 4, 0]);
+                    Check.True(p2.Session.Snapshot.Get<LocalDungeonState>() is { Phase: LocalDungeonPhase.Loading, Room.X: 2 });
+                    Check.True(!framesBySession[p2.Session.Id].Any(f => f is { Class: 0, Opcode: 29 }));
+                    return;
+                }
+                move[0] = 2;
+                if (scenario == Round2BattleScenario.StaleRoomRun)
+                {
+                    var otherRun = p2.Session.Snapshot.Get<LocalDungeonState>()! with { RunId = Guid.NewGuid() };
+                    await p2.Session.SubmitAsync(new SeedStateCommand(otherRun));
+                    ClearAll();
+                    await DispatchAsync(p1, 37, new byte[8], 11);
+                    Check.Equal("LocalDungeonRoomStarted", (await DispatchAsync(p1, 45, move, 12)).Outcome);
+                    Check.True(p2.Session.Snapshot.Get<LocalDungeonState>() is { Phase: LocalDungeonPhase.Loading, Room.X: 3 });
+                    Check.True(!framesBySession[p2.Session.Id].Any(f => f is { Class: 0, Opcode: 3 or 29 }));
+                    return;
+                }
+                await DispatchAsync(p1, 37, new byte[8], 11);
+                if (scenario == Round2BattleScenario.ParallelRoomMove)
+                    await DispatchAsync(p3, 37, new byte[8], 11);
+                ClearAll();
+                var pending = DispatchAsync(p1, 45, move, 12);
+                Task<RouteResult>? retreat = null;
+                try
+                {
+                    await roomCommandEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                    if (scenario == Round2BattleScenario.RetreatDuringMove)
+                    {
+                        retreat = DispatchAsync(p1, 2073, new PacketWriter(17).Raw(new byte[13]).U32(2).Bytes(), 13);
+                        await ackEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                    }
+                    else
+                    {
+                        await fastRoom.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                        Check.True(!pending.IsCompleted);
+                        Check.True(p2.Session.Snapshot.Get<LocalDungeonState>() is { Phase: LocalDungeonPhase.Ready, Room.X: 3 });
+                        Check.True(!framesBySession[p3.Session.Id].Any(f => f is { Class: 0, Opcode: 2293 }));
+                        await DispatchAsync(p3, 37, new byte[8], 13);
+                        Check.True(!framesBySession[p2.Session.Id].Any(f => f is { Class: 0, Opcode: 3 }));
+                    }
+                    resumeRoomCommand.TrySetResult();
+                    Check.Equal("LocalDungeonRoomStarted", (await pending).Outcome);
+                }
+                finally
+                {
+                    resumeRoomCommand.TrySetResult();
+                    resumeAck.TrySetResult();
+                    await pending;
+                    if (retreat is not null)
+                        await retreat;
+                }
+                if (retreat is not null)
+                {
+                    Check.Equal("Client110BakalRetreatAccepted", (await retreat).Outcome);
+                    Check.True(!framesBySession[p2.Session.Id].Any(f => f is { Class: 0, Opcode: 29 }));
+                    Check.True(p2.Session.Snapshot.Get<LocalDungeonState>() is { Phase: LocalDungeonPhase.Idle });
+                    return;
+                }
+                Check.Equal(1, framesBySession[p1.Session.Id].Count(f => f is { Class: 1, Opcode: 45, Sequence: 12 }));
+                foreach (var (peer, slot) in new[] { (p2, 1), (p3, 2) })
+                {
+                    var frames = framesBySession[peer.Session.Id];
+                    Check.Equal((byte)slot, frames.Single(f => f is { Class: 0, Opcode: 29 }).Body[^1]);
+                    Check.True(!frames.Any(f => f is { Class: 1, Opcode: 45 }));
+                    Check.True(frames.Any(f => f is { Class: 0, Opcode: 2293 }));
+                    Check.Equal((byte)2, peer.Session.Snapshot.Get<LocalDungeonState>()!.Room!.X);
+                }
+                Check.Equal("LocalDungeonLoaded", (await DispatchAsync(p2, 37, new byte[8], 14)).Outcome);
+                Check.True(framesBySession[p3.Session.Id].Any(f => f is { Class: 0, Opcode: 3 }
+                    && BinaryPrimitives.ReadUInt16LittleEndian(f.Body.AsSpan(1)) == 3102));
+                return;
+            }
 
             if (scenario is Round2BattleScenario.RetreatAckFailure or Round2BattleScenario.ConcurrentRetreat or Round2BattleScenario.RetreatEpoch)
             {

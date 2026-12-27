@@ -13,15 +13,21 @@ public static partial class Client110BakalRaidModule
     public sealed partial class Client110BakalRaidCoordinator
     {
         /// <summary>
-        /// 巴卡尔多人副本加载就绪双向 N3 State 同步：
-        /// 无论成员通过 C2072 还是 C37 完成房间加载，均向自己补发同队在图队友 N3，
-        /// 并向所有在线在图队友广播自身 N3，确保双端门检测不再因对方“未就绪”锁死过图。
+        /// C2072 / C37 双向注册 N3。集体过门时只注册已经切入同房的队员，允许队友仍在加载。
+        /// 正殿等独立移动副本沿用同场跨房注册。
         /// </summary>
         private async ValueTask SyncPartyMemberLoadedN3Async(RouteContext context, ushort sequence, CancellationToken token)
         {
             var selfChar = TryGetSelectedCharacter(context);
-            if (selfChar is null)
+            if (selfChar is null || context.Session.Snapshot.Get<LocalDungeonState>() is not { Definition: { } definition } cur)
                 return;
+
+            bool CanRegister(RouteContext member) => member.Session.Snapshot.Active
+                && member.Session.Snapshot.Get<LocalDungeonState>() is
+                    { Phase: LocalDungeonPhase.Loading or LocalDungeonPhase.Ready } live
+                && live.RunId == cur.RunId && live.Definition?.Id == definition.Id
+                && (definition.IndividualMapMovement || cur.Room is { } room
+                    && live.Room is { } other && room.X == other.X && room.Y == other.Y);
 
             var peerIds = GetActivePartyPeerSessionIds(context.Session.Id);
             if (peerIds.Count > 0)
@@ -33,24 +39,20 @@ public static partial class Client110BakalRaidModule
                 for (int i = 0; i < peerIds.Count; i++)
                 {
                     var peer = context.OnlinePeer(peerIds[i]);
-                    if (peer is null || !peer.Session.Snapshot.Active)
-                        continue;
-                    var peerRun = peer.Session.Snapshot.Get<LocalDungeonState>();
-                    if (peerRun is { Phase: LocalDungeonPhase.Loading or LocalDungeonPhase.Ready }
+                    if (peer is not null && CanRegister(context) && CanRegister(peer)
                         && TryGetSelectedCharacter(peer) is { } peerChar)
                     {
                         await SendNoticeAsync(context, 3, sequence, LocalDungeonPackets.State(peerChar.Id), token);
                         if (peer.TrySendBatch is not null)
-                            peer.TrySendBatchChunked([selfStateFrame], () => peer.Session.Snapshot.Active);
+                            peer.TrySendBatchChunked([selfStateFrame], () => CanRegister(context) && CanRegister(peer));
                         syncedPeers++;
                     }
                 }
 
                 if (syncedPeers > 0)
                 {
-                    var cur = context.Session.Snapshot.Get<LocalDungeonState>();
                     await context.RecordResultAsync("Client110BakalLoadedN3Synced",
-                        $"ch={selfChar.Id}; dgn={cur?.Definition?.Id ?? 0}; room=({cur?.Room?.X ?? 0},{cur?.Room?.Y ?? 0}); peers={syncedPeers}");
+                        $"ch={selfChar.Id}; dgn={definition.Id}; room=({cur.Room?.X ?? 0},{cur.Room?.Y ?? 0}); peers={syncedPeers}");
                 }
             }
 
@@ -968,6 +970,7 @@ public static partial class Client110BakalRaidModule
         private async ValueTask HandleDungeonRoomMovedObservedAsync(
             ushort sequence,
             RouteContext context,
+            LocalDungeonState? beforeRun,
             CancellationToken token,
             bool? partyLocationChanged,
             ReadOnlyMemory<byte> roomExtension = default)
@@ -981,6 +984,8 @@ public static partial class Client110BakalRaidModule
             bool hasLocationSlot = MapIdToLocationSlot.TryGetValue(mapId, out uint nextSlot);
 
             BakalPartyState? changedParty = null;
+            BakalPartyState? sharedParty = null;
+            int generation = 0;
             List<(Guid SessionId, byte? RecipientSlot)> samePartyPeers = [];
             ImmutableArray<LocalDungeonMonster> roomInvaderMonsters = [];
 
@@ -1010,6 +1015,8 @@ public static partial class Client110BakalRaidModule
                     // 仅对非独立切房副本（走廊/门将等）保持全队同步推进滞后队友。
                     if (run.Definition?.IndividualMapMovement != true)
                     {
+                        sharedParty = party;
+                        generation = party.RoomGeneration;
                         samePartyPeers = raid.Members
                             .Where(m => m.PartyIndex == member.PartyIndex && m.SessionId != context.Session.Id)
                             .Select(m => (m.SessionId, ResolvePartyRecipientSlotLocked(raid, m)))
@@ -1018,55 +1025,79 @@ public static partial class Client110BakalRaidModule
                 }
             }
 
-            for (int i = 0; i < samePartyPeers.Count; i++)
+            // 各会话内部串行处理加载、移动，互不等待。队伍位置在跟随操作全部返回后再广播。
+            if (samePartyPeers.Count == 1)
+                await MovePeerAsync(samePartyPeers[0]);
+            else if (samePartyPeers.Count > 1)
+                await Task.WhenAll(samePartyPeers.Select(MovePeerAsync));
+
+            async Task MovePeerAsync((Guid SessionId, byte? RecipientSlot) target)
             {
-                var (peerSessionId, peerRecipientSlot) = samePartyPeers[i];
+                var (peerSessionId, peerRecipientSlot) = target;
                 var peer = context.OnlinePeer(peerSessionId);
-                if (peer is null || !peer.Session.Snapshot.Active)
-                    continue;
+                if (peer is null || sharedParty is null || peerRecipientSlot is null)
+                    return;
                 var peerRun = peer.Session.Snapshot.Get<LocalDungeonState>();
                 if (peerRun is { Phase: LocalDungeonPhase.Loading or LocalDungeonPhase.Ready, Definition.Id: var peerDungeonId, Room: { X: var px, Y: var py } }
-                    && peerDungeonId == dungeonId
-                    && (px != roomX || py != roomY))
+                    && peerDungeonId == dungeonId && peerRun.RunId == run.RunId
+                    && beforeRun?.RunId == run.RunId && beforeRun.Room is { } origin
+                    && (px, py) == (origin.X, origin.Y) && (px != roomX || py != roomY))
                 {
-                    try
+                    bool IsCurrent()
                     {
-                        if (peerRun.Phase == LocalDungeonPhase.Loading)
-                            await peer.Session.SubmitAsync(new LocalDungeonLoadedCommand(), token);
-                        var moveEffect = await peer.Session.SubmitAsync(
-                            new LocalDungeonMoveCommand(roomX, roomY)
-                            {
-                                PartyFollower = peerRun.Death is not null,
-                                ExtraRoomMonsters = roomInvaderMonsters
-                            },
-                            token);
-                        if (moveEffect.Outcome is LocalDungeonOutcome { Result: LocalDungeonStatus.RoomStarted } peerMoved
-                            && peer.TrySendBatch is not null)
-                        {
-                            var roomFrames = new List<byte[]>(4);
-                            var captureCtx = Client110DungeonModule.WithBridgeFlag(peer) with
-                            {
-                                SendAsync = (frame, _) =>
-                                {
-                                    var decoded = PacketCodec.Decode(frame, TransportKind.Game, PacketDirection.ServerToClient);
-                                    if (!(decoded.Class == 1 && decoded.Opcode == 45))
-                                        roomFrames.Add(frame);
-                                    return ValueTask.CompletedTask;
-                                }
-                            };
-                            await Client110DungeonModule.SendRoomAsync(
-                                peerMoved,
-                                captureCtx,
-                                sequence: 0,
-                                token,
-                                recipientSlot: peerRecipientSlot,
-                                roomExtension: roomExtension);
-                            if (roomFrames.Count > 0)
-                                peer.TrySendBatchChunked(roomFrames, () => peer.Session.Snapshot.Active);
-                        }
+                        lock (_gate)
+                            return sharedParty.RoomGeneration == generation
+                                && OwnsBakalIndividualRoomMoveLocked(context, sharedParty, run)
+                                && TryFindSessionRaidLocked(peerSessionId, out var live) && live.StateRaw == RaidStateRunning
+                                && live.FindMember(peerSessionId) is { } other && TryGetMemberParty(live, other, out var otherParty)
+                                && ReferenceEquals(otherParty, sharedParty) && other.PartySlot == peerRecipientSlot;
                     }
-                    catch (NotSupportedException) { }
-                    catch (InvalidDataException) { }
+                    if (!IsCurrent())
+                        return;
+                    if (peerRun.Phase == LocalDungeonPhase.Loading)
+                    {
+                        var loaded = await peer.Session.SubmitAsync(new LocalDungeonLoadedCommand
+                        {
+                            ExpectedPartyRunId = run.RunId, ExpectedSourceRoom = (px, py)
+                        }, token);
+                        if (loaded.Outcome is not LocalDungeonOutcome { Result: LocalDungeonStatus.Loaded or LocalDungeonStatus.LoadReplay }
+                            || !IsCurrent())
+                            return;
+                    }
+                    var moveEffect = await peer.Session.SubmitAsync(
+                        new LocalDungeonMoveCommand(roomX, roomY)
+                        {
+                            ExpectedPartyRunId = run.RunId,
+                            ExpectedSourceRoom = (px, py),
+                            PartyFollower = peerRun.Death is not null,
+                            ExtraRoomMonsters = roomInvaderMonsters
+                        },
+                        token);
+                    if (moveEffect.Outcome is LocalDungeonOutcome { Result: LocalDungeonStatus.RoomStarted } peerMoved
+                        && peer.TrySendBatch is not null)
+                    {
+                        var roomFrames = new List<byte[]>(2);
+                        var captureCtx = Client110DungeonModule.WithBridgeFlag(peer) with
+                        {
+                            SendAsync = (frame, _) =>
+                            {
+                                roomFrames.Add(frame);
+                                return ValueTask.CompletedTask;
+                            }
+                        };
+                        await Client110DungeonModule.SendRoomAsync(
+                            peerMoved,
+                            captureCtx,
+                            sequence: 0,
+                            token,
+                            recipientSlot: peerRecipientSlot,
+                            roomExtension: roomExtension,
+                            acknowledgeMove: false);
+                        peer.TrySendBatchChunked(roomFrames, () => peer.Session.Snapshot.Active && IsCurrent()
+                            && peer.Session.Snapshot.Get<LocalDungeonState>() is
+                                { RunId: var liveId, Room: { X: var x, Y: var y } }
+                            && liveId == run.RunId && x == roomX && y == roomY);
+                    }
                 }
             }
 
@@ -1082,6 +1113,7 @@ public static partial class Client110BakalRaidModule
                     || raid.FindMember(context.Session.Id) is not { } member
                     || !TryGetMemberParty(raid, member, out var party)
                     || party != changedParty || party.CampRetreatInProgress || party.CurrentLocation != nextSlot
+                    || sharedParty is not null && (party.ActiveRunId != run.RunId || party.RoomGeneration != generation)
                     || context.Session.Snapshot.Get<LocalDungeonState>()?.RunId != run.RunId)
                     return;
                 n2293 = BuildPartyInfoN2293(raid);

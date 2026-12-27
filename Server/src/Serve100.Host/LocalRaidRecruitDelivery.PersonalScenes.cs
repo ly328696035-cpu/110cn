@@ -7,18 +7,10 @@ namespace Serve100.Host;
 public sealed partial class LocalRaidRecruitDelivery
 {
     private async ValueTask SharedRoomReadyAsync(LocalPlayerConnectionView receiver,SharedReceipt receipt,
-        LocalRaidSharedRuntime runtime,Func<bool> guard,CancellationToken token,bool dead=false,bool client110=false)
+        LocalRaidSharedRuntime runtime,Func<bool> guard,CancellationToken token,bool client110,LocalRaidSharedRun? parent=null)
     {
-        var character=receiver.Account.Selected!;var identity=receiver.Identity;
-        var view=LocalEntryModule.View(character);
-        await SharedBodiesAsync(identity,new (ushort,byte[])[]
-        {
-            (37,LocalEntryModule.CharacterState(character)),
-            (30,new byte[5]),(120,LocalEntryPackets.TownScene()),
-            (36,client110?Client110EntryPackets.Fatigue(view):LocalEntryPackets.Fatigue(view)),(3,LocalDungeonPackets.State(identity.Uid))
-        },guard,token);
-        if(dead)
-            await SendAsync(identity,32,LocalRevivalPackets.State(identity.Uid,false),0,guard,token);
+        var identity=receiver.Identity;
+        await SharedBodiesAsync(identity,LocalRaidSharedFrames.RoomReady(receiver.Account.Selected!,identity,client110,parent),guard,token);
         if(runtime.Stage.Scope.RaidType==7&&runtime.Mechanics.Sanity is {} sanity)
         {
             byte[] sanityBody=LocalRaidSharedFrames.SanityInfo(sanity,runtime.Runs.Values);
@@ -48,12 +40,12 @@ public sealed partial class LocalRaidRecruitDelivery
             if(effect is LocalRaidSharedPersonalSceneEnteredEffect entered&&entered.Scene.Fence.Member==primitive)
             {
                 var scene=entered.Scene;
-                if(run is null||receipt.Run!=run.RunId||scene.Fence.Parent.RunId!=run.RunId
+                if(run is null||receipt.Run!=run.RunId||!LocalRaidSharedFrames.IsPersonalParent(run,scene)
                     ||receipt.RoomGeneration!=scene.Fence.Parent.RoomGeneration)throw new ProtocolException("Personal entry preceded its real parent scene");
                 if(receipt.Personal?.Fence==scene.Fence)continue;
                 // A final parent C37 can immediately activate a source pattern.
                 // Finish that real parent load prefix before its individual move.
-                if(run.Phase==LocalDungeonPhase.Ready&&(receipt.ReadyRun!=run.RunId||receipt.ReadyRoom!=run.RoomGeneration))
+                if(receipt.NeedsRoomReady(run))
                 {
                     await SharedRoomReadyAsync(receiver,receipt,runtime,guard,token,client110:client110);receipt.ReadyRun=run.RunId;receipt.ReadyRoom=run.RoomGeneration;
                     receipt.Initialized.Add((run.Room.X,run.Room.Y));
@@ -66,9 +58,11 @@ public sealed partial class LocalRaidRecruitDelivery
             {
                 var scene=returned.Scene;
                 if(receipt.Personal?.Fence!=scene.Fence)continue;
-                receipt.Personal=null;receipt.PersonalReady=null;receipt.ReadyRun=null;
-                if(run is null||receipt.Run!=run.RunId||scene.Fence.Parent.RunId!=run.RunId
+                receipt.Personal=null;receipt.PersonalReady=null;
+                if(run is null||receipt.Run!=run.RunId||!LocalRaidSharedFrames.IsPersonalParent(run,scene)
+                    ||receipt.RoomGeneration!=run.RoomGeneration
                     ||run.Members.Single(member=>member.Identity==identity).Life==LocalRaidSharedMemberLife.Exited)continue;
+                receipt.ReadyRun=null;
                 bool create=!receipt.Initialized.Contains((run.Room.X,run.Room.Y));
                 var sceneFrames=LocalRaidSharedFrames.Scene(run,identity,receiver.Account,recipient.Context,
                     entry:false,prepareLoader:false,create:create,runtime.Mechanics.Sanity,runtime.Runs.Values,runtime.Stage.Symbols,

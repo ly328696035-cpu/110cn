@@ -49,6 +49,8 @@ public static class Client110HostRaidTests
             SoloGuideRaidSiroco68AndOzma78UnderClient110Bridge);
         yield return ("110CN Multiplayer recruit lobby Siroco(67) and Ozma(76) search/apply/approve/subparty/kick and 100-cap guard",
             MultiplayerRecruitLobbySiroco67AndOzma76Client110AndLegacy100);
+        yield return ("110CN Siroco party room ready respects physical slots and the final C37",
+            () => RunMultiplayerRecruitCaseAsync(LocalChannelKind.Siroco, 6, true, SirocoPartyRooms));
         yield return ("110CN Offline guide settlement replay respects Client110Bridge isolation and preserves +21B N587",
             GuideOfflineSettlementReplayRespectsClient110Flag);
         yield return ("110CN Ozma phase-1 board C2061 direct-move, C72 [2,2,0] retreat preview and 61B Variant-2 localized auto-C12",
@@ -637,7 +639,64 @@ public static class Client110HostRaidTests
         await RunMultiplayerRecruitCaseAsync(LocalChannelKind.Ozma, raidType: 7, client110Bridge: false);
     }
 
-    private static async Task RunMultiplayerRecruitCaseAsync(LocalChannelKind kind, byte raidType, bool client110Bridge)
+    private static async Task SirocoPartyRooms(RaidHostFixture f, TestPlayer leader, TestPlayer member)
+    {
+        ushort sequence = 100;
+        async Task Send(TestPlayer player, ushort opcode, byte[] body)
+        {
+            player.Direct.Clear();
+            await f.SendAsync(player, opcode, body, sequence++);
+            Check.Bytes([1], player.Direct.Single(p => p.Class == 1 && p.Opcode == opcode).Body);
+        }
+
+        leader.ClearAll();
+        member.ClearAll();
+        await Send(leader, 15, new PacketWriter(6).U32(101).U16(0).Bytes());
+        await Send(leader, 16, BuildEnterBody(101));
+        await Room(0, leader, member);
+        leader.ClearAll();
+        member.ClearAll();
+        await Send(leader, 45, BuildMoveRoom110Body(1, 0));
+        await Room(1, member, leader);
+
+        async Task Room(byte x, TestPlayer first, TestPlayer last)
+        {
+            await Until(() => leader.Push.Has(29) && member.Push.Has(29), "missing party room");
+            var run = (await f.Raids.ReadRuntimeAsync(leader.Identity)).Run!;
+            byte Slot(TestPlayer player) => run.Members.Single(m => m.Identity == player.Identity).Slot;
+            foreach (var player in new[] { leader, member })
+            {
+                var setup = player.Push.Snapshot().Single(p => p.Opcode == 29).Body;
+                Check.Equal(x, setup[0]);
+                Check.Equal((byte)1, setup[31]);
+                Check.Equal(Slot(player), setup[^1]);
+            }
+            await Send(first, 37, new byte[8]);
+            await Send(first, 37, new byte[8]);
+            Check.Equal(LocalDungeonPhase.Loading, (await f.Raids.ReadRuntimeAsync(first.Identity)).Run!.Phase);
+            Check.True(!first.Push.Has(30) && !last.Push.Has(30));
+            Check.True(!last.Direct.Any(p => p.Opcode == 37));
+            await Send(last, 37, new byte[8]);
+            foreach (var (player, peer) in new[] { (leader, member), (member, leader) })
+            {
+                await Until(() => player.Push.Snapshot().SkipWhile(p => p.Opcode != 30).Count(p => p.Opcode == 3) == 2,
+                    "missing party actors after C37");
+                var frames = player.Push.Snapshot();
+                var ready = frames.Skip(frames.FindIndex(p => p.Opcode == 29) + 1)
+                    .Where(p => p.Opcode is 29 or 30 or 37 or 3).ToArray();
+                Check.True(ready.Select(p => p.Opcode).SequenceEqual(new ushort[] { 29, 37, 30, 3, 3 }));
+                Check.Equal(34, ready[0].Body.Length);
+                Check.Equal(x, ready[0].Body[0]);
+                Check.Equal((byte)0, ready[0].Body[31]);
+                Check.Equal(Slot(peer), ready[0].Body[^1]);
+                Check.Bytes(LocalDungeonPackets.State(player.Identity.Uid), ready[3].Body);
+                Check.Bytes(LocalDungeonPackets.State(peer.Identity.Uid), ready[4].Body);
+            }
+        }
+    }
+
+    private static async Task RunMultiplayerRecruitCaseAsync(LocalChannelKind kind, byte raidType, bool client110Bridge,
+        Func<RaidHostFixture, TestPlayer, TestPlayer, Task>? afterStart = null)
     {
         var runtimeSource = new NormalLobbyRuntimeSource(raidType);
         await using var f = new RaidHostFixture(kind, raidType, client110Bridge, runtimeSource);
@@ -792,6 +851,12 @@ public static class Client110HostRaidTests
             Check.Bytes(legacyParty2, leaderN9.Body);
             Check.Bytes(legacyParty2, applicantN9.Body);
             Check.Equal((byte)0, leaderN9.Body[6]);
+        }
+
+        if (afterStart is not null)
+        {
+            await afterStart(f, leader, applicant);
+            return;
         }
 
         // 7. Separate recruiting dissolution check: waiting member kicked/dissolved receives 16B N23 + 19B N24 + 8B N578 Removed
@@ -1663,12 +1728,13 @@ public static class Client110HostRaidTests
                 new StageCommonConfiguration(1, [1800], null, 0, 0, [0, 0, 0, 0], null, 16, 4, 1, [town, 2], 300, []),
                 new StageSpecialConfiguration(null, [], [], [], [], []),
                 [stage], []);
-            var room = new LocalDungeonRoom(0, 0, 1001, [new(2001, 100, 3)]);
+            var room = new LocalDungeonRoom(0, 0, 1001, []) { Gates = 1 };
+            var boss = new LocalDungeonRoom(1, 0, 1002, [new(2001, 100, 3) { BlocksRoom = true }]) { Gates = 4 };
             _dungeon = new LocalRaidDungeonDefinition(
                 raidType, 0, 101u, new('9', 64),
-                new LocalDungeonDefinition(101u, 95, 0, 0, 0, room)
+                new LocalDungeonDefinition(101u, 95, 0, 1, 0, room)
                 {
-                    Rooms = [room],
+                    Rooms = [room, boss],
                     ResourceHash = new('8', 64),
                     UsesOrdinaryRewards = false,
                     UsesOrdinaryMonsterDrops = false,

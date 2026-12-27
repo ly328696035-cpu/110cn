@@ -124,6 +124,13 @@ public sealed partial class LocalRaidSharedSourceServices
         throw Bad("Actual current scene is not in its prepared actor layout");
     }
     internal static (ushort Actor,LocalDungeonMonster Monster) SharedBoss(LocalRaidSharedRun run)=>Boss(run);
+    internal static int RequiredSirocoGates(LocalRaidSharedRuntime runtime)
+    {
+        // Admission keeps the original session. A rejoined character retires under its new binding.
+        int parties=runtime.Reservation.Parties.Count(p=>p.Members.Any(m=>!runtime.RetiredBindings.Any(retired=>
+            retired.Account==m.Identity.Account&&retired.Uid==m.Identity.Uid)));
+        return Math.Clamp(parties,1,4);
+    }
     // The source template is called Dummy. Its actual map row is [boss], without a [dummy] marker.
     internal static (ushort Actor,LocalDungeonMonster Monster) SharedSirocoController(LocalRaidSharedRun run)
     {
@@ -204,8 +211,7 @@ public sealed partial class LocalRaidSharedSourceServices
             gateFacts.Add(new StageOwnerSymbolValue(binding.Kill,1));
             if(context.Runtime is {} runtime&&!runtime.Reservation.Parties.IsDefaultOrEmpty)
             {
-                int activeParties=runtime.Reservation.Parties.Count(p=>p.Members.Any(m=>!runtime.RetiredBindings.Contains(m.Identity)));
-                int required=activeParties>=4?4:Math.Max(1,activeParties);
+                int required=RequiredSirocoGates(runtime);
                 if(required<4)
                 {
                     var unlit=gateBindings!.Bindings.Where(other=>other.Kill.Key!=binding.Kill.Key

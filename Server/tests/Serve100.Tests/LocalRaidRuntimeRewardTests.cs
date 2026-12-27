@@ -1,4 +1,5 @@
 using Serve100.Game;
+using Serve100.Host;
 
 namespace Serve100.Tests;
 
@@ -6,10 +7,74 @@ internal static partial class LocalRaidSharedPartyTests
 {
     public static IEnumerable<(string,Func<Task>)> RuntimeRewardCases()
     {
+        yield return("Siroco rejoined members keep the settlement barrier and release an empty gate party on leave",()=>RuntimeRejoinedReward(false));
+        yield return("Siroco rejoined members keep the settlement barrier and release an empty gate party on expiry",()=>RuntimeRejoinedReward(true));
         yield return("Shared actual run clear counts Ready and Dead participants, excludes Exited, retains pending offline result",RuntimeRewardParticipation);
         yield return("Shared reward opaque proof requires actual commit and retains uncertain outcome",RuntimeRewardUnknown);
         yield return("GuaranteedGoldCards always picks gold entries and MaterialMultiplier x10 scales materials with stack splitting",RuntimeRewardGuaranteedGoldAndMultiplier);
         yield return("Ozma normal phase2 party_card uses selector 3 honor boxes only at hard3 without applying MaterialMultiplier",RuntimeRewardOzmaHard3PartyCard);
+    }
+    private static async Task RuntimeRejoinedReward(bool expire)
+    {
+        var s=await RuntimeSetup(3,2);await using var f=s.F;
+        s.Source.DelayStart=true;s.Source.CompletePhaseOnClear=true;
+        var leader=s.P[0];
+        var initial=(await RuntimeActivate(f,leader)).Runtime!;
+        var id=initial.RaidId;
+        LocalRaidSharedRuntime Current()=>f.Raids.Snapshot.Runtimes[id];
+        async Task Disconnect(LocalPlayerIdentity member)
+        {
+            f.Participants.Players.Remove(member.Session);
+            Check.Equal(LocalRaidRecruitStatus.Retired,(await f.Raids.RetireAsync(member)).Status);
+            Check.True(Current().DisconnectedMembers.ContainsKey(member.Account));
+        }
+        async Task<LocalPlayerIdentity> Rejoin(int number)
+        {
+            await Disconnect(s.P[number-1]);
+            var next=await f.Change(await f.Player(number),waiting:true,epoch:2);
+            Check.Equal(LocalRaidSharedRuntimeStatus.Rejoined,(await f.Raids.RejoinRuntimeAsync(next)).Result);
+            return next;
+        }
+        var peer=await Rejoin(2);
+        var secondLeader=await Rejoin(3);
+        Check.Equal(2,LocalRaidSharedSourceServices.RequiredSirocoGates(Current()));
+        if(expire)
+        {
+            await Disconnect(secondLeader);
+            Check.Equal(2,LocalRaidSharedSourceServices.RequiredSirocoGates(Current()));
+            s.Source.Clock.Tick=Current().DisconnectedMembers[secondLeader.Account].DeadlineTick;
+            Check.Equal(LocalRaidSharedRuntimeStatus.ClockAdvanced,(await f.Raids.AdvanceRuntimeClockAsync(id)).Result);
+        }
+        else
+        {
+            Check.Equal(LocalRaidRecruitStatus.Left,(await f.Raids.LeaveAsync(secondLeader,secondLeader.Uid)).Status);
+            s.Source.Clock.Tick=initial.Mechanics.SharedSource!.StartAtTick!.Value;
+            Check.Equal(LocalRaidSharedRuntimeStatus.ClockAdvanced,(await f.Raids.AdvanceRuntimeClockAsync(id)).Result);
+        }
+        Check.Equal(1,LocalRaidSharedSourceServices.RequiredSirocoGates(Current()));
+        Check.True(ReferenceEquals(initial.Reservation,Current().Reservation));
+        await using var players=new LocalPlayerConnections(4);
+        await using var delivery=new LocalRaidRecruitDelivery(players,f.Raids,new DummyLifecycle());
+        Check.True(!delivery.HasPendingSettlement(peer.Session));
+        var loaded=await RuntimeLoad(f,await RuntimeEnter(f,leader),3,1);
+        var moved=await f.Raids.SubmitRuntimeAsync(leader,new LocalRaidSharedMoveInput(RuntimeFence(loaded.Runtime!,loaded.Run!),1,0,4));
+        var ready=await RuntimeLoad(f,moved,5,2);
+        var clear=await f.Raids.SubmitRuntimeAsync(leader,new LocalRaidSharedMonsterDeathInput(RuntimeFence(ready.Runtime!,ready.Run!),ready.Run!.ActorFirst,6));
+        Check.Equal(LocalRaidSharedRuntimeStatus.MonsterDied,clear.Result);
+        Check.True(delivery.HasPendingSettlement(leader.Session));
+        Check.True(delivery.HasPendingSettlement(peer.Session));
+        Check.True(!delivery.HasPendingSettlement(s.P[1].Session));
+        Check.True(!delivery.HasPendingSettlement(secondLeader.Session));
+        var catalog=new RaidSyntheticRewardCatalog(initial.Reservation.Program);
+        var request=new LocalRaidRewardCompletionRequest(Current(),0);
+        using var write=new RewardWrite(LocalRaidRewardRules.Complete(request,catalog));
+        var proof=LocalRaidSharedCommittedReward.Commit(request,catalog,write);
+        Check.True(delivery.HasPendingSettlement(peer.Session));
+        Check.True(proof.Completion.Members.Single(row=>row.Member.Uid==peer.Uid).Eligible);
+        Check.True(!proof.Completion.Members.Single(row=>row.Member.Uid==secondLeader.Uid).Eligible);
+        Check.Equal(LocalRaidSharedRuntimeStatus.RewardSettled,(await f.Raids.ConfirmRuntimeRewardAsync(id,proof)).Result);
+        Check.True(!delivery.HasPendingSettlement(peer.Session));
+        Check.True(!delivery.HasPendingSettlement(leader.Session));
     }
     private static async Task<(Fixture F,LocalPlayerIdentity[] Players,LocalRaidSharedRuntime Runtime)> ClearedRewardFixture()
     {
