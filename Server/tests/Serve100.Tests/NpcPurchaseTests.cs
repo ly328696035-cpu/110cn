@@ -158,6 +158,28 @@ internal static partial class NpcPurchaseTests
         Check.Throws<InvalidDataException>(()=>LocalNpcPurchaseRules.Plan(claimed,before,proof,limited));
         Check.Equal(500L,before.Gold);
         Check.Equal(280u,before.Items.Single().Count);
+        // C707 can read both scopes without ever constructing zero-price sale offers.
+        const uint remote=400001265, entry=10344944, accountBox=10344945;
+        var week=LocalCashPurchaseLimits.Resolve(LocalCashPurchasePeriod.Weekly,Now,null);
+        var initial=LocalNpcPurchaseExecutor.Counts(catalog,buyer,before,remote,Now);
+        Check.True(initial is [{Product:entry,Group:0,Purchased:0},{Product:accountBox,Group:2,Purchased:0}]);
+        var persisted=buyer with {Gameplay=buyer.Gameplay with
+            {NpcPurchases=buyer.Gameplay.NpcPurchases.SetItem(entry,new(week.Start,4))}};
+        var balances=before with {CashPurchases=before.CashPurchases.SetItem(LocalNpcPurchaseRules.Counter(accountBox),new(week.Start,2))};
+        var counts=LocalNpcPurchaseExecutor.Counts(catalog,persisted,balances,remote,Now);
+        Check.True(counts is [{Product:entry,Group:0,Purchased:4},{Product:accountBox,Group:2,Purchased:2}]);
+        var ack=Client110MallGiftPackets.ShopPurchaseCount6Tables(counts.Select(c=>(c.Group,c.Product,c.Purchased)).ToArray());
+        Check.Equal(41,ack.Length);
+        Check.Equal(entry,BitConverter.ToUInt32(ack,5));
+        Check.Equal(4,BitConverter.ToInt32(ack,9));
+        Check.Equal(accountBox,BitConverter.ToUInt32(ack,21));
+        Check.Equal(2,BitConverter.ToInt32(ack,25));
+        var other=LocalNpcPurchaseExecutor.Counts(catalog,buyer,balances,remote,Now);
+        Check.True(other is [{Purchased:0},{Purchased:2}]);
+        Check.True(initial.SequenceEqual(LocalNpcPurchaseExecutor.Counts(catalog,persisted,balances,remote,
+            DateTimeOffset.FromUnixTimeSeconds(week.Reset))));
+        Check.True(balances.Gold==before.Gold&&balances.Items==before.Items);
+        Check.Throws<InvalidDataException>(()=>catalog.ResolveNpc(buyer,0,400000190,entry));
         // These two remote boxes have weekly limits but no confirmed point price.
         foreach(uint box in new uint[]{10344944,10344945})
             Check.Throws<InvalidDataException>(()=>catalog.ResolveNpc(buyer,400001265,400000190,box));

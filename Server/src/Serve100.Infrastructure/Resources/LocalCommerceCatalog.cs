@@ -512,6 +512,8 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
             return _npc.GetValueOrDefault((Client110FarmShop.Goodman,shop,character.Job,template))
                 ??throw new InvalidDataException("Seed bag is absent from Goodman's active shop");
         }
+        if(_resources.BudgetPolicy.IsClient110 && (npc==MileageNpc||shop==MileageShop))
+            throw new InvalidDataException("The fatigue mileage shop has no verified point price");
         if (_resources.BudgetPolicy.IsClient110 && Client110SeriaStore.Matches(npc, shop))
             return Client110SeriaStore.Resolve(SeriaOffers, character, template);
         if(shop==uint.MaxValue && ValorTraceTrade is not null) return ResolveValorTraceMedal(character,npc,template);

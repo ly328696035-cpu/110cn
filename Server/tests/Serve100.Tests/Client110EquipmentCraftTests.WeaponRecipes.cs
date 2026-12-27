@@ -9,11 +9,12 @@ namespace Serve100.Tests;
 
 public static partial class Client110EquipmentCraftTests
 {
-    private static LocalItemAsset RecipeBaseWeapon(LocalItemTemplate template, byte enchantStage)
+    private static LocalItemAsset RecipeBaseDonor(LocalItemTemplate template, byte enchantStage)
     {
-        var row = MakeEquip(template.TemplateId, 0, 9, LocalItemKind.Weapon, 12, template.MinimumLevel)
+        var row = MakeEquip(template.TemplateId, 0, 9, template.Kind, template.WornSlot, template.MinimumLevel)
             with { Template = template };
-        return LocalEquipmentCraftRules.WithAttributes(row, new(12345, template.MaximumDurability, 10, 5, 2, 37, 3601)
+        byte forge = template.Kind == LocalItemKind.Weapon ? (byte)5 : (byte)0;
+        return LocalEquipmentCraftRules.WithAttributes(row, new(12345, template.MaximumDurability, 10, forge, 2, 37, 3601)
             { EnchantUpgradeCount = enchantStage });
     }
 
@@ -38,13 +39,13 @@ public static partial class Client110EquipmentCraftTests
 
         var recipe = catalog.ReadRecipe(10308651);
         Check.True(recipe.Materials.SequenceEqual([(10158964u, 10u), (10307438u, 100u)]));
-        Check.Equal(10000, recipe.WeaponUpgrade!.SuccessRate);
-        var weapon = RecipeBaseWeapon(recipe.WeaponUpgrade.Weapon, 2);
+        Check.Equal(10000, recipe.Upgrade!.SuccessRate);
+        var weapon = RecipeBaseDonor(recipe.Upgrade.Donor, 2);
         var design = MakeStack(10308651, 65, 1) with { Template = items.Get(10308651)! };
         var cubes = MakeStack(10158964, 121, 10) with { Template = items.Get(10158964)! };
         var fragments = MakeStack(10307438, 122, 100) with { Template = items.Get(10307438)! };
         var before = MakeAssets(account, 0, design, weapon, cubes, fragments);
-        var request = new LocalClient110RecipeCommand(42, 65, 1, design, recipe, 572) { Weapon = weapon };
+        var request = new LocalClient110RecipeCommand(42, 65, 1, design, recipe, 572) { Donor = weapon };
         LocalAssetsSnapshot Plan(LocalAssetsSnapshot assets, LocalClient110RecipeCommand command) =>
             LocalClient110RecipeEnchantExecutor.PlanRecipe(account, assets, command, now).Assets;
         var next = Plan(before, request);
@@ -61,7 +62,7 @@ public static partial class Client110EquipmentCraftTests
         Check.Throws<InvalidDataException>(() => LocalClient110RecipeEnchantExecutor.ValidatePlan(account, before,
             proof with { Assets = forged }));
         Check.Throws<InvalidDataException>(() => Plan(before, request with { Count = 2 }));
-        Check.Throws<InvalidDataException>(() => Plan(before, request with { Weapon = weapon with { InstanceId = Guid.NewGuid() } }));
+        Check.Throws<InvalidDataException>(() => Plan(before, request with { Donor = weapon with { InstanceId = Guid.NewGuid() } }));
         Check.Throws<InvalidDataException>(() => Plan(MakeAssets(account, 0, design, weapon, cubes,
             fragments with { Count = 99 }), request));
         Check.Throws<InvalidDataException>(() => Plan(MakeAssets(account, 0, design, weapon, cubes, fragments,
@@ -75,14 +76,14 @@ public static partial class Client110EquipmentCraftTests
             weapon with { Template = weapon.Template with { ResourceHash = HashB } }
         })
             Check.Throws<InvalidDataException>(() => Plan(MakeAssets(account, 0, design, invalid, cubes, fragments)
-                with { BagExpansion = 0 }, request with { Weapon = invalid }));
+                with { BagExpansion = 0 }, request with { Donor = invalid }));
 
         foreach (uint id in new uint[] { 10312801, 10303617, 10095704 })
         {
             var probability = catalog.ReadRecipe(id);
-            Check.Equal(1000, probability.WeaponUpgrade!.SuccessRate);
+            Check.Equal(1000, probability.Upgrade!.SuccessRate);
             var source = MakeStack(id, 65, 1) with { Template = items.Get(id)! };
-            var original = RecipeBaseWeapon(probability.WeaponUpgrade.Weapon, 0);
+            var original = RecipeBaseDonor(probability.Upgrade.Donor, 0);
             var input = probability.Materials.Select((m, n) =>
             {
                 var template = items.Get(m.TemplateId)!;
@@ -91,7 +92,7 @@ public static partial class Client110EquipmentCraftTests
                 return MakeStack(m.TemplateId, slot, m.Count) with { Template = template };
             });
             var bag = MakeAssets(account, 0, [source, original, .. input]);
-            var attempt = new LocalClient110RecipeCommand(33, 65, 1, source, probability, 612) { Weapon = original };
+            var attempt = new LocalClient110RecipeCommand(33, 65, 1, source, probability, 612) { Donor = original };
             Check.Throws<InvalidDataException>(() => Plan(bag, attempt));
             var won = LocalItemRules.All(Plan(bag, attempt with { Draw = 999 })).Single();
             Check.Equal(probability.Product.TemplateId, won.Template.TemplateId);
@@ -106,7 +107,7 @@ public static partial class Client110EquipmentCraftTests
         return Task.CompletedTask;
     }
 
-    private static async Task WeaponRecipeStorage(string pvf, string profile, bool win, uint id = 10095704)
+    private static async Task UpgradeRecipeStorage(string pvf, string profile, bool win, uint id = 10095704)
     {
         using var provider = new PvfResourceProvider(pvf, profile, budgetPolicy: ResourceBudgetPolicy.Client110);
         var items = new LocalPvfItemTemplates(provider);
@@ -116,14 +117,17 @@ public static partial class Client110EquipmentCraftTests
             10095704 => (109040072u, 109040073u, 84),
             10303582 => (101000027u, 101000632u, 84),
             10159667 => (101000497u, 101000728u, 90),
+            10304471 => (100344513u, 100344527u, 90),
+            10304472 => (100352817u, 100352839u, 90),
+            10304473 => (100390005u, 100390011u, 90),
             _ => throw new ArgumentOutOfRangeException(nameof(id))
         };
         bool guaranteed = id != 10095704;
         Check.True(!guaranteed || win);
         var recipe = catalog.ReadRecipe(id);
-        var upgrade = recipe.WeaponUpgrade!;
+        var upgrade = recipe.Upgrade!;
         Check.Equal(level, recipe.MinimumLevel);
-        Check.Equal(sourceId, upgrade.Weapon.TemplateId);
+        Check.Equal(sourceId, upgrade.Donor.TemplateId);
         Check.Equal(resultId, recipe.Product.TemplateId);
         Check.Equal(guaranteed ? 10000 : 1000, upgrade.SuccessRate);
         Check.Equal(guaranteed ? 0u : 10150748u, upgrade.FailureMaterial?.TemplateId ?? 0);
@@ -133,11 +137,11 @@ public static partial class Client110EquipmentCraftTests
         await using var f = await QuestCinematicTests.Fixture.CreateMySql(session.Id);
         owner.Fixture = f;
         var now = DateTimeOffset.UtcNow;
-        var weapon = RecipeBaseWeapon(upgrade.Weapon, 0);
+        var donor = RecipeBaseDonor(upgrade.Donor, 0);
         var grants = recipe.Materials.Select(m => LocalGiftBoxRules.Grant(items.Get(m.TemplateId)!, m.Count, now))
             .Append(LocalGiftBoxRules.Grant(items.Get(id)!, 1, now))
             .Concat(upgrade.FailureMaterial is { } refund ? [LocalGiftBoxRules.Grant(refund, 2, now)] : [])
-            .Append(new LocalAssetGrant(weapon.Template, 1, weapon.Attributes, weapon.Raw119)).ToImmutableArray();
+            .Append(new LocalAssetGrant(donor.Template, 1, donor.Attributes, donor.Raw119)).ToImmutableArray();
         var seed = LocalAssetMutations.PlanChange(f.Account, f.Assets, [], grants, new(), preferQuickSlots: false);
         byte characterLevel = guaranteed ? checked((byte)level) : (byte)110;
         using (var write = await f.AssetsStore.PrepareGameplayChangeAsync(f.Account, f.Assets, f.Account.Selected! with { Level = characterLevel }, seed, default))
@@ -147,15 +151,19 @@ public static partial class Client110EquipmentCraftTests
             f.Assets = write.ProposedAssets;
         }
         LocalItemAsset Item(uint templateId) => LocalItemRules.All(f.Assets).Single(i => i.Template.TemplateId == templateId);
-        // A migrated weapon may already carry an upgraded card. Seed an existing
+        // Migrated equipment may carry an upgraded card and sockets. Seed an existing
         // instance in this isolated fixture without relaxing ordinary grant rules.
-        var existing = Item(upgrade.Weapon.TemplateId);
+        var existing = Item(upgrade.Donor.TemplateId);
         var enchanted = LocalEquipmentCraftRules.WithAttributes(existing, existing.Attributes with { EnchantUpgradeCount = 2 });
+        if (id is 10304471 or 10304472)
+            enchanted = WithLukeSocket(enchanted, id == 10304471 ? 10001269 : -1);
         await f.EntryStore.ReleaseOwnerAsync(f.Account.OwnerGuid, default);
         await using (var db = await f.OpenMySqlAsync())
         {
             using var sql = db.CreateCommand();
-            sql.CommandText = "UPDATE local_weapon_assets SET attributes_json=@attributes,raw119=@raw WHERE instance_id=@instance; "
+            sql.CommandText = (donor.Template.Kind == LocalItemKind.Weapon
+                ? "UPDATE local_weapon_assets SET attributes_json=@attributes,raw119=@raw WHERE instance_id=@instance; "
+                : "UPDATE local_item_assets SET attributes_json=@attributes,raw119=@raw WHERE instance_id=@instance; ")
                 + "UPDATE local_entry_characters SET revision=revision+1 WHERE id=@id";
             sql.Parameters.AddWithValue("@attributes", System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(enchanted.Attributes));
             sql.Parameters.AddWithValue("@raw", enchanted.Raw119.ToArray());
@@ -165,10 +173,10 @@ public static partial class Client110EquipmentCraftTests
         }
         await f.Reconnect(session.Id);
         var map = Item(recipe.TemplateId);
-        var original = Item(upgrade.Weapon.TemplateId);
+        var original = Item(upgrade.Donor.TemplateId);
         Check.True(LocalItemRules.Same(enchanted, original));
         var command = new LocalClient110RecipeCommand(21, map.Slot, 1, map, recipe, 957)
-            { Weapon = original, Draw = guaranteed ? null : roll };
+            { Donor = original, Draw = guaranteed ? null : roll };
         var plan = LocalClient110RecipeEnchantExecutor.PlanRecipe(f.Account, f.Assets, command, now);
         var proof = new LocalClient110WorkshopPlan(command, plan.Assets, now, null);
         using (await f.AssetsStore.PrepareClient110WorkshopAsync(f.Account, f.Assets, proof, default)) { }
@@ -228,11 +236,13 @@ public static partial class Client110EquipmentCraftTests
             Check.True(LocalItemRules.Same(published, saved));
             Check.Equal(guaranteed ? (byte)0 : (byte)1, saved.Attributes.Binding);
             Check.Equal(saved.Attributes.Binding, saved.Raw119[13]);
-            Check.True(saved.Attributes is { Reinforcement: 10, Forge: 5, AmplificationType: 2,
+            Check.Equal(donor.Attributes.Forge, saved.Attributes.Forge);
+            Check.Bytes(original.Raw119.AsSpan(60, 9).ToArray(), saved.Raw119.AsSpan(60, 9).ToArray());
+            Check.True(saved.Attributes is { Reinforcement: 10, AmplificationType: 2,
                 AmplificationValue: 37, Enchantment: 3601, EnchantUpgradeCount: 2 });
             Check.Equal((byte)2, saved.Raw119[18]);
             Check.True(!LocalItemRules.All(f.Assets).Any(i => i.InstanceId == original.InstanceId));
         }
-        else Check.True(LocalItemRules.Same(original, Item(upgrade.Weapon.TemplateId)));
+        else Check.True(LocalItemRules.Same(original, Item(upgrade.Donor.TemplateId)));
     }
 }

@@ -30,12 +30,12 @@ public sealed partial class LocalClient110WorkshopCatalog(PvfResourceProvider re
     {
         var script = new GiftResourceScript(_texts.Text(_texts.Resolve("stackable", id)));
         var chance = ChanceRecipe(id);
-        // These quest upgrades have no [success rate]. Only these two resource families
-        // have a known guaranteed outcome and the ordinary same-weapon inheritance contract.
+        // Guaranteed upgrades omit [success rate]. Each family has an explicit source and result contract.
         bool soul = id is >= 10303582 and <= 10303616 or 10304074 or 10304076;
         bool savior = id is >= 10159666 and <= 10159696 or 10300927 or 10300928 or 10303385 or 10303405
             or 10303659 or 10303731 or 10340732 or 10341710;
-        bool guaranteed = soul || savior;
+        bool luke = resources.BudgetPolicy.IsClient110 && LocalPvfGiftItemTemplates.IsLukeEquipmentRecipe(id, script);
+        bool guaranteed = soul || savior || luke;
         bool upgrade = guaranteed || chance is null && script.Fields.Any(field => field.Name == "success rate");
         if (script.Section("stackable type") != "`[recipe]` 1"
             || script.Section("usable job") != "`[all]`"
@@ -43,7 +43,7 @@ public sealed partial class LocalClient110WorkshopCatalog(PvfResourceProvider re
             || script.Section("maintain ability") is not ("" or "`normal`")
             || !script.Fields.All(field => RecipeFields.Contains(field.Name) || id == SeaTreasureMap && field.Name == "stack limit"
                 || id == ScentBox && field is { Name: "hide booster info", Value: "1" }
-                || savior && field is { Name: "maintain socket stat", Value: "" }
+                || (savior || luke) && field is { Name: "maintain socket stat", Value: "" }
                 || (!guaranteed && upgrade || chance is not null) && field.Name is "success rate" or "fail output" or "/fail output"
                 || upgrade && field.Name is "purchase limit" or "/purchase limit"
                 || chance is not null && field.Name is "trade limit" or "max random option enchant" or "remodel random"))
@@ -98,8 +98,26 @@ public sealed partial class LocalClient110WorkshopCatalog(PvfResourceProvider re
         string levelText = script.Section("minimum level");
         int level = levelText.Length == 0 ? 1 : int.Parse(levelText, CultureInfo.InvariantCulture);
         if (level is < 1 or > 255) throw new InvalidDataException("Recipe level is unsupported");
-        LocalClient110WeaponUpgrade? weaponUpgrade = null;
-        if (upgrade)
+        LocalClient110EquipmentUpgrade? upgradeRule = null;
+        if (luke)
+        {
+            var original = templates.Get(materials[0].Key);
+            var donorScript = new GiftResourceScript(_texts.Text(_texts.Resolve("equipment", materials[0].Key)));
+            if (level != 90 || script.Section("attach type") != "`[trade]`"
+                || original is not { Kind: LocalItemKind.Equipment, WornSlotIsNative: true, WornSlot: 22 or 23 or 25,
+                    MinimumLevel: 90, InitialSealed: false, TradePolicy: null }
+                || template is not { Kind: LocalItemKind.Equipment, WornSlotIsNative: true,
+                    MinimumLevel: 90, InitialSealed: false, TradePolicy: null }
+                || original.WornSlot != template.WornSlot || donorScript.Section("rarity") != "6" || productScript.Section("rarity") != "4"
+                || donorScript.Section("attach type") != "`[trade]`" || productScript.Section("attach type") != "`[trade]`")
+                throw new InvalidDataException("Luke recipe requires the verified permanent same-part equipment");
+            upgradeRule = new(original, 10000, null)
+            {
+                MaintainedSockets = equipment.InheritanceEmblems ?? new LocalEmblemSocketCatalog(resources)
+            };
+            materials = materials.RemoveAt(0);
+        }
+        else if (upgrade)
         {
             if (product.Count != 1 || template.Kind != LocalItemKind.Weapon || materials[0].Item2 != 1
                 || templates.Get(materials[0].Key) is not { Kind: LocalItemKind.Weapon } weapon)
@@ -115,7 +133,7 @@ public sealed partial class LocalClient110WorkshopCatalog(PvfResourceProvider re
                     || productScript.Section("rarity") != (soul ? "6" : "4") || weapon.TemplateId == product.Id)
                     throw new InvalidDataException("Unexpected guaranteed weapon recipe");
             }
-            weaponUpgrade = ReadWeaponUpgrade(script, weapon, productScript, guaranteed);
+            upgradeRule = ReadWeaponUpgrade(script, weapon, productScript, guaranteed);
             materials = materials.RemoveAt(0);
             if (productScript.Section("attach type") == "`[sealing]`")
             {
@@ -123,9 +141,9 @@ public sealed partial class LocalClient110WorkshopCatalog(PvfResourceProvider re
             }
         }
         if (materials.Any(row => templates.Get(row.Key) is not { Kind: LocalItemKind.Stackable }
-            || row.Key == weaponUpgrade?.FailureMaterial?.TemplateId))
+            || row.Key == upgradeRule?.FailureMaterial?.TemplateId))
             throw new InvalidDataException("Recipe requires unsupported materials");
-        return new(id, level, materials, template, product.Count) { WeaponUpgrade = weaponUpgrade };
+        return new(id, level, materials, template, product.Count) { Upgrade = upgradeRule };
     }
 
     private LocalClient110RecipeDefinition ReadPetArtifactRecipe(uint id, GiftResourceScript recipe,
@@ -200,7 +218,7 @@ public sealed partial class LocalClient110WorkshopCatalog(PvfResourceProvider re
             throw new InvalidDataException("Devouring Origin requires four fixed growth options");
         return new(id, 105, [], product, 1)
         {
-            WeaponUpgrade = new(weapon, 10000, null) { Growth = new(seed, options) }
+            Upgrade = new(weapon, 10000, null) { Growth = new(seed, options) }
         };
     }
 
@@ -215,7 +233,7 @@ public sealed partial class LocalClient110WorkshopCatalog(PvfResourceProvider re
         return template;
     }
 
-    private LocalClient110WeaponUpgrade ReadWeaponUpgrade(GiftResourceScript recipe, LocalItemTemplate weapon,
+    private LocalClient110EquipmentUpgrade ReadWeaponUpgrade(GiftResourceScript recipe, LocalItemTemplate weapon,
         GiftResourceScript product, bool guaranteed)
     {
         var original = new GiftResourceScript(_texts.Text(_texts.Resolve("equipment", weapon.TemplateId)));

@@ -251,10 +251,15 @@ public static class LocalEquipmentSocketRules
     internal static (LocalItemAsset Source,LocalItemAsset Target) MoveForInheritance(LocalItemAsset source,LocalItemAsset target)
     {
         if(source.Raw119[BlockOffset]==0&&target.Raw119[BlockOffset]==0)return(source,target);
-        var from=source.Raw119.ToArray();var to=target.Raw119.ToArray();
-        from.AsSpan(BlockOffset,BlockSize).CopyTo(to.AsSpan(BlockOffset,BlockSize));
-        from.AsSpan(BlockOffset,BlockSize).Clear();
-        return(source with {Raw119=from.ToImmutableArray()},target with {Raw119=to.ToImmutableArray()});
+        var to=target.Raw119.ToArray();
+        source.Raw119.AsSpan(BlockOffset,BlockSize).CopyTo(to.AsSpan(BlockOffset,BlockSize));
+        return(WithoutSockets(source),target with {Raw119=to.ToImmutableArray()});
+    }
+    internal static LocalItemAsset WithoutSockets(LocalItemAsset item)
+    {
+        var raw=item.Raw119.ToArray();
+        raw.AsSpan(BlockOffset,BlockSize).Clear();
+        return item with {Raw119=raw.ToImmutableArray()};
     }
 
     // 908 writes the ETC-declared socket layout into an equipment row that has no opened socket.

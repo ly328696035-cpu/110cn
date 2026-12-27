@@ -56,6 +56,8 @@ public interface ILocalCommerceCatalog
         =>throw new InvalidDataException("Dungeon purchase query is unavailable");
     System.Collections.Immutable.ImmutableArray<LocalNpcOffer> NpcPurchaseOffers(LocalCharacter character,uint npc)
         =>throw new InvalidDataException("NPC purchase query is unavailable");
+    // Some UI shops have quota metadata, but no ordinary NPC sale or static gold price.
+    System.Collections.Immutable.ImmutableArray<(uint Product,LocalNpcPurchaseLimit Limit)> RemotePurchaseLimits(uint npc)=>[];
     LocalDungeonRepairSource? DungeonRepairSource=>null;
     int QuickRepairPercent=>0;
     bool PaidQuickRepair=>false;

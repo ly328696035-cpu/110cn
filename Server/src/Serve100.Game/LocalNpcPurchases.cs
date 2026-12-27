@@ -243,9 +243,13 @@ public static class LocalNpcPurchaseRules
     public static ImmutableArray<LocalFateExchangeCount> Counts(LocalCharacter buyer,LocalAssetsSnapshot assets,
         IEnumerable<LocalNpcOffer> offers,DateTimeOffset now)
         =>offers.Where(o=>o.Purchase is not null).DistinctBy(o=>o.TemplateId).OrderBy(o=>o.TemplateId).SelectMany(o=>Limits(o.Purchase!).Select(limit=>
-        {
-            var window=Window(buyer,assets,QuotaProduct(o.Purchase!,limit),limit,now);
-            return new LocalFateExchangeCount(o.TemplateId,checked((int)Math.Min(limit.Count,window.Future?limit.Count:window.Used)))
-                {Group=limit.Account?(byte)2:(byte)0};
-        })).ToImmutableArray();
+            Count(buyer,assets,o.TemplateId,QuotaProduct(o.Purchase!,limit),limit,now))).ToImmutableArray();
+
+    internal static LocalFateExchangeCount Count(LocalCharacter buyer,LocalAssetsSnapshot assets,uint product,
+        uint counter,LocalNpcPurchaseLimit limit,DateTimeOffset now)
+    {
+        var window=Window(buyer,assets,counter,limit,now);
+        return new(product,checked((int)Math.Min(limit.Count,window.Future?limit.Count:window.Used)))
+            {Group=limit.Account?(byte)2:(byte)0};
+    }
 }

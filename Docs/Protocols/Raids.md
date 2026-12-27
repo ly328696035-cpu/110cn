@@ -21,7 +21,7 @@
 | 657 | U16 memberUid，恰2B | 成功01/U8 notificationRaw；失败00/U16 error；02D536A0..02D5371F |
 | 658 | 空，恰0B | 成功01；失败00/U16 error；error17或217后必须有U32 count/U32[count]；02D444F9..02D4451D |
 | 659 | U8 action/U8 raidType，恰2B；已证action0，无raidId | 成功01或失败00/U16 error；登记分支，不当作列表查询；031919BE..03191A00 |
-| 660 | U32 raidId，恰4B | 成功01，失败00/U16 error；断线重连进入原攻坚队 |
+| 660 | U32 raidId，恰4B | 110CN 希洛克和奥兹玛原样回送 N823 的完整团号。成功 01，失败 00/U16 error。 |
 | 661 | U32 action/U32 memberUid/U32 value，恰12B | 成功01或失败00/U16 error；0234700D、02347B60、02D4A710 |
 | 662 | U8 raidType/U32 titleBytes/title/U8 option，恰6+标题长度 | 0318D12C..0318D18E；不虚构未闭合的专用成功尾 |
 | 1634 | U32 actionRaw/U32 partySlotRaw/U32 areaKeyRaw，恰12B | 无C2S ACK，变更经N1583广播；0234A223..0234A24F |
@@ -80,7 +80,7 @@ N7 之前必须让收件人具有申请者真实 Mode0 UID 信息，不能用 Mo
 | 585 | U32 count/(U16 realMemberUid/U8 A/U16 B)[count] | 02D3BEE0 |
 | 587 | U8 rewardKind/U8 playerCount/{玩家及翻牌条目}[playerCount] | 02D40020 |
 | 588 | U8 resultKind/U8 phaseIndex/U32 clearSeconds/U16(0)/U8(0)/U8(0)，恰10B | 阶段结果。服务端发送 0 表示通关，1 表示失败。客户端在 02D3E94D 先按结果分支，再按阶段和团本选择提示及演出。 |
-| 823 | U32 raidId/U8 raidType/U16 remainSeconds，恰7B | 断线保留槽位查询回执 |
+| 823 | U32 raidId/U8 raidType/U16 remainSeconds，恰7B | 110CN 团号依次为 U16 索引、U8 频道、U8 服务器组，与 N577 及 N578 一致。 |
 | 1583 | U32(4)/U32 actionRaw/U32 partySlotRaw/U32 areaKeyRaw，恰16B | 023479B5..02347AB5（普雷状况板目标标记） |
 | 2066 | U32 count/{U32 uid/U32 current/U32 max/U8 inChaos}[count] | 奥兹玛理智实时同步 |
 

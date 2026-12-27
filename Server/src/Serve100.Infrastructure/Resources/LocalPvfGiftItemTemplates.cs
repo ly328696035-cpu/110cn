@@ -7,6 +7,17 @@ namespace Serve100.Infrastructure.Resources;
 /// <summary>Acquisition of intact ordinary gift items; resource use effects are not executed here.</summary>
 public static class LocalPvfGiftItemTemplates
 {
+    // The item accepted in Erika's exchange and the C25 source must be the same
+    // intact recipe. Its shop cost is not an additional crafting ingredient.
+    internal static bool IsLukeEquipmentRecipe(uint id, GiftResourceScript script)
+        => id is >=10304471 and <=10304473&&script.Section("stackable type")=="`[recipe]` 1"
+            &&script.Section("maintain ability")=="`normal`"&&script.Fields.Count(field=>field.Name=="maintain socket stat")==1
+            &&script.Section("maintain socket stat")==""&&script.Section("need material")=="10159142 950"
+            &&(id,script.Section("input item"),script.Section("output item")) is
+                (10304471,"100344513 1 10159623 40 10158964 5 3262 100","100344527 1") or
+                (10304472,"100352817 1 10159623 40 10158964 5 3262 100","100352839 1") or
+                (10304473,"100390005 1 10159623 40 10158964 5 3262 100","100390011 1");
+
     private const string LotterySourceType="`[upgradable legacy]` 1";
 
     public static LocalItemTemplate Parse(uint id,bool equipment,string definition,string hash,IReadOnlyList<LocalItemRequirementToken>? tokens=null,
@@ -128,13 +139,7 @@ public static class LocalPvfGiftItemTemplates
                 or "attach type" or "minimum level" or "icon" or "stackable type" or "move wav" or "emancipate ticket"
                 or "need material" or "/need material");
         // Erika takes the intact recipe in exchange. Its socket flag only governs crafting the output equipment.
-        bool lukeRecipe=!equipment&&id is >=10304471 and <=10304473&&stackableType=="`[recipe]` 1"
-            &&script.Section("maintain ability")=="`normal`"&&script.Fields.Count(field=>field.Name=="maintain socket stat")==1
-            &&script.Section("maintain socket stat")==""&&script.Section("need material")=="10159142 950"
-            &&(id,script.Section("input item"),script.Section("output item")) is
-                (10304471,"100344513 1 10159623 40 10158964 5 3262 100","100344527 1") or
-                (10304472,"100352817 1 10159623 40 10158964 5 3262 100","100352839 1") or
-                (10304473,"100390005 1 10159623 40 10158964 5 3262 100","100390011 1");
+        bool lukeRecipe=!equipment && IsLukeEquipmentRecipe(id,script);
         bool shopStatPotion=!equipment&&shopProductSource&&stackableType=="`[waste]` 4"&&ShopStatPotionSource(id,script);
         bool upgradeBuff=!equipment&&stackableType is "`[item upgrad buff usual upgrade]` 1000" or "`[item upgrad buff amplify upgrade]` 1000";
         if(upgradeBuff)RequireUpgradeBuffSource(script,stackableType);

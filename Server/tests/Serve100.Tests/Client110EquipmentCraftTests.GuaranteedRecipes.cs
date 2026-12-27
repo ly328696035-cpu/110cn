@@ -22,13 +22,13 @@ public static partial class Client110EquipmentCraftTests
             bool isSoul = soul.Contains(id);
             Check.Equal(isSoul ? 84 : 90, recipe.MinimumLevel);
             Check.True(recipe is { SuccessRate: 10000, ProductCount: 1, FailureMaterial: null, Chance: null,
-                WeaponUpgrade: not null, Product: { Kind: LocalItemKind.Weapon, InitialSealed: false, TradePolicy: null } });
+                Upgrade: not null, Product: { Kind: LocalItemKind.Weapon, InitialSealed: false, TradePolicy: null } });
             Check.True(outputs.Add(recipe.ProductId));
             (uint, uint)[] materials = isSoul ? [(10000204, 40), (3167, 250), (3037, 3000)]
                 : [(10158964, 10), (10159623, 40), (10157918, 10)];
             Check.True(recipe.Materials.SequenceEqual(materials));
             var source = MakeStack(id, 65, 1) with { Template = items.Get(id)! };
-            var original = RecipeBaseWeapon(recipe.WeaponUpgrade!.Weapon, 2);
+            var original = RecipeBaseDonor(recipe.Upgrade!.Donor, 2);
             var input = recipe.Materials.Select((mat, n) =>
             {
                 var template = items.Get(mat.TemplateId)!;
@@ -37,7 +37,7 @@ public static partial class Client110EquipmentCraftTests
                 return MakeStack(mat.TemplateId, slot, mat.Count) with { Template = template };
             }).ToArray();
             var bag = MakeAssets(account, 0, [source, original, .. input]);
-            var command = new LocalClient110RecipeCommand(1, 65, 1, source, recipe, 689) { Weapon = original };
+            var command = new LocalClient110RecipeCommand(1, 65, 1, source, recipe, 689) { Donor = original };
             LocalClient110WorkshopChange Make(LocalAssetsSnapshot assets, LocalClient110RecipeCommand request) =>
                 LocalClient110RecipeEnchantExecutor.PlanRecipe(account, assets, request, now);
             var plan = Make(bag, command);
@@ -52,7 +52,7 @@ public static partial class Client110EquipmentCraftTests
                 original with { Slot = 10, InstanceId = Guid.NewGuid() }]), command));
             var socket = original with { Raw119 = original.Raw119.SetItem(LocalEquipmentSocketRules.BlockOffset, 1) };
             Check.Throws<InvalidDataException>(() => Make(MakeAssets(account, 0, [source, socket, .. input]),
-                command with { Weapon = socket }));
+                command with { Donor = socket }));
         }
         Check.Equal(76, outputs.Count);
         return Task.CompletedTask;

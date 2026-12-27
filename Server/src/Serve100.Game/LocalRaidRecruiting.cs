@@ -14,6 +14,8 @@ public sealed record LocalSharedRaidMember(LocalPlayerIdentity Identity,string N
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public ushort PreyLocation {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore]
+    public uint CharacterCreated {get;init;}
 }
 public sealed record LocalSharedRaid(Guid RaidId,ushort Index,int ChannelId,byte ChannelType,byte RaidType,
     LocalRaidPhase Phase,ImmutableArray<byte> TitleBytes,byte RecruitRoles,string SourceHash,long Version,
@@ -216,7 +218,8 @@ public sealed partial class LocalRaidRecruiting:IAsyncDisposable
     private static LocalSharedRaidMember Display(LocalPlayerIdentity player,Guid approvalId)
     {
         var actor=player.Session.Snapshot.Get<LocalAccountSnapshot>()!.Selected!;
-        return new(player,actor.Name,actor.Job,actor.Gameplay.Progression.GrowType,actor.Level,0,0,approvalId,actor.Revision);
+        return new(player,actor.Name,actor.Job,actor.Gameplay.Progression.GrowType,actor.Level,0,0,approvalId,actor.Revision)
+            {CharacterCreated=actor.Created};
     }
     private CommandEffect Effect(LocalRaidRecruitingState before,LocalRaidRecruitingState? next,LocalRaidRecruitStatus status,
         LocalPlayerIdentity actor,LocalSharedRaid? raid=null,LocalRaidRecruitPending? pending=null,

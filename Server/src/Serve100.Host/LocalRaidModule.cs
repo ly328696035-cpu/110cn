@@ -63,9 +63,15 @@ public static partial class LocalRaidModule
         try
         {
             recruiting??=LocalRaidRecruitDelivery.ResolveRecruiting(context,delivery);
+            if(!LocalRaidSharedProjection.TryRejoinKey(wireRaidId,context.ChannelId,context.Client110Bridge,out var raidKey))
+            {
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,LocalRaidPackets.RejoinOpcode,
+                    packet.Sequence,LocalRaidPackets.Rejected(3)),token);
+                return new("SharedRaidRejoinRejected","Raid group or channel differs from the current connection");
+            }
             if(recruiting is not null&&recruiting.TryGetIdentity(context.Session.Id,out var identity))
             {
-                var outcome=await recruiting.RejoinRuntimeAsync(identity,wireRaidId,token);
+                var outcome=await recruiting.RejoinRuntimeAsync(identity,raidKey,token);
                 if(outcome.Result is LocalRaidSharedRuntimeStatus.Rejoined or LocalRaidSharedRuntimeStatus.RejoinReplay)
                 {
                     await LocalRaidSharedModule.SynchronizeAsync(context.Session,token);
@@ -194,13 +200,12 @@ public static partial class LocalRaidModule
             }
         }
     }
-    public static uint Id(LocalRaidState raid,RouteContext context)=>LocalRaidPackets.ComposeId(raid.Index,LocalActorProjection.Channel(context),
-        context.Client110Bridge?(byte)Client110ChannelDirectoryPackets.DefaultServerGroup:(byte)0);
+    public static uint Id(LocalRaidState raid,RouteContext context)
+        =>LocalRaidSharedProjection.Id(raid.Index,LocalActorProjection.Channel(context),context.Client110Bridge);
     internal static byte[]? TryBuildDisconnectInfo(LocalRaidDisconnectedSlotView? slot,byte? currentRaidType,int currentChannelId,bool client110Bridge=false)
     {
         if(slot is null||currentRaidType is not byte raidType||slot.RaidType!=raidType||slot.ChannelId!=currentChannelId)return null;
-        uint wireRaidId=LocalRaidPackets.ComposeId(slot.RaidIndex,checked((byte)slot.ChannelId),
-            client110Bridge?(byte)Client110ChannelDirectoryPackets.DefaultServerGroup:(byte)0);
+        uint wireRaidId=LocalRaidSharedProjection.Id(slot.RaidIndex,checked((byte)slot.ChannelId),client110Bridge);
         return LocalRaidPackets.DisconnectInfo(wireRaidId,slot.RaidType,slot.RemainSeconds);
     }
     public static ValueTask SendListAsync(LocalRaidOutcome outcome,RouteContext context,ushort sequence,CancellationToken token)
@@ -216,7 +221,7 @@ public static partial class LocalRaidModule
         var recruiting=LocalRaidRecruitDelivery.ResolveRecruiting(context,recruitingDelivery);
         byte? currentRaidType=context.Session.Snapshot.Get<LocalChannelState>() is {} channelState&&LocalRaidLobbyRules.TryGetType(channelState.Kind,out byte resolvedType)?resolvedType:null;
         if(recruiting is not null&&currentRaidType is not null&&!string.IsNullOrEmpty(outcome.Account.Account)
-            &&TryBuildDisconnectInfo(recruiting.FindDisconnectedSlot(outcome.Account.Account,DateTimeOffset.UtcNow),currentRaidType,context.ChannelId,context.Client110Bridge) is {} disconnectBody)
+            &&TryBuildDisconnectInfo(recruiting.FindDisconnectedSlot(outcome.Account),currentRaidType,context.ChannelId,context.Client110Bridge) is {} disconnectBody)
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalRaidPackets.DisconnectInfoOpcode,sequence,disconnectBody),token);
     }
     public static LocalRaidMetadataView View(LocalRaidState raid,LocalAccountSnapshot account,RouteContext context)

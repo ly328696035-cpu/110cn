@@ -15,7 +15,7 @@ public static partial class Client110EquipmentCraftTests
         var catalog = new LocalClient110WorkshopCatalog(provider, items, new(provider), new(provider));
         var growth = new Client110GrowthCatalog(provider, items);
         var recipe = catalog.ReadRecipe(10332772);
-        var weapon = recipe.WeaponUpgrade!.Weapon;
+        var weapon = recipe.Upgrade!.Donor;
         Check.Equal(101001047u, weapon.TemplateId);
         Check.Equal(101001027u, recipe.Product.TemplateId);
         var owner = new WorkshopOwner { RecipeDraw = _ => throw new InvalidOperationException("Unexpected recipe roll") };
@@ -37,7 +37,7 @@ public static partial class Client110EquipmentCraftTests
         var design = Item(10332772);
         var original = Item(101001047);
         Check.Equal(6754321u, original.Attributes.QualitySeed);
-        var command = new LocalClient110RecipeCommand(21, design.Slot, 1, design, recipe, 98765) { Weapon = original };
+        var command = new LocalClient110RecipeCommand(21, design.Slot, 1, design, recipe, 98765) { Donor = original };
         var plan = LocalClient110RecipeEnchantExecutor.PlanRecipe(f.Account, f.Assets, command, now);
         using (await f.AssetsStore.PrepareClient110WorkshopAsync(f.Account, f.Assets,
             new(command, plan.Assets, now, null), default)) { }

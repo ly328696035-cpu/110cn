@@ -90,6 +90,8 @@ internal sealed class LocalNpcPurchaseExecutor(ILocalAssetsStore store,ILocalCom
     internal static ImmutableArray<LocalFateExchangeCount> Counts(ILocalCommerceCatalog catalog,LocalCharacter buyer,
         LocalAssetsSnapshot assets,uint npc,DateTimeOffset now,LocalDungeonState? dungeon=null)
     {
+        if(dungeon is null&&catalog.RemotePurchaseLimits(npc) is {Length:>0} remote)
+            return remote.Select(row=>LocalNpcPurchaseRules.Count(buyer,assets,row.Product,row.Product,row.Limit,now)).ToImmutableArray();
         var offers=dungeon is null?catalog.NpcPurchaseOffers(buyer,npc):catalog.DungeonPurchaseOffers(buyer,dungeon.Definition!,dungeon.Room!,npc);
         var result=LocalNpcPurchaseRules.Counts(buyer,assets,offers,now);
         if(npc==2&&catalog.SeriaExchange is not null)

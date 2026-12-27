@@ -59,7 +59,7 @@ internal static class Client110RecipeEnchantModule
                     command = new LocalClient110RecipeCommand(packet.Sequence, req.Slot, req.Count, source, definition, Quality())
                     {
                         ExtraQualities = definition.PetArtifact is null ? [] : [.. Enumerable.Range(1, req.Count - 1).Select(_ => Quality())],
-                        Weapon = LocalClient110RecipeEnchantExecutor.RecipeWeapon(before, definition)
+                        Donor = LocalClient110RecipeEnchantExecutor.RecipeDonor(before, definition)
                     };
                 }
                 else

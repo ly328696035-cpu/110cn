@@ -88,6 +88,8 @@ public static partial class Client110EquipmentCraftTests
                     () => Client110ExpiryTestScope.Run(disableFixed, () => ScentBoxRecipe(pvf, profile, disableFixed)));
             yield return ("110CN C25 devouring origin maps every growth weapon to its fixed level one options",
                 () => Client110ExpiryTestScope.Run(true, () => DevourWeaponRecipes(pvf, profile)));
+            yield return ("110CN C25 Luke upgrades require one matching donor and preserve only valid native sockets",
+                () => LukeEquipmentRecipes(pvf, profile));
             yield return ("110CN C25 guaranteed soul and savior weapon recipes use exact inputs and preserve crafting",
                 () => Client110ExpiryTestScope.Run(true, () => GuaranteedWeaponRecipes(pvf, profile)));
             yield return ("110CN C25 weapon upgrade reads native costs, inherits four fields and protects ambiguous inputs",
@@ -116,15 +118,18 @@ public static partial class Client110EquipmentCraftTests
                 () => RecipeStorage(pvf, profile, 10341767));
             foreach (bool win in new[] { true, false })
                 yield return ($"110CN C25 weapon upgrade {(win ? "success" : "failure")} settles once through ACK, rollback and MySQL reload",
-                    () => Client110ExpiryTestScope.Run(true, () => WeaponRecipeStorage(pvf, profile, win)));
+                    () => Client110ExpiryTestScope.Run(true, () => UpgradeRecipeStorage(pvf, profile, win)));
             foreach (var test in new (uint Recipe, bool Win)[]
                 { (10315113, true), (10315113, false), (10319637, true), (10319637, false), (10319562, false),
                   (490024643, true), (490024643, false), (10325791, false), (490024679, true) })
                 yield return ($"110CN C25 chance recipes MySQL {test.Recipe} {(test.Win ? "success" : "failure")} rolls back, commits, replays and reloads",
                     () => Client110ExpiryTestScope.Run(true, () => ChanceRecipeStorage(pvf, profile, test.Recipe, test.Win)));
+            foreach (uint id in new uint[] { 10304471, 10304472, 10304473 })
+                yield return ($"110CN C25 Luke upgrade {id} preserves the donor crafts through ACK, rollback and MySQL reload",
+                    () => UpgradeRecipeStorage(pvf, profile, true, id));
             foreach (uint id in new uint[] { 10303582, 10159667 })
                 yield return ($"110CN C25 guaranteed weapon {id} uses no roll and persists after MySQL rollback",
-                    () => Client110ExpiryTestScope.Run(true, () => WeaponRecipeStorage(pvf, profile, true, id)));
+                    () => Client110ExpiryTestScope.Run(true, () => UpgradeRecipeStorage(pvf, profile, true, id)));
             yield return ("110CN C25 Sirocco scent box charges exactly once through MySQL rollback and reconnect",
                 () => Client110ExpiryTestScope.Run(true, () => RecipeStorage(pvf, profile, 490024601)));
             yield return ("110CN C25 devouring origin preserves grade and options through MySQL rollback and reconnect",

@@ -74,28 +74,28 @@ public static partial class Client110EquipmentCraftTests
         {
             Check.True(tested.Add(id));
             var recipe = catalog.ReadRecipe(id);
-            var upgrade = recipe.WeaponUpgrade ?? throw new InvalidDataException($"Missing weapon recipe {id}");
+            var upgrade = recipe.Upgrade ?? throw new InvalidDataException($"Missing weapon recipe {id}");
             var rule = upgrade.Growth ?? throw new InvalidDataException($"Missing growth for C25 {id}");
             Check.Equal(105, recipe.MinimumLevel);
             Check.True(recipe.Materials.IsEmpty && recipe.FailureMaterial is null);
             Check.Equal(10000, recipe.SuccessRate);
             Check.Equal(1u, recipe.ProductCount);
-            Check.Equal(sourceId, upgrade.Weapon.TemplateId);
+            Check.Equal(sourceId, upgrade.Donor.TemplateId);
             Check.Equal(outputId, recipe.Product.TemplateId);
             Check.Equal((byte)105, recipe.Product.MinimumLevel);
-            Check.Equal(upgrade.Weapon.WeaponQualification, recipe.Product.WeaponQualification);
+            Check.Equal(upgrade.Donor.WeaponQualification, recipe.Product.WeaponQualification);
             Check.Equal(24048u, rule.GradeSeed);
             Check.Equal(options, rule.Options);
             Check.Equal(1, growth.LevelForExp(rule.Options.OptionExp));
 
             var map = MakeStack(id, 65, 1) with { Template = items.Get(id)! };
-            var original = MakeEquip(sourceId, 0, 9, LocalItemKind.Weapon, 12, upgrade.Weapon.MinimumLevel)
-                with { Template = upgrade.Weapon };
+            var original = MakeEquip(sourceId, 0, 9, LocalItemKind.Weapon, 12, upgrade.Donor.MinimumLevel)
+                with { Template = upgrade.Donor };
             // A legacy grant can have an unrelated stored seed. The source PVF always fixes its grade at 24048.
-            var plain = new LocalItemAttributes(12345, upgrade.Weapon.MaximumDurability);
+            var plain = new LocalItemAttributes(12345, upgrade.Donor.MaximumDurability);
             var weapon = LocalEquipmentCraftRules.WithAttributes(original, plain);
             var before = MakeAssets(account, 0, map, weapon);
-            var command = new LocalClient110RecipeCommand(1, map.Slot, 1, map, recipe, 98765) { Weapon = weapon };
+            var command = new LocalClient110RecipeCommand(1, map.Slot, 1, map, recipe, 98765) { Donor = weapon };
             var plan = LocalClient110RecipeEnchantExecutor.PlanRecipe(account, before, command, now);
             Check.Equal(2, plan.Debits.Length);
             Check.Equal(0L, plan.Assets.Gold);
@@ -130,7 +130,7 @@ public static partial class Client110EquipmentCraftTests
                 var altered = LocalEquipmentCraftRules.WithAttributes(weapon, invalid);
                 var unsafeSource = MakeAssets(account, 0, map, altered);
                 Check.Throws<InvalidDataException>(() => LocalClient110RecipeEnchantExecutor.PlanRecipe(
-                    account, unsafeSource, command with { Weapon = altered }, now));
+                    account, unsafeSource, command with { Donor = altered }, now));
             }
             var two = MakeAssets(account, 0, map, weapon, weapon with { InstanceId = Guid.NewGuid(), Slot = 10 });
             Check.Throws<InvalidDataException>(() => LocalClient110RecipeEnchantExecutor.PlanRecipe(account, two, command, now));

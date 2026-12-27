@@ -12,6 +12,7 @@ internal static class Client110QuestStoryContinuationTests
         if(Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is {Length:>0} pvf
             &&Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is {Length:>0} profile)
         {
+            yield return ("110CN natural story 1-110 with late archer change and both Q12884 answers",()=>Client110NaturalStoryTests.Run(pvf,profile));
             yield return ("110CN past quests bridge five missing histories across all awakened professions",()=>PastRoutes(pvf,profile));
             yield return ("110CN Exile guide accepts only completed modes and archer hunts require Adventure",()=>GuideRoutes(pvf,profile));
         }

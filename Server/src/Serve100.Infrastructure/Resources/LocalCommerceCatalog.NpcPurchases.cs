@@ -18,6 +18,36 @@ public sealed partial class LocalCommerceCatalog
         .Concat(SeriaOffers.Select(offer => offer.Purchase!.Product))
         .DistinctBy(template=>template.TemplateId).ToImmutableArray();
 
+    private const uint MileageNpc=400001265, MileageShop=400000190;
+
+    // Only expose C707 counts. A [purchase limit] is not evidence of a free C22/C23 sale.
+    public ImmutableArray<(uint Product,LocalNpcPurchaseLimit Limit)> RemotePurchaseLimits(uint npc)
+    {
+        if(npc!=MileageNpc||!_resources.BudgetPolicy.IsClient110)return [];
+        Ready();
+        var shop=_resources.Text(_resources.Resolve("itemshop",MileageShop));
+        // This resource includes a banner and an empty refund tab. They must not widen the
+        // grammar of ParseProducts, which authorizes ordinary town sales.
+        if(new GiftResourceScript(shop).Fields is not [
+            {Name:"NPC",Value:"400001265"},{Name:"type",Value:"`[etc shop]`"},
+            {Name:"banner img"},{Name:"banner help ui path"},{Name:"sell info",Value:""},
+            {Name:"tab"},{Name:"item list",Value:var items},{Name:"/item list"},{Name:"/tab"},
+            {Name:"tab"},{Name:"item list",Value:""},{Name:"/item list"},{Name:"/tab"},{Name:"/sell info"},
+            {Name:"not redeem page",Value:"1"},{Name:"only buy",Value:"1"},{Name:"message"}])
+            throw new InvalidDataException("Unrecognized fatigue mileage shop layout");
+        var products=GiftResourceScript.Integers(items);
+        if(products is not [10344944,10344945])
+            throw new InvalidDataException("Unrecognized fatigue mileage shop catalog");
+        return products.Select(product=>
+        {
+            var script=new GiftResourceScript(_resources.Text(_resources.Resolve("stackable",product)));
+            if(ReadNpcPurchaseLimits(script) is not [{Period:LocalCashPurchasePeriod.Weekly} limit]
+                ||limit.Account!=(product==10344945)||limit.Count>int.MaxValue)
+                throw new InvalidDataException("Unsupported fatigue mileage quota");
+            return (product,limit);
+        }).ToImmutableArray();
+    }
+
     public ImmutableArray<LocalNpcOffer> NpcPurchaseOffers(LocalCharacter character,uint npc)
     {
         Ready();

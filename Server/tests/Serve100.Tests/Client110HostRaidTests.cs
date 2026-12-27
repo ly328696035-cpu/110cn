@@ -49,6 +49,10 @@ public static class Client110HostRaidTests
             SoloGuideRaidSiroco68AndOzma78UnderClient110Bridge);
         yield return ("110CN Multiplayer recruit lobby Siroco(67) and Ozma(76) search/apply/approve/subparty/kick and 100-cap guard",
             MultiplayerRecruitLobbySiroco67AndOzma76Client110AndLegacy100);
+        yield return ("110CN B05 raid rejoin Siroco uses the exact N823 identifier after team recruitment",
+            () => RunMultiplayerRecruitCaseAsync(LocalChannelKind.Siroco, 6, true, RejoinFromNotice));
+        yield return ("110CN B05 raid rejoin Ozma uses the exact N823 identifier after team recruitment",
+            () => RunMultiplayerRecruitCaseAsync(LocalChannelKind.Ozma, 7, true, RejoinFromNotice));
         yield return ("110CN Siroco party room ready respects physical slots and the final C37",
             () => RunMultiplayerRecruitCaseAsync(LocalChannelKind.Siroco, 6, true, SirocoPartyRooms));
         yield return ("110CN Offline guide settlement replay respects Client110Bridge isolation and preserves +21B N587",
@@ -637,6 +641,64 @@ public static class Client110HostRaidTests
         await RunMultiplayerRecruitCaseAsync(LocalChannelKind.Ozma, raidType: 7, client110Bridge: true);
         await RunMultiplayerRecruitCaseAsync(LocalChannelKind.Siroco, raidType: 6, client110Bridge: false);
         await RunMultiplayerRecruitCaseAsync(LocalChannelKind.Ozma, raidType: 7, client110Bridge: false);
+    }
+
+    private static async Task RejoinFromNotice(RaidHostFixture f, TestPlayer leader, TestPlayer member)
+    {
+        var active = f.Raids.Snapshot.Runtimes.Values.Single();
+        var roster = f.Raids.Snapshot.Raids[active.RaidId];
+        var original = f.Raids.ConfirmedCombatParty(leader.Identity)!;
+        byte slot = original.Members.Single(m => m.Identity == member.Identity).Slot;
+        uint expected = LocalRaidSharedProjection.Id(roster, client110: true);
+        Check.Equal((byte)Client110ChannelDirectoryPackets.DefaultServerGroup, (byte)(expected >> 24));
+        await f.Delivery.ClosedAsync(TransportKind.Game, member.Session);
+        await f.Players.RetireAsync(member.Session);
+        Check.True(f.Raids.Snapshot.Runtimes[active.RaidId].DisconnectedMembers.ContainsKey(member.Identity.Account));
+
+        async Task List(TestPlayer player)
+        {
+            var account = player.Session.Snapshot.Get<LocalAccountSnapshot>()!;
+            await LocalRaidModule.SendListAsync(new(LocalRaidStatus.List, account, null), player.Context, 23, f.Delivery, default);
+        }
+        async Task Confirm(TestPlayer player, uint key, ushort sequence, string status)
+        {
+            player.Direct.Clear();
+            var result = await f.SendAsync(player, LocalRaidPackets.RejoinOpcode, new PacketWriter(4).U32(key).Bytes(), sequence);
+            Check.Equal(status, result.Outcome);
+            var ack = player.Direct.Single(p => p.Class == 1 && p.Opcode == LocalRaidPackets.RejoinOpcode);
+            Check.Equal(sequence, ack.Sequence);
+            Check.Bytes(status == "SharedRaidRejoinRejected" ? LocalRaidPackets.Rejected(3) : LocalRaidPackets.Accepted(), ack.Body);
+        }
+        foreach (bool recreated in new[] { false, true })
+        {
+            var wrong = await f.ReconnectSamePlayerAsync(member, true, otherUid: !recreated, recreated: recreated);
+            await List(wrong);
+            Check.True(!wrong.Direct.Any(p => p.Opcode == LocalRaidPackets.DisconnectInfoOpcode));
+            await Confirm(wrong, expected, 24, "SharedRaidRejoinRejected");
+            await f.Delivery.ClosedAsync(TransportKind.Game, wrong.Session);
+            await f.Players.RetireAsync(wrong.Session);
+        }
+        var returning = await f.ReconnectSamePlayerAsync(member, true);
+        await List(returning);
+        var notice = returning.Direct.Single(p => p.Class == 0 && p.Opcode == LocalRaidPackets.DisconnectInfoOpcode);
+        uint key = LocalRaidPackets.ReadRejoin(notice.Body.AsSpan(0, 4));
+        Check.Equal(expected, key);
+        Check.Equal(roster.RaidType, notice.Body[4]);
+        Check.True(BinaryPrimitives.ReadUInt16LittleEndian(notice.Body.AsSpan(5)) > 0);
+        await Confirm(returning, key ^ (1U << 24), 25, "SharedRaidRejoinRejected");
+        await Confirm(returning, key ^ (2U << 24), 26, "SharedRaidRejoinRejected");
+        await Confirm(returning, key ^ (1U << 16), 27, "SharedRaidRejoinRejected");
+        await Confirm(returning, key ^ 1U, 28, "SharedRaidRejoinRejected");
+        await Confirm(returning, key, 29, "SharedRaidRejoined");
+        await Confirm(returning, key, 30, "SharedRaidRejoinReplay");
+        await Confirm(returning, key ^ (1U << 24), 31, "SharedRaidRejoinRejected");
+        var restored = f.Raids.ConfirmedCombatParty(returning.Identity)!;
+        Check.Equal(original.PartyId, restored.PartyId);
+        Check.Equal(slot, restored.Members.Single(m => m.Identity == returning.Identity).Slot);
+        Check.True(restored.Members.All(m => m.Identity != member.Identity));
+        var current = f.Raids.Snapshot.Runtimes[active.RaidId];
+        Check.True(current.DisconnectedMembers.IsEmpty && ReferenceEquals(current.Reservation, active.Reservation));
+        Check.Equal(1, current.History.Count(e => e.Kind == LocalRaidSharedRuntimeEventKind.MemberRejoined));
     }
 
     private static async Task SirocoPartyRooms(RaidHostFixture f, TestPlayer leader, TestPlayer member)
@@ -1767,7 +1829,8 @@ public static class Client110HostRaidTests
                 };
             return new(p.After, m, LocalRaidSharedSourceServices.Runs(c), LocalRaidSharedRuntimePhase.Running, []);
         }
-        public long? NextDue(LocalRaidSharedRuntime runtime) => null;
+        public long? NextDue(LocalRaidSharedRuntime runtime)
+            => runtime.DisconnectedMembers.Values.Select(slot => (long?)slot.DeadlineTick).Min();
     }
 
     private sealed class OzmaBoardRuntimeSource : ILocalRaidSharedRuntimeServices
@@ -1957,7 +2020,8 @@ public static class Client110HostRaidTests
             return p;
         }
 
-        public async Task<TestPlayer> ReconnectSamePlayerAsync(TestPlayer prior, bool client110Bridge)
+        public async Task<TestPlayer> ReconnectSamePlayerAsync(TestPlayer prior, bool client110Bridge,
+            bool otherUid = false, bool recreated = false)
         {
             var priorAcc = prior.Session.Snapshot.Get<LocalAccountSnapshot>()!;
             var priorChar = priorAcc.Selected!;
@@ -1991,7 +2055,11 @@ public static class Client110HostRaidTests
             _players.Add(reconnected);
 
             var startPoint = Catalog.Rules.RecruitingPoint;
-            var reconnectedChar = priorChar with { Weapon = null, Worn = [] };
+            var reconnectedChar = priorChar with
+            {
+                Weapon = null, Worn = [], Id = otherUid ? (ushort)900 : priorChar.Id,
+                Created = recreated ? checked(priorChar.Created + 1) : priorChar.Created
+            };
             var account = new LocalAccountSnapshot(priorAcc.Account, session.Id, 2, LocalEntryPhase.TownReady, [reconnectedChar], reconnectedChar);
             var assets = new LocalAssetsSnapshot(session.Id, 2, reconnectedChar.Id, reconnectedChar.Revision, []);
             LocalAssetsRules.Validate(assets, account);

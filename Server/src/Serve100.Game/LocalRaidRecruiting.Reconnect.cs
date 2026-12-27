@@ -4,7 +4,14 @@ namespace Serve100.Game;
 
 public sealed partial class LocalRaidRecruiting
 {
+    public LocalRaidDisconnectedSlotView? FindDisconnectedSlot(LocalAccountSnapshot account)
+        =>account.Selected is {} character&&_runtimeServices is not null
+            ?FindDisconnectedSlot(account.Account,_runtimeServices.Time.GetUtcNow(),character):null;
+
     public LocalRaidDisconnectedSlotView? FindDisconnectedSlot(string account,DateTimeOffset nowUtc)
+        =>FindDisconnectedSlot(account,nowUtc,null);
+
+    private LocalRaidDisconnectedSlotView? FindDisconnectedSlot(string account,DateTimeOffset nowUtc,LocalCharacter? character)
     {
         if(string.IsNullOrEmpty(account))return null;
         var state=Snapshot;
@@ -15,6 +22,8 @@ public sealed partial class LocalRaidRecruiting
             if(!runtime.DisconnectedMembers.TryGetValue(account,out var slot))continue;
             if(slot.DeadlineUtc<=nowUtc||nowTick is {} tick&&slot.DeadlineTick<=tick)continue;
             if(!state.Raids.TryGetValue(runtime.RaidId,out var raid))continue;
+            if(character is not null&&(slot.Uid!=character.Id||
+                !raid.Members.Any(m=>m.Identity==slot.LastIdentity&&m.CharacterCreated==character.Created)))continue;
             long remainingSeconds=Math.Max(1L,(long)Math.Ceiling((slot.DeadlineUtc-nowUtc).TotalSeconds));
             if(nowTick is {} currentTick&&runtime.Origin.TimestampFrequency>0)
             {
@@ -256,12 +265,12 @@ public sealed partial class LocalRaidRecruiting
             ||snapshot.Get<LocalArcadeState>() is {Closed:false} arcade&&arcade.BelongsTo(account))
             throw RuntimeBad("Rejoining player does not meet current channel, TownReady or eligibility fences");
 
-        var oldMember=raid.Members.SingleOrDefault(member=>member.Identity==slot.LastIdentity&&member.Identity.Uid==player.Uid)
+        var oldMember=raid.Members.SingleOrDefault(member=>member.Identity==slot.LastIdentity&&member.Identity.Uid==player.Uid
+            &&member.CharacterCreated==character.Created)
             ??throw RuntimeBad("Disconnected slot no longer matches the retained raid member");
         long nextVersion=state.Version+1;
-        var updatedMember=new LocalSharedRaidMember(player,character.Name,character.Job,
-            character.Gameplay.Progression.GrowType,character.Level,
-            oldMember.GroupNumber,oldMember.PreySlotCode,oldMember.ApprovalId,character.Revision) {PreyLocation=oldMember.PreyLocation};
+        var updatedMember=oldMember with {Identity=player,Name=character.Name,Job=character.Job,
+            GrowType=character.Gameplay.Progression.GrowType,Level=character.Level,CharacterRevision=character.Revision};
         var nextLeader=raid.Leader==slot.LastIdentity?player:raid.Leader;
         var nextRaid=raid with
         {

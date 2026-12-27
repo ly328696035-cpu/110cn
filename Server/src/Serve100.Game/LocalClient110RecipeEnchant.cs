@@ -4,9 +4,10 @@ using System.Security.Cryptography;
 namespace Serve100.Game;
 
 public sealed record LocalClient110WeaponGrowth(uint GradeSeed, LocalEpic110OptionState Options);
-public sealed record LocalClient110WeaponUpgrade(LocalItemTemplate Weapon, int SuccessRate, LocalItemTemplate? FailureMaterial)
+public sealed record LocalClient110EquipmentUpgrade(LocalItemTemplate Donor, int SuccessRate, LocalItemTemplate? FailureMaterial)
 {
     public LocalClient110WeaponGrowth? Growth { get; init; }
+    public ILocalEmblemCatalog? MaintainedSockets { get; init; }
 }
 public sealed record LocalClient110RecipeChance(int SuccessRate, long GoldCost, LocalItemTemplate? FailureMaterial,
     uint FailureCount, byte OzmaVariant = 0, ImmutableArray<uint> RemodelWeights = default)
@@ -20,15 +21,15 @@ public sealed record LocalClient110RecipeDefinition(uint TemplateId, int Minimum
     public LocalSpecialTemplate? PetArtifact { get; init; }
     public LocalItemTemplate Product => OrdinaryProduct ?? throw new InvalidDataException("Recipe output is a special inventory item");
     public uint ProductId => PetArtifact?.TemplateId ?? Product.TemplateId;
-    public LocalClient110WeaponUpgrade? WeaponUpgrade { get; init; }
+    public LocalClient110EquipmentUpgrade? Upgrade { get; init; }
     public LocalClient110RecipeChance? Chance { get; init; }
-    public int SuccessRate => WeaponUpgrade?.SuccessRate ?? Chance?.SuccessRate ?? 10000;
-    public LocalItemTemplate? FailureMaterial => WeaponUpgrade?.FailureMaterial ?? Chance?.FailureMaterial;
+    public int SuccessRate => Upgrade?.SuccessRate ?? Chance?.SuccessRate ?? 10000;
+    public LocalItemTemplate? FailureMaterial => Upgrade?.FailureMaterial ?? Chance?.FailureMaterial;
 }
 public sealed record LocalClient110RecipeCommand(ushort Sequence, ushort Slot, ushort Count,
     LocalItemAsset Source, LocalClient110RecipeDefinition Definition, uint QualitySeed = 1) : SessionCommand
 {
-    public LocalItemAsset? Weapon { get; init; }
+    public LocalItemAsset? Donor { get; init; }
     public int? Draw { get; init; }
     public int? RemodelDraw { get; init; }
     public ImmutableArray<uint> ExtraQualities { get; init; } = [];
@@ -61,40 +62,58 @@ public sealed record LocalClient110WorkshopOutcome(string Status, LocalAccountSn
 public sealed class LocalClient110RecipeEnchantExecutor(ILocalAssetsStore store, ICommandExecutor inner,
     Func<int, int>? recipeDraw = null) : ICommandExecutor
 {
-    public static LocalItemAsset? RecipeWeapon(LocalAssetsSnapshot before, LocalClient110RecipeDefinition definition)
+    public static LocalItemAsset? RecipeDonor(LocalAssetsSnapshot before, LocalClient110RecipeDefinition definition)
     {
-        if (definition.WeaponUpgrade is not { } upgrade) return null;
-        // C25 没有武器槽位。即使第二把被锁定，也不能替玩家决定消耗哪一把。
+        if (definition.Upgrade is not { } upgrade) return null;
+        // C25 不含原装备槽位。即使同名的另一件被锁定，也不能替玩家挑选材料。
         var matches = LocalItemRules.All(before).Where(item => item.Location == 0
-            && item.Template.TemplateId == upgrade.Weapon.TemplateId && LocalItemQuickSlots.OpenInventory(item, before)).ToArray();
-        return matches.Length == 1 ? matches[0] : throw new InvalidDataException("Recipe needs exactly one matching bag weapon");
+            && item.Template.TemplateId == upgrade.Donor.TemplateId && LocalItemQuickSlots.OpenInventory(item, before)).ToArray();
+        return matches.Length == 1 ? matches[0] : throw new InvalidDataException("Recipe needs exactly one matching donor in the bag");
     }
 
-    private static LocalItemAsset WithoutCardStage(LocalItemAsset item) =>
-        item.Attributes.EnchantUpgradeCount == 0 ? item : item with
+    // These fields have their own transfer proof. Normalize a copy only for
+    // ordinary grant validation, never the persisted item or its native reply.
+    private static LocalItemAsset WithoutTransferredFields(LocalItemAsset item, LocalClient110EquipmentUpgrade upgrade)
+    {
+        if (upgrade.MaintainedSockets is not null)
+            item = LocalEquipmentSocketRules.WithoutSockets(item);
+        return item.Attributes.EnchantUpgradeCount == 0 ? item : item with
         {
             Attributes = item.Attributes with { EnchantUpgradeCount = 0 }, Raw119 = item.Raw119.SetItem(18, 0)
         };
+    }
 
-    private static LocalItemAsset ValidateWeapon(LocalAssetsSnapshot before, LocalClient110RecipeCommand request)
+    private static LocalItemAsset ValidateDonor(LocalAssetsSnapshot before, LocalClient110RecipeCommand request)
     {
-        var upgrade = request.Definition.WeaponUpgrade!;
-        var weapon = RecipeWeapon(before, request.Definition)!;
-        var a = weapon.Attributes;
+        var upgrade = request.Definition.Upgrade!;
+        var donor = RecipeDonor(before, request.Definition)!;
+        var a = donor.Attributes;
         // Elven growth weapons cannot be crafted or enchanted. Never erase a legacy item's unexpected upgrades.
         var transferable = upgrade.Growth is null
             ? new LocalItemAttributes(a.QualitySeed, a.Durability, a.Reinforcement, a.Forge,
                 a.AmplificationType, a.AmplificationValue, a.Enchantment) { EnchantUpgradeCount = a.EnchantUpgradeCount }
             : new LocalItemAttributes(a.QualitySeed, a.Durability);
-        if (request.Count != 1 || request.Definition.ProductCount != 1 || request.Definition.Product.Kind != LocalItemKind.Weapon
-            || request.Weapon is null || !LocalItemRules.Same(request.Weapon, weapon) || weapon.Count != 1
-            || weapon.Template.Kind != LocalItemKind.Weapon || weapon.Template.ResourceHash != upgrade.Weapon.ResourceHash
-            || weapon.Template.TradePolicy is not null || weapon.Template.RentalWeapon || weapon.Template.InitialSealed
+        var product = request.Definition.Product;
+        if (upgrade.MaintainedSockets is { } emblems)
+        {
+            if (upgrade.SuccessRate != 10000 || upgrade.Growth is not null || upgrade.FailureMaterial is not null
+                || donor.Template != upgrade.Donor || donor.Template.Kind != LocalItemKind.Equipment
+                || !donor.Template.WornSlotIsNative || !product.WornSlotIsNative || donor.Template.WornSlot != product.WornSlot
+                || product.InitialSealed || product.TradePolicy is not null || donor.Raw119.Length != 119)
+                throw new InvalidDataException("Recipe requires matching native equipment for socket inheritance");
+            LocalEquipmentSocketRules.ValidateSavedSockets(donor, emblems);
+        }
+        else if (donor.Template.Kind != LocalItemKind.Weapon)
+            throw new InvalidDataException("Recipe requires a weapon");
+        if (request.Count != 1 || request.Definition.ProductCount != 1 || product.Kind != donor.Template.Kind
+            || request.Donor is null || !LocalItemRules.Same(request.Donor, donor) || donor.Count != 1
+            || donor.Template.ResourceHash != upgrade.Donor.ResourceHash
+            || donor.Template.TradePolicy is not null || donor.Template.RentalWeapon || donor.Template.InitialSealed
             || upgrade.SuccessRate is not (1000 or 10000)
-            || a != transferable || !LocalEquipmentCraftRules.Ordinary(weapon)
-            || !LocalItemTradeRules.MatchesEquipmentCore(weapon) || !LocalItemRules.SupportedNew(WithoutCardStage(weapon)))
-            throw new InvalidDataException("Weapon is changed, protected, or has attributes not covered by this upgrade");
-        return weapon;
+            || a != transferable || !LocalEquipmentCraftRules.Ordinary(donor)
+            || !LocalItemTradeRules.MatchesEquipmentCore(donor) || !LocalItemRules.SupportedNew(WithoutTransferredFields(donor, upgrade)))
+            throw new InvalidDataException("Donor is changed, protected, or has attributes not covered by this upgrade");
+        return donor;
     }
 
     private static void ValidateRoll(LocalClient110RecipeCommand request)
@@ -107,8 +126,8 @@ public sealed class LocalClient110RecipeEnchantExecutor(ILocalAssetsStore store,
             throw new InvalidDataException("Missing or invalid single recipe draw");
         if (recipe.PetArtifact is { } artifact)
         {
-            if (recipe.OrdinaryProduct is not null || recipe.WeaponUpgrade is not null || recipe.Chance is not null
-                || request.Weapon is not null || recipe.ProductCount != 1 || artifact.Kind != LocalSpecialItemKind.PetArtifact
+            if (recipe.OrdinaryProduct is not null || recipe.Upgrade is not null || recipe.Chance is not null
+                || request.Donor is not null || recipe.ProductCount != 1 || artifact.Kind != LocalSpecialItemKind.PetArtifact
                 || !artifact.InitialSealed || request.ExtraQualities.Length + 1 != request.Count)
                 throw new InvalidDataException("Invalid pet artifact recipe");
         }
@@ -117,7 +136,7 @@ public sealed class LocalClient110RecipeEnchantExecutor(ILocalAssetsStore store,
         if (recipe.Chance is { } chance)
         {
             var product = recipe.Product;
-            if (recipe.WeaponUpgrade is not null || request.Weapon is not null || recipe.ProductCount != 1
+            if (recipe.Upgrade is not null || request.Donor is not null || recipe.ProductCount != 1
                 || product.Kind != LocalItemKind.Equipment || chance.SuccessRate is not (1000 or 3000 or 4000)
                 || chance.GoldCost < 0 || (chance.FailureMaterial is null) != (chance.FailureCount == 0)
                 || chance.FailureMaterial is { Kind: not LocalItemKind.Stackable }
@@ -142,7 +161,7 @@ public sealed class LocalClient110RecipeEnchantExecutor(ILocalAssetsStore store,
     private static LocalAssetGrant CreateProduct(LocalClient110RecipeCommand request, DateTimeOffset now)
     {
         var recipe = request.Definition;
-        var growth = recipe.WeaponUpgrade?.Growth;
+        var growth = recipe.Upgrade?.Growth;
         var grant = LocalGiftBoxRules.Grant(recipe.Product, checked(recipe.ProductCount * request.Count), now,
             growth?.GradeSeed ?? request.QualitySeed);
         if (growth is not null)
@@ -176,10 +195,10 @@ public sealed class LocalClient110RecipeEnchantExecutor(ILocalAssetsStore store,
             throw new InvalidDataException("Recipe design or count is not eligible");
         var debits = ImmutableArray.CreateBuilder<LocalAssetDebit>();
         debits.Add(new(source.InstanceId, request.Count, source));
-        var weapon = definition.WeaponUpgrade is null ? null : ValidateWeapon(before, request);
-        // 失败表退回原武器时，保留同一实例和全部属性，不先删除再创建。
-        if (weapon is not null && !request.FailedRoll)
-            debits.Add(new(weapon.InstanceId, 1, weapon));
+        var donor = definition.Upgrade is null ? null : ValidateDonor(before, request);
+        // 失败表退回原装备时，保留同一实例和全部属性，不先删除再创建。
+        if (donor is not null && !request.FailedRoll)
+            debits.Add(new(donor.InstanceId, 1, donor));
         foreach (var material in definition.Materials)
         {
             uint left = checked(material.Count * request.Count);
@@ -218,16 +237,20 @@ public sealed class LocalClient110RecipeEnchantExecutor(ILocalAssetsStore store,
         var grant = CreateProduct(request, now);
         var assets = LocalAssetMutations.PlanChange(account, before, frozenDebits, [grant], cost,
             preferQuickSlots: false, debitTime: now);
-        if (weapon is not null && definition.WeaponUpgrade!.Growth is null)
+        if (donor is not null && definition.Upgrade!.Growth is null)
         {
             var inherited = grant.Attributes with
             {
-                Reinforcement = weapon.Attributes.Reinforcement, Forge = weapon.Attributes.Forge,
-                AmplificationType = weapon.Attributes.AmplificationType, AmplificationValue = weapon.Attributes.AmplificationValue,
-                Enchantment = weapon.Attributes.Enchantment, EnchantUpgradeCount = weapon.Attributes.EnchantUpgradeCount
+                Reinforcement = donor.Attributes.Reinforcement, Forge = donor.Attributes.Forge,
+                AmplificationType = donor.Attributes.AmplificationType, AmplificationValue = donor.Attributes.AmplificationValue,
+                Enchantment = donor.Attributes.Enchantment, EnchantUpgradeCount = donor.Attributes.EnchantUpgradeCount
             };
-            assets = LocalItemRules.WithItems(assets, LocalItemRules.All(assets).Select(row => row.InstanceId == Guid.Empty
-                && row.Template == definition.Product ? LocalEquipmentCraftRules.WithAttributes(row, inherited) : row));
+            var items = LocalItemRules.All(assets);
+            var product = items.Single(row => row.InstanceId == Guid.Empty && row.Template == definition.Product);
+            var result = LocalEquipmentCraftRules.WithAttributes(product, inherited);
+            if (definition.Upgrade.MaintainedSockets is not null)
+                result = LocalEquipmentSocketRules.MoveForInheritance(donor, result).Target;
+            assets = LocalItemRules.WithItems(assets, items.Replace(product, result));
         }
         return new(assets, frozenDebits);
     }
@@ -291,10 +314,11 @@ public sealed class LocalClient110RecipeEnchantExecutor(ILocalAssetsStore store,
     public static LocalAssetsSnapshot RestoreEnchantTarget(LocalAssetsSnapshot before, LocalAssetsSnapshot next,
         LocalClient110WorkshopPlan plan)
     {
-        // 完整计划已逐字段重算。普通新物品校验只需剥离已由该计划核验的原卡升级次数。
-        if (plan.Request is LocalClient110RecipeCommand { FailedRoll: false, Weapon.Attributes.EnchantUpgradeCount: > 0 } recipe)
+        // ValidatePlan has already recomputed the complete transfer from the saved donor.
+        if (plan.Request is LocalClient110RecipeCommand { FailedRoll: false, Definition.Upgrade: { } upgrade } recipe
+            && (recipe.Donor?.Attributes.EnchantUpgradeCount > 0 || upgrade.MaintainedSockets is not null))
             return LocalItemRules.WithItems(next, LocalItemRules.All(next).Select(row => row.InstanceId == Guid.Empty
-                && row.Template == recipe.Definition.Product ? WithoutCardStage(row) : row));
+                && row.Template == recipe.Definition.Product ? WithoutTransferredFields(row, upgrade) : row));
         if (plan.Request is not LocalClient110PortableEnchantCommand enchant) return next;
         var original = LocalItemRules.All(before).Single(row => row.InstanceId == enchant.Target.InstanceId);
         return LocalItemRules.WithItems(next, LocalItemRules.All(next)

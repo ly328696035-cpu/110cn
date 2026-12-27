@@ -229,9 +229,8 @@ public static partial class Client110MallGiftModule
 
     private sealed class ShopPurchaseCountHandler(ILocalCommerceCatalog? commerce) : IFrameHandler
     {
-        // 110CN HUD automatically queries the global Fatigue-Mileage remote UI shop on town entry
-        // (Npc/400001265_Fatigue_Mileage.npc / ItemShop/400000190_Fatigue_Mileage.shp), which is not
-        // placed in any static town map. Project empty 6-table counts instead of rejecting.
+        // C707 uses the two weekly counters for the verified remote shop in town.
+        // Retain the empty six-table acknowledgement for unplaced extension UIs.
         private const string NoVisibleShopReason = "NPC has no visible qualified shop in the current area/story phase";
         private const string NoMerchantSceneReason = "NPC count query requires a qualified merchant scene";
 

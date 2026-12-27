@@ -58,8 +58,21 @@ internal static class LocalRaidSharedProjection
     public static bool SameMetadata(LocalSharedRaid left,LocalSharedRaid right,bool client110=false)
         =>LocalRaidPackets.MetadataChanged(Metadata(left,client110),client110).AsSpan().SequenceEqual(LocalRaidPackets.MetadataChanged(Metadata(right,client110),client110));
     public static uint Id(LocalSharedRaid raid,bool client110=false)
-        =>LocalRaidPackets.ComposeId(raid.Index,checked((byte)raid.ChannelId),
-            client110?(byte)Client110ChannelDirectoryPackets.DefaultServerGroup:(byte)0);
+        =>Id(raid.Index,checked((byte)raid.ChannelId),client110);
+
+    public static uint Id(ushort index,byte channel,bool client110)
+        =>LocalRaidPackets.ComposeId(index,channel,client110?(byte)Client110ChannelDirectoryPackets.DefaultServerGroup:(byte)0);
+
+    // The runtime owns the channel and index. Verify the full native ID before
+    // converting it to that key, including on a duplicate C660.
+    public static bool TryRejoinKey(uint wireId,int channel,bool client110,out uint key)
+    {
+        key=0;
+        ushort index=unchecked((ushort)wireId);
+        if(channel is <1 or >byte.MaxValue||wireId!=Id(index,(byte)channel,client110))return false;
+        key=LocalRaidPackets.ComposeId(index,(byte)channel,0);
+        return true;
+    }
     public static LocalRaidMemberView Member(LocalSharedRaid raid,LocalSharedRaidMember member,
         OzmaSanitySnapshot? sanity=null,IEnumerable<LocalRaidSharedRun>? runs=null,bool client110=false)
     {
