@@ -16,18 +16,103 @@ internal static class Client110NightmareCloisterTests
     {
         yield return ("Client110NightmareCloister_WireCodecs_ExactNativeByteLayouts", VerifyWireCodecsAsync);
         yield return ("Client110NightmareCloister_Rules_FullLoopAndWeeklyRotation", VerifyRulesFullLoopAsync);
+        yield return ("Client110NightmareCloister_ClearClock_FrozenAtCompletion", VerifyClearClockAsync);
+        yield return ("Client110NightmareCloister_CardRounds_OnlyCurrentOfferOnce", VerifyCardRoundsAsync);
         yield return ("Client110NightmareCloister_CatalogParser_CosTables", VerifyCatalogParserAsync);
+    }
+
+    private static LocalAccountSnapshot Account()
+    {
+        var ch = new LocalCharacter(1, 0, "Hero", 0, 110, 0, 1,
+            new LocalCharacterStats(ImmutableDictionary<string, long>.Empty), 181, 0, 400, 250, 0, 0, ValidHash);
+        return new("acc", Guid.NewGuid(), 1, LocalEntryPhase.TownReady, [ch], ch);
     }
 
     private static LocalDungeonState Run(LocalAccountSnapshot account, bool cleared)
     {
-        var room = new LocalDungeonRoom(0, 0, 2001, []);
-        var definition = new LocalDungeonDefinition(400002169, 1, 0, 0, 15, room) { ResourceHash = ValidHash };
+        var rooms = Enumerable.Range(0, 16).Select(y => new LocalDungeonRoom(0, (byte)y, (uint)(2001 + y), [])).ToImmutableArray();
+        var definition = new LocalDungeonDefinition(400002169, 1, 0, 0, 15, rooms[0]) { ResourceHash = ValidHash, Rooms = rooms };
         return new(account.OwnerGuid, account.Epoch, account.Selected!.Id, LocalDungeonPhase.Ready, 0, [], definition)
         {
             RunId = Guid.NewGuid(), StartedAtTimestamp = Stopwatch.GetTimestamp() - 180L * Stopwatch.Frequency,
-            Room = room, DungeonCleared = cleared
+            Room = cleared ? rooms[15] : rooms[0], DungeonCleared = cleared
         };
+    }
+
+    private static ImmutableDictionary<sbyte, Client110NightmareBuffCardConfig> Cards()
+    {
+        var cards = ImmutableDictionary.CreateBuilder<sbyte, Client110NightmareBuffCardConfig>();
+        for (sbyte id = 1; id <= 12; id++)
+            cards[id] = new(id, 0, [10210 + id], 25000);
+        cards[18] = new(18, 2, [], 35714); // 无 appendage 的特殊卡
+        return cards.ToImmutable();
+    }
+
+    private static Task VerifyCardRoundsAsync()
+    {
+        var account = Account();
+        var catalog = Client110NightmareCloisterCatalogData.Empty with
+        {
+            WeeklyDungeonIds = [400002169u], BuffCards = Cards(),
+            BookMissions = [new(6, "Acquire Card Buff", 3, "Accumulate", false, new(490031417, 5), 70)]
+        };
+        var now = new DateTimeOffset(2026, 12, 7, 12, 0, 0, TimeSpan.FromHours(8));
+        var run = Run(account, false);
+        var offers = catalog.OffersFor(run.RunId);
+        Client110NightmareCloisterState? Pick(Client110NightmareCloisterState state, int floor, int index)
+            => Client110NightmareCloisterRules.Plan(
+                new(1, Client110NightmareOperation.SelectBuff, RunId: run.RunId, BuffCardIndex: offers[index]),
+                account, null, state, catalog, null, now, run with { Room = run.Definition!.Rooms[floor] }).Plan?.Next;
+
+        var initial = Client110NightmareCloisterState.Empty;
+        Check.True(Pick(initial, 0, 0) is null, "准备房不应选卡");
+        Check.True(Pick(initial, 4, 3) is null, "首轮不应选择第二轮的候选");
+        var first = Pick(initial, 4, 2)!;
+        Check.True(Pick(first, 4, 0) is null && Pick(first, 4, 2) is null, "同一轮只选一次");
+        Check.True(Pick(first, 9, 0) is null && Pick(first, 9, 6) is null);
+        var second = Pick(first, 9, 4)!;
+        var final = Pick(second, 14, 6)!;
+        Check.True(final.Challenge!.SelectedCards.SequenceEqual(new[] { offers[2], offers[4], offers[6] }));
+        Check.True(final.GetMission(6).IsCompleted && final.OperationSequence == 3);
+        var skipped = Pick(initial, 9, 3)!;
+        Check.True(skipped.Challenge!.SelectedCards.SequenceEqual(new sbyte[] { 0, offers[3] }));
+        Check.True(Pick(skipped, 9, 4) is null);
+        // 旧版顺次追加卡号，漏选首轮后只存第二轮的卡号。同场重读不能再次领取第二轮。
+        var old = skipped with { Challenge = skipped.Challenge! with { SelectedCards = [offers[3]] } };
+        account = account with { OwnerGuid = Guid.NewGuid(), Epoch = account.Epoch + 1 };
+        run = run with { Owner = account.OwnerGuid, Epoch = account.Epoch, Phase = LocalDungeonPhase.Loading };
+        Check.True(Pick(old, 9, 4) is null);
+        var continued = Pick(old, 14, 7)!;
+        Check.True(continued.Challenge!.SelectedCards.SequenceEqual(new sbyte[] { 0, offers[3], offers[7] })
+            && continued.GetMission(6).Progress == 2);
+        run = run with { DungeonCleared = true };
+        Check.True(Pick(second, 14, 6) is null);
+        return Task.CompletedTask;
+    }
+
+    private static Task VerifyClearClockAsync()
+    {
+        var account = Account();
+        var catalog = Client110NightmareCloisterCatalogData.Empty with
+        {
+            WeeklyDungeonIds = [400002169u], RankRewards = [new(1, 0, 12), new(9, 20000, 40)]
+        };
+        var now = new DateTimeOffset(2026, 12, 7, 12, 0, 0, TimeSpan.FromHours(8));
+        var run = Run(account, true) with { ClearElapsedMilliseconds = 60999 };
+        var finish = new Client110NightmareCloisterCommand(1, Client110NightmareOperation.FinishResult,
+            ClearFloor: 15, RunId: run.RunId);
+        var settled = Client110NightmareCloisterRules.Plan(finish, account, null,
+            Client110NightmareCloisterState.Empty, catalog, null, now, run).Plan!;
+        Check.True(settled.ResultSummary is { ElapsedSeconds: 60, Score: 20400, Rank: 9, GainedGrowthPoint: 40 },
+            $"结算时应取通关瞬间的耗时，实际为 {settled.ResultSummary}");
+        Check.True(settled.Next is { BestElapsedSeconds: 60, BestScore: 20400, TotalGrowthPoints: 40 });
+
+        // 未通关撤退仍按本局计时。超过时限只显示时限，不享受全通时间加分。
+        var partial = Run(account, false) with { ClearedRooms = [(0, 0), (0, 1)] };
+        var retreat = Client110NightmareCloisterRules.Plan(finish with { RunId = partial.RunId, Retreat = true },
+            account, null, settled.Next, catalog with { DungeonTimeoutSeconds = 120 }, null, now, partial).Plan!;
+        Check.True(retreat.ResultSummary is { ElapsedSeconds: 120, Score: 1000, ClearFloor: 1 });
+        return Task.CompletedTask;
     }
 
     public static async Task DurableResult()
@@ -38,7 +123,7 @@ internal static class Client110NightmareCloisterTests
         var catalog = Client110NightmareCloisterCatalogData.Empty with
         {
             WeeklyDungeonIds = [400002169u],
-            RankRewards = [new(1, 0, 12)],
+            RankRewards = [new(1, 0, 12), new(9, 20000, 40)],
             BookMissions = [new(7, "Dungeon Clear", 4, "Accumulate", false, new(490031417, 5), 70, 5, 0)]
         };
         var run = Run(f.Account, false) with
@@ -77,6 +162,25 @@ internal static class Client110NightmareCloisterTests
         Check.True(saved.Challenge?.RunId == run.RunId && saved.TotalGrowthPoints == 12 && saved.WeeklyGrowthEarned == 12);
         Check.Equal(1, saved.GetMission(7).Progress);
         Check.Equal(1L, saved.OperationSequence);
+
+        // 第二场在 60 秒时全通，结算预写回滚后再次提交，不能把等待时间计入挑战。
+        var cleared = Run(f.Account, true) with { ClearElapsedMilliseconds = 60000 };
+        var finish = new Client110NightmareCloisterCommand(3, Client110NightmareOperation.FinishResult,
+            RunId: cleared.RunId, ClearFloor: 15);
+        using (var aborted = (await Submit(finish, cleared)).Prepared!)
+            Check.True(aborted.Success.Outcome is Client110NightmareCloisterOutcome
+                { ResultSummary: { ElapsedSeconds: 60, Score: 20400, GainedGrowthPoint: 40 } });
+        var unchanged = (await db.ReadClient110NightmareCloisterAsync(f.Account, default))!;
+        Check.True(unchanged.Challenge?.RunId == run.RunId && unchanged.TotalGrowthPoints == 12
+            && unchanged.GetMission(7).Progress == 1 && unchanged.OperationSequence == 1);
+        using (var retry = (await Submit(finish with { Sequence = 4 }, cleared)).Prepared!)
+            Check.True(retry.Commit() is null);
+        await f.Reconnect(Guid.NewGuid());
+        var committed = (await db.ReadClient110NightmareCloisterAsync(f.Account, default))!;
+        Check.True(committed.Challenge?.RunId == cleared.RunId && committed.Challenge.Result is
+            { ElapsedSeconds: 60, Score: 20400, Rank: 9, GainedGrowthPoint: 40 });
+        Check.True(committed is { TotalGrowthPoints: 52, WeeklyGrowthEarned: 52, BestElapsedSeconds: 60,
+            BestScore: 20400, OperationSequence: 2 } && committed.GetMission(7).Progress == 2);
     }
 
     private sealed record Seed(params IModuleState[] States) : SessionCommand, IModuleOutcome
@@ -98,7 +202,7 @@ internal static class Client110NightmareCloisterTests
         var catalog = Client110NightmareCloisterCatalogData.Empty with
         {
             WeeklyDungeonIds = [400002169u], RankRewards = [new(1, 0, 12)],
-            BuffCards = ImmutableDictionary<sbyte, Client110NightmareBuffCardConfig>.Empty.Add(1, new(1, 0, [10211], 1))
+            BuffCards = Cards()
         };
         var handlers = Client110NightmareCloisterModule.Routes(catalog).ToDictionary(p => p.Key.Opcode, p => p.Value);
         var executor = new Client110NightmareCloisterExecutor(f.AssetsStore, db, catalog, null, new SeedExecutor());
@@ -126,17 +230,25 @@ internal static class Client110NightmareCloisterTests
         BinaryPrimitives.WriteUInt16LittleEndian(result.AsSpan(23), 16);
         await Send(2095, result, false, 2095);
         Check.True(await db.ReadClient110NightmareCloisterAsync(f.Account, default) is null);
-        var run = Run(f.Account, false) with { ClearedRooms = [(0, 0), (0, 1)] };
+        var run = Run(f.Account, false);
+        var offers = catalog.OffersFor(run.RunId);
+        run = run with { Room = run.Definition!.Rooms[4], ClearedRooms = [(0, 0), (0, 1), (0, 2), (0, 3)] };
         await session.SubmitAsync(new Seed(run));
         var card = new byte[16];
-        card[13] = 1;
+        card[13] = (byte)offers[3];
+        await Send(2093, card, false, 2093);
+        card[13] = (byte)offers[0];
         await Send(2093, card, true, 2093, 2410, 2413);
+        Check.True(frames[1].Body.AsSpan(0, 9).SequenceEqual(offers.Select(id => (byte)id).ToArray())
+            && frames[1].Body[9] == card[13]);
+        card[13] = (byte)offers[1];
         await Send(2093, card, false, 2093);
         await Send(2095, result, false, 2095);
         await Send(2094, [], true, 2094, 2409, 2411, 2413, 2412);
         await Send(2095, result, true, 2095, 2409, 2411, 2413);
         var saved = (await db.ReadClient110NightmareCloisterAsync(f.Account, default))!;
-        Check.True(saved.TotalGrowthPoints == 12 && saved.Challenge is { SelectedCards: [1], Result.ClearFloor: 1 });
+        Check.True(saved.TotalGrowthPoints == 12 && saved.Challenge is { SelectedCards: [var chosen], Result.ClearFloor: 3 }
+            && chosen == offers[0]);
         var next = Run(f.Account, true);
         await session.SubmitAsync(new Seed(next));
         await Send(2095, result, true, 2095, 2409, 2411, 2413);
@@ -267,12 +379,6 @@ internal static class Client110NightmareCloisterTests
     private static Task VerifyRulesFullLoopAsync()
     {
         var coinTpl = new LocalItemTemplate(490031417, LocalItemKind.Stackable, 121, 176, ushort.MaxValue, 9999, 0, 1, ushort.MaxValue, ValidHash);
-        var buffCards = ImmutableDictionary.CreateBuilder<sbyte, Client110NightmareBuffCardConfig>();
-        for (sbyte id = 1; id <= 12; id++)
-        {
-            buffCards[id] = new(id, 0, id == 18 ? [] : [10210 + id], 25000);
-        }
-        buffCards[18] = new(18, 2, [], 35714); // 特殊无 appendage 卡应被抽卡池排除
 
         var cat = new Client110NightmareCloisterCatalogData(
             WeeklyDungeonIds: [400002169u, 400002170u],
@@ -282,7 +388,7 @@ internal static class Client110NightmareCloisterTests
             CounterRateBonusPoint: 10,
             TimeBonusPoint: 10,
             DungeonTimeoutSeconds: 600,
-            BuffCards: buffCards.ToImmutable(),
+            BuffCards: Cards(),
             GrowthRequiredPoints: [10, 15, 25],
             RankRewards: [new(1, 0, 0), new(9, 17200, 40)],
             MaxCardCount: 32,
@@ -301,11 +407,8 @@ internal static class Client110NightmareCloisterTests
             throw new Exception($"DrawOfferBuffCards should draw 9 unique non-18 cards: [{string.Join(',', offers)}]");
 
         var now = new DateTimeOffset(2026, 12, 7, 12, 0, 0, TimeSpan.FromHours(8));
-        var owner = Guid.NewGuid();
-        var ch = new LocalCharacter(1, 0, "Hero", 0, 110, 0, 1,
-            new LocalCharacterStats(ImmutableDictionary<string, long>.Empty), 181, 0, 400, 250, 0, 0, ValidHash);
-        var acc = new LocalAccountSnapshot("acc", owner, 1, LocalEntryPhase.TownReady, [ch], ch);
-        var assets = new LocalAssetsSnapshot(owner, 1, 1, 1, []);
+        var acc = Account();
+        var assets = new LocalAssetsSnapshot(acc.OwnerGuid, 1, 1, 1, []);
 
         var (p1, _) = Client110NightmareCloisterRules.Plan(
             new(1, Client110NightmareOperation.EnterTown181), acc, assets, Client110NightmareCloisterState.Empty, cat, null, now);
@@ -323,13 +426,15 @@ internal static class Client110NightmareCloisterTests
             acc, p2.Assets!, p2.Next, cat, null, now);
         Check.True(withoutRun.Plan is null, "A result without an active nightmare challenge cannot award growth");
 
-        var run = Run(acc, cleared: true);
+        var run = Run(acc, cleared: false);
+        run = run with { Room = run.Definition!.Rooms[4] };
         var buff = cat.OffersFor(run.RunId)[0];
         var selection = new Client110NightmareCloisterCommand(2, Client110NightmareOperation.SelectBuff,
             RunId: run.RunId, BuffCardIndex: buff);
         var selected = Client110NightmareCloisterRules.Plan(selection, acc, p2.Assets!, p2.Next, cat, null, now, run).Plan!;
         Check.True(selected.Next.Challenge!.SelectedCards.SequenceEqual(new[] { buff }));
         Check.True(Client110NightmareCloisterRules.Plan(selection, acc, p2.Assets!, selected.Next, cat, null, now, run).Plan is null);
+        run = run with { Room = run.Definition!.Rooms[15], DungeonCleared = true };
         var result = new Client110NightmareCloisterCommand(3, Client110NightmareOperation.FinishResult,
             RunId: run.RunId, CounterRatePermille: 800, CounterSuccessCount: 24, CounterTotalCount: 30, ClearFloor: 15);
         foreach (var wrong in new[] { run with { CharacterId = 90 }, run with { Epoch = 2 }, run with { RunId = Guid.NewGuid() },

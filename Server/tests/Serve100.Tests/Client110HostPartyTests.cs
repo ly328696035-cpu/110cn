@@ -88,6 +88,8 @@ public static class Client110HostPartyTests
         yield return ("110CN B5 party later readmission of the applicant retains the replacement and resends the roster", () => ConcurrentPeerList(PeerRace.Readmit));
         yield return("110CN late C13 in CharacterList keeps the failure ACK without N488",LateLeaveAfterReturn);
         yield return ("110CN Unknown Forest NPC826 waiting room and six-member automatic dungeon entry",UnknownForestSceneAndAutoEntry);
+        yield return ("110CN Unknown Forest start recovers after weekly write refusal", () => UnknownForestStartRecovery(false));
+        yield return ("110CN Unknown Forest start continues after lost acknowledgement", () => UnknownForestStartRecovery(true));
         yield return ("110CN Unknown Forest live C12 six-seat create joins six and rejects ordinary-channel expansion", UnknownForestSixSeatLiveCreate);
         yield return ("110CN PacketCodec trims C2(256B)/C10(11,13,15B)/C11(7,9B)/C12(3 variants+0xFFFFFFFF)/C13/C14/C121/C1396(76B)",
             CodecTrimsPartyC2SZeroPadding);
@@ -892,6 +894,8 @@ public static class Client110HostPartyTests
                 LocalPartyLeaveCommand leave => LocalPartyLeave.ExecuteAsync(store, null, leave, context, token),
                 LocalPartyAuthorityCommand authority => LocalPartyAuthority.ExecuteAsync(store, authority, context, token),
                 LocalPartyPeerRegisterCommand peer => LocalPartyPeerRegistration.ExecuteAsync(store, peer, context, token),
+                LocalDungeonSpecialRewardCountCommand when context.Snapshot.Get<LocalChannelState>()?.SpecialChannelId == 87
+                    => ValueTask.FromResult(new CommandEffect("LocalDungeon", new LocalDungeonSpecialRewardCountOutcome(0, 0, 0))),
                 LocalSpecialLobbyTeleportCommand teleport => ValueTask.FromResult(LocalSpecialChannelRules.Teleport(
                     context.Snapshot.Get<LocalAccountSnapshot>()!,context.Snapshot.Get<LocalChannelState>()!,teleport)),
                 LocalCharacterInfoCommand => ValueTask.FromResult(new CommandEffect("LocalEntry",
@@ -2314,6 +2318,50 @@ public static class Client110HostPartyTests
         }
     }
 
+    private static async Task UnknownForestStartRecovery(bool loseAck)
+    {
+        await using var f = await PartyHostFixture.CreateAsync(true, 1, 87, forestDungeons: true);
+        await f.SendAsync(0, 2, BuildUdpRegister(9201), 1);
+        Check.Equal("LocalPartyCreated", (await f.SendAsync(0, 12,
+            Convert.FromHexString("000001000000310600000000050000001000000101020407070707FFFFFFFF"), 2)).Outcome);
+        var store = new Client110AdvancedAndNoblesseTests.BoardProbe.BoardStore();
+        var now = DateTimeOffset.UtcNow;
+        var routes = Client110AdvancedDungeonModule.Routes([], () => now, parties: f.World,
+            advancedStore: store, startCountdownMs: 40).ToDictionary(r => r.Key, r => r.Value);
+        var start = ClientPacket(2127, [], 3);
+        var original = f.Contexts[0];
+        var player = f.Players[0];
+        async Task<byte> Entries() => Client110AdvancedDungeonWeeklyRules.ReadUsage(
+            await store.ReadWeeklyAsync(player.Account.Account, default),
+            Client110AdvancedDungeonWeeklyRules.CurrentWeek(now), player.Account.Selected!.Id, 100003392u).EntryUsed;
+        Task<RouteResult> Start(RouteContext context) => routes[start.Key].HandleAsync(start, context, default).AsTask();
+        f.ClearFrames();
+        if (loseAck)
+        {
+            var interrupted = original with
+            {
+                SendAsync = (raw, token) =>
+                    PacketCodec.Decode(raw, TransportKind.Game, PacketDirection.ServerToClient) is { Class: 1, Opcode: 2127 }
+                    ? throw new IOException("Lost forest start acknowledgement") : original.SendAsync(raw, token)
+            };
+            await Check.ThrowsAsync<IOException>(() => Start(interrupted));
+        }
+        else
+        {
+            store.WeeklyFault = "before";
+            await Check.ThrowsAsync<IOException>(() => Start(original));
+            Check.Equal((byte)0, await Entries());
+            Check.True(!f.Sent[0].Any(p => p.Opcode is 2418 or 29));
+            Check.Equal("Client110UnknownForestStarted", (await Start(original)).Outcome);
+        }
+        Check.Equal("Client110UnknownForestStartRejected", (await Start(original)).Outcome);
+        await WaitForAsync(() => f.Sent[0].Any(p => p.Class == 0 && p.Opcode == 29), 5000);
+        Check.True(player.Session.Snapshot.Get<LocalDungeonState>() is
+            { Phase: LocalDungeonPhase.Loading, Definition.Id: 100003392u });
+        Check.Equal(1, f.Sent[0].Count(p => p.Class == 0 && p.Opcode == 29));
+        Check.Equal((byte)1, await Entries());
+    }
+
     private static async Task UnknownForestSceneAndAutoEntry()
     {
         Console.WriteLine("FOREST_NPC_EVENT826="+LocalServerActivities.IsActive(826,true));
@@ -2340,8 +2388,33 @@ public static class Client110HostPartyTests
         var coordinator=new LocalPartyDungeonCoordinator(f.World,f.Store,f.Store,f.Store,new ForestTown(),new ForestCatalog(),peerReady:_=>true);
         await using var host=new LocalPartyDungeonHost(f.World,coordinator);
         var party=new LocalPartyModule(f.World,host);
-        var routes=Client110AdvancedDungeonModule.Routes([],parties:f.World,partyDungeons:coordinator,startCountdownMs:40).ToDictionary(r=>r.Key,r=>r.Value);
         f.ClearFrames();var request=ClientPacket(2127,[],60);
+        var store = new InMemoryClient110AdvancedDungeonStore();
+        var now = DateTimeOffset.UtcNow;
+        var routes = Client110AdvancedDungeonModule.Routes([], () => now, parties: f.World,
+            partyDungeons: coordinator, advancedStore: store, startCountdownMs: 40).ToDictionary(r => r.Key, r => r.Value);
+        Check.Equal("Client110UnknownForestStartRejected",
+            (await routes[request.Key].HandleAsync(request, f.Contexts[1], default)).Outcome);
+        var abort = ClientPacket(1735, [], 61);
+        var leader = f.Contexts[0];
+        var cancelAtAck = leader with
+        {
+            SendAsync = async (raw, token) =>
+            {
+                await leader.SendAsync(raw, token);
+                if (PacketCodec.Decode(raw, TransportKind.Game, PacketDirection.ServerToClient) is { Class: 1, Opcode: 2127 })
+                {
+                    Check.Equal("Client110UnknownForestStartRejected",
+                        (await routes[request.Key].HandleAsync(request, leader, token)).Outcome);
+                    Check.Equal("Client110SemiRaidAborted", (await routes[abort.Key].HandleAsync(abort, leader, token)).Outcome);
+                    throw new IOException("Forest leader left during acknowledgement");
+                }
+            }
+        };
+        await Check.ThrowsAsync<IOException>(() => routes[request.Key].HandleAsync(request, cancelAtAck, default).AsTask());
+        Check.True(f.Sent.All(packets => packets.Any(p => p.Class == 0 && p.Opcode == 2418
+            && BinaryPrimitives.ReadInt32LittleEndian(p.Body) == 5)));
+        f.ClearFrames();
         Check.Equal("Client110UnknownForestStarted",(await party.HandleAsync(request,routes[request.Key],f.Contexts[0],CancellationToken.None)).Outcome);
         await WaitForAsync(()=>f.Players.All(p=>p.Session.Snapshot.Get<LocalDungeonState>() is {Phase:LocalDungeonPhase.Loading}),5000);
         await WaitForAsync(()=>f.Sent.All(frames=>frames.Any(p=>p.Class==0&&p.Opcode==29)),5000);
@@ -2352,6 +2425,13 @@ public static class Client110HostPartyTests
         Check.Equal("Client110UnknownForestStartRejected",replay.Outcome);
         for(int i=0;i<6;i++)
         {
+            var account = f.Players[i].Account;
+            var weekly = await store.ReadWeeklyAsync(account.Account, default);
+            var used = Client110AdvancedDungeonWeeklyRules.ReadUsage(weekly,
+                Client110AdvancedDungeonWeeklyRules.CurrentWeek(now), account.Selected!.Id, 100003393u);
+            Check.Equal((byte)2, used.EntryUsed);
+            Check.Equal((byte)0, used.RewardUsed);
+            Check.Equal(1, f.Sent[i].Count(p => p.Class == 0 && p.Opcode == 29));
             Check.True(f.Sent[i].Any(p=>p.Class==0&&p.Opcode==2418&&BinaryPrimitives.ReadInt32LittleEndian(p.Body)==2));
             Check.Equal((byte)0xFF,f.Sent[i].Last(p=>p.Class==0&&p.Opcode==29).Body[^1]);
         }

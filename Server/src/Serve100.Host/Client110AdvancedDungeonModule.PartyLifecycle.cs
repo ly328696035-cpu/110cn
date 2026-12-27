@@ -147,7 +147,6 @@ public static partial class Client110AdvancedDungeonModule
                     state.MeisterState = SemiRaidEndState;
                     state.MeisterPhase1Completed = false;
                     state.MeisterPhase1Exited = false;
-                    state.MeisterPhase2RewardGranted = false;
                     state.MeisterStartedAtUnix = 0;
                     Array.Clear(state.MeisterPartProgress);
                     state.MeisterClearedGrids.Clear();

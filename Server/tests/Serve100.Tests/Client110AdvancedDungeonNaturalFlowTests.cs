@@ -10,8 +10,19 @@ internal static class Client110AdvancedDungeonNaturalFlowTests
 {
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
-        yield return ("110CN Meister clear retry after failed grid notification records weekly reward usage exactly once",
-            Client110AdvancedAndNoblesseTests.MeisterClearRetryAfterFailedNotice);
+        yield return ("110CN advanced card end Meister records the clear before sending the grid",
+            () => Client110AdvancedAndNoblesseTests.CheckClearUsage(Client110AdvancedClearCards.MeisterPhase2DungeonId, "grid"));
+        foreach (uint dungeon in new[] { Client110AdvancedClearCards.MeisterPhase2DungeonId, Client110AdvancedClearCards.NoblesseSemiDungeonId })
+        {
+            yield return ($"110CN advanced card end confirms a failed weekly write before the panel {dungeon}",
+                () => Client110AdvancedAndNoblesseTests.CheckClearUsage(dungeon, "before"));
+            yield return ($"110CN advanced card end reads the original count after a lost reply {dungeon}",
+                () => Client110AdvancedAndNoblesseTests.CheckClearUsage(dungeon, "after"));
+        }
+        foreach (uint dungeon in new[] { Client110AdvancedClearCards.DcodDungeonId, Client110AdvancedClearCards.WhiteCloudValleyDungeonId,
+            Client110AdvancedClearCards.SolidarisDungeonId, Client110AdvancedClearCards.MeisterPhase2DungeonId, Client110AdvancedClearCards.NoblesseSemiDungeonId })
+            yield return ($"110CN advanced card end confirms original usage before executed exit {dungeon}",
+                () => Client110AdvancedAndNoblesseTests.CardClearExit(dungeon));
         foreach (uint dungeon in new[] { Client110AdvancedClearCards.DcodDungeonId,
             Client110AdvancedClearCards.WhiteCloudValleyDungeonId, Client110AdvancedClearCards.SolidarisDungeonId })
         {

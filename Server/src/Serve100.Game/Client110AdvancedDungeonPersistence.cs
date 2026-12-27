@@ -187,7 +187,7 @@ public static class Client110AdvancedDungeonWeeklyRules
         Client110AdvancedDungeonWeeklyState previous, long week, ushort characterId, uint dungeonId, Guid runId)
     {
         if (runId == Guid.Empty || characterId == 0 || !TryGetSpec(dungeonId, out var spec)
-            || dungeonId is not (DcodDungeonId or WhiteCloudValleyDungeonId or SolidarisDungeonId))
+            || !Client110AdvancedClearCards.SupportsClearCards(dungeonId))
             throw new InvalidDataException("Missing advanced clear identity");
         var usage = ReadUsage(previous, week, characterId, dungeonId);
         if (previous.Week > week || usage.RewardUsed >= spec.WeeklyRewardMax || usage.CardClearRuns?.Contains(runId) == true)
@@ -368,6 +368,8 @@ public sealed record Client110ElvenmerePersistedState
 /// </summary>
 public interface IClient110AdvancedDungeonStore
 {
+    Task EnterUnknownForestAsync(Client110ForestAdmission admission, CancellationToken token);
+
     Task<Client110AdvancedDungeonWeeklyState> ReadWeeklyAsync(string account, CancellationToken token);
 
     Task<Client110AdvancedDungeonWeeklyState> MutateWeeklyAsync(
@@ -428,6 +430,21 @@ public sealed partial class InMemoryClient110AdvancedDungeonStore : IClient110Ad
 
     public Task<Client110AdvancedDungeonWeeklyState> ReadWeeklyAsync(string account, CancellationToken token)
         => Task.FromResult(_weekly.TryGetValue(account, out var state) ? state : Client110AdvancedDungeonWeeklyState.Empty);
+
+    public Task EnterUnknownForestAsync(Client110ForestAdmission admission, CancellationToken token)
+    {
+        admission.Validate();
+        lock (_gate)
+        {
+            var changes = admission.Members.Select(a => (a.Account, Next: Client110AdvancedAdmission.Enter(
+                _weekly.GetValueOrDefault(a.Account, Client110AdvancedDungeonWeeklyState.Empty),
+                admission.Week, a.Selected!.Id, admission.DungeonId))).ToArray();
+            token.ThrowIfCancellationRequested();
+            if (!admission.IsCurrent()) throw new LocalEntryLeaseException();
+            foreach (var change in changes) _weekly[change.Account] = change.Next;
+        }
+        return Task.CompletedTask;
+    }
 
     public Task<Client110AdvancedDungeonWeeklyState> MutateWeeklyAsync(
         string account,

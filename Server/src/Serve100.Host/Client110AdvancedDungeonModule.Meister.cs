@@ -11,26 +11,6 @@ namespace Serve100.Host;
 
 public static partial class Client110AdvancedDungeonModule
 {
-    private static async ValueTask CommitMeisterClearRewardsAsync(
-        MeisterScope scope,
-        RouteContext senderContext,
-        ushort sequence,
-        RuntimeState runtime,
-        uint now,
-        CancellationToken token)
-    {
-        var meisterState = scope.State;
-        lock (meisterState.SyncRoot)
-        {
-            if (meisterState.MeisterPhase2RewardGranted)
-                return;
-            meisterState.MeisterPhase2RewardGranted = true;
-            meisterState.MeisterClearCounter++;
-        }
-        // 机械七战神 2 阶段 (400001392) 通关奖励已统一并入官方 4 选 1 真实翻牌 (Client110AdvancedClearCardPlanner / N35 + C71)，
-        // 此处仅推进幂等标记并刷新周次统计，杜绝与翻牌重复双发。
-        await RecordWeeklyUsageAndRefreshAsync(scope, senderContext, sequence, runtime, MeisterPhase1DungeonId, isRewardClear: true, token);
-    }
 
     private static async ValueTask ReturnMeisterPhase1MembersToTownAsync(
         MeisterScope scope,
@@ -91,7 +71,6 @@ public static partial class Client110AdvancedDungeonModule
         ushort sequence,
         uint exitedDungeonId,
         bool wasCleared,
-        RuntimeState runtime,
         uint now,
         CancellationToken token)
     {
@@ -111,7 +90,6 @@ public static partial class Client110AdvancedDungeonModule
                             meisterState.MeisterPhase = 1;
                             meisterState.MeisterState = 2;
                             meisterState.MeisterPhase1Completed = true;
-                            meisterState.MeisterPhase2RewardGranted = false;
                             if (meisterState.MeisterStartedAtUnix == 0)
                                 meisterState.MeisterStartedAtUnix = now;
                             info = BuildMeisterInfo(meisterState, stateOverride: 2, now);
@@ -123,7 +101,6 @@ public static partial class Client110AdvancedDungeonModule
                         meisterState.MeisterPhase = 1;
                         meisterState.MeisterState = 2;
                         meisterState.MeisterPhase1Completed = true;
-                        meisterState.MeisterPhase2RewardGranted = false;
                         if (meisterState.MeisterStartedAtUnix == 0)
                             meisterState.MeisterStartedAtUnix = now;
                         info = BuildMeisterInfo(meisterState, stateOverride: 2, now);
@@ -139,27 +116,15 @@ public static partial class Client110AdvancedDungeonModule
 
             case MeisterPhase2DungeonId when wasCleared:
             {
-                bool alreadyEnded;
                 byte[]? info = null;
                 lock (meisterState.SyncRoot)
                 {
-                    alreadyEnded = meisterState.Active == ActiveKind.None
-                        && meisterState.MeisterPhase == 1
-                        && meisterState.MeisterState == SemiRaidEndState;
-                }
-                if (!alreadyEnded)
-                    await CommitMeisterClearRewardsAsync(scope, context, sequence, runtime, now, token);
-
-                lock (meisterState.SyncRoot)
-                {
-                    alreadyEnded = meisterState.Active == ActiveKind.None
+                    bool alreadyEnded = meisterState.Active == ActiveKind.None
                         && meisterState.MeisterPhase == 1
                         && meisterState.MeisterState == SemiRaidEndState;
                     meisterState.MeisterPhase = 1;
                     meisterState.MeisterState = SemiRaidEndState;
                     meisterState.Active = ActiveKind.None;
-                    // 注意：不可在此处重置 MeisterPhase2RewardGranted（由下次 C1986 / C2062 / 1->2 阶段切换负责复位），
-                    // 避免多人依次发 C42/C72 退图时重复入队发放第二份通关奖励。
                     meisterState.ResetMeisterVoteLocked();
                     if (!alreadyEnded)
                         info = BuildMeisterInfo(meisterState, stateOverride: SemiRaidEndState, now, phaseOverride: 1, subStateOverride: SemiRaidClearSubState);

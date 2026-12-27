@@ -156,7 +156,7 @@ public static partial class Client110NoblesseCodeModule
         state.ActiveMemberIndex = Math.Clamp(saved.ActiveMemberIndex, 0, 3);
         state.ActiveDungeonId = 0;
         state.LastRunSucceeded = saved.LastRunSucceeded;
-        state.VictoryNeedsSave = false;
+        state.PendingExit = null;
         state.UsedEnhancedTicket = saved.UsedEnhancedTicket;
         state.RunCounter = (uint)Math.Max(0, saved.RunCounter);
         state.RewardDeliverySequence = saved.RewardDeliverySequence;
@@ -226,13 +226,28 @@ public static partial class Client110NoblesseCodeModule
                 snapshot.Get<LocalChannelState>()?.SelectionGeneration ?? 0) : null;
     }
 
+    private static bool CanCompleteExit(Client110NoblessePersistedState saved, Client110NoblessePersistedState exit)
+        => saved.ActiveCharacterId == exit.ActiveCharacterId && saved.RunCounter == exit.RunCounter
+            && saved.RewardRunId == exit.RewardRunId && saved.RewardDeliverySequence == exit.RewardDeliverySequence
+            && saved.BoardInitialized && saved.RoomState is 0 or 1 && !saved.LastRunSucceeded
+            && saved.PendingAssignments.IsDefaultOrEmpty && saved.CurrentAreaIndex == exit.CurrentAreaIndex;
+
     private static async ValueTask<bool> HydrateNoblesseStateAsync(
+        RouteContext context, uint characterId, BoardSessionState state, RuntimeState runtime,
+        CancellationToken token, bool verifyAccount = false)
+    {
+        if (!await LoadNoblesseStateAsync(context, characterId, state, runtime, token, verifyAccount))
+            return false;
+        return state.PendingExit is null || await PersistNoblesseStateAsync(context, characterId, state, runtime, token);
+    }
+
+    private static async ValueTask<bool> LoadNoblesseStateAsync(
         RouteContext context,
         uint characterId,
         BoardSessionState state,
         RuntimeState runtime,
         CancellationToken token,
-        bool verifyAccount = false)
+        bool verifyAccount)
     {
         if (runtime.AdvancedStore is not { } store)
             return true;
@@ -252,27 +267,26 @@ public static partial class Client110NoblesseCodeModule
                 return false;
             lock (state.SyncRoot)
             {
-                // 同一角色重选时，退图存盘失败的胜利仅能接续本场仍在进行的存档。
-                if (state.VictoryNeedsSave && state.HasPendingRewards
+                // 重选只能接续原账号、原角色、原场次仍在进行的这格战斗。
+                if (state.PendingExit is { } exit
                     && state.HydratedOwner is { } prior && prior.Account == owner.Account && prior.CharacterId == owner.CharacterId
-                    && saved.ActiveCharacterId == owner.CharacterId && saved.RunCounter == state.RunCounter
-                    && saved.RewardRunId == state.RewardRunId && saved.RewardDeliverySequence == state.RewardDeliverySequence
-                    && saved.BoardInitialized && saved.RoomState is 0 or 1 && !saved.LastRunSucceeded
-                    && saved.PendingAssignments.IsDefaultOrEmpty)
+                    && CanCompleteExit(saved, exit))
                 {
                     state.HydratedOwner = owner;
                     return true;
                 }
 
                 // 同一账号只有一份棋盘。重新开局时须沿用其他角色已完成的场次和发奖序号。
-                if (state.HydratedOwner != owner || saved.RunCounter > state.RunCounter
+                if (state.HydratedOwner != owner || state.PendingExit is not null || saved.RunCounter > state.RunCounter
                     || saved.RewardDeliverySequence > state.RewardDeliverySequence
                     || (!saved.PendingAssignments.IsDefaultOrEmpty && state.PendingAssignments.IsDefaultOrEmpty
                         && saved.RewardDeliverySequence == state.RewardDeliverySequence)
                     || (saved.LastRunSucceeded && !state.LastRunSucceeded && saved.RewardDeliverySequence == state.RewardDeliverySequence))
                 {
-                    if (saved.HasSavedData || state.VictoryNeedsSave)
+                    if (saved.HasSavedData)
                         ApplyPersistedStateLocked(state, saved);
+                    else if (state.PendingExit is not null)
+                        return false;
                     state.HydratedOwner = owner;
                 }
             }
@@ -290,6 +304,7 @@ public static partial class Client110NoblesseCodeModule
         Client110NoblessePersistedState snapshot)
     {
         ApplyPersistedStateLocked(target, snapshot);
+        target.PendingTownBoardRefresh = source.BoardInitialized && source.PendingTownBoardRefresh;
         // The account save carries character numbers only. Keep live member keys for this connection.
         for (int i = 0; i < source.Teams.Length; i++)
             source.Teams[i].CopyTo(target.Teams[i], 0);
@@ -334,11 +349,13 @@ public static partial class Client110NoblesseCodeModule
             return false;
 
         Client110NoblessePersistedState snapshot;
+        Client110NoblessePersistedState? pendingExit;
         lock (state.SyncRoot)
         {
             if (state.HydratedOwner != owner)
                 return false;
-            snapshot = ExportPersistedStateLocked(room ?? state, characterId);
+            pendingExit = state.PendingExit;
+            snapshot = pendingExit ?? ExportPersistedStateLocked(room ?? state, characterId);
         }
 
         bool submitted = false;
@@ -349,6 +366,7 @@ public static partial class Client110NoblesseCodeModule
             result = await store.MutateNoblesseAsync(owner.Account, saved =>
             {
                 if (owner != BoardOwner(context, characterId) || AnotherCharacterIsPlaying(saved, characterId)
+                    || (pendingExit is not null && !CanCompleteExit(saved, pendingExit))
                     || (!saved.PendingAssignments.IsDefaultOrEmpty
                         && saved.RewardDeliverySequence == snapshot.RewardDeliverySequence
                         && (saved.PendingDeliveryTime != snapshot.PendingDeliveryTime
@@ -366,14 +384,17 @@ public static partial class Client110NoblesseCodeModule
         catch (Exception error) when (!token.IsCancellationRequested && context.Session.UncertainCommit is null
             && (error is LocalEntryPersistenceException or LocalEntryLeaseException || !submitted && error is IOException))
         {
-            // 仍保留本次操作的内存进度，已扣费的开局或已结算的战斗不能回退。
-            if (room is null && snapshot.LastRunSucceeded)
-                state.VictoryNeedsSave = true;
+            // 明确拒写时保留原房间和已退图的战斗快照，不能重新抽取战利品。
             return false;
         }
         catch (Exception error) when (submitted && error is not OperationCanceledException)
         {
             // The write may have committed. The next owner must read the actual board.
+            lock (state.SyncRoot)
+            {
+                if (state.HydratedOwner == owner)
+                    InvalidateRoomLocked(state);
+            }
             context.Session.Cancel();
             throw;
         }
@@ -384,14 +405,21 @@ public static partial class Client110NoblesseCodeModule
                 return false;
             if (!ReferenceEquals(result, snapshot) || owner != BoardOwner(context, characterId))
             {
-                state.HydratedOwner = null;
+                InvalidateRoomLocked(state);
                 return false;
             }
             if (room is not null)
                 CopyRoomLocked(room, state, snapshot);
-            state.VictoryNeedsSave = false;
+            state.PendingExit = null;
             return true;
         }
+    }
+
+    private static void InvalidateRoomLocked(BoardSessionState state)
+    {
+        state.HydratedOwner = null;
+        state.PendingTownBoardRefresh = false;
+        state.PendingExit = null;
     }
 
     private static async ValueTask<Client110NoblesseMemberInventory> BuildMemberInventorySummaryAsync(

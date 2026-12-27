@@ -236,6 +236,17 @@ public static partial class Client110AdvancedDungeonModule
                 ? runtime.Parties?.ForCharacter(charId)
                 : null;
 
+            // Capture the original roster while the run still exists. Selecting an exit option
+            // (C72 action 2) does not leave the dungeon or consume a pending clear.
+            if (charId != 0 && beforeRun is { DungeonCleared: true, Phase: not LocalDungeonPhase.Idle }
+                && Client110AdvancedClearCards.SupportsClearCards(beforeDungeonId)
+                && (packet.Opcode == 42 || packet.Opcode == 72 && packet.Body.Length is 2 or 3 && packet.Body[0] == 1))
+            {
+                var scope = runtime.ResolveMeisterScope(context, charId);
+                if (await ConfirmCardClearAsync(beforeRun, scope, runtime, token) && runtime.AdvancedStore is { } store)
+                    await RefreshWeeklyUsageAsync(scope, context, packet.Sequence, store, runtime.Clock(), token);
+            }
+
             RouteResult? sharedResult = context.SharedDungeonHandler is { } shared
                 && effectivePacket.Opcode is 15 or 16 or 42 or 45 or 72
                 ? await shared(effectivePacket, context, token)
@@ -500,6 +511,14 @@ public static partial class Client110AdvancedDungeonModule
             if (packet.Opcode is 39 or 45 or 46 or 117)
             {
                 var afterRun = context.Session.Snapshot.Get<LocalDungeonState>();
+                MeisterScope? cardScope = null;
+                if (afterRun is { DungeonCleared: true, Definition: { } clearDefinition }
+                    && Client110AdvancedClearCards.SupportsClearCards(clearDefinition.Id))
+                {
+                    cardScope = runtime.ResolveMeisterScope(context, charId);
+                    if (!await ConfirmCardClearAsync(afterRun, cardScope, runtime, token))
+                        return result;
+                }
                 // 机械七战神 1 阶段 (400001561)：DNF.exe 0x15e5955 实证，击败 Boss 通关瞬间必须广播 N2181(phase=0, state=3)，
                 // 触发客户端关闭战车 UI(0xb2)、销毁载具并拉起过场动画窗 0x642，播完或 ESC 跳过后发 C1645(1) 安全回城切二阶段。
                 if (afterRun is { DungeonCleared: true, Definition.Id: MeisterPhase1DungeonId })
@@ -526,7 +545,7 @@ public static partial class Client110AdvancedDungeonModule
                 }
                 if (afterRun?.Definition?.Id == MeisterPhase2DungeonId)
                 {
-                    var meisterScope = runtime.ResolveMeisterScope(context, charId);
+                    var meisterScope = cardScope ?? runtime.ResolveMeisterScope(context, charId);
                     var meisterState = meisterScope.State;
                     var notices = new List<(ushort Opcode, byte[] Body)>(2);
                     bool roomCleared = afterRun.Room is { } clearedRoom && IsRoomCleared(afterRun, clearedRoom);
@@ -640,17 +659,13 @@ public static partial class Client110AdvancedDungeonModule
                             await BroadcastNoticesAsync(meisterScope, context, packet.Sequence, notices, token);
                     }
 
-                    // A failed progress notification can leave the clear committed before rewards run.
-                    // Replay must reach the existing reward guard instead of requiring a new clear edge.
-                    if (afterRun is { DungeonCleared: true })
-                        await CommitMeisterClearRewardsAsync(meisterScope, context, packet.Sequence, runtime, now, token);
                 }
 
-                // 毁坏的寂静城 / 白云溪谷 / 索利达里斯 图内推进、通关瞬间推 state=3 及原子直发专属通关奖励
+                // 三张单阶段高级图共用通关面板，物品由原生翻牌交付。
                 if (afterRun?.Definition?.Id is DcodDungeonId or WhiteCloudValleyDungeonId or SolidarisDungeonId)
                 {
-                    var simpleScope = runtime.ResolveMeisterScope(context, charId);
-                    await HandleSimpleSemiRaidInDungeonProgressAsync(afterRun, simpleScope, context, packet.Sequence, runtime, now, token);
+                    var simpleScope = cardScope ?? runtime.ResolveMeisterScope(context, charId);
+                    await HandleSimpleSemiRaidInDungeonProgressAsync(afterRun, simpleScope, context, packet.Sequence, now, token);
                 }
 
                 // 未知之森 (100003392 / 100003393) 通关瞬间广播 N2419 + N2418(state=3) 并原子直发奖励礼盒
@@ -664,10 +679,9 @@ public static partial class Client110AdvancedDungeonModule
                 // 贵族机要：暮色 (100003315) 图内实时推进 4 领主 / 边路网格进度、记录博尔特自毁补偿，并在通关瞬间幂等入队全队 PVF 奖励 + 广播 N2325(state=3)
                 if (afterRun?.Definition is { Id: NoblesseSemiDungeonId } semiDef)
                 {
-                    var semiScope = runtime.ResolveMeisterScope(context, charId);
+                    var semiScope = cardScope ?? runtime.ResolveMeisterScope(context, charId);
                     var semiState = semiScope.State;
                     byte[]? liveNotice = null;
-                    bool shouldEnqueueClearRewards = false;
 
                     lock (semiState.SyncRoot)
                     {
@@ -706,7 +720,6 @@ public static partial class Client110AdvancedDungeonModule
 
                         if (afterRun.DungeonCleared)
                         {
-                            bool becameCleared = semiState.NoblesseSemiState != SemiRaidEndState || !semiState.NoblesseSemiRewardGranted;
                             for (int i = 0; i < semiState.NoblesseSemiNodes.Count; i++)
                             {
                                 if (semiState.NoblesseSemiNodes[i].X == 5 && semiState.NoblesseSemiNodes[i].Y == 1)
@@ -714,11 +727,7 @@ public static partial class Client110AdvancedDungeonModule
                             }
                             semiState.NoblesseSemiState = SemiRaidEndState;
                             semiState.Active = ActiveKind.None;
-                            if (becameCleared)
-                            {
-                                liveNotice = BuildNoblesseSemiInfo(semiState, stateOverride: SemiRaidEndState, now, subStateOverride: SemiRaidClearSubState);
-                                shouldEnqueueClearRewards = !semiState.NoblesseSemiRewardGranted;
-                            }
+                            liveNotice = BuildNoblesseSemiInfo(semiState, stateOverride: SemiRaidEndState, now, subStateOverride: SemiRaidClearSubState);
                         }
                         else if (gridChanged)
                         {
@@ -726,15 +735,15 @@ public static partial class Client110AdvancedDungeonModule
                         }
                     }
 
-                    if (shouldEnqueueClearRewards)
-                        await CommitNoblesseSemiClearRewardsAsync(semiScope, context, packet.Sequence, runtime, now, token);
-
                     if (liveNotice is not null)
                     {
                         await BroadcastNoticesAsync(semiScope, context, packet.Sequence,
                             [(Client110AdvancedDungeonPackets.NoblesseSemiInfoNoticeOpcode, liveNotice)], token);
                     }
                 }
+
+                if (cardScope is not null && runtime.AdvancedStore is { } advanced)
+                    await RefreshWeeklyUsageAsync(cardScope, context, packet.Sequence, advanced, runtime.Clock(), token);
 
                 // 代号：盖波加 F1~F3 电梯间通关时幂等结算本层积分、置 isStageCleared=1 并刷新 N2361 计分板
                 if (afterRun is { DungeonCleared: true, Definition.Id: var clearedGbId }
@@ -802,7 +811,7 @@ public static partial class Client110AdvancedDungeonModule
                     if (beforeDungeonId is MeisterPhase1DungeonId or MeisterPhase2DungeonId)
                     {
                         var meisterScope = runtime.ResolveMeisterScope(context, charId);
-                        await HandleMeisterExitAsync(meisterScope, context, packet.Sequence, beforeDungeonId, wasCleared, runtime, now, token);
+                        await HandleMeisterExitAsync(meisterScope, context, packet.Sequence, beforeDungeonId, wasCleared, now, token);
                     }
                     else if (beforeDungeonId is 100003322u or 100003323u or 100003324u or 100003325u)
                     {
@@ -812,7 +821,7 @@ public static partial class Client110AdvancedDungeonModule
                     else if (beforeDungeonId == NoblesseSemiDungeonId)
                     {
                         var semiScope = runtime.ResolveMeisterScope(context, charId);
-                        await HandleNoblesseSemiExitAsync(semiScope, context, packet.Sequence, wasCleared, runtime, now, token);
+                        await HandleNoblesseSemiExitAsync(semiScope, context, packet.Sequence, wasCleared, now, token);
                     }
                     else if (beforeDungeonId is DcodDungeonId or WhiteCloudValleyDungeonId or SolidarisDungeonId)
                     {

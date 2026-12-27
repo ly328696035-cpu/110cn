@@ -1,5 +1,21 @@
 namespace Serve100.Game;
 
+// Unknown Forest has a shared weekly quota but no ticket or fatigue cost.
+public sealed record Client110ForestAdmission(uint DungeonId, long Week,
+    System.Collections.Immutable.ImmutableArray<LocalAccountSnapshot> Members, Func<bool> IsCurrent)
+{
+    public void Validate()
+    {
+        if (DungeonId is not (Client110AdvancedDungeonWeeklyRules.UnknownForestNormalDungeonId
+                or Client110AdvancedDungeonWeeklyRules.UnknownForestEvilDungeonId)
+            || Members.IsDefaultOrEmpty || Members.Length > 6
+            || Members.Any(a => a.Selected is not { Id: > 0 } || a.OwnerGuid == Guid.Empty)
+            || Members.DistinctBy(a => a.Account, StringComparer.Ordinal).Count() != Members.Length
+            || Members.DistinctBy(a => a.Selected!.Id).Count() != Members.Length)
+            throw new InvalidDataException("Invalid Unknown Forest admission");
+    }
+}
+
 // A paid solo run or strict legion cohort carries its quota alongside its original payment.
 public sealed record Client110AdvancedAdmission(
     IClient110AdvancedDungeonStore Store, uint DungeonId, DateTimeOffset At, Func<DateTimeOffset> Clock,

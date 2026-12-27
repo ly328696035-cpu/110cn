@@ -56,35 +56,42 @@ internal sealed partial class MySqlStateStore
         try
         {
             await using var db = await _factory.OpenAsync(token);
-            using var command = db.CreateCommand();
-            command.CommandText = """
-                SELECT a.phase,a.selected_id,a.asset_revision,c.revision
-                FROM local_entry_accounts a
-                LEFT JOIN local_entry_characters c ON c.account=a.account AND c.id=a.selected_id
-                WHERE a.account=@account AND a.owner=@owner AND a.epoch=@epoch
-                """;
-            command.Parameters.AddWithValue("@account", expected.Account);
-            command.Parameters.AddWithValue("@owner", OwnerBytes(expected.OwnerGuid));
-            command.Parameters.AddWithValue("@epoch", expected.Epoch);
-            await using var reader = await command.ExecuteReaderAsync(token);
-            if (!await reader.ReadAsync(token) || reader.GetInt64(0) != (long)expected.Phase)
-                return false;
-            bool selected = !reader.IsDBNull(1);
-            if (selected != (expected.Selected is not null))
-                return false;
-            if (selected && (checked((ushort)reader.GetInt64(1)) != expected.Selected!.Id
-                || reader.IsDBNull(3) || reader.GetInt64(3) != expected.Selected.Revision))
-                return false;
-            if (reader.GetInt64(2) != expected.AssetRevision)
-                return false;
-            token.ThrowIfCancellationRequested();
-            return true;
+            return await IsLocalEntryCurrentAsync(db, null, expected, token);
         }
         catch (MySqlException error)
         {
             token.ThrowIfCancellationRequested();
             throw new LocalEntryPersistenceException("Query", error);
         }
+    }
+
+    private static async Task<bool> IsLocalEntryCurrentAsync(MySqlConnection db, MySqlTransaction? transaction,
+        LocalAccountSnapshot expected, CancellationToken token)
+    {
+        using var command = db.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = """
+            SELECT a.phase,a.selected_id,a.asset_revision,c.revision
+            FROM local_entry_accounts a
+            LEFT JOIN local_entry_characters c ON c.account=a.account AND c.id=a.selected_id
+            WHERE a.account=@account AND a.owner=@owner AND a.epoch=@epoch
+            """;
+        command.Parameters.AddWithValue("@account", expected.Account);
+        command.Parameters.AddWithValue("@owner", OwnerBytes(expected.OwnerGuid));
+        command.Parameters.AddWithValue("@epoch", expected.Epoch);
+        await using var reader = await command.ExecuteReaderAsync(token);
+        if (!await reader.ReadAsync(token) || reader.GetInt64(0) != (long)expected.Phase)
+            return false;
+        bool selected = !reader.IsDBNull(1);
+        if (selected != (expected.Selected is not null))
+            return false;
+        if (selected && (checked((ushort)reader.GetInt64(1)) != expected.Selected!.Id
+            || reader.IsDBNull(3) || reader.GetInt64(3) != expected.Selected.Revision))
+            return false;
+        if (reader.GetInt64(2) != expected.AssetRevision)
+            return false;
+        token.ThrowIfCancellationRequested();
+        return true;
     }
 
     public async Task ValidateLocalOwnerAsync(LocalAccountSnapshot expected, CancellationToken token)

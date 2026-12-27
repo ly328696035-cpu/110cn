@@ -28,6 +28,16 @@ public static partial class Client110AdvancedAndNoblesseTests
         yield return ("110CN Noblesse C2004 recognizes legacy timestamped partial deliveries and fences changed assignments", NoblesseLegacyPartial);
         yield return ("110CN Noblesse C2004 legacy complete receipts preserve counted and previous week rewards", NoblesseCompleteReceipts);
         yield return ("110CN Noblesse C2004 reselect preserves only an unsaved victory of the same board", NoblesseUnsavedVictory);
+        yield return ("110CN Noblesse board result rejects an unsaved C2001 wipe", NoblesseFailedWipe);
+        foreach (byte phase in new byte[] { 0, 2 })
+            yield return ($"110CN Noblesse board result rejects an unsaved C2003 transition from {phase}",
+                () => NoblesseFailedMovie(phase));
+        foreach (bool wipe in new[] { false, true })
+            foreach (bool reselect in new[] { false, true })
+                yield return ($"110CN Noblesse board result restores {(wipe ? "wipe" : "cell")} on {(reselect ? "reselect" : "town load")}",
+                    () => NoblesseFailedExit(wipe, reselect));
+        yield return ("110CN Noblesse board result never publishes a superseded exit", NoblesseSupersededExit);
+        yield return ("110CN Noblesse board result preserves the first town refresh through a member switch", NoblesseTownRefreshAfterEdit);
         foreach (ushort edit in new ushort[] { 1998, 1999, 2000 })
             yield return ($"110CN Noblesse board save keeps the old position, selection or event on refusal C{edit}",
                 () => NoblesseFailedBoardEdit(edit));

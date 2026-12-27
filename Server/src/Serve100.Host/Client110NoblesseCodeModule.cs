@@ -377,7 +377,7 @@ public static partial class Client110NoblesseCodeModule
         public int Difficulty = 0;
         public int StateTimestamp = 0;
         public bool LastRunSucceeded;
-        public volatile bool VictoryNeedsSave;
+        public volatile Client110NoblessePersistedState? PendingExit;
         public bool HasPendingRewards => LastRunSucceeded && LootItems.Count > 0;
         public bool UsedEnhancedTicket;
         public uint RunCounter;
@@ -401,14 +401,21 @@ public static partial class Client110NoblesseCodeModule
         ];
         public readonly List<Client110NoblesseBuffEntry> Buffs = [];
 
-        public bool AnyAliveMember()
+        public bool AnyAliveMember(int except = -1)
         {
             for (int i = 0; i < 4; i++)
             {
-                if (Members[i].ServerId != 0 && Members[i].CharacNo >= 0 && Members[i].IsDeadOrDisabled == 0)
+                if (i != except && Members[i].ServerId != 0 && Members[i].CharacNo >= 0 && Members[i].IsDeadOrDisabled == 0)
                     return true;
             }
             return false;
+        }
+
+        public void RecordWipe(int now)
+        {
+            LastRunSucceeded = false;
+            RoomState = 2;
+            StateTimestamp = now;
         }
 
         public Client110NoblesseMemberKey[] SnapshotMemberKeys()
@@ -1409,7 +1416,7 @@ public static partial class Client110NoblesseCodeModule
                 case Client110NoblesseCodePackets.SyncHpMpOpcode: // C2001
                 {
                     var req = Client110NoblesseCodePackets.ReadC2001(packet.Body);
-                    byte[]? wipeN2189 = null, wipeN2185 = null, wipeN2187 = null;
+                    BoardSessionState? wipe = null;
                     lock (state.SyncRoot)
                     {
                         int hp = Math.Clamp(req.HpRate, 0, Client110NoblesseCodePackets.FullHpMpRate);
@@ -1418,36 +1425,33 @@ public static partial class Client110NoblesseCodeModule
                         if (playing && req.SyncType == 0 && req.TargetId is >= 0 and < 4
                             && state.Members[req.TargetId] is { ServerId: not 0, CharacNo: >= 0 })
                         {
-                            state.Members[req.TargetId] = state.Members[req.TargetId] with
+                            // 仅棋盘上最后一人倒下会触发结算。战斗中的血蓝仍供退图时一并结算。
+                            if (hp == 0 && !state.InDungeonCombat && !state.AnyAliveMember(req.TargetId))
+                                wipe = DraftRoomLocked(state, character.Id);
+                            (wipe ?? state).Members[req.TargetId] = state.Members[req.TargetId] with
                             {
                                 HpRate = hp,
                                 MpRate = mp,
                                 IsDeadOrDisabled = hp == 0 ? (byte)1 : (byte)0
                             };
-                            // 若全员阵亡且当前不在副本中，自动进入失败结算防止棋盘死锁
-                            if (hp == 0 && !state.InDungeonCombat && !state.AnyAliveMember())
-                            {
-                                state.LastRunSucceeded = false;
-                                state.RoomState = 2;
-                                state.StateTimestamp = now;
-                                wipeN2189 = Client110NoblesseCodePackets.N2189ResultData(false);
-                                wipeN2185 = state.BuildN2185();
-                                wipeN2187 = state.BuildN2187();
-                            }
+                            wipe?.RecordWipe(now);
                         }
                         else if (playing && req.SyncType == 1 && req.TargetId is >= 0 and < 48)
                         {
                             state.Areas[req.TargetId] = state.Areas[req.TargetId] with { BossHpRate = hp };
                         }
                     }
-                    if (wipeN2189 is not null)
-                        await PersistNoblesseStateAsync(context, character.Id, state, runtime, token);
-                    await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110NoblesseCodePackets.AckEmptySuccess(), token);
-                    if (wipeN2189 is not null && wipeN2185 is not null && wipeN2187 is not null)
+                    if (wipe is not null && !await PersistNoblesseStateAsync(context, character.Id, state, runtime, token, wipe))
                     {
-                        await SendNoticeAsync(context, Client110NoblesseCodePackets.RoomMembersInfoNoticeOpcode, packet.Sequence, wipeN2187, token);
-                        await SendNoticeAsync(context, Client110NoblesseCodePackets.ResultDataNoticeOpcode, packet.Sequence, wipeN2189, token);
-                        await SendNoticeAsync(context, Client110NoblesseCodePackets.RoomInfoNoticeOpcode, packet.Sequence, wipeN2185, token);
+                        await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110NoblesseCodePackets.AckFailure(7), token);
+                        return new("Client110NoblesseRejected", "Cannot save the party wipe");
+                    }
+                    await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110NoblesseCodePackets.AckEmptySuccess(), token);
+                    if (wipe is not null)
+                    {
+                        await SendNoticeAsync(context, Client110NoblesseCodePackets.RoomMembersInfoNoticeOpcode, packet.Sequence, wipe.BuildN2187(), token);
+                        await SendNoticeAsync(context, Client110NoblesseCodePackets.ResultDataNoticeOpcode, packet.Sequence, Client110NoblesseCodePackets.N2189ResultData(false), token);
+                        await SendNoticeAsync(context, Client110NoblesseCodePackets.RoomInfoNoticeOpcode, packet.Sequence, wipe.BuildN2185(), token);
                     }
                     return new("Client110NoblesseHpMpSynced", $"type={req.SyncType},target={req.TargetId},hp={req.HpRate}");
                 }
@@ -1500,30 +1504,33 @@ public static partial class Client110NoblesseCodeModule
                     byte[] n2185;
                     byte[]? n2184 = null;
                     bool reenterWaiting = false;
-                    bool changed;
+                    BoardSessionState? room = null;
                     int nextRoomState;
                     lock (state.SyncRoot)
                     {
-                        changed = state.RoomState is 0 or 2;
-                        if (state.RoomState == 0)
+                        if (state.RoomState is 0 or 2)
+                            room = DraftRoomLocked(state, character.Id);
+                        if (room is { RoomState: 0 })
                         {
-                            state.RoomState = 1; // 开场动画 -> 棋盘进行
+                            room.RoomState = 1; // 开场动画 -> 棋盘进行
                         }
-                        else if (state.RoomState == 2)
+                        else if (room is { RoomState: 2 })
                         {
-                            state.RoomState = 4; // 结算动画结束/跳过 -> 卸载海滩回等待区（胜利保留战利品自动弹 0x212）
-                            state.StateTimestamp = 0;
-                            state.BoardInitialized = false;
-                            state.PendingTownBoardRefresh = false;
-                            if (state.LastRunSucceeded)
-                                n2184 = state.BuildN2184();
+                            room.RoomState = 4; // 结算动画结束/跳过 -> 卸载海滩回等待区（胜利保留战利品自动弹 0x212）
+                            room.StateTimestamp = 0;
+                            room.BoardInitialized = false;
+                            if (room.LastRunSucceeded)
+                                n2184 = room.BuildN2184();
                             reenterWaiting = true;
                         }
-                        nextRoomState = state.RoomState;
-                        n2185 = state.BuildN2185();
+                        nextRoomState = (room ?? state).RoomState;
+                        n2185 = (room ?? state).BuildN2185();
                     }
-                    if (changed)
-                        await PersistNoblesseStateAsync(context, character.Id, state, runtime, token);
+                    if (room is not null && !await PersistNoblesseStateAsync(context, character.Id, state, runtime, token, room))
+                    {
+                        await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110NoblesseCodePackets.AckFailure(7), token);
+                        return new("Client110NoblesseRejected", "Cannot save the movie transition");
+                    }
                     await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110NoblesseCodePackets.AckEmptySuccess(), token);
                     if (n2184 is not null)
                         await SendNoticeAsync(context, Client110NoblesseCodePackets.UserDataNoticeOpcode, packet.Sequence, n2184, token);
@@ -1647,13 +1654,6 @@ public static partial class Client110NoblesseCodeModule
                         return new("Client110NoblesseRejected", "Pending distribution already has a different assignment");
                     }
 
-                    // 战斗退图时若曾短暂写入失败，先保存本场胜利，再绑定发奖方案。
-                    if (state.VictoryNeedsSave && !await PersistNoblesseStateAsync(context, character.Id, state, runtime, token))
-                    {
-                        await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110NoblesseCodePackets.AckFailure(7), token);
-                        return new("Client110NoblesseRejected", "Unable to save victory before distribution");
-                    }
-
                     // 重试使用相同的角色、场次和发放序号，确保分配失败不会重抽。
                     string clearSeed = $"noblesse:clear:{character.Id}:{runCounter}:{deliverySeq}";
                     int step = 0;
@@ -1678,7 +1678,7 @@ public static partial class Client110NoblesseCodeModule
                     {
                         if (state.RewardRunId != board.RewardRunId || state.RewardDeliverySequence != board.RewardDeliverySequence)
                             return new("Client110NoblesseRewardDivided", "Board changed after delivery");
-                        state.VictoryNeedsSave = false;
+                        state.PendingExit = null;
                         state.RewardDeliverySequence = deliverySeq;
                         state.PendingAssignments = [];
                         state.PendingDeliveryTime = 0;
@@ -1742,6 +1742,8 @@ public static partial class Client110NoblesseCodeModule
             var beforeRun = context.Session.Snapshot.Get<LocalDungeonState>();
             uint beforeDungeonId = beforeRun?.Definition?.Id ?? 0u;
             bool wasCleared = beforeRun?.DungeonCleared == true;
+            var exitOwner = packet.Opcode is 42 or 72 && beforeRun is not null && IsNoblesseBoardDungeon(beforeDungeonId)
+                ? BoardOwner(context, beforeRun.CharacterId) : null;
 
             var result = await inner.HandleAsync(packet, context, token);
 
@@ -1800,6 +1802,15 @@ public static partial class Client110NoblesseCodeModule
                 byte[]? rN2184 = null, rN2185Reset = null, rN2185 = null, rN2186 = null, rN2187 = null, rN2189 = null;
                 lock (pendingState.SyncRoot)
                 {
+                    if (!pendingState.PendingTownBoardRefresh
+                        || runtime.AdvancedStore is not null && pendingState.HydratedOwner != BoardOwner(context, character.Id))
+                        return result;
+                }
+                if (pendingState.PendingExit is not null
+                    && !await PersistNoblesseStateAsync(context, character.Id, pendingState, runtime, token))
+                    return result;
+                lock (pendingState.SyncRoot)
+                {
                     if (pendingState.PendingTownBoardRefresh && pendingState.BoardInitialized && !pendingState.InDungeonCombat)
                     {
                         pendingState.PendingTownBoardRefresh = false;
@@ -1843,7 +1854,7 @@ public static partial class Client110NoblesseCodeModule
             // 2. 贵族机要棋盘战斗副本退图 (C42/C72)：严格放过 ChoicePreview；
             //    PVF 中 34 张棋盘副本带 [direct eplp on clear dungeon]，通关后客户端可能走 C42 或 C72 回城，
             //    只要 wasCleared && BoardInitialized 统一置 IsCleared=1 / 追加战利品 / 触发终局结算；未通关主动撤退则仅恢复棋盘。
-            if (packet.Opcode is 42 or 72 && IsNoblesseBoardDungeon(beforeDungeonId))
+            if (exitOwner is not null && exitOwner == BoardOwner(context, character.Id))
             {
                 var afterExitRun = context.Session.Snapshot.Get<LocalDungeonState>();
                 if (!HasDungeonTrulyExited(afterExitRun, result))
@@ -1857,11 +1868,14 @@ public static partial class Client110NoblesseCodeModule
 
                 lock (state.SyncRoot)
                 {
+                    if (!state.BoardInitialized || state.RoomState != 1
+                        || runtime.AdvancedStore is not null && state.HydratedOwner != exitOwner)
+                        return result;
                     state.InDungeonCombat = false;
                     state.ActiveDungeonId = 0;
                     int areaIdx = Math.Clamp(state.CurrentAreaIndex, 0, 47);
 
-                    if (wasCleared && state.BoardInitialized)
+                    if (wasCleared)
                     {
                         state.Areas[areaIdx] = state.Areas[areaIdx] with
                         {
@@ -1882,32 +1896,32 @@ public static partial class Client110NoblesseCodeModule
                         if (beforeDungeonId == FinalBossDungeonId || areaIdx == FinalBossAreaIndex)
                         {
                             state.LastRunSucceeded = true;
-                            state.VictoryNeedsSave = runtime.AdvancedStore is not null;
                             state.PrepareFinalRewardSlots($"noblesse:final:{character.Id}:{state.RunCounter}", runtime.EquipmentPool);
-                            state.RoomState = 2; // 结算胜利动画 (随后 C2003 -> state=3 分配)
+                            state.RoomState = 2; // 结算胜利动画 (随后 C2003 -> state=4 分配)
                             state.StateTimestamp = now;
                             n2189 = Client110NoblesseCodePackets.N2189ResultData(true);
                         }
                     }
-                    else if (!wasCleared && state.BoardInitialized && state.RoomState == 1 && !state.AnyAliveMember())
+                    else if (!state.AnyAliveMember())
                     {
                         // 全员阵亡退图：自动进入失败结算 (N2189(0) -> N2185(state=2))，避免死锁在棋盘
-                        state.LastRunSucceeded = false;
-                        state.RoomState = 2;
-                        state.StateTimestamp = now;
+                        state.RecordWipe(now);
                         n2189 = Client110NoblesseCodePackets.N2189ResultData(false);
                     }
 
                     roomState = state.RoomState;
-                    if (state.BoardInitialized && roomState is 1 or 2)
-                        state.PendingTownBoardRefresh = true;
+                    state.PendingTownBoardRefresh = true;
+                    // 底层已退图，保留本次结果供回城或重选时接续，不再执行战斗结算。
+                    if (runtime.AdvancedStore is not null)
+                        state.PendingExit = ExportPersistedStateLocked(state, character.Id);
                     n2184 = state.BuildN2184();
                     n2185 = state.BuildN2185();
                     n2186 = state.BuildN2186All();
                     n2187 = state.BuildN2187();
                 }
 
-                await PersistNoblesseStateAsync(context, character.Id, state, runtime, token);
+                if (!await PersistNoblesseStateAsync(context, character.Id, state, runtime, token))
+                    return result;
                 // 底层 ProjectRevivalAsync 已发送回到 Town 141 Area 2 的 N23+N24；仅在位置偏离或单测空桩时补发，避免重复双切图
                 if (!IsInWaitingArea(context) || result.Outcome == "InnerOk")
                     await TeleportTownAreaAsync(context, packet.Sequence, targetArea: WaitingArea, token);

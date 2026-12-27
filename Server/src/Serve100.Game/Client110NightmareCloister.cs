@@ -505,10 +505,32 @@ public static class Client110NightmareCloisterRules
             {
                 var challenge = state.Challenge!;
                 var selected = challenge.SelectedCards;
-                if (request.BuffCardIndex <= 0 || selected.Length >= 3 || selected.Contains(request.BuffCardIndex)
-                    || !catalog.OffersFor(challenge.RunId).Contains(request.BuffCardIndex))
-                    return (null, "无效的噩梦回廊增益卡");
-                state = state with { Challenge = challenge with { SelectedCards = selected.Add(request.BuffCardIndex) } };
+                // C2093 只带卡号。N2410 的九张候选按当前房间分三轮，每轮三选一。
+                int round = run!.Room?.Y switch { 4 => 0, 9 => 1, 14 => 2, _ => -1 };
+                if (run.DungeonCleared || round < 0)
+                    return (null, "当前楼层不能选择噩梦回廊增益卡");
+                var offers = catalog.OffersFor(challenge.RunId);
+                if (request.BuffCardIndex <= 0 || !offers.AsSpan(round * 3, 3).Contains(request.BuffCardIndex)
+                    || selected.Length > 3 || selected.Contains(request.BuffCardIndex))
+                    return (null, "本轮增益卡无效或已选择");
+
+                // 旧版紧凑存放已选卡，漏选时按候选组还原空槽。小卡池跨组重复时优先沿用原槽位。
+                var slots = new sbyte[3];
+                int last = round;
+                for (int i = 0; i < selected.Length; i++)
+                {
+                    sbyte card = selected[i];
+                    if (card == 0) continue;
+                    int index = offers.AsSpan(i * 3, 3).Contains(card) ? i * 3 : Array.IndexOf(offers, card);
+                    if (index < 0 || slots[index / 3] != 0)
+                        return (null, "本局已选增益卡与候选组不符");
+                    slots[index / 3] = card;
+                    last = Math.Max(last, index / 3);
+                }
+                if (slots[round] != 0)
+                    return (null, "本轮已选择增益卡");
+                slots[round] = request.BuffCardIndex;
+                state = state with { Challenge = challenge with { SelectedCards = [.. slots.AsSpan(0, last + 1)] } };
                 state = AdvanceMissions(state, catalog, m =>
                     m.MissionType.Equals("Acquire Card Buff", StringComparison.OrdinalIgnoreCase), 1);
                 break;
@@ -532,7 +554,11 @@ public static class Client110NightmareCloisterRules
 
                 int clearFloor = reached;
                 int timeout = Math.Max(60, catalog.DungeonTimeoutSeconds);
-                int elapsed = (int)Math.Clamp(Stopwatch.GetElapsedTime(run.StartedAtTimestamp, timestamp).TotalSeconds, 1, timeout);
+                // 全通耗时已随最后一次清房冻结，结算等待和预写回滚不能降低成绩。
+                double seconds = run.DungeonCleared && run.ClearElapsedMilliseconds > 0
+                    ? run.ClearElapsedMilliseconds / 1000d
+                    : Stopwatch.GetElapsedTime(run.StartedAtTimestamp, timestamp).TotalSeconds;
+                int elapsed = (int)Math.Clamp(seconds, 1, timeout);
                 ushort counterPermille = request.Retreat ? (ushort)0 : request.CounterRatePermille;
                 int breakCount = request.Retreat ? 0 : request.CounterSuccessCount;
 

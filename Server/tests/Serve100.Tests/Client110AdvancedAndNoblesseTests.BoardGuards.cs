@@ -8,7 +8,7 @@ namespace Serve100.Tests;
 
 public static partial class Client110AdvancedAndNoblesseTests
 {
-    private sealed class BoardProbe : IAsyncDisposable
+    internal sealed class BoardProbe : IAsyncDisposable
     {
         private const string Account = "cloud:9626";
         private readonly GameSession session;
@@ -48,7 +48,10 @@ public static partial class Client110AdvancedAndNoblesseTests
                 return new RouteResult("InnerOk", "ok");
             });
             var handlers = Client110NoblesseCodeModule.Routes(
-                [new(new(TransportKind.Game, PacketDirection.ClientToServer, 1, 42), exit)],
+                [new(new(TransportKind.Game, PacketDirection.ClientToServer, 1, 42), exit),
+                 new(new(TransportKind.Game, PacketDirection.ClientToServer, 1, 72), exit),
+                 new(new(TransportKind.Game, PacketDirection.ClientToServer, 1, 35),
+                     new DelegateHandler((_, _) => ValueTask.FromResult(new RouteResult("InnerOk", "town"))))],
                 () => DateTimeOffset.FromUnixTimeSeconds(Now), itemTemplates: Templates, advancedStore: store);
             routes = new Harness(session, ctx, handlers.ToDictionary(p => p.Key, p => p.Value), frames);
         }
@@ -154,6 +157,16 @@ public static partial class Client110AdvancedAndNoblesseTests
                 => inner.ReadWeeklyAsync(account, token);
             public string? WeeklyFault;
             public string? WeeklyFaultAccount;
+            public Task EnterUnknownForestAsync(Client110ForestAdmission admission, CancellationToken token)
+            {
+                if (WeeklyFault == "before")
+                {
+                    WeeklyFault = null;
+                    throw new IOException("Weekly write refused");
+                }
+                return inner.EnterUnknownForestAsync(admission, token);
+            }
+
             public async Task<Client110AdvancedDungeonWeeklyState> MutateWeeklyAsync(string account,
                 Func<Client110AdvancedDungeonWeeklyState, Client110AdvancedDungeonWeeklyState> mutate, CancellationToken token)
             {
@@ -190,13 +203,26 @@ public static partial class Client110AdvancedAndNoblesseTests
                 => inner.ReadDeliveredMails(account, id);
         }
 
-        public async Task EnterCombat()
+        public async Task EnterCombat(bool cleared = false)
         {
             await session.SubmitAsync(new SeedStateCommand(new LocalDungeonState(session.Id, 1, 1001,
                 LocalDungeonPhase.Ready, 325, [400001979u])
             {
-                Definition = new LocalDungeonDefinition(400001979u, 1, 0, 0, 0, new LocalDungeonRoom(0, 0, 1, []))
+                Definition = new LocalDungeonDefinition(400001979u, 1, 0, 0, 0, new LocalDungeonRoom(0, 0, 1, [])),
+                DungeonCleared = cleared
             }));
+        }
+
+        public async Task ReturnOrMove(ushort opcode)
+        {
+            routes.Outbound.Clear();
+            await routes.SendAsync(opcode, []);
+        }
+
+        public async Task Reselect()
+        {
+            var channel = session.Snapshot.Get<LocalChannelState>()!;
+            await session.SubmitAsync(new SeedStateCommand(channel with { SelectionGeneration = channel.SelectionGeneration + 1 }));
         }
 
         public async Task StandOnEvent()
@@ -336,8 +362,7 @@ public static partial class Client110AdvancedAndNoblesseTests
             if (replaced)
                 await ReplaceSaved(before with { RewardRunId = Guid.NewGuid(), RunCounter = before.RunCounter + 1 });
             var authoritative = await Read();
-            var channel = session.Snapshot.Get<LocalChannelState>()!;
-            await session.SubmitAsync(new SeedStateCommand(channel with { SelectionGeneration = channel.SelectionGeneration + 1 }));
+            await Reselect();
             await Send(2004, Divide(), !replaced);
             if (consumed || replaced)
             {
@@ -381,6 +406,117 @@ public static partial class Client110AdvancedAndNoblesseTests
         }
 
         public ValueTask DisposeAsync() => session.DisposeAsync();
+    }
+
+    private static async Task NoblesseFailedWipe()
+    {
+        await using var b = await BoardProbe.Open();
+        await b.Send(1996, []);
+        await b.Send(2001, BoardProbe.Args(0, 0, 850000, 400000));
+        var before = await b.Read();
+        b.FailNextWrite = true;
+        var wipe = BoardProbe.Args(0, 0, 0, 0);
+        await b.Send(2001, wipe, false);
+        b.CheckNoNotices();
+        Check.True(ReferenceEquals(before, await b.Read()));
+        await b.Send(1997, []);
+        Check.Equal(1, b.NoticeInt(2185));
+        Check.Equal(850000, b.NoticeInt(2187, 12));
+        await b.Send(2001, wipe);
+        b.Restart();
+        await b.Send(1997, []);
+        Check.Equal(2, b.NoticeInt(2185));
+        Check.Equal(0, b.NoticeInt(2187, 12));
+    }
+
+    private static async Task NoblesseFailedMovie(byte phase)
+    {
+        await using var b = await BoardProbe.Open();
+        await b.Send(1996, []);
+        var source = phase == 2 ? BoardProbe.Victory() : await b.Read();
+        await b.Save(source with { RoomState = phase, BoardInitialized = true });
+        var before = await b.Read();
+        b.FailNextWrite = true;
+        await b.Send(2003, [], false);
+        b.CheckNoNotices();
+        Check.True(ReferenceEquals(before, await b.Read()));
+        await b.Send(1997, []);
+        Check.Equal((int)phase, b.NoticeInt(2185));
+        await b.Send(2003, []);
+        b.Restart();
+        await b.Send(1997, []);
+        Check.Equal(phase == 2 ? 4 : 1, b.NoticeInt(2185));
+        Check.Equal(before.LootItems.Length, (await b.Read()).LootItems.Length);
+    }
+
+    private static async Task NoblesseFailedExit(bool wipe, bool reselect)
+    {
+        await using var b = await BoardProbe.Open();
+        await b.Send(1996, []);
+        await b.Send(1998, BoardProbe.Args(1));
+        if (wipe)
+        {
+            // Load the member snapshot from a combat update before the exit.
+            var board = await b.Read();
+            await b.Save(board with { Members = board.Members.SetItem(0, board.Members[0] with { CurHp = 0, MaxHp = 1 }) });
+            await b.Send(1997, []);
+        }
+        var before = await b.Read();
+        await b.EnterCombat(cleared: !wipe);
+        b.FailNextWrite = true;
+        await b.ReturnOrMove(wipe ? (ushort)72 : (ushort)42);
+        Check.True(ReferenceEquals(before, await b.Read()));
+        b.CheckNoNotices();
+        if (reselect)
+        {
+            await b.Reselect();
+            await b.Send(1997, []);
+        }
+        else
+        {
+            await b.ReturnOrMove(35);
+            Check.Equal(wipe ? 2 : 1, b.NoticeInt(2185));
+            await b.ReturnOrMove(35);
+            b.CheckNoNotices();
+        }
+        var saved = await b.Read();
+        Check.Equal(before.RewardRunId, saved.RewardRunId);
+        Check.Equal(wipe ? 0 : 1, saved.LootItems.Length);
+        Check.Equal(wipe ? 0 : 1, (int)saved.Areas[1].IsCleared);
+        Check.Equal((byte)1, (await b.Usage()).EntryUsed);
+        b.Restart();
+        await b.Send(1997, []);
+        Check.Equal(wipe ? 2 : 1, b.NoticeInt(2185));
+    }
+
+    private static async Task NoblesseSupersededExit()
+    {
+        await using var b = await BoardProbe.Open();
+        await b.Send(1996, []);
+        await b.EnterCombat(cleared: true);
+        var newer = BoardProbe.Victory() with { ActiveCharacterId = 1002 };
+        await b.ReplaceSaved(newer);
+        await b.ReturnOrMove(42);
+        b.CheckNoNotices();
+        await b.ReturnOrMove(35);
+        b.CheckNoNotices();
+        await b.Send(1997, [], false);
+        Check.True(ReferenceEquals(newer, await b.Read()));
+    }
+
+    private static async Task NoblesseTownRefreshAfterEdit()
+    {
+        await using var b = await BoardProbe.Open();
+        await b.Send(1992, BoardProbe.Team(1992, 1002));
+        await b.Send(1996, []);
+        await b.Send(1998, BoardProbe.Args(1));
+        await b.EnterCombat(cleared: true);
+        await b.ReturnOrMove(42);
+        await b.Send(1999, BoardProbe.Args(1));
+        await b.ReturnOrMove(35);
+        Check.Equal(1, b.NoticeInt(2185));
+        await b.ReturnOrMove(35);
+        b.CheckNoNotices();
     }
 
     private static async Task NoblesseFailedBoardEdit(ushort edit)

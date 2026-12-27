@@ -40,6 +40,7 @@ public static partial class Client110AdvancedDungeonModule
                 Client110AdvancedDungeonPackets.WhiteCloudValleyStartOpcode => (WhiteCloudValleyDungeonId, WhiteCloudValleyMinFame, ActiveKind.WhiteCloudValley),
                 Client110AdvancedDungeonPackets.SolidarisStartOpcode => (SolidarisDungeonId, SolidarisMinFame, ActiveKind.Solidaris),
                 Client110AdvancedDungeonPackets.GaeBolgStartOpcode => (GaeBolgStageDungeonIds[0], GaeBolgRequiredFame, ActiveKind.GaeBolg),
+                Client110AdvancedDungeonPackets.UnknownForestStartOpcode => (UnknownForestNormalDungeonId, UnknownForestNormalMinFame, ActiveKind.UnknownForest),
                 _ => (0u, 0u, ActiveKind.None)
             };
             if (kind == ActiveKind.None)
@@ -56,6 +57,8 @@ public static partial class Client110AdvancedDungeonModule
                         snapshot.Get<LocalChannelState>()?.SelectionGeneration ?? 0) : null,
                 AdmissionDungeon = dungeon, AdmissionFame = fame, AdmissionAttempt = Guid.NewGuid()
             };
+            if (kind == ActiveKind.UnknownForest && scope.Roster?.Settings.SemiRaidMode == 1)
+                scope = scope with { AdmissionDungeon = UnknownForestEvilDungeonId, AdmissionFame = UnknownForestEvilMinFame };
             bool reserved = false;
             if ((scope.AdmissionOwner is not null || snapshot.Get<LocalAssetsSnapshot>() is null)
                 && IsAdvancedManagedRosterCurrent(runtime, scope, context))
@@ -63,7 +66,7 @@ public static partial class Client110AdvancedDungeonModule
                 lock (scope.State.SyncRoot)
                 {
                     if (!scope.State.StartInFlight && scope.State.StartCountdownCts is null
-                        && !(runtime.StartCountdownMs > 0 && scope.State.Active == kind))
+                        && !((runtime.StartCountdownMs > 0 || kind == ActiveKind.UnknownForest) && scope.State.Active == kind))
                     {
                         scope.State.StartInFlight = true;
                         reserved = true;
@@ -73,7 +76,8 @@ public static partial class Client110AdvancedDungeonModule
             if (!reserved)
             {
                 await SendReplyAsync(context, packet.Opcode, packet.Sequence, BuildStartFailureAck(packet.Opcode, 4), token);
-                return new("Client110AdvancedStartRejected", "Already starting or party changed");
+                return new(kind == ActiveKind.UnknownForest ? "Client110UnknownForestStartRejected" : "Client110AdvancedStartRejected",
+                    "Already starting or party changed");
             }
             try { return await HandleSelectedAsync(packet, context, charId, scope, token); }
             finally { lock (scope.State.SyncRoot) scope.State.StartInFlight = false; }
@@ -88,14 +92,16 @@ public static partial class Client110AdvancedDungeonModule
             {
                 await RecordWeeklyUsageAndRefreshAsync(scope, context, packet.Sequence, runtime, scope.AdmissionDungeon,
                     isRewardClear: false, token);
-                await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110AdvancedDungeonPackets.AckEmptySuccess(), token);
+                await SendReplyAsync(context, packet.Opcode, packet.Sequence, kind == ActiveKind.UnknownForest
+                    ? Client110AdvancedDungeonPackets.AckUnknownForestStartSuccess()
+                    : Client110AdvancedDungeonPackets.AckEmptySuccess(), token);
                 await BroadcastNoticesAsync(scope, context, packet.Sequence, immediateStart is null
                     ? [(noticeOpcode, preparing)]
                     : [(noticeOpcode, preparing), (noticeOpcode, immediateStart)], token);
             }
             finally
             {
-                // Payment is final. Even when delivery fails, finish or retire this paid attempt.
+                // Admission is final. Even when delivery fails, finish or retire this attempt.
                 if (runtime.StartCountdownMs > 0)
                     ScheduleAdvancedStartCountdown(scope, context, scope.AdmissionAttempt, kind, scope.AdmissionDungeon,
                         difficulty, noticeOpcode, buildStartNotice, markStartedLocked, runtime);
@@ -142,7 +148,6 @@ public static partial class Client110AdvancedDungeonModule
                         meisterState.MeisterRidableHp = 100;
                         meisterState.MeisterPhase1Completed = false;
                         meisterState.MeisterPhase1Exited = false;
-                        meisterState.MeisterPhase2RewardGranted = false;
                         meisterState.MeisterStartedAtUnix = now;
                         meisterState.MeisterRound++;
                         Array.Fill(meisterState.MeisterBoarding, -1);
@@ -296,7 +301,6 @@ public static partial class Client110AdvancedDungeonModule
                         if (firstSkip)
                         {
                             meisterState.MeisterSecurityLevel = 0;
-                            meisterState.MeisterPhase2RewardGranted = false;
                         }
                         info = BuildMeisterInfo(meisterState, stateOverride: 2, now);
                     }
@@ -453,7 +457,6 @@ public static partial class Client110AdvancedDungeonModule
                                 semiState.NoblesseSemiEnhancedMembers.Add(ct.CharacterId);
                         }
                         semiState.NoblesseSemiEnteredDungeon = false;
-                        semiState.NoblesseSemiRewardGranted = false;
                         semiState.NoblesseSemiVoltScriptedKill = false;
                         semiState.NoblesseSemiRunCounter++;
                         semiState.NoblesseSemiNodes.Clear();
@@ -627,7 +630,33 @@ public static partial class Client110AdvancedDungeonModule
 
                 // ---------------- 5b. 未知之森 (ch87) ----------------
                 case Client110AdvancedDungeonPackets.UnknownForestStartOpcode:
-                    return await HandleUnknownForestStartAsync(packet, context, charId, runtime, now, token);
+                {
+                    var scope = start!;
+                    if (!await TryAdmitUnknownForestAsync(scope, packet, context, runtime, token))
+                        return new("Client110UnknownForestStartRejected", "Fame, weekly quota or roster unavailable");
+
+                    var forest = scope.State;
+                    lock (forest.SyncRoot)
+                    {
+                        forest.Active = ActiveKind.UnknownForest;
+                        forest.ActiveStartToken = scope.AdmissionAttempt;
+                        forest.UnknownForestState = 1;
+                        forest.UnknownForestSubState = 0;
+                        forest.UnknownForestStartedAtUnix = now;
+                        forest.UnknownForestCleared = false;
+                        forest.UnknownForestDungeonId = scope.AdmissionDungeon;
+                        forest.LastUnknownForestRewardNotice = null;
+                        forest.UnknownForestTownRewardPushedChars.Clear();
+                    }
+                    uint seconds = runtime.StartCountdownMs > 0
+                        ? (uint)Math.Max(1, (runtime.StartCountdownMs + 999) / 1000) : UnknownForestLimitTimeSec;
+                    await PublishPaidStartAsync(scope, context, packet, ActiveKind.UnknownForest, 0,
+                        Client110AdvancedDungeonPackets.UnknownForestInfoNoticeOpcode,
+                        Client110AdvancedDungeonPackets.N2418UnknownForestInfo(1, 0, seconds), null,
+                        (_, _) => Client110AdvancedDungeonPackets.N2418UnknownForestInfo(2, 0, UnknownForestLimitTimeSec),
+                        (s, t) => { s.UnknownForestState = 2; s.UnknownForestStartedAtUnix = t; }, token);
+                    return new("Client110UnknownForestStarted", "Unknown Forest started");
+                }
 
                 // ---------------- 6. 代号：盖波加 (ch88) ----------------
                 case Client110AdvancedDungeonPackets.GaeBolgStartOpcode:

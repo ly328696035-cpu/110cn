@@ -134,38 +134,15 @@ public static partial class Client110AdvancedDungeonModule
             gridNodes: state.NoblesseSemiNodes.ToArray());
     }
 
-    private static async ValueTask CommitNoblesseSemiClearRewardsAsync(
-        MeisterScope scope,
-        RouteContext senderContext,
-        ushort sequence,
-        RuntimeState runtime,
-        uint now,
-        CancellationToken token)
-    {
-        var semiState = scope.State;
-        lock (semiState.SyncRoot)
-        {
-            if (semiState.NoblesseSemiRewardGranted)
-                return;
-            semiState.NoblesseSemiRewardGranted = true;
-        }
-        // 贵族机要：暮色 (100003315) 通关奖励已统一并入官方 4 选 1 真实翻牌 (Client110AdvancedClearCardPlanner / N35 + C71)，
-        // 此处仅推进幂等标记并刷新周次统计，杜绝与翻牌重复双发。
-        await RecordWeeklyUsageAndRefreshAsync(scope, senderContext, sequence, runtime, NoblesseSemiDungeonId, isRewardClear: true, token);
-    }
-
     private static async ValueTask HandleNoblesseSemiExitAsync(
         MeisterScope scope,
         RouteContext context,
         ushort sequence,
         bool wasCleared,
-        RuntimeState runtime,
         uint now,
         CancellationToken token)
     {
         var semiState = scope.State;
-        if (wasCleared)
-            await CommitNoblesseSemiClearRewardsAsync(scope, context, sequence, runtime, now, token);
 
         byte[]? info = null;
         lock (semiState.SyncRoot)

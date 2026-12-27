@@ -14,6 +14,7 @@ internal static partial class LocalPartyDungeonStoreTests
     {
         yield return("110CN strict legion MySQL commits solo and party quotas with fatigue and restores PreBakal", StrictLegionCosts);
         yield return("110CN advanced party MySQL commits weekly use with all ticket and fatigue costs", AdvancedPartyCosts);
+        yield return("110CN Unknown Forest MySQL rolls back whole party admission and cold reads shared usage", UnknownForestAdmission);
         yield return("110CN solo advanced MySQL shares weekly quota and rolls back charges", () => SoloAdvancedCosts(false));
         yield return("110CN Noblesse start MySQL commits board weekly quota and charges together", () => SoloAdvancedCosts(true));
         yield return("110CN Noblesse MySQL rolls back secondary mail and commits both recipients, board and reward count once", NoblesseRewardCosts);
@@ -36,6 +37,57 @@ internal static partial class LocalPartyDungeonStoreTests
         yield return("Party dungeon MySQL preserves original uncertain commit exception after the database committed all members",UnknownCommit);
         yield return("Party dungeon MySQL refuses duplicate members grants wallet and unrelated profile changes",InvalidPlans);
         yield return("Party dungeon MySQL keeps fatigue Battle Pass progress in the same prepared group transaction",BattlePass);
+    }
+
+    private static async Task UnknownForestAdmission()
+    {
+        await using var fixture = await Fixture.Create([Guid.NewGuid(), Guid.NewGuid()]);
+        IClient110AdvancedDungeonStore store = fixture.Store;
+        var members = fixture.Members.Select(m => m.Account).ToImmutableArray();
+        long week = Client110AdvancedDungeonWeeklyRules.CurrentWeek(DateTimeOffset.UtcNow);
+        const uint normal = Client110AdvancedDungeonWeeklyRules.UnknownForestNormalDungeonId;
+        const uint evil = Client110AdvancedDungeonWeeklyRules.UnknownForestEvilDungeonId;
+        var entry = new Client110ForestAdmission(normal, week, members, () => true);
+
+        async Task Verify(byte first, byte last)
+        {
+            var cold = fixture.Cold();
+            foreach (var expected in members)
+            {
+                var actor = await cold.ReadLocalEntryAsync(expected.OwnerGuid, expected.Epoch, fixture.Token);
+                var state = await ((IClient110AdvancedDungeonStore)cold).ReadWeeklyAsync(actor.Account, fixture.Token);
+                foreach (var dungeon in new[] { normal, evil })
+                {
+                    var usage = Client110AdvancedDungeonWeeklyRules.ReadUsage(state, week, actor.Selected!.Id, dungeon);
+                    Check.Equal(expected == members[0] ? first : last, usage.EntryUsed);
+                    Check.Equal((byte)0, usage.RewardUsed);
+                }
+                Check.Equal(expected.Selected!.Gameplay.Progression.Fatigue, actor.Selected!.Gameplay.Progression.Fatigue);
+                Check.Equal(10u, (await cold.ReadAssetsAsync(actor, fixture.Token)).Items.Single().Count);
+            }
+        }
+
+        await fixture.Sql($"CREATE TRIGGER fail_forest BEFORE INSERT ON foundation_state FOR EACH ROW BEGIN IF NEW.`key`='client110-adv-weekly:v1:account:{members[^1].Account}' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='forest rollback'; END IF; END");
+        try { await Check.ThrowsAsync<LocalEntryPersistenceException>(() => store.EnterUnknownForestAsync(entry, fixture.Token)); }
+        finally { await fixture.Sql("DROP TRIGGER fail_forest"); }
+        await Verify(0, 0);
+        await Check.ThrowsAsync<LocalEntryLeaseException>(() => store.EnterUnknownForestAsync(entry with
+            { Members = members.SetItem(1, members[1] with { Epoch = members[1].Epoch + 1 }) }, fixture.Token));
+        await Check.ThrowsAsync<LocalEntryLeaseException>(() => store.EnterUnknownForestAsync(entry with
+            { IsCurrent = () => false }, fixture.Token));
+        await Verify(0, 0);
+        await store.EnterUnknownForestAsync(entry, fixture.Token);
+        await Verify(1, 1);
+        await store.EnterUnknownForestAsync(entry with { DungeonId = evil }, fixture.Token);
+        await Verify(2, 2);
+        await store.MutateWeeklyAsync(members[1].Account, state =>
+        {
+            for (int i = 2; i < 99; i++)
+                state = Client110AdvancedDungeonWeeklyRules.RecordEntry(state, week, members[1].Selected!.Id, evil);
+            return state;
+        }, fixture.Token);
+        await Check.ThrowsAsync<InvalidDataException>(() => store.EnterUnknownForestAsync(entry, fixture.Token));
+        await Verify(2, 99);
     }
 
     private static async Task HopeEntry(string pvf,string profile,bool client110)

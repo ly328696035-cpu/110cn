@@ -47,10 +47,8 @@ public static partial class Client110AdvancedDungeonModule
         public int MeisterRidableHp = 100;
         public bool MeisterPhase1Completed;
         public bool MeisterPhase1Exited;
-        public bool MeisterPhase2RewardGranted;
         public uint MeisterStartedAtUnix;
         public ulong MeisterRound;
-        public uint MeisterClearCounter;
         public readonly int[] MeisterBoarding = [-1, -1, -1, -1, -1, -1, -1, -1];
         public readonly int[] MeisterMemberRoles = [4, 4, 4, 4];
         public readonly uint[] MeisterPartProgress = new uint[4];
@@ -71,7 +69,7 @@ public static partial class Client110AdvancedDungeonModule
             Array.Clear(MeisterVoteVotes);
         }
 
-        // 毁坏的寂静城、白云溪谷、索利达里斯共用的当前通关记录。
+        // 五个原生翻牌高级本的当前通关记录。
         public (Guid Run, DateTimeOffset At, bool Confirmed)? CardClear;
 
         // 毁坏的寂静城
@@ -88,7 +86,6 @@ public static partial class Client110AdvancedDungeonModule
         public bool NoblesseSemiUsedEnhancedTicket;
         public readonly HashSet<uint> NoblesseSemiEnhancedMembers = [];
         public bool NoblesseSemiEnteredDungeon;
-        public bool NoblesseSemiRewardGranted;
         public bool NoblesseSemiVoltScriptedKill;
         public uint NoblesseSemiRunCounter;
         public readonly List<Client110NoblesseSemiGridNode> NoblesseSemiNodes = BuildNoblesseSemiNodes(0u);

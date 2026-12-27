@@ -26,6 +26,37 @@ internal sealed partial class MySqlStateStore : IClient110AdvancedDungeonStore
         await SaveReturnValueAsync(write, key, next, token);
     }
 
+    async Task IClient110AdvancedDungeonStore.EnterUnknownForestAsync(Client110ForestAdmission admission, CancellationToken token)
+    {
+        admission.Validate();
+        MySqlWriteTransaction? write = null;
+        try
+        {
+            write = await _lease.BeginWriteAsync(token, IsolationLevel.RepeatableRead);
+            foreach (var member in admission.Members.OrderBy(a => a.Account, StringComparer.Ordinal))
+                await LockLocalAccountAsync(write, member.Account, token);
+            foreach (var member in admission.Members)
+            {
+                if (!await IsLocalEntryCurrentAsync(write.Connection, write.Transaction, member, token))
+                    throw new LocalEntryLeaseException();
+                await EnterAdvancedWeekAsync(write, member.Account, admission.Week,
+                    member.Selected!.Id, admission.DungeonId, token);
+            }
+            token.ThrowIfCancellationRequested();
+            if (!admission.IsCurrent()) throw new LocalEntryLeaseException();
+            write.Commit();
+            write.Dispose();
+            write = null;
+        }
+        catch (Exception error)
+        {
+            DisposeFailedLocalWrite(write, error);
+            if (error is MySqlException)
+                throw new LocalEntryPersistenceException("UnknownForestEntry", error);
+            throw;
+        }
+    }
+
     async ValueTask<IPreparedLocalAssetsWrite> IClient110AdvancedDungeonStore.PrepareSoloEntryAsync(
         ILocalAssetsStore assetsStore, LocalAccountSnapshot account, LocalAssetsSnapshot before, LocalCharacter character,
         LocalAssetsSnapshot next, Client110AdvancedAdmission admission, LocalChannelTownScene? scene, CancellationToken token)

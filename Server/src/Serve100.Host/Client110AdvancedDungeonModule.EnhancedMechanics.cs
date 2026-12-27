@@ -177,15 +177,14 @@ public static partial class Client110AdvancedDungeonModule
         if (store is null)
             return;
         var now = runtime.Clock();
-        await RecordWeeklyUsageAsync(scope, store, dungeonId, isRewardClear, now, null, token);
+        if (isRewardClear)
+            await RecordWeeklyUsageAsync(scope, store, dungeonId, now, null, token);
         await RefreshWeeklyUsageAsync(scope, senderContext, sequence, store, now, token);
     }
 
     private static async ValueTask RecordWeeklyUsageAsync(MeisterScope scope, IClient110AdvancedDungeonStore store,
-        uint dungeonId, bool isRewardClear, DateTimeOffset now, Guid? cardRun, CancellationToken token)
+        uint dungeonId, DateTimeOffset now, Guid? cardRun, CancellationToken token)
     {
-        bool forestEntry = !isRewardClear && dungeonId is UnknownForestNormalDungeonId or UnknownForestEvilDungeonId;
-        if (!isRewardClear && !forestEntry) return; // Paid admissions record usage with their cost.
         long week = Client110AdvancedDungeonWeeklyRules.CurrentWeek(now);
         var visited = new HashSet<(string Account, ushort CharId)>();
         foreach (var member in scope.OnlineMembers)
@@ -202,9 +201,7 @@ public static partial class Client110AdvancedDungeonModule
             await store.MutateWeeklyAsync(acc.Account,
                 prev => cardRun is { } id
                     ? Client110AdvancedDungeonWeeklyRules.RecordCardClear(prev, week, selected.Id, dungeonId, id)
-                    : isRewardClear
-                        ? Client110AdvancedDungeonWeeklyRules.RecordClearReward(prev, week, selected.Id, dungeonId)
-                        : Client110AdvancedDungeonWeeklyRules.RecordEntry(prev, week, selected.Id, dungeonId), token);
+                    : Client110AdvancedDungeonWeeklyRules.RecordClearReward(prev, week, selected.Id, dungeonId), token);
         }
     }
 
@@ -615,50 +612,54 @@ public static partial class Client110AdvancedDungeonModule
     }
 
     // -------------------------------------------------------------------------
-    // 6. 三个原生翻牌副本只在此登记周次数，物品由 N35 / C71 发放。
+    // 6. 五个原生翻牌副本在通关面板或实际退图之前按本局登记周次数，物品由 N35 / C71 发放。
     // -------------------------------------------------------------------------
+
+    private static async ValueTask<bool> ConfirmCardClearAsync(
+        LocalDungeonState run, MeisterScope scope, RuntimeState runtime, CancellationToken token)
+    {
+        var state = scope.State;
+        DateTimeOffset completedAt;
+        lock (state.SyncRoot)
+        {
+            if (state.CardClear is { } previous && previous.Run == run.RunId)
+            {
+                if (previous.Confirmed) return false;
+                completedAt = previous.At;
+            }
+            else
+            {
+                completedAt = runtime.Clock();
+                state.CardClear = (run.RunId, completedAt, false);
+            }
+        }
+
+        // Preserve the original week across a partial party write or lost reply.
+        if (runtime.AdvancedStore is { } store)
+            await RecordWeeklyUsageAsync(scope, store, run.Definition!.Id, completedAt, run.RunId, token);
+
+        lock (state.SyncRoot)
+        {
+            if (state.CardClear is not { Confirmed: false } pending || pending.Run != run.RunId) return false;
+            state.CardClear = (pending.Run, pending.At, true);
+            return true;
+        }
+    }
 
     private static async ValueTask HandleSimpleSemiRaidInDungeonProgressAsync(
         LocalDungeonState afterRun, MeisterScope scope, RouteContext context, ushort sequence,
-        RuntimeState runtime, uint now, CancellationToken token)
+        uint now, CancellationToken token)
     {
         if (afterRun.Definition is not { } definition || (!afterRun.DungeonCleared && definition.Id != SolidarisDungeonId))
             return;
         var state = scope.State;
         int difficulty = Math.Clamp((int)definition.Difficulty, 0, 2);
-        if (afterRun.DungeonCleared)
-        {
-            DateTimeOffset completedAt;
-            lock (state.SyncRoot)
-            {
-                if (state.CardClear is { } previous && previous.Run == afterRun.RunId)
-                {
-                    if (previous.Confirmed) return;
-                    completedAt = previous.At;
-                }
-                else
-                {
-                    completedAt = runtime.Clock();
-                    state.CardClear = (afterRun.RunId, completedAt, false);
-                }
-            }
-
-            // Preserve the original week across a partial party write or lost reply.
-            // Each character's weekly record de-duplicates that run before the end notice.
-            if (runtime.AdvancedStore is { } store)
-                await RecordWeeklyUsageAsync(scope, store, definition.Id, true, completedAt, afterRun.RunId, token);
-        }
-
         ushort opcode;
         byte[]? notice = null;
         lock (state.SyncRoot)
         {
             if (afterRun.DungeonCleared)
-            {
-                if (state.CardClear is not { Confirmed: false } pending || pending.Run != afterRun.RunId) return;
-                state.CardClear = (pending.Run, pending.At, true);
                 state.Active = ActiveKind.None;
-            }
             // state=5, subState=1 clears the client exit lock and enables F12.
             if (definition.Id == DcodDungeonId)
             {
@@ -715,8 +716,6 @@ public static partial class Client110AdvancedDungeonModule
         }
         if (notice is not null)
             await BroadcastNoticesAsync(scope, context, sequence, [(opcode, notice)], token);
-        if (afterRun.DungeonCleared && runtime.AdvancedStore is { } weekly)
-            await RefreshWeeklyUsageAsync(scope, context, sequence, weekly, runtime.Clock(), token);
     }
 
     private static async ValueTask DeliverSimpleAdvancedClearRewardsAsync(
@@ -769,66 +768,37 @@ public static partial class Client110AdvancedDungeonModule
     // 7. 未知之森（Channel 87 / Town 183 / Gate 358 / 100003392 & 100003393）完整闭环
     // -------------------------------------------------------------------------
 
-    private static async ValueTask<RouteResult> HandleUnknownForestStartAsync(
-        WirePacket packet,
-        RouteContext context,
-        uint charId,
-        RuntimeState runtime,
-        uint now,
-        CancellationToken token)
+    private static async ValueTask<bool> TryAdmitUnknownForestAsync(MeisterScope scope, WirePacket packet,
+        RouteContext context, RuntimeState runtime, CancellationToken token)
     {
-        var scope = runtime.ResolveMeisterScope(context, charId);
-        uint targetDungeon=scope.Roster?.Settings.SemiRaidMode==1?UnknownForestEvilDungeonId:UnknownForestNormalDungeonId;
-        if(scope.Roster is {} roster&&roster.Leader!=context.Session.Id)
-        {
-            await SendReplyAsync(context,packet.Opcode,packet.Sequence,Client110AdvancedDungeonPackets.AckUnknownForestStartFailure(4),token);
-            return new("Client110UnknownForestStartRejected","Only the party leader may start");
-        }
-        lock(scope.State.SyncRoot)
-            if(scope.State.Active==ActiveKind.UnknownForest&&scope.State.UnknownForestState is 1 or 2)
-                targetDungeon=0;
-        if(targetDungeon==0)
-        {
-            await SendReplyAsync(context,packet.Opcode,packet.Sequence,Client110AdvancedDungeonPackets.AckUnknownForestStartFailure(4),token);
-            return new("Client110UnknownForestStartRejected","Already starting or active");
-        }
-        if (!await CheckStartFameAndWeeklyQuotaAsync(
-            scope, context, packet, runtime,
-            targetDungeon, "未知之森", targetDungeon==UnknownForestEvilDungeonId?UnknownForestEvilMinFame:UnknownForestNormalMinFame, token))
-        {
-            return new("Client110UnknownForestStartRejected", "Fame or weekly quota unavailable");
-        }
+        if (!await CheckStartFameAndWeeklyQuotaAsync(scope, context, packet, runtime,
+            scope.AdmissionDungeon, "未知之森", scope.AdmissionFame, token))
+            return false;
 
-        var ufState = scope.State;
-        Guid runToken=Guid.NewGuid();
-        bool countdown=runtime.StartCountdownMs>0;
-        byte[] startNotice;
-        lock (ufState.SyncRoot)
+        long week = Client110AdvancedDungeonWeeklyRules.CurrentWeek(runtime.Clock());
+        bool Current() => Client110AdvancedDungeonWeeklyRules.CurrentWeek(runtime.Clock()) == week
+            && IsAdvancedManagedRosterCurrent(runtime, scope, context)
+            && scope.OnlineMembers.All(m => m.Peer.Session.Snapshot.Get<LocalDungeonState>()
+                is null or { Phase: LocalDungeonPhase.Idle });
+        if (!Current())
         {
-            ufState.Active = ActiveKind.UnknownForest;
-            ufState.ActiveStartToken=runToken;
-            ufState.UnknownForestState = 1;
-            ufState.UnknownForestSubState = 0;
-            ufState.UnknownForestStartedAtUnix = now;
-            ufState.UnknownForestCleared = false;
-            ufState.UnknownForestDungeonId = targetDungeon;
-            ufState.LastUnknownForestRewardNotice = null;
-            ufState.UnknownForestTownRewardPushedChars.Clear();
-            startNotice = Client110AdvancedDungeonPackets.N2418UnknownForestInfo(1, 0,
-                countdown?(uint)Math.Max(1,(runtime.StartCountdownMs+999)/1000):UnknownForestLimitTimeSec);
+            await SendReplyAsync(context, packet.Opcode, packet.Sequence,
+                Client110AdvancedDungeonPackets.AckUnknownForestStartFailure(4), token);
+            return false;
         }
-
-        await RecordWeeklyUsageAndRefreshAsync(scope, context, packet.Sequence, runtime, targetDungeon, isRewardClear: false, token);
-        await SendReplyAsync(context, packet.Opcode, packet.Sequence,
-            Client110AdvancedDungeonPackets.AckUnknownForestStartSuccess(), token);
-        await BroadcastNoticesAsync(scope, context, packet.Sequence,
-            [(Client110AdvancedDungeonPackets.UnknownForestInfoNoticeOpcode, startNotice)], token);
-        if(countdown)
-            ScheduleAdvancedStartCountdown(scope,context,runToken,ActiveKind.UnknownForest,targetDungeon,0,
-                Client110AdvancedDungeonPackets.UnknownForestInfoNoticeOpcode,
-                (s,t)=>Client110AdvancedDungeonPackets.N2418UnknownForestInfo(2,0,UnknownForestLimitTimeSec),
-                (s,t)=>{s.UnknownForestState=2;s.UnknownForestStartedAtUnix=t;},runtime);
-        return new("Client110UnknownForestStarted", "Unknown Forest started");
+        if (runtime.AdvancedStore is { } store)
+        {
+            var members = scope.OnlineMembers.Select(m =>
+            {
+                var account = m.Peer.Session.Snapshot.Get<LocalAccountSnapshot>();
+                if (account is not { Selected: { } actor } || actor.Id != m.CharId
+                    || !LocalEntryRules.Owns(account, m.Peer.Session.Id))
+                    throw new LocalEntryLeaseException();
+                return account;
+            }).ToImmutableArray();
+            await store.EnterUnknownForestAsync(new(scope.AdmissionDungeon, week, members, Current), token);
+        }
+        return true;
     }
 
     private static async ValueTask TryCommitUnknownForestClearAsync(
