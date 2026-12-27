@@ -77,6 +77,7 @@ public static partial class Client110DungeonModule
             await SendNoticeAsync(context, notice.Opcode, sequence, notice.Body, token);
         Client110MallGiftModule.RecordCrystalProjected(context.Session, outcome.Account, character.Id, crystalActive, inTown: true);
         await context.RecordResultAsync("Client110TownStateRestored", $"{triggerLabel} confirmed; 110CN actor/bag/quests restored");
+        await Client110AchievementModule.ProjectAfterTownRecoveryAsync(context, sequence, token);
     }
 
     private sealed class TownRecoveryHandler(IFrameHandler inner, ILocalQuestCatalog? quests, bool unlockSpecialChannelQuests = false) : IFrameHandler

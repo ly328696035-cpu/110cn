@@ -12,9 +12,9 @@ public sealed record LocalQuestTicketCompletion(LocalCharacter Character,Immutab
 /// material debits, experience and ordinary item rewards are deliberately absent.</summary>
 public static class LocalQuestTicketRules
 {
-    // Both 110CN templates have the same all-quest action. Keep the IDs shared
-    // by the resource check, completion policy and legacy recovery.
-    public static ImmutableArray<uint> PerfectAll110Templates {get;}=[10319239,490033795];
+    // 110CN 的 110 级无参数全任务券。资源校验、清理范围与旧档补偿共用这份名单。
+    public static ImmutableArray<uint> PerfectAll110Templates {get;}=
+        [10319239,490033795,490031532,490033276,490033539,490029399,490031651];
 
     // Native action130 checks the active/manual lists before sending507. Slot
     // qualification quests have a supported ticket path even when their ordinary
@@ -165,7 +165,8 @@ public static class LocalQuestTicketRules
                 =>q.AdvancementChain==stage+1||q.AwakeningAward?.Stage==stage,
             LocalQuestTicketKind.Quest or LocalQuestTicketKind.LevelUp=>q.Grade=="side",
             LocalQuestTicketKind.Achievement or LocalQuestTicketKind.Side=>q.Grade is "side" or "achievement",
-            LocalQuestTicketKind.All=>q.Grade is "" or "normal" or "epic" or "side" or "achievement" or "common unique",
+            LocalQuestTicketKind.All=>q.Grade is "" or "normal" or "epic" or "side" or "achievement" or "common unique"
+                ||ticket.VerifiedPerfectAll110&&q.Grade=="realization",
             LocalQuestTicketKind.Epic=>q.Grade=="epic"&&q.MinimumLevel<=epicCap,
             LocalQuestTicketKind.Gm=>q.Grade=="epic"&&q.MinimumLevel<=90,
             _=>false
@@ -173,9 +174,10 @@ public static class LocalQuestTicketRules
         int scopeLevelCap=ticket.Kind==LocalQuestTicketKind.Epic?epicCap:ticket.Kind==LocalQuestTicketKind.Gm?Math.Min(90,(int)character.Level):character.Level;
         var scoped=ticket.Kind==LocalQuestTicketKind.AnyQuest
             ?explicitIds.Select(id=>catalog.GetValueOrDefault(id)).OfType<LocalQuestTicketQuestDefinition>():definitions.Where(Scope);
-        // 同级先处理二觉身份才能领取的卷轴任务，再结算三觉奖励。否则 6423 会抢在 12313 前改变觉醒阶段。
+        // 同级先清需保留当前觉醒阶段的任务，再按阶段升阶。否则 4929 会抢在 5143～5146 前，
+        // 6423 也会抢在卷轴 12313 前，导致其级联的 6413 技能折扣丢失。
         var candidates=scoped.OrderBy(q=>q.MinimumLevel)
-            .ThenBy(q=>ticket.VerifiedPerfectAll110&&q.AwakeningAward?.Stage==3)
+            .ThenBy(q=>ticket.VerifiedPerfectAll110?q.AwakeningAward?.Stage??0:0)
             .ThenBy(q=>q.Id).ToArray();
         var selectedIds=candidates.Select(q=>q.Id).ToHashSet();
         var children=new Queue<ushort>(candidates.SelectMany(q=>q.Children));
@@ -187,9 +189,7 @@ public static class LocalQuestTicketRules
         }
         bool ignoresExternalPrerequisites=ticket.Kind is LocalQuestTicketKind.AnyQuest or LocalQuestTicketKind.Quest or LocalQuestTicketKind.LevelUp
             or LocalQuestTicketKind.FirstAwakening or LocalQuestTicketKind.SecondAwakening or LocalQuestTicketKind.ThirdAwakening
-            // The verified perfect 110CN all-quest ticket is proven by its pinned
-            // resource hash; it clears the whole ordinary mainline in one use, so a
-            // later chapter must not stay blocked behind an unrelated earlier quest.
+            // All-quest tickets sweep the ordinary mainline in one use.
             or LocalQuestTicketKind.All;
         var current=character;var completed=new List<ushort>();long gold=0;
         var titles=new Dictionary<uint,uint>();

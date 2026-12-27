@@ -17,6 +17,7 @@ internal static class ExperienceItemTests
         yield return("Experience item fixed percent inclusive table endpoints U32 rejection and exact level thresholds",Awards);
         yield return("Experience item U64 cumulative growth level100 cap and novice free skills retain profession and quests",Growth);
         yield return("110 mastery capsule consumes exactly one at Lv110 after class advancement via C30",MasteryCapsule);
+        yield return("110 SP and TP skill books grant points at max level sync skill builds and enforce level and U16 guards",SkillPointBooks);
         yield return("Experience item SQLite growth source debit shared cooldown replay reconnect and last unit are atomic",Lifecycle);
         yield return("Experience item source scene lifetime permission cancellation and SQL rollback preserve every fact",Guards);
         yield return("Experience item loaded dungeon guards projection flag and immediate replay bind run room and scene",Dungeon);
@@ -214,6 +215,99 @@ internal static class ExperienceItemTests
             Check.Throws<InvalidDataException>(()=>LocalExperienceItemRules.Plan(account with {Selected=invalid},
                 assets,use,definition,progression,SkillCatalog,TownCatalog,f.Now));
         }
+    }
+
+    private static async Task SkillPointBooks()
+    {
+        await using var f=await QuestCinematicTests.Fixture.CreateMySql();
+        var progression=new Progression{EffectiveMaxLevel=110};
+        var original=f.Account.Selected!;
+        var sample=Character(110,599500);
+        await f.Save(original with {Level=110,Stats=sample.Stats,Gameplay=sample.Gameplay with
+            {Progression=sample.Gameplay.Progression with {Sp=100,Tp=20}}});
+        var spTemplate=Template(1038);
+        var tpTemplate=Template(1205) with {MinimumLevel=50};
+        var grants=LocalAssetsRules.PlanGrant(f.Account,f.Assets,[new(spTemplate,2,new(0,0)),new(tpTemplate,2,new(0,0))]);
+        using(var write=await f.AssetsStore.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,grants,default))
+        {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
+
+        var sp=f.Assets.Items.Single(item=>item.Template.TemplateId==1038);
+        var tp=f.Assets.Items.Single(item=>item.Template.TemplateId==1205);
+        var spDef=new LocalExperienceItemDefinition(spTemplate,LocalExperienceItemKind.SkillPoint,20,[],110,0,null,[]){NativeBook=true};
+        var tpDef=new LocalExperienceItemDefinition(tpTemplate,LocalExperienceItemKind.TraitPoint,5,[],110,0,null,[]){NativeBook=true};
+        var catalog=new Catalog{Current=spDef};
+        const long now=1_000_000;
+        var executor=new LocalExperienceItemExecutor(f.AssetsStore,catalog,progression,SkillCatalog,TownCatalog,new FoundationExecutor(),()=>now);
+        var character=f.Account.Selected!;
+        var profile=character.Gameplay;
+        LocalExperienceItemPlan Plan(LocalCharacter c,LocalItemAsset source,LocalExperienceItemDefinition definition)
+        {
+            var use=new LocalExperienceItemCommand(20,source.Slot,0,0,source.Template.TemplateId){NativeBook=true};
+            return LocalExperienceItemRules.Plan(f.Account with {Selected=c},f.Assets with {Items=f.Assets.Items.Replace(
+                f.Assets.Items.Single(i=>i.InstanceId==source.InstanceId),source)},use,definition,progression,SkillCatalog,TownCatalog,now);
+        }
+        var styled=character with {Gameplay=profile with {SkillStyles=new(0,new([new(10,3,8)],200,30))}};
+        var styledSp=Plan(styled,sp,spDef).Character.Gameplay;
+        var styledTp=Plan(styled,tp,tpDef).Character.Gameplay;
+        Check.Equal((ushort)220,styledSp.SkillStyles!.Other.Sp);
+        Check.Equal((ushort)35,styledTp.SkillStyles!.Other.Tp);
+        LocalSkillStyles.ValidateTransition(styled.Gameplay,styledSp);
+        LocalSkillStyles.ValidateTransition(styled.Gameplay,styledTp);
+        Check.Throws<InvalidDataException>(()=>Plan(character with {Level=49},tp,tpDef));
+        Check.Equal((ushort)25,Plan(character with {Level=50},tp,tpDef).Character.Gameplay.Progression.Tp);
+        Check.Throws<InvalidDataException>(()=>Plan(character,sp with {Attributes=sp.Attributes with {Locked=true}},spDef));
+        Check.Throws<InvalidDataException>(()=>Plan(character,sp with {Attributes=sp.Attributes with {ExpiresAt=999}},spDef));
+        Check.Throws<InvalidDataException>(()=>Plan(character,sp,spDef with {Value=5}));
+        Check.Throws<OverflowException>(()=>Plan(character with {Gameplay=profile with
+            {Progression=profile.Progression with {Sp=ushort.MaxValue}}},sp,spDef));
+        Check.Throws<OverflowException>(()=>Plan(character with {Gameplay=profile with
+            {DuelSkills=profile.DuelSkills! with {Tp=ushort.MaxValue}}},tp,tpDef));
+        Check.Throws<OverflowException>(()=>Plan(character with {Gameplay=profile with
+            {SkillStyles=new(1,new([],ushort.MaxValue,0))}},sp,spDef));
+
+        var spUse=new LocalExperienceBookCommand(21,sp.Slot);
+        var facts=await f.ReadFactsAsync();
+        await f.ExecuteMySqlAsync("CREATE TRIGGER reject_skill_book BEFORE UPDATE ON local_entry_characters FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='skill book rollback'");
+        try
+        {
+            var refused=await executor.ExecuteAsync(spUse,f.Context(),default);
+            Check.Equal(LocalExperienceItemStatus.PersistenceFailure,((LocalExperienceItemOutcome)refused.Outcome!).Result);
+        }
+        finally{await f.ExecuteMySqlAsync("DROP TRIGGER reject_skill_book");}
+        Check.Equal(facts,await f.ReadFactsAsync());
+        Check.True(LocalItemRules.SameAssets(f.Assets,await f.AssetsStore.ReadAssetsAsync(f.Account,default)));
+
+        async Task<LocalExperienceItemOutcome> Use(LocalExperienceBookCommand request)
+        {
+            var effect=await executor.ExecuteAsync(request,f.Context(),default);
+            using var prepared=effect.Prepared;
+            var outcome=(LocalExperienceItemOutcome)(prepared is null?effect:prepared.Commit()??prepared.Success).Outcome!;
+            Check.True(outcome.Result==LocalExperienceItemStatus.Used,outcome.Reason??outcome.Status);
+            Check.Equal(0u,outcome.ExperienceAward);
+            f.Account=outcome.Account;f.Assets=outcome.Assets!;
+            return outcome;
+        }
+        var spResult=await Use(spUse);
+        Check.Equal(20u,spResult.SkillPointAward);
+        var context=f.Context();
+        var snapshot=context.Snapshot with {Modules=context.Snapshot.Modules!.SetItem(typeof(LocalExperienceItemReplay),spResult.Replay!)};
+        var replay=await executor.ExecuteAsync(spUse,context with {Snapshot=snapshot},default);
+        Check.Equal(LocalExperienceItemStatus.Replay,((LocalExperienceItemOutcome)replay.Outcome!).Result);
+        Check.True(replay.Prepared is null);
+        catalog.Current=tpDef;
+        var tpResult=await Use(new(22,tp.Slot));
+        Check.Equal(5u,tpResult.TraitPointAward);
+
+        await f.Reconnect(Guid.NewGuid());
+        var saved=f.Account.Selected!;
+        Check.Equal((byte)110,saved.Level);
+        Check.Equal(599500UL,saved.Gameplay.Progression.Experience);
+        Check.Equal((ushort)120,saved.Gameplay.Progression.Sp);
+        Check.Equal((ushort)25,saved.Gameplay.Progression.Tp);
+        Check.Equal((ushort)77,saved.Gameplay.DuelSkills!.Sp);
+        Check.Equal((ushort)12,saved.Gameplay.DuelSkills!.Tp);
+        foreach(var source in new[]{sp,tp})
+            Check.Equal(1u,f.Assets.Items.Single(item=>item.InstanceId==source.InstanceId).Count);
     }
 
     private static async Task Lifecycle()

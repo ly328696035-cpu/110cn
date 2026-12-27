@@ -3,7 +3,7 @@ using System.Globalization;
 
 namespace Serve100.Game;
 
-public enum LocalExperienceItemKind { Fixed,Percent,Table,Mastery }
+public enum LocalExperienceItemKind { Fixed,Percent,Table,Mastery,SkillPoint,TraitPoint }
 public sealed record LocalExperienceBand(byte MinimumLevel,byte MaximumLevel,uint Amount);
 public sealed record LocalExperienceItemDefinition(LocalItemTemplate Template,LocalExperienceItemKind Kind,uint Value,
     ImmutableArray<LocalExperienceBand> Bands,byte MaximumLevel,uint CooldownMilliseconds,uint? CooldownGroup,
@@ -17,12 +17,13 @@ public enum LocalExperienceItemStatus { Used,Replay,Rejected,LeaseLost,Persisten
 public sealed record LocalExperienceItemReplay(string Scene,LocalExperienceItemCommand Request,long Revision,long AccountRevision) : IModuleState;
 public sealed record LocalExperienceItemOutcome(LocalExperienceItemStatus Result,LocalAccountSnapshot Account,
     LocalAssetsSnapshot? Assets,string? Reason=null,bool Apply=false,LocalExperienceItemReplay? Replay=null,
-    uint ExperienceAward=0,bool InDungeon=false,bool MasteryAward=false) : IModuleOutcome
+    uint ExperienceAward=0,bool InDungeon=false,bool MasteryAward=false,uint SkillPointAward=0,uint TraitPointAward=0) : IModuleOutcome
 {
     public string Status=>Result.ToString();
     public ImmutableArray<IModuleState> StateChanges=>Apply&&Assets is not null&&Replay is not null?[Account,Assets,Replay]:[];
 }
-public sealed record LocalExperienceItemPlan(LocalCharacter Character,LocalAssetsSnapshot Assets,uint ExperienceAward);
+public sealed record LocalExperienceItemPlan(LocalCharacter Character,LocalAssetsSnapshot Assets,uint ExperienceAward,
+    uint SkillPointAward=0,uint TraitPointAward=0);
 
 public static class LocalExperienceItemRules
 {
@@ -43,7 +44,9 @@ public static class LocalExperienceItemRules
     {
         var (character, source, award) = PlanGrowth(account, before, use, definition, progression, skills, towns, now,
             token, run, recovery, settlement);
-        return new(character, LocalConsumableUse.Plan(account, before, source, character), award);
+        return new(character, LocalConsumableUse.Plan(account, before, source, character), award,
+            SkillPointAward:definition.Kind==LocalExperienceItemKind.SkillPoint?definition.Value:0,
+            TraitPointAward:definition.Kind==LocalExperienceItemKind.TraitPoint?definition.Value:0);
     }
 
     internal static (LocalCharacter Character, LocalItemAsset Source, uint Award) PlanGrowth(
@@ -60,22 +63,31 @@ public static class LocalExperienceItemRules
         var template=definition.Template;
         byte maximumLevel=progression.EffectiveMaxLevel;
         bool mastery=definition.Kind==LocalExperienceItemKind.Mastery;
-        if(use.NativeBook&&!mastery&&character.Level>=maximumLevel)
+        bool pointBook=definition.Kind is LocalExperienceItemKind.SkillPoint or LocalExperienceItemKind.TraitPoint;
+        bool allowMaxLevel=mastery||pointBook;
+        if(use.NativeBook&&!allowMaxLevel&&character.Level>=maximumLevel)
             throw new InvalidDataException("Experience book requires a character below the level cap");
-        bool nativeEffect=mastery?definition.Value!=0
-            :definition.Kind==LocalExperienceItemKind.Fixed&&definition.Value!=0
-                &&definition.Value==LocalExperienceBookRules.Amount(template.TemplateId);
+        if(pointBook&&character.Level<template.MinimumLevel)
+            throw new InvalidDataException("Skill point book requires a character meeting its minimum level");
+        bool nativeEffect=definition.Value!=0 && (definition.Kind switch
+        {
+            LocalExperienceItemKind.Mastery=>true,
+            LocalExperienceItemKind.SkillPoint=>definition.Value==LocalExperienceBookRules.SkillPointAmount(template.TemplateId),
+            LocalExperienceItemKind.TraitPoint=>definition.Value==LocalExperienceBookRules.TraitPointAmount(template.TemplateId),
+            LocalExperienceItemKind.Fixed=>definition.Value==LocalExperienceBookRules.Amount(template.TemplateId),
+            _=>false
+        });
         bool jobAllowed=character.Job<=15?(template.UsableJobs&(1<<character.Job))!=0:character.Job==16&&template.UsableJobs==ushort.MaxValue;
         bool jobImpossible=character.Job<=15&&(definition.ImpossibleJobs&(1<<character.Job))!=0;
         if(now<=0||use.List!=0||use.Reserved!=0||use.TemplateId!=template.TemplateId
             ||use.NativeBook!=definition.NativeBook
-            ||(use.NativeBook?use.NativeReference!=0||!nativeEffect:use.NativeReference==0||mastery)
+            ||(use.NativeBook?use.NativeReference!=0||!nativeEffect:use.NativeReference==0||allowMaxLevel)
             ||!LocalItemRules.ValidTemplate(template)||template.Kind!=LocalItemKind.Stackable
             ||template.FirstBagSlot!=65||template.LastBagSlot!=120||template.ResourceHash is not {Length:64}
             ||!template.ResourceHash.All(Uri.IsHexDigit)||definition.CooldownMilliseconds>int.MaxValue
             ||definition.MaximumLevel<template.MinimumLevel||definition.MaximumLevel>maximumLevel
             ||character.Job>16||character.Level<template.MinimumLevel||character.Level>definition.MaximumLevel
-            ||(!mastery&&character.Level>=maximumLevel)||!jobAllowed||jobImpossible
+            ||(!allowMaxLevel&&character.Level>=maximumLevel)||!jobAllowed||jobImpossible
             ||!character.Gameplay.Initialized||character.Gameplay.Progression.Hp==0)
             throw new InvalidDataException("Experience item identity, level, job or life state is not qualified");
         string place=inDungeon?"dungeon":towns.IsRoom(character.Town,character.Area)?"seria room":"village";
@@ -99,22 +111,34 @@ public static class LocalExperienceItemRules
         if(cooldowns is null||cooldowns.Count>4096||cooldowns.Any(p=>p.Value<0||p.Key.Length>32||!ValidCooldownKey(p.Key)))
             throw new InvalidDataException("Saved consumable cooldown state is invalid");
         if(cooldowns.GetValueOrDefault(key)>now)throw new InvalidDataException("Experience item cooldown has not elapsed");
-        uint award=Award(character,definition,progression,token);
-        if(character.Gameplay.Progression.Experience>ulong.MaxValue-award)
-            throw new InvalidDataException("Experience item cumulative experience exceeds U64");
         LocalSkillsRules.Validate(character.Gameplay.Skills);LocalSkillBuilds.Validate(character.Gameplay);
-        var change=LocalProgressionRules.AddExperience(character.Job,character.Level,character.Stats,
-            character.Gameplay.Progression,award,progression);
-        if(mastery)progression.ExperiencePresentation!.Project(change.Level,change.Progression.Experience);
-        var profile=LocalSkillBuilds.ApplyProgression(character.Gameplay,change.Progression);
-        if(change.Level!=character.Level)
-            profile=LocalSkillsRules.Advance(character.Job,change.Level,profile,change.Progression.GrowType,skills);
         cooldowns=cooldowns.Where(p=>p.Value>now).ToImmutableDictionary();
         if(definition.CooldownMilliseconds>0)
         {
             if(cooldowns.Count>=4096&&!cooldowns.ContainsKey(key))throw new InvalidDataException("Consumable cooldown capacity is full");
             cooldowns=cooldowns.SetItem(key,checked(now+definition.CooldownMilliseconds));
         }
+        if(pointBook)
+        {
+            if(definition.Bands.IsDefault||!definition.Bands.IsEmpty)
+                throw new InvalidDataException("Skill point book award definition is invalid");
+            var current=character.Gameplay.Progression;
+            var nextProgression=definition.Kind==LocalExperienceItemKind.SkillPoint
+                ?current with {Sp=checked((ushort)(current.Sp+definition.Value))}
+                :current with {Tp=checked((ushort)(current.Tp+definition.Value))};
+            var updatedProfile=LocalSkillBuilds.ApplyProgression(character.Gameplay,nextProgression);
+            var updatedCharacter=character with {Gameplay=updatedProfile with {PotionCooldowns=cooldowns}};
+            return (updatedCharacter,source,0u);
+        }
+        uint award=Award(character,definition,progression,token);
+        if(character.Gameplay.Progression.Experience>ulong.MaxValue-award)
+            throw new InvalidDataException("Experience item cumulative experience exceeds U64");
+        var change=LocalProgressionRules.AddExperience(character.Job,character.Level,character.Stats,
+            character.Gameplay.Progression,award,progression);
+        if(mastery)progression.ExperiencePresentation!.Project(change.Level,change.Progression.Experience);
+        var profile=LocalSkillBuilds.ApplyProgression(character.Gameplay,change.Progression);
+        if(change.Level!=character.Level)
+            profile=LocalSkillsRules.Advance(character.Job,change.Level,profile,change.Progression.GrowType,skills);
         var next=character with {Level=change.Level,Stats=change.Stats,Gameplay=profile with {PotionCooldowns=cooldowns}};
         return (next,source,award);
     }
@@ -214,7 +238,8 @@ public sealed class LocalExperienceItemExecutor(ILocalAssetsStore store,ILocalEx
             return await LocalConsumableUse.PrepareAsync(store,account,assets,plan.Character,plan.Assets,null,
                 (next,items)=>new LocalExperienceItemOutcome(LocalExperienceItemStatus.Used,next,items,Apply:true,
                     Replay:new(scene,use,items.Revision,items.AccountRevision),ExperienceAward:plan.ExperienceAward,
-                    InDungeon:inDungeon,MasteryAward:definition.Kind==LocalExperienceItemKind.Mastery),
+                    InDungeon:inDungeon,MasteryAward:definition.Kind==LocalExperienceItemKind.Mastery,
+                    SkillPointAward:plan.SkillPointAward,TraitPointAward:plan.TraitPointAward),
                 Reject(LocalExperienceItemStatus.PersistenceFailure,"Commit rolled back"),token);
         }
         catch(LocalEntryLeaseException){return Reject(LocalExperienceItemStatus.LeaseLost);}

@@ -8,6 +8,9 @@ namespace Serve100.Tests;
 
 internal static class QuestTicketResourceTests
 {
+    // Independent 110CN PVF fixture shared by parsing, sweep and legacy recovery cases.
+    internal static readonly ImmutableArray<uint> PerfectTicketIds=
+        [10319239,490033795,490031532,490033276,490033539,490029399,490031651];
     private const string Hash="0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF";
     private const string Ticket="[usable job]\n`[all]`\n[/usable job]\n[minimum level]\n50\n[stackable type]\n`[etc]` 1\n[stack limit]\n100\n[attach type]\n`[trade]`\n[action type]\n`[first awaken clear]` 1 1\n[/action type]\n[use action packet]\n1\n[cool time]\n1000\n[action usable place]\n`[village]` `[seria room]`\n[/action usable place]\n[expiration date]\n`2030-11-30 06:00:00`\n";
     private const string Quest="[grade]\n`[side]`\n[job]\n`[all]`\n[grow type]\n-1\n[level]\n60 10000\n[type]\n`[unmigrated objective]`\n[int data]\n900 3\n[/int data]\n[reward type]\n`[slot expansion]`\n[reward int data]\n0\n[/reward int data]\n";
@@ -18,8 +21,8 @@ internal static class QuestTicketResourceTests
         yield return("Quest ticket resource action arguments restrictions and native identities remain frozen",Definitions);
         yield return("Quest ticket bounded gift dependency preparation exposes seven DPL rewards",Dependencies);
         yield return("Quest ticket metadata supports unimplemented objectives without relaxing ordinary quests",Metadata);
-        yield return("Quest ticket 10319239 accepts repricing only for the 110 all-quest action",()=>VerifiedPerfectTicket110(10319239));
-        yield return("Quest ticket 490033795 accepts repricing only for the 110 all-quest action",()=>VerifiedPerfectTicket110(490033795));
+        foreach(uint id in PerfectTicketIds)
+            yield return($"Quest ticket {id} accepts repricing only for the 110 all-quest action",()=>VerifiedPerfectTicket110(id));
         yield return("Quest ticket 110 perfect scope leaves unrelated actions and ticket identities unchanged",OtherTicketScopes);
         yield return("Quest ticket action110 table preserves its own exclusions without broadening them",Policy);
     }
@@ -130,6 +133,7 @@ internal static class QuestTicketResourceTests
     }
     private static Task OtherTicketScopes()
     {
+        Check.True(LocalQuestTicketRules.PerfectAll110Templates.Order().SequenceEqual(PerfectTicketIds.Order()));
         Check.True(PerfectTicket110(490017395).UnsupportedReason is not null);
         Check.True(PerfectTicket110(123) is {VerifiedPerfectAll110:false,UnsupportedReason:null});
         Check.True(LocalQuestTicketResources.Parse(490016728,Ticket,Hash,true) is

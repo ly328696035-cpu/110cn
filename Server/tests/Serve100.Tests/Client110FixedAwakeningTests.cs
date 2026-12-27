@@ -22,7 +22,7 @@ internal static class Client110FixedAwakeningTests
         {
             yield return("110CN actual PVF fixed first awakening job0 level95 grow23 skill85 recovers rank10 without third awakening quests",ActualResources);
             yield return("110CN actual PVF creator passive awakening recovers ticket pages and preserves duel and contract limits",CreatorTicketPages);
-            yield return("110CN actual PVF priest ticket 490033795 and 10319239 complete the scroll before third awakening",PriestTicketSweep);
+            yield return("110CN actual PVF priest ticket sweep completes the scroll before third awakening for all seven tickets",PriestTicketSweep);
             yield return("110CN actual PVF priest ticket recovery restores contract and duel pages without a second refund",PriestTicketPages);
             yield return("110CN actual PVF priest ticket recovery rejects unrelated and incomplete histories",PriestTicketGuards);
             yield return("110CN actual PVF priest ticket 490033795 restores second awakening 238 and refunds 240 once on entry",()=>PriestTicketEntry(false));
@@ -338,11 +338,12 @@ internal static class Client110FixedAwakeningTests
             Quests=LocalQuestState.Empty with {Cleared=ImmutableDictionary<ushort,byte>.Empty.Add(12301,1)},
             Progression=start.Progression with {GrowType=0x21},Skills=[new(240,3,7)]
         };
-        foreach(uint id in new uint[]{490033795,10319239})
+        foreach(uint id in QuestTicketResourceTests.PerfectTicketIds)
         {
             string path=stackables.Entries[id];
             var ticket=LocalQuestTicketResources.Parse(id,resources.ReadText(path,resources.BudgetPolicy.MaxScriptBytes),
                 resources.Probe(path).Sha256,true);
+            Check.True(ticket is {VerifiedPerfectAll110:true,NativeAction:101,ActionPacket:false,UnsupportedReason:null});
             var plan=LocalQuestTicketRules.Complete(PriestAccount(profile).Selected!,ticket,quests.TicketQuests,skills);
             var saved=plan.Character.Gameplay;
             Check.True(saved.Quests.Cleared.ContainsKey(12313)&&saved.Quests.Cleared.ContainsKey(6413));
@@ -357,7 +358,7 @@ internal static class Client110FixedAwakeningTests
     {
         using var resources=Resources110();
         var skills=new LocalSkillCatalog(resources);skills.Prepare([4]);
-        foreach(uint id in new uint[]{490033795,10319239})
+        foreach(uint id in QuestTicketResourceTests.PerfectTicketIds)
         {
             var profile=TicketHistory(id) with
             {
@@ -389,6 +390,7 @@ internal static class Client110FixedAwakeningTests
             Check.True(kept.Skills.All(row=>row.Id!=238));
         }
         Unchanged(TicketHistory(490710142));
+        Unchanged(TicketHistory(490017395));
         Unchanged(profile with {QuestTicketCooldowns=ImmutableDictionary<uint,long>.Empty});
         Unchanged(profile,109);
         Unchanged(profile with {Progression=profile.Progression with {GrowType=0x21}});

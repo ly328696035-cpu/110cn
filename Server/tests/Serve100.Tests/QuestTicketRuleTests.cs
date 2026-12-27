@@ -43,8 +43,10 @@ internal static class QuestTicketRuleTests
         yield return("Quest ticket item candidates qualify the owned source and skip cascades",OwnedCandidates);
         yield return("DPL upper coupon restores only the retired upper-stage endpoint and functional scroll",DplUpper);
         yield return("Verified all-quest ticket clears chained chapters whose prerequisites it also clears",AllTicketsSweepOwnPrerequisites);
-        yield return("Quest ticket 490033795 applies the priest awakening scroll before stage three",()=>PriestScroll(490033795));
-        yield return("Quest ticket 10319239 applies the priest awakening scroll before stage three",()=>PriestScroll(10319239));
+        foreach(uint id in QuestTicketResourceTests.PerfectTicketIds)
+            yield return($"Quest ticket {id} applies the priest awakening scroll before stage three",()=>PriestScroll(id));
+        yield return("Quest ticket 110 sweep clears second awakening steps before 4929 and unlocks skill 245",AwakeningSweep);
+        yield return("Quest ticket 110 sweep includes realization before 5138 only for verified templates",RealizationSweep);
     }
 
     private static LocalCharacter Character(byte level=100,byte packed=1)=>new(1,0,"TICKET",0,level,1,0,
@@ -363,13 +365,66 @@ internal static class QuestTicketRuleTests
         return Task.CompletedTask;
     }
 
-    private sealed class PriestSkills:ILocalSkillCatalog
+    private sealed class AwakeningSkills(byte profession,ushort skillId):ILocalSkillCatalog
     {
-        private static readonly LocalSkillDefinition Wings=new(238,true,85,5,[10],[0,10],[],[2],[],[200,100],[],0,Hash)
+        private readonly LocalSkillDefinition _skill=new(skillId,true,85,5,[10],[0,10],[],[2],[],[200,100],[],0,Hash)
             {QuestDiscount=new(6413,[200,100])};
         public ImmutableArray<LocalLearnedSkill> Initial(byte job)=>[];
-        public LocalSkillDefinition? Get(byte job,ushort id)=>job==4&&id==238?Wings:null;
-        public ImmutableArray<LocalSkillDefinition> AutomaticAwakeningSkills(byte job)=>job==4?[Wings]:[];
+        public LocalSkillDefinition? Get(byte job,ushort id)=>job==profession&&id==_skill.Id?_skill:null;
+        public ImmutableArray<LocalSkillDefinition> AutomaticAwakeningSkills(byte job)=>job==profession?[_skill]:[];
+    }
+    private static Task AwakeningSweep()
+    {
+        var ticket=QuestTicketResourceTests.PerfectTicket110(490031532);
+        ImmutableArray<LocalQuestTicketQuestDefinition> chain=[
+            Quest(974,50,"achievement") with {Job=0,Grow=1,AdvancementChain=2},
+            Quest(977,50,"achievement") with {AdvancementChain=2,AwakeningAward=new(0,1,1),Required=[[974]]},
+            Quest(4926,75,"achievement") with {AdvancementChain=3},
+            Quest(4929,75,"achievement") with {AdvancementChain=3,AwakeningAward=new(0,1,2),Required=[[5146]]},
+            Quest(5143,75,"achievement") with {AdvancementChain=3,Required=[[4926]]},
+            Quest(5144,75,"achievement") with {AdvancementChain=3,Required=[[5143]]},
+            Quest(5145,75,"achievement") with {AdvancementChain=3,Required=[[5144]]},
+            Quest(5146,75,"achievement") with {AdvancementChain=3,Required=[[5145]]},
+            Quest(12301,97,"epic"),
+            Quest(6420,100,"achievement") with {AdvancementChain=4,Required=[[6413],[12313]]},
+            Quest(6421,100,"achievement") with {AdvancementChain=4,Required=[[6420]]},
+            Quest(6422,100,"achievement") with {AdvancementChain=4,Required=[[6421]]},
+            Quest(6423,100,"achievement") with {AdvancementChain=4,AwakeningAward=new(-1,-1,3),Required=[[6422]]},
+            Quest(12313,100,"achievement") with {AdvancementChain=4,Required=[[12301]],CascadeClear=[6413],
+                Targets=[new(-1,-1,2)],SkillEffects=[new(0,245,true,false)]}
+        ];
+        var skills=new AwakeningSkills(0,245);
+        var plan=LocalQuestTicketRules.Complete(Character(110),ticket,chain,skills);
+        var profile=plan.Character.Gameplay;
+        Check.Equal((byte)0x31,profile.Progression.GrowType);
+        foreach(ushort id in chain.Select(q=>q.Id).Append((ushort)6413))
+            Check.Equal((byte)1,profile.Quests.Cleared[id]);
+        Check.Equal((byte)6,profile.Skills.Single(s=>s.Id==245).Level);
+        Check.Equal((ushort)100,profile.Progression.Sp);
+        Check.Throws<InvalidDataException>(()=>LocalQuestTicketRules.Complete(plan.Character,ticket,chain,skills));
+        return Task.CompletedTask;
+    }
+    private static Task RealizationSweep()
+    {
+        var actor=Character(110,0) with {Job=9};
+        ImmutableArray<LocalQuestTicketQuestDefinition> chain=[
+            Quest(3423,50,"epic") with {Targets=[new(9,0,-1)],AwakeningAward=new(9,0,1)},
+            Quest(5135,75,"realization") with {Job=9,AdvancementChain=3},
+            Quest(5138,75,"realization") with {Job=9,AdvancementChain=3,AwakeningAward=new(9,0,2),Required=[[6870]]},
+            Quest(6867,75,"realization") with {Job=9,AdvancementChain=3,Required=[[5135]]},
+            Quest(6870,75,"realization") with {Job=9,AdvancementChain=3,Required=[[6867]]},
+            Quest(12313,100,"achievement") with {AdvancementChain=4,CascadeClear=[6413],Targets=[new(-1,-1,2)]},
+            Quest(6423,100,"achievement") with {AdvancementChain=4,AwakeningAward=new(-1,-1,3),Required=[[12313]]}
+        ];
+        var skills=new AwakeningSkills(0,245);
+        var ticket=QuestTicketResourceTests.PerfectTicket110(490031651);
+        var plan=LocalQuestTicketRules.Complete(actor,ticket,chain,skills);
+        Check.Equal((byte)0x30,plan.Character.Gameplay.Progression.GrowType);
+        Check.True(plan.Completed.SequenceEqual(new ushort[]{3423,5135,5138,6413,6423,6867,6870,12313}));
+        Check.True(plan.Character.Gameplay.Skills.IsEmpty);
+        var other=LocalQuestTicketRules.Complete(actor,QuestTicketResourceTests.PerfectTicket110(123),chain,skills);
+        Check.True(other.Completed.SequenceEqual(new ushort[]{3423}));
+        return Task.CompletedTask;
     }
     private static Task PriestScroll(uint id)
     {
@@ -379,7 +434,7 @@ internal static class QuestTicketRuleTests
         // Both quests require stage two. Processing the lower ID first locks out the scroll.
         var final=Quest(6423,100,"epic") with {AdvancementChain=4,AwakeningAward=new(4,1,3)};
         var scroll=Quest(12313,100,"epic") with {AdvancementChain=4,CascadeClear=[6413],SkillEffects=[new(4,238,true,false)]};
-        var plan=LocalQuestTicketRules.Complete(actor,ticket,[final,scroll],new PriestSkills());
+        var plan=LocalQuestTicketRules.Complete(actor,ticket,[final,scroll],new AwakeningSkills(4,238));
         var profile=plan.Character.Gameplay;
         Check.True(plan.Completed.SequenceEqual(new ushort[]{6413,6423,12313}));
         Check.Equal((byte)0x31,profile.Progression.GrowType);

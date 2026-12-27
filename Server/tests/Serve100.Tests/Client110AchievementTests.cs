@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Collections.Immutable;
 using Serve100.Game;
+using Serve100.Host;
 using Serve100.Infrastructure.Resources;
 using Serve100.Infrastructure.Storage;
 using Serve100.Protocol;
@@ -15,6 +16,7 @@ internal static class Client110AchievementTests
     public static IEnumerable<(string, Func<Task>)> Cases(bool mySql)
     {
         yield return ("110CN C1982 and N2176 encode category and achievement progress consumed by the native panel", Wire);
+        yield return ("110CN achievements project N2176 on dungeon level-up, settlement and full town recovery", RealtimeProjection);
         if (mySql)
             yield return ("MySQL native achievement stages advance to 1155 and authorize C1758 mission 221", MySqlFlow);
     }
@@ -298,5 +300,151 @@ internal static class Client110AchievementTests
         {
             _ = await cold.ReadClient110AchievementsAsync(account with { OwnerGuid = Guid.NewGuid() }, token);
         });
+    }
+
+    private sealed record SetAccountCommand(LocalAccountSnapshot Account, LocalTownRecovery? Recovery = null) : SessionCommand;
+
+    private sealed record SetAccountOutcome(LocalAccountSnapshot Account, LocalTownRecovery? Recovery) : IModuleOutcome
+    {
+        public string Status => "Applied";
+        public ImmutableArray<IModuleState> StateChanges => Recovery is null ? [Account] : [Account, Recovery];
+    }
+
+    private sealed class AchievementProjectionTestExecutor : ICommandExecutor
+    {
+        public Exception? Failure { get; set; }
+        public int Projections { get; private set; }
+
+        public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command, CommandContext context, CancellationToken token)
+        {
+            if (command is SetAccountCommand set)
+                return ValueTask.FromResult(new CommandEffect("SetAccount", new SetAccountOutcome(set.Account, set.Recovery)));
+            if (command is LocalTownRecoveryConfirmedCommand)
+            {
+                var account = context.Snapshot.Get<LocalAccountSnapshot>()!;
+                var assets = new LocalAssetsSnapshot(account.OwnerGuid, account.Epoch, account.Selected!.Id, 1, []);
+                return ValueTask.FromResult(new CommandEffect("TownRecovery", new LocalTownRecoveryOutcome(account, assets, true)));
+            }
+            if (command is Client110AchievementProjectCommand)
+            {
+                Projections++;
+                if (Failure is { } failure)
+                    throw failure;
+                var selected = context.Snapshot.Get<LocalAccountSnapshot>()!.Selected!;
+                var projection = new Client110AchievementProjection(
+                    0,
+                    [new(1, 1, 0), new(101, 1, 0)],
+                    [new(101003, 1, selected.Level)]);
+                return ValueTask.FromResult(new CommandEffect("Client110Achievement", new Client110AchievementOutcome(projection)));
+            }
+            throw new NotSupportedException(command.GetType().Name);
+        }
+    }
+
+    private sealed class DelegateFrameHandler(Func<WirePacket, RouteContext, CancellationToken, ValueTask<RouteResult>> handle) : IFrameHandler
+    {
+        public ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)
+            => handle(packet, context, token);
+    }
+
+    private static async Task RealtimeProjection()
+    {
+        var executor = new AchievementProjectionTestExecutor();
+        await using var session = new GameSession(8, executor);
+        var owner = session.Id;
+        var stats = new LocalCharacterStats(new Dictionary<string, long>
+        {
+            ["hp_max"] = 10000, ["mp_max"] = 8000, ["strength"] = 500, ["vitality"] = 500,
+            ["intelligence"] = 500, ["spirit"] = 500, ["fire_resistance"] = 10, ["water_resistance"] = 10,
+            ["dark_resistance"] = 10, ["light_resistance"] = 10, ["inventory_limit"] = 50000,
+            ["hp_regen_speed"] = 10, ["mp_regen_speed"] = 10, ["move_speed"] = 1000,
+            ["attack_speed"] = 1000, ["cast_speed"] = 1000, ["hit_recovery"] = 500,
+            ["jump_power"] = 100, ["weight"] = 1000
+        }.ToImmutableDictionary());
+        var character = new LocalCharacter(1, 0, "剑魂", 0, 89, 1, 1, stats, 1, 0, 100, 100, 0, 0, new('A', 64));
+        var account = new LocalAccountSnapshot("tester", owner, 1, LocalEntryPhase.TownReady, [character], character);
+
+        await session.SubmitAsync(new SetAccountCommand(account), default);
+
+        var frames = new List<WirePacket>();
+        var context = new RouteContext(
+            session,
+            (raw, _) =>
+            {
+                frames.Add(PacketCodec.Decode(raw, TransportKind.Game, PacketDirection.ServerToClient));
+                return ValueTask.CompletedTask;
+            },
+            (_, _) => ValueTask.CompletedTask) { Client110Bridge = true };
+
+        WirePacket Packet(ushort opcode, ushort seq)
+            => PacketCodec.Decode(PacketCodec.EncodeGame(PacketDirection.ClientToServer, 1, opcode, seq, []),
+                TransportKind.Game, PacketDirection.ClientToServer);
+
+        async Task Recover(ushort sequence, bool selectorOnly = false)
+        {
+            var current = session.Snapshot.Get<LocalAccountSnapshot>()!;
+            var recovery = new LocalTownRecovery(owner, current.Epoch, current.Selected!.Id, Guid.NewGuid())
+                { SelectorOnly = selectorOnly };
+            await session.SubmitAsync(new SetAccountCommand(current, recovery));
+            frames.Clear();
+            await Client110DungeonModule.EnsureTownRecoveryConfirmedAsync(context, sequence, null, default);
+        }
+
+        // 未启用成就的会话不提交成就命令，启用后由首次入城建立基线。
+        await Recover(1);
+        Check.Equal(0, executor.Projections);
+        Check.Equal((ushort)120, frames[^1].Opcode);
+        await Client110AchievementModule.ProjectAsync(Packet(120, 1), context, default);
+        Check.Equal(1, executor.Projections);
+        frames.Clear();
+
+        // C39 普通击杀不刷新成就，升级才发送新进度。
+        var noChange = Client110AchievementModule.AfterTownProgress(
+            new DelegateFrameHandler((_, _, _) => ValueTask.FromResult(new RouteResult("LocalDungeonCombatAccepted"))));
+        await noChange.HandleAsync(Packet(39, 1), context, default);
+        Check.Equal(0, frames.Count(f => f.Opcode == Client110AchievementPackets.NoticeOpcode));
+
+        var leveled = character with { Level = 90, Revision = 2 };
+        var levelUpHandler = Client110AchievementModule.AfterTownProgress(
+            new DelegateFrameHandler(async (_, ctx, ct) =>
+            {
+                await ctx.Session.SubmitAsync(new SetAccountCommand(account with { Characters = [leveled], Selected = leveled }), ct);
+                return new RouteResult("LocalDungeonCombatAccepted");
+            }));
+        await levelUpHandler.HandleAsync(Packet(39, 2), context, default);
+        var notice = frames.Single(f => f.Opcode == Client110AchievementPackets.NoticeOpcode);
+        Check.Equal((ushort)2, notice.Sequence);
+        Check.Bytes(Client110AchievementPackets.Notice([new(1, 1, 0), new(101, 1, 0)], [new(101003, 1, 90)]), notice.Body);
+
+        // C46 已提交结算但等级不变时刷新一次，重复结算不刷新。
+        var cleared = leveled with { Revision = 3 };
+        var clearHandler = Client110AchievementModule.AfterTownProgress(
+            new DelegateFrameHandler(async (_, ctx, ct) =>
+            {
+                await ctx.Session.SubmitAsync(new SetAccountCommand(account with { Characters = [cleared], Selected = cleared }), ct);
+                return new RouteResult("LocalDungeonSettlementCompleted");
+            }));
+        await clearHandler.HandleAsync(Packet(46, 3), context, default);
+        await clearHandler.HandleAsync(Packet(46, 4), context, default);
+        Check.Equal(2, frames.Count(f => f.Opcode == Client110AchievementPackets.NoticeOpcode));
+        Check.Equal((ushort)3, frames[^1].Sequence);
+
+        await Recover(5, selectorOnly: true);
+        Check.Equal((ushort)120, frames.Single().Opcode);
+        await Recover(6);
+        Check.Equal((ushort)120, frames[^2].Opcode);
+        Check.Equal(Client110AchievementPackets.NoticeOpcode, frames[^1].Opcode);
+        Check.Equal((ushort)6, frames[^1].Sequence);
+        await Client110DungeonModule.EnsureTownRecoveryConfirmedAsync(context, 7, null, default);
+        Check.Equal(1, frames.Count(f => f.Opcode == Client110AchievementPackets.NoticeOpcode));
+        Check.Equal(4, executor.Projections);
+
+        executor.Failure = new NotSupportedException("Projection failed");
+        await Check.ThrowsAsync<NotSupportedException>(() => Recover(8));
+        executor.Failure = new OperationCanceledException();
+        await Check.ThrowsAsync<OperationCanceledException>(() => Recover(9));
+        executor.Failure = null;
+        await Recover(10);
+        Check.Equal((ushort)10, frames.Single(f => f.Opcode == Client110AchievementPackets.NoticeOpcode).Sequence);
     }
 }
