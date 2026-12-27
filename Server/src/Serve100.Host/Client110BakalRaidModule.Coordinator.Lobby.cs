@@ -1560,6 +1560,7 @@ public static partial class Client110BakalRaidModule
         public async ValueTask<RouteResult> HandleLeaveAsync(WirePacket packet, RouteContext context, CancellationToken token)
         {
             ushort requestedUid = Client110BakalRaidPackets.ReadLeave(packet.Body);
+            LocalCommerceOwnerScope? flipOwner = null;
             uint removedRaidId = 0;
             uint departedCompletionRaidId = 0;
             ushort leftPartyWireId = 0;
@@ -1588,6 +1589,15 @@ public static partial class Client110BakalRaidModule
                 {
                     wasRunning = raid.StateRaw is RaidStatePreparing or RaidStateRunning or RaidStateCleared or RaidStateStandbyVote;
                     var leaver = raid.FindMember(context.Session.Id);
+                    // A voluntary departure ends only this member's card presentation.
+                    // Keep the issued reward even when the camp return is still pending.
+                    if (raid.StateRaw == RaidStateCleared && leaver is not null &&
+                        _pendingFlipRewardPresentations.FirstOrDefault(entry => entry.Value.Raid == raid
+                            && entry.Value.Owner == (leaver.Account, leaver.CharacterId)).Key is { } flipKey)
+                    {
+                        _pendingFlipRewardPresentations.Remove(flipKey);
+                        flipOwner = RaidMemberOwner(context, leaver);
+                    }
                     byte oldParty = leaver?.PartyIndex ?? 0;
                     leftPartyWireId = wasRunning && oldParty is >= 1 and <= 3
                         ? raid.Parties[oldParty - 1].WirePartyId
@@ -1674,6 +1684,9 @@ public static partial class Client110BakalRaidModule
                 await ReturnActiveDungeonIfAnyAsync(context, packet.Sequence, token);
                 await SendNoticeAsync(context, Client110BakalRaidPackets.ForceCleanupNoticeOpcode, packet.Sequence, Client110BakalRaidPackets.ForceCleanupN2353(), token);
                 await TeleportToCampAsync(context, targetArea: 1, packet.Sequence, token);
+                if (flipOwner is not null && context.Session.Snapshot is { Active: true } current
+                    && flipOwner.Matches(current.Get<LocalAccountSnapshot>(), current.Get<LocalChannelState>()))
+                    await FlushFlipIfReadyAsync(context, packet.Sequence, token);
             }
 
             if (disbanded)

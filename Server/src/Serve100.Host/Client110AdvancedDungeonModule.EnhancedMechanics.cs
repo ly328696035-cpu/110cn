@@ -177,29 +177,44 @@ public static partial class Client110AdvancedDungeonModule
         if (store is null)
             return;
         var now = runtime.Clock();
-        long currentWeek = Client110AdvancedDungeonWeeklyRules.CurrentWeek(now);
-        bool forestEntry = !isRewardClear && dungeonId is UnknownForestNormalDungeonId or UnknownForestEvilDungeonId;
-        var visited = new HashSet<(string Account, ushort CharId)>();
+        await RecordWeeklyUsageAsync(scope, store, dungeonId, isRewardClear, now, null, token);
+        await RefreshWeeklyUsageAsync(scope, senderContext, sequence, store, now, token);
+    }
 
+    private static async ValueTask RecordWeeklyUsageAsync(MeisterScope scope, IClient110AdvancedDungeonStore store,
+        uint dungeonId, bool isRewardClear, DateTimeOffset now, Guid? cardRun, CancellationToken token)
+    {
+        bool forestEntry = !isRewardClear && dungeonId is UnknownForestNormalDungeonId or UnknownForestEvilDungeonId;
+        if (!isRewardClear && !forestEntry) return; // Paid admissions record usage with their cost.
+        long week = Client110AdvancedDungeonWeeklyRules.CurrentWeek(now);
+        var visited = new HashSet<(string Account, ushort CharId)>();
         foreach (var member in scope.OnlineMembers)
         {
             var session = member.Peer.Session;
-            var acc = session.Snapshot.Get<LocalAccountSnapshot>();
-            if (acc is not { Selected: { } selected } || selected.Id != member.CharId
-                || string.IsNullOrWhiteSpace(acc.Account) || !visited.Add((acc.Account, selected.Id)))
+            var snapshot = session.Snapshot;
+            if (snapshot.Get<LocalAccountSnapshot>() is not { Selected: { } selected } acc || selected.Id != member.CharId
+                || !LocalEntryRules.Owns(acc, session.Id) || !visited.Add((acc.Account, selected.Id)))
+                continue;
+            if (cardRun is { } runId && (snapshot.Get<LocalDungeonState>() is not { } run || run.RunId != runId
+                || run.Definition?.Id != dungeonId || run.Owner != acc.OwnerGuid || run.Epoch != acc.Epoch || run.CharacterId != selected.Id))
                 continue;
 
-            // Paid solo and party admissions already committed usage. Unknown Forest has no admission charge.
-            if (isRewardClear || forestEntry)
-            {
-                await store.MutateWeeklyAsync(
-                    acc.Account,
-                    prev => isRewardClear
-                        ? Client110AdvancedDungeonWeeklyRules.RecordClearReward(prev, currentWeek, selected.Id, dungeonId)
-                        : Client110AdvancedDungeonWeeklyRules.RecordEntry(prev, currentWeek, selected.Id, dungeonId),
-                    token);
-            }
+            await store.MutateWeeklyAsync(acc.Account,
+                prev => cardRun is { } id
+                    ? Client110AdvancedDungeonWeeklyRules.RecordCardClear(prev, week, selected.Id, dungeonId, id)
+                    : isRewardClear
+                        ? Client110AdvancedDungeonWeeklyRules.RecordClearReward(prev, week, selected.Id, dungeonId)
+                        : Client110AdvancedDungeonWeeklyRules.RecordEntry(prev, week, selected.Id, dungeonId), token);
+        }
+    }
 
+    private static async ValueTask RefreshWeeklyUsageAsync(MeisterScope scope, RouteContext senderContext,
+        ushort sequence, IClient110AdvancedDungeonStore store, DateTimeOffset now, CancellationToken token)
+    {
+        foreach (var member in scope.OnlineMembers)
+        {
+            var session = member.Peer.Session;
+            if (session.Snapshot.Get<LocalAccountSnapshot>()?.Selected?.Id != member.CharId) continue;
             ushort memberSeq = session == senderContext.Session ? sequence : (ushort)0;
             try
             {
@@ -600,139 +615,74 @@ public static partial class Client110AdvancedDungeonModule
     }
 
     // -------------------------------------------------------------------------
-    // 6. 白云溪谷 / 毁坏的寂静城 / 索利达里斯 通关瞬间处理（state=5, subState=1 + 即时发奖）
+    // 6. 三个原生翻牌副本只在此登记周次数，物品由 N35 / C71 发放。
     // -------------------------------------------------------------------------
 
     private static async ValueTask HandleSimpleSemiRaidInDungeonProgressAsync(
-        LocalDungeonState afterRun,
-        MeisterScope scope,
-        RouteContext context,
-        ushort sequence,
-        RuntimeState runtime,
-        uint now,
-        CancellationToken token)
+        LocalDungeonState afterRun, MeisterScope scope, RouteContext context, ushort sequence,
+        RuntimeState runtime, uint now, CancellationToken token)
     {
-        uint dungeonId = afterRun.Definition?.Id ?? 0u;
+        if (afterRun.Definition is not { } definition || (!afterRun.DungeonCleared && definition.Id != SolidarisDungeonId))
+            return;
         var state = scope.State;
-
-        if (dungeonId == DcodDungeonId && afterRun.DungeonCleared)
+        int difficulty = Math.Clamp((int)definition.Difficulty, 0, 2);
+        if (afterRun.DungeonCleared)
         {
-            bool shouldReward = false;
-            int diff;
-            uint clearSeq;
-            byte[]? clearNotice = null;
-            HashSet<uint> enhancedMembers;
+            DateTimeOffset completedAt;
             lock (state.SyncRoot)
             {
-                state.DcodDifficulty = Math.Clamp((int)(afterRun.Definition?.Difficulty ?? 0), 0, 2);
-                diff = state.DcodDifficulty;
-                if (!state.DcodRewardGranted)
+                if (state.CardClear is { } previous && previous.Run == afterRun.RunId)
                 {
-                    state.DcodRewardGranted = true;
-                    state.DcodClearCounter++;
-                    shouldReward = true;
+                    if (previous.Confirmed) return;
+                    completedAt = previous.At;
                 }
-                clearSeq = state.DcodClearCounter;
-                enhancedMembers = [..state.DcodEnhancedMembers];
-                if (state.DcodState != SemiRaidEndState || state.Active == ActiveKind.Dcod)
+                else
                 {
-                    state.DcodState = SemiRaidEndState;
-                    state.Active = ActiveKind.None;
-                    clearNotice = Client110AdvancedDungeonPackets.N2192DcodInfo(
-                        SemiRaidEndState, SemiRaidClearSubState, 0, 0, 0, 0, state.DcodAttributes);
+                    completedAt = runtime.Clock();
+                    state.CardClear = (afterRun.RunId, completedAt, false);
                 }
             }
 
-            if (clearNotice is not null)
-            {
-                await BroadcastNoticesAsync(scope, context, sequence,
-                    [(Client110AdvancedDungeonPackets.DcodInfoNoticeOpcode, clearNotice)], token);
-            }
-            if (shouldReward)
-            {
-                await DeliverSimpleAdvancedClearRewardsAsync(
-                    scope, context, sequence, runtime, now,
-                    dungeonId: DcodDungeonId,
-                    contentKey: "dcod",
-                    sender: "毁坏的寂静城",
-                    subject: "毁坏的寂静城通关奖励",
-                    body: $"恭喜通关毁坏的寂静城（{DifficultyLabel(diff)}），请查收通关奖励。",
-                    optionRuleContent: "noblesse",
-                    difficulty: diff,
-                    clearSeq: clearSeq,
-                    buildMemberItems: (cid, seed) => BuildDcodClearRewards(diff, enhancedMembers.Contains(cid), seed, runtime.EquipmentPool),
-                    token);
-            }
-            return;
+            // Preserve the original week across a partial party write or lost reply.
+            // Each character's weekly record de-duplicates that run before the end notice.
+            if (runtime.AdvancedStore is { } store)
+                await RecordWeeklyUsageAsync(scope, store, definition.Id, true, completedAt, afterRun.RunId, token);
         }
 
-        if (dungeonId == WhiteCloudValleyDungeonId && afterRun.DungeonCleared)
+        ushort opcode;
+        byte[]? notice = null;
+        lock (state.SyncRoot)
         {
-            bool shouldReward = false;
-            int diff;
-            uint clearSeq;
-            bool missionDone;
-            byte[]? clearNotice = null;
-            lock (state.SyncRoot)
+            if (afterRun.DungeonCleared)
             {
-                state.WcvDifficulty = (sbyte)Math.Clamp((int)(afterRun.Definition?.Difficulty ?? 0), 0, 2);
-                diff = state.WcvDifficulty;
-                missionDone = state.WcvMissionCompleted;
-                if (!state.WcvRewardGranted)
-                {
-                    state.WcvRewardGranted = true;
-                    state.WcvClearCounter++;
-                    shouldReward = true;
-                }
-                clearSeq = state.WcvClearCounter;
-                // DNF.exe 0x5984471 + 0x18493d0 + 0xe021d0 实证：
-                // state=3 会触发 0x4602f40 退图锁且 state∈{1,2,3,4,6} 均使 UI 0xa0 F10/F12 全灰；
-                // 必须下发 state=5, subState=1（跳过退图锁、执行 0x45e9fc0(1) 清理并立刻解锁 F12 返回城镇）。
-                if (state.WcvState != SemiRaidEndState || state.Active == ActiveKind.WhiteCloudValley)
-                {
-                    state.WcvState = SemiRaidEndState;
-                    state.Active = ActiveKind.None;
-                    clearNotice = Client110AdvancedDungeonPackets.N2422WhiteCloudValleyInfo(
-                        SemiRaidEndState, SemiRaidClearSubState, 0, 0, state.WcvProgressScore, 0, 0,
-                        progressGauge: state.WcvProgressScore, difficulty: state.WcvDifficulty);
-                }
+                if (state.CardClear is not { Confirmed: false } pending || pending.Run != afterRun.RunId) return;
+                state.CardClear = (pending.Run, pending.At, true);
+                state.Active = ActiveKind.None;
             }
-
-            if (clearNotice is not null)
+            // state=5, subState=1 clears the client exit lock and enables F12.
+            if (definition.Id == DcodDungeonId)
             {
-                await BroadcastNoticesAsync(scope, context, sequence,
-                    [(Client110AdvancedDungeonPackets.WhiteCloudValleyInfoNoticeOpcode, clearNotice)], token);
+                state.DcodDifficulty = difficulty;
+                state.DcodState = SemiRaidEndState;
+                opcode = Client110AdvancedDungeonPackets.DcodInfoNoticeOpcode;
+                notice = Client110AdvancedDungeonPackets.N2192DcodInfo(
+                    SemiRaidEndState, SemiRaidClearSubState, 0, 0, 0, 0, state.DcodAttributes);
             }
-            if (shouldReward)
+            else if (definition.Id == WhiteCloudValleyDungeonId)
             {
-                await DeliverSimpleAdvancedClearRewardsAsync(
-                    scope, context, sequence, runtime, now,
-                    dungeonId: WhiteCloudValleyDungeonId,
-                    contentKey: "wcv",
-                    sender: "白云溪谷",
-                    subject: "白云溪谷通关奖励",
-                    body: $"恭喜通关白云溪谷（{DifficultyLabel(diff)}），请查收专属通关奖励。",
-                    optionRuleContent: "seon",
-                    difficulty: diff,
-                    clearSeq: clearSeq,
-                    buildMemberItems: (_, seed) => BuildWcvOrSolidarisClearRewards(isSolidaris: false, diff, missionDone, seed),
-                    token);
+                state.WcvDifficulty = (sbyte)difficulty;
+                state.WcvState = SemiRaidEndState;
+                opcode = Client110AdvancedDungeonPackets.WhiteCloudValleyInfoNoticeOpcode;
+                notice = Client110AdvancedDungeonPackets.N2422WhiteCloudValleyInfo(
+                    SemiRaidEndState, SemiRaidClearSubState, 0, 0, state.WcvProgressScore, 0, 0,
+                    progressGauge: state.WcvProgressScore, difficulty: state.WcvDifficulty);
             }
-            return;
-        }
-
-        if (dungeonId == SolidarisDungeonId)
-        {
-            bool shouldReward = false;
-            int diff;
-            uint clearSeq;
-            byte[]? liveNotice = null;
-            lock (state.SyncRoot)
+            else
             {
-                state.SolidarisDifficulty = Math.Clamp((int)(afterRun.Definition?.Difficulty ?? 0), 0, 2);
-                diff = state.SolidarisDifficulty;
+                opcode = Client110AdvancedDungeonPackets.SolidarisInfoNoticeOpcode;
+                state.SolidarisDifficulty = difficulty;
                 if (state.SolidarisNodes.Count == 0)
-                    state.SolidarisNodes.AddRange(BuildSolidarisInitialNodes(diff));
+                    state.SolidarisNodes.AddRange(BuildSolidarisInitialNodes(difficulty));
 
                 bool changed = false;
                 if (afterRun.Room is { } room)
@@ -756,48 +706,17 @@ public static partial class Client110AdvancedDungeonModule
                 {
                     changed |= MarkSolidarisNodeClearedLocked(state, 0, 3);
                     changed |= MarkSolidarisNodeClearedLocked(state, 0, 2);
-                    if (!state.SolidarisRewardGranted)
-                    {
-                        state.SolidarisRewardGranted = true;
-                        state.SolidarisClearCounter++;
-                        shouldReward = true;
-                    }
-                    // 同白云溪谷：通关瞬间推 state=5, subState=1，绕过 state=3 退图锁并立刻解锁 UI 0xa0 F12 返回城镇。
-                    if (state.SolidarisState != SemiRaidEndState || state.Active == ActiveKind.Solidaris)
-                    {
-                        state.SolidarisState = SemiRaidEndState;
-                        state.Active = ActiveKind.None;
-                        liveNotice = BuildSolidarisInfoLocked(state, stateOverride: SemiRaidEndState, now, subStateOverride: SemiRaidClearSubState);
-                    }
+                    state.SolidarisState = SemiRaidEndState;
+                    notice = BuildSolidarisInfoLocked(state, stateOverride: SemiRaidEndState, now, subStateOverride: SemiRaidClearSubState);
                 }
                 else if (changed && state.SolidarisState == 2)
-                {
-                    liveNotice = BuildSolidarisInfoLocked(state, stateOverride: 2, now);
-                }
-                clearSeq = state.SolidarisClearCounter;
-            }
-
-            if (liveNotice is not null)
-            {
-                await BroadcastNoticesAsync(scope, context, sequence,
-                    [(Client110AdvancedDungeonPackets.SolidarisInfoNoticeOpcode, liveNotice)], token);
-            }
-            if (shouldReward)
-            {
-                await DeliverSimpleAdvancedClearRewardsAsync(
-                    scope, context, sequence, runtime, now,
-                    dungeonId: SolidarisDungeonId,
-                    contentKey: "solidaris",
-                    sender: "索利达里斯",
-                    subject: "索利达里斯通关奖励",
-                    body: $"恭喜通关索利达里斯（{DifficultyLabel(diff)}），请查收专属通关奖励。",
-                    optionRuleContent: "seon",
-                    difficulty: diff,
-                    clearSeq: clearSeq,
-                    buildMemberItems: (_, seed) => BuildWcvOrSolidarisClearRewards(isSolidaris: true, diff, bonusMissionCompleted: false, seed),
-                    token);
+                    notice = BuildSolidarisInfoLocked(state, stateOverride: 2, now);
             }
         }
+        if (notice is not null)
+            await BroadcastNoticesAsync(scope, context, sequence, [(opcode, notice)], token);
+        if (afterRun.DungeonCleared && runtime.AdvancedStore is { } weekly)
+            await RefreshWeeklyUsageAsync(scope, context, sequence, weekly, runtime.Clock(), token);
     }
 
     private static async ValueTask DeliverSimpleAdvancedClearRewardsAsync(

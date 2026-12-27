@@ -12,6 +12,16 @@ internal static class Client110AdvancedDungeonNaturalFlowTests
     {
         yield return ("110CN Meister clear retry after failed grid notification records weekly reward usage exactly once",
             Client110AdvancedAndNoblesseTests.MeisterClearRetryAfterFailedNotice);
+        foreach (uint dungeon in new[] { Client110AdvancedClearCards.DcodDungeonId,
+            Client110AdvancedClearCards.WhiteCloudValleyDungeonId, Client110AdvancedClearCards.SolidarisDungeonId })
+        {
+            yield return ($"110CN advanced clear usage precedes the result notice {dungeon}",
+                () => Client110AdvancedAndNoblesseTests.CheckClearUsage(dungeon, "notice"));
+            yield return ($"110CN advanced clear usage recovers a rejected weekly write {dungeon}",
+                () => Client110AdvancedAndNoblesseTests.CheckClearUsage(dungeon, "before"));
+            yield return ($"110CN advanced clear usage confirms a lost weekly reply {dungeon}",
+                () => Client110AdvancedAndNoblesseTests.CheckClearUsage(dungeon, "after"));
+        }
         string? pvf = Environment.GetEnvironmentVariable("DNF110_PVF_PATH");
         string? profile = Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH");
         if (!string.IsNullOrWhiteSpace(pvf) && !string.IsNullOrWhiteSpace(profile))

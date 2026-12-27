@@ -100,6 +100,12 @@ public static partial class Client110BakalRaidTests
             () => BakalFlipAndAuctionRewardsPersistViaSystemMailAndPush188N97());
         yield return ("110CN Bakal durable flip signs the batch before results and waits for the presentation",
             () => DurableFlip(FlipFault.None));
+        yield return ("110CN Bakal durable flip C657 disbands after clear and delivers once at camp",
+            () => DurableFlip(FlipFault.None, FlipExit.Disband));
+        yield return ("110CN Bakal durable flip C657 releases only the departing member during the presentation",
+            () => DurableFlip(FlipFault.None, FlipExit.Leave));
+        yield return ("110CN Bakal durable flip C657 waits for town readiness after leaving the presentation",
+            () => DurableFlip(FlipFault.None, FlipExit.Returning));
         yield return ("110CN Bakal durable flip rolls back before issue and resumes the same batch",
             () => DurableFlip(FlipFault.BeforeCommit));
         yield return ("110CN Bakal durable flip replays a lost issue reply and recovers on a cold town login",

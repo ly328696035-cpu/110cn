@@ -7,14 +7,24 @@ namespace Serve100.Tests;
 
 public static partial class Client110AdvancedAndNoblesseTests
 {
-    internal static async Task MeisterClearRetryAfterFailedNotice()
+    internal static Task MeisterClearRetryAfterFailedNotice()
+        => CheckClearUsage(Client110AdvancedDungeonModule.MeisterPhase2DungeonId, "grid");
+
+    internal static async Task CheckClearUsage(uint dungeon, string fault)
     {
+        ushort notice = dungeon switch
+        {
+            Client110AdvancedDungeonModule.DcodDungeonId => Client110AdvancedDungeonPackets.DcodInfoNoticeOpcode,
+            Client110AdvancedDungeonModule.WhiteCloudValleyDungeonId => Client110AdvancedDungeonPackets.WhiteCloudValleyInfoNoticeOpcode,
+            Client110AdvancedDungeonModule.SolidarisDungeonId => Client110AdvancedDungeonPackets.SolidarisInfoNoticeOpcode,
+            _ => Client110AdvancedDungeonPackets.MeisterClearedGridsNoticeOpcode
+        };
         await using var session = new GameSession(64, new SeedExecutor());
         var hero = MakeTestCharacter(110, 140, 2);
         var account = new LocalAccountSnapshot(LocalAccountSnapshot.LocalAccount, session.Id, 1,
             LocalEntryPhase.TownReady, [hero], hero);
         var room = new LocalDungeonRoom(0, 0, 400004388, [new(407003879, 110, 3)]);
-        var definition = new LocalDungeonDefinition(Client110AdvancedDungeonModule.MeisterPhase2DungeonId, 110, 0, 0, 0, room)
+        var definition = new LocalDungeonDefinition(dungeon, 110, 0, 0, 0, room)
         { Rooms = [room], ResourceHash = SampleHash };
         // This test starts at the already committed clear and exercises its projection failure/retry boundary.
         var run = new LocalDungeonState(session.Id, 1, hero.Id, LocalDungeonPhase.Ready, 323, [definition.Id], definition)
@@ -25,20 +35,17 @@ public static partial class Client110AdvancedAndNoblesseTests
         await session.SubmitAsync(new SeedStateCommand(account,
             new LocalAssetsSnapshot(session.Id, 1, hero.Id, hero.Revision, []), run));
 
-        bool failGridNotice = true;
+        int results = 0;
         var context = new RouteContext(session, (raw, _) =>
         {
             var packet = PacketCodec.Decode(raw, TransportKind.Game, PacketDirection.ServerToClient);
-            if (failGridNotice && packet is { Class: 0, Opcode: Client110AdvancedDungeonPackets.MeisterClearedGridsNoticeOpcode })
-            {
-                failGridNotice = false;
-                throw new IOException("Injected grid notification send failure");
-            }
+            if (packet.Class == 0 && packet.Opcode == notice && ++results == 1 && fault is "notice" or "grid")
+                throw new IOException("Injected notification failure");
             return ValueTask.CompletedTask;
         }, (_, _) => ValueTask.CompletedTask) { ChannelId = 1, Client110Bridge = true };
         var inner = new DelegateHandler((_, _) => ValueTask.FromResult(new RouteResult("LocalDungeonCombatReplay")));
         var now = new DateTimeOffset(2026, 12, 5, 0, 0, 0, TimeSpan.Zero);
-        var weeklyStore = new InMemoryClient110AdvancedDungeonStore();
+        var weeklyStore = new BoardProbe.BoardStore { WeeklyFault = fault };
         long week = Client110AdvancedDungeonWeeklyRules.CurrentWeek(now);
         async Task<byte> ReadRewardUsageAsync() => Client110AdvancedDungeonWeeklyRules.ReadUsage(
             await weeklyStore.ReadWeeklyAsync(account.Account, default),
@@ -52,16 +59,58 @@ public static partial class Client110AdvancedAndNoblesseTests
         var request = new WirePacket(TransportKind.Game, PacketDirection.ClientToServer, 1, 39, 1, false, [], []);
         bool failed = false;
         try { await handler.HandleAsync(request, context, default); }
-        catch (IOException error) when (error.Message == "Injected grid notification send failure") { failed = true; }
-        Check.True(failed, "Fixture must reach the injected notification failure");
-        Check.Equal((byte)0, await ReadRewardUsageAsync());
+        catch (IOException error) when (error.Message is "Injected notification failure" or "Weekly write refused" or "Weekly reply lost")
+        { failed = true; }
+        Check.True(failed, $"Fixture must reach the injected {fault} failure");
+        Check.Equal((byte)(fault is "notice" or "after" ? 1 : 0), await ReadRewardUsageAsync());
+        if (fault is "before" or "after") Check.Equal(0, results);
 
         await handler.HandleAsync(request with { Sequence = 2 }, context, default);
         Check.Equal((byte)1, await ReadRewardUsageAsync());
         await handler.HandleAsync(request with { Sequence = 3 }, context, default);
         Check.Equal((byte)1, await ReadRewardUsageAsync());
+        Check.Equal(1, results);
         Check.True(session.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay.Mailbox.Mails.IsEmpty,
             "The native reward card owns item delivery");
+    }
+
+    private static async Task PartyClearAcrossReset(LocalPartyWorld world, RouteContext lead, RouteContext mate)
+    {
+        const uint dungeon = Client110AdvancedDungeonModule.WhiteCloudValleyDungeonId;
+        var now = new DateTimeOffset(2026, 12, 30, 21, 59, 59, TimeSpan.Zero);
+        long week = Client110AdvancedDungeonWeeklyRules.CurrentWeek(now);
+        var room = new LocalDungeonRoom(3, 1, 100008810, []);
+        var def = new LocalDungeonDefinition(dungeon, 110, 0, 3, 1, room) { Rooms = [room], ResourceHash = SampleHash };
+        var runId = Guid.NewGuid();
+        var store = new BoardProbe.BoardStore { WeeklyFault = "before", WeeklyFaultAccount = "cloud:302" };
+        var inner = new DelegateHandler((_, _) => ValueTask.FromResult(new RouteResult("LocalDungeonCombatReplay")));
+        var key = new RouteKey(TransportKind.Game, PacketDirection.ClientToServer, 1, 39);
+        var handler = Client110AdvancedDungeonModule.Routes([new(key, inner)],
+            parties: world, advancedStore: store, clock: () => now).Single(row => row.Key == key).Value;
+        foreach (var peer in new[] { lead, mate })
+        {
+            var session = peer.Session;
+            var account = session.Snapshot.Get<LocalAccountSnapshot>()!;
+            var run = new LocalDungeonState(session.Id, account.Epoch, account.Selected!.Id,
+                LocalDungeonPhase.Ready, 356, [dungeon], def) { RunId = runId, Room = room, DungeonCleared = true };
+            await session.SubmitAsync(new SeedStateCommand(run));
+        }
+        var request = new WirePacket(TransportKind.Game, PacketDirection.ClientToServer, 1, 39, 1, false, [], []);
+        await Check.ThrowsAsync<IOException>(async () => { await handler.HandleAsync(request, lead, default); });
+        async Task<byte> Count(ushort actor, long period) => Client110AdvancedDungeonWeeklyRules.ReadUsage(
+            await store.ReadWeeklyAsync($"cloud:{actor}", default), period, actor, dungeon).RewardUsed;
+        Check.Equal((byte)1, await Count(301, week));
+        Check.Equal((byte)0, await Count(302, week));
+        now = now.AddSeconds(1);
+        long next = Client110AdvancedDungeonWeeklyRules.CurrentWeek(now);
+        Check.True(next != week);
+        await handler.HandleAsync(request with { Sequence = 2 }, mate, default);
+        await handler.HandleAsync(request with { Sequence = 3 }, lead, default);
+        foreach (ushort actor in new ushort[] { 301, 302 })
+        {
+            Check.Equal((byte)1, await Count(actor, week));
+            Check.Equal((byte)0, await Count(actor, next));
+        }
     }
 
     internal static async Task AdvancedClearCardSkipAndAutoFreeCardEmitN261()

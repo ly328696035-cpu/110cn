@@ -135,6 +135,7 @@ internal sealed partial class MySqlStateStore : IClient110AdvancedDungeonStore
         CancellationToken token)
     {
         MySqlWriteTransaction? write = null;
+        bool committing = false;
         try
         {
             write = await _lease.BeginWriteAsync(token, IsolationLevel.RepeatableRead);
@@ -145,7 +146,7 @@ internal sealed partial class MySqlStateStore : IClient110AdvancedDungeonStore
             var next = mutate(previous);
             if (!ReferenceEquals(next, previous))
                 await SaveReturnValueAsync(write, NoblesseKey(account), next, token);
-            write.Commit();
+            write.Commit(() => committing = true);
             write.Dispose();
             write = null;
             return next;
@@ -153,7 +154,8 @@ internal sealed partial class MySqlStateStore : IClient110AdvancedDungeonStore
         catch (Exception error)
         {
             DisposeFailedLocalWrite(write, error);
-            if (error is MySqlException)
+            // Only a failure before COMMIT is a confirmed rejection. Preserve a lost reply verbatim.
+            if (!committing && error is MySqlException or IOException)
                 throw new LocalEntryPersistenceException("Client110NoblesseWrite", error);
             throw;
         }

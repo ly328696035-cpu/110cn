@@ -10,6 +10,7 @@ namespace Serve100.Tests;
 public static partial class Client110BakalRaidTests
 {
     private enum FlipFault { None, BeforeCommit, LostReply, LostReplyThenRestart }
+    private enum FlipExit { Disconnect, Disband, Leave, Returning }
 
     // This store survives the coordinator and the session. The actual inventory,
     // overflow and quest changes are planned by the production commerce executor.
@@ -73,13 +74,14 @@ public static partial class Client110BakalRaidTests
             => new(id, LocalItemKind.Stackable, 121, 176, ushort.MaxValue, 1000, 0, 1, ushort.MaxValue, SampleHash);
     }
 
-    private static async Task DurableFlip(FlipFault fault)
+    private static async Task DurableFlip(FlipFault fault, FlipExit exit = FlipExit.Disconnect)
     {
         var store = new FlipStore(fault);
         var templates = new FlipTemplates();
         var clock = new ManualTimeProvider(DateTimeOffset.UtcNow);
         var options = new Client110BakalRaidOptions(StrictGates: false, ItemTemplates: templates, Clock: clock,
-            EnableInvaderWaveTimer: false, EnableAuctionTimer: false, EventDrivenEndingEnabled: true, ReconnectHoldSeconds: 0);
+            EnableInvaderWaveTimer: false, EnableAuctionTimer: false, EventDrivenEndingEnabled: true,
+            ReconnectHoldSeconds: exit == FlipExit.Disconnect ? 0u : 300u);
         var coordinator = new Coordinator(options, pendingMail: store);
         var announced = new List<(ushort Opcode, int Issued)>();
         void Observe(WirePacket frame)
@@ -130,7 +132,13 @@ public static partial class Client110BakalRaidTests
             member.ClearedDungeonCount = clears;
             raid.DisconnectedSlots.Add((member.Account, id), new(member, now.ToUnixTimeSeconds() + delta));
         }
-        Held(1002, 0, 2, 300); // eligible disconnected member
+        if (exit is FlipExit.Leave or FlipExit.Returning)
+        {
+            var remaining = RosterMember(1002, 2, 0);
+            remaining.ClearedDungeonCount = 2;
+            raid.Members.Add(remaining);
+        }
+        else Held(1002, 0, 2, 300); // eligible disconnected member
         Held(1003, 1, 1, 300); // insufficient clears
         Held(1004, 2, 2, -1);  // hold expired
         player.ClearOutbound();
@@ -169,7 +177,37 @@ public static partial class Client110BakalRaidTests
         Check.True(store.Account.Selected!.Gameplay.Quests.Active[21390].Remaining is [1]);
         Check.True(!LocalItemRules.All(store.CurrentAssets).Any());
 
-        if (fault == FlipFault.None)
+        if (exit != FlipExit.Disconnect)
+        {
+            var session = player.Context.Session;
+            if (exit == FlipExit.Returning)
+            {
+                await session.SubmitAsync(new SeedStateCommand(
+                    new LocalTownRecovery(session.Id, store.Account.Epoch, leader.CharacterId, Guid.NewGuid())));
+                Check.True(!Client110PendingMail.Ready(session.Snapshot, session.Id));
+            }
+            var frames = await player.SendAsync(657, [0, 0], 7);
+            Check.True(coordinator.TryGetRaidId(session.Id) is null);
+            int camp = frames.FindIndex(frame => frame.Class == 0 && frame.Opcode == LocalEntryPackets.TownOpcode);
+            Check.True(camp >= 0);
+            if (exit != FlipExit.Disband)
+                Check.True(raid.CardCompletion is not null && raid.Auction is null);
+            if (exit == FlipExit.Returning)
+            {
+                Check.Equal(0, store.Deliveries);
+                Check.True(frames.All(frame => frame.Class != 0 || frame.Opcode != 14));
+                await session.SubmitAsync(new SeedStateCommand(LocalTownRecovery.Empty));
+                frames = await player.SendAsync(120, [], 8);
+            }
+            else
+                Check.True(frames.FindIndex(frame => frame.Class == 0 && frame.Opcode == 14) > camp,
+                    "Leaving the completed raid should deliver the earned flip after the camp return");
+            Check.Equal(1, store.Deliveries);
+            Check.Equal(1, frames.Count(frame => frame.Class == 0 && frame.Opcode == 14));
+            foreach (var replay in new[] { await player.SendAsync(657, [0, 0], 9), await player.SendAsync(120, [], 10) })
+                Check.True(replay.All(frame => frame.Class != 0 || frame.Opcode != 14));
+        }
+        else if (fault == FlipFault.None)
         {
             await coordinator.ClosedAsync(player.Context.Session, [], default);
             await player.Context.Session.SubmitAsync(new SeedStateCommand(

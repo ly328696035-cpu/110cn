@@ -115,21 +115,38 @@ public static partial class Client110BakalRaidModule
             if (rewardOwners.Count == 0)
                 return;
 
-            var recipients = (reference.OnlinePeers?.Invoke() ?? [])
-                .Prepend(reference)
-                .Where(peer => peer.Session.Snapshot is { Active: true } snapshot
-                    && snapshot.Get<LocalAccountSnapshot>() is { Selected: { } character } account
-                    && rewardOwners.Contains((account.Account, character.Id))
-                    && (_rewardGranter is not null || IsTownReadyForMail(peer)))
-                .DistinctBy(peer => peer.Session.Id);
+            var recipients = ReadyRewardRecipients(reference, rewardOwners, []);
             await Task.WhenAll(recipients.Select(async peer =>
             {
                 using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(2));
-                if (PendingMail is not null)
-                    await FlushPersistedMailAsync(peer, 0, deadline.Token);
-                else
-                    await FlushQueuedRewardsIfReadyAsync(peer, 0, deadline.Token);
+                await FlushFlipIfReadyAsync(peer, 0, deadline.Token);
             }));
+        }
+
+        private ValueTask FlushFlipIfReadyAsync(RouteContext peer, ushort sequence, CancellationToken token)
+            => PendingMail is not null ? FlushPersistedMailAsync(peer, sequence, token)
+                : FlushQueuedRewardsIfReadyAsync(peer, sequence, token);
+
+        // A held member may already be back in town on a new connection. Match
+        // frozen reward owners independently of the raid's notification roster.
+        private IEnumerable<RouteContext> ReadyRewardRecipients(RouteContext reference,
+            HashSet<(string Account, ushort CharacterId)> remaining, BakalMemberRecord[] members)
+        {
+            bool Take(RouteContext peer) => peer.Session.Snapshot is { Active: true } snapshot
+                && snapshot.Get<LocalAccountSnapshot>() is { Selected: { } character } account
+                && LocalEntryRules.Owns(account, peer.Session.Id)
+                && (_rewardGranter is not null || IsTownReadyForMail(peer))
+                && remaining.Remove((account.Account, character.Id));
+
+            if (Take(reference)) yield return reference;
+            if (reference.FindOnlinePeer is not null)
+                foreach (var member in members)
+                    if (remaining.Contains((member.Account, member.CharacterId))
+                        && reference.OnlinePeer(member.SessionId) is { } peer && Take(peer))
+                        yield return peer;
+            if (remaining.Count == 0 || reference.OnlinePeers is null) yield break;
+            foreach (var peer in reference.OnlinePeers())
+                if (Take(peer)) yield return peer;
         }
 
         private async ValueTask<HashSet<(string Account, ushort CharacterId)>> TryOpenAuctionAfterCardsCoreAsync(
@@ -722,15 +739,13 @@ public static partial class Client110BakalRaidModule
 
             if (won)
             {
-                var mailTasks = new List<Task>(members.Length);
-                foreach (var member in members)
+                var owners = payout.DividendRecipients.ToHashSet();
+                owners.Add(payout.Buyer);
+                var mailTasks = new List<Task>(owners.Count);
+                foreach (var peer in ReadyRewardRecipients(context, owners, members))
                 {
-                    var peer = ResolveOnlineMemberContext(context, member.SessionId);
-                    if (peer is not null && peer.Session.Snapshot.Active)
-                    {
-                        ushort peerSeq = peer.Session == context.Session ? sequence : (ushort)0;
-                        mailTasks.Add(FlushAuctionRecipientAsync(peer, peerSeq).AsTask());
-                    }
+                    ushort peerSeq = peer.Session == context.Session ? sequence : (ushort)0;
+                    mailTasks.Add(FlushAuctionRecipientAsync(peer, peerSeq).AsTask());
                 }
                 if (mailTasks.Count == 1)
                     await mailTasks[0];

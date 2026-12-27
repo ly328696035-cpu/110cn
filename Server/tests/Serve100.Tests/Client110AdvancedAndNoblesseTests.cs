@@ -28,6 +28,15 @@ public static partial class Client110AdvancedAndNoblesseTests
         yield return ("110CN Noblesse C2004 recognizes legacy timestamped partial deliveries and fences changed assignments", NoblesseLegacyPartial);
         yield return ("110CN Noblesse C2004 legacy complete receipts preserve counted and previous week rewards", NoblesseCompleteReceipts);
         yield return ("110CN Noblesse C2004 reselect preserves only an unsaved victory of the same board", NoblesseUnsavedVictory);
+        foreach (ushort edit in new ushort[] { 1998, 1999, 2000 })
+            yield return ($"110CN Noblesse board save keeps the old position, selection or event on refusal C{edit}",
+                () => NoblesseFailedBoardEdit(edit));
+        yield return ("110CN Noblesse board save rejects a failed first preset before entry", () => NoblesseFailedTeamSave(false));
+        yield return ("110CN Noblesse board save keeps both room members after a failed refresh", () => NoblesseFailedTeamSave(true));
+        yield return ("110CN Noblesse board save refuses a stale team edit after another character wins", NoblesseStaleTeamSave);
+        yield return ("110CN Noblesse board save preserves the paid board after failed abandonment", NoblesseFailedAbandon);
+        yield return ("110CN Noblesse board save rejects room edits without changing the admission difficulty", NoblesseFailedRoomSave);
+        yield return ("110CN Noblesse board save retires the owner after a lost commit reply", NoblesseUncertainRoomSave);
         yield return ("110CN B626 team preset refuses a repeat character under a different member key", () => NoblesseTeamPreset(true));
         yield return ("110CN B626 team preset keeps two account characters", () => NoblesseTeamPreset(false));
         yield return ("110CN B627 character refresh rejects a repeated identity without overwriting the preset", () => NoblesseTeamRefresh(true));
@@ -118,7 +127,9 @@ public static partial class Client110AdvancedAndNoblesseTests
         yield return ("110CN Noblesse Code & Twilight specialized optimization: 35-map clears/scripted kills, squad C1993/N2190/N2191/C2004, 2P Twilight & PVF rewards",
             NoblesseCodeAndTwilightSpecializedOptimizationRegression);
         yield return ("110CN Solidaris/DCOD/WCV 2P party broadcast, mid-run exit reset, Solidaris non-blocking dummy & warp reachability",
-            SolidarisDcodWcvWarpConnectivityAndPartySyncRegression);
+            () => AdvancedPartyFlow(checkUsage: false));
+        yield return ("110CN advanced clear counts each party member once across the weekly reset after a partial write",
+            () => AdvancedPartyFlow(checkUsage: true));
         yield return ("110CN 2026-12-05 advanced dungeon audit: WCV/DCOD/Solidaris state=3 & rewards, shared weekly quota, UnknownForest(ch87), Storm 10334795, Noblesse persistence & sub-char mail",
             AdvancedDungeonAudit20261205EndToEnd);
         yield return ("110CN advanced clear C1426 and AutoFreeCard emit N261([9]/[5]) while keeping ordinary dungeons unchanged",
@@ -3266,7 +3277,7 @@ public static partial class Client110AdvancedAndNoblesseTests
         }
     }
 
-    private static async Task SolidarisDcodWcvWarpConnectivityAndPartySyncRegression()
+    private static async Task AdvancedPartyFlow(bool checkUsage)
     {
         // 1. 2P 组队下验证 毁坏的寂静城 (C2007/N2192)、白云溪谷 (C2129/N2422/N2423)、索利达里斯 (C2131/N2424)
         //    全队状态广播、图内事件广播、未通关中途退图 state=4 复位与 C1735 放弃全队复位。
@@ -3322,6 +3333,11 @@ public static partial class Client110AdvancedAndNoblesseTests
             throw new InvalidOperationException("advanced party create failed");
         if (!(await world.InviteAsync(leadId, mateId, 0)).Accepted || !(await world.AnswerAsync(mateId, 301, true)).Accepted)
             throw new InvalidOperationException("2P join failed");
+        if (checkUsage)
+        {
+            await PartyClearAcrossReset(world, leadCtx, mateCtx);
+            return;
+        }
 
         var fallback = new DelegateHandler(async (pkt, ctx) =>
         {

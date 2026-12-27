@@ -870,25 +870,24 @@ public static partial class Client110NoblesseCodeModule
                             }
                         }
                     }
-                    byte[]? n2184 = null;
+                    BoardSessionState? room = null;
                     lock (state.SyncRoot)
                     {
                         if (!state.BoardInitialized && !state.InDungeonCombat && !state.LastRunSucceeded)
                         {
+                            room = DraftRoomLocked(state, character.Id);
                             for (int i = 0; i < 4; i++)
-                                state.Teams[req.TeamSlotIndex][i] = i < req.Members.Length ? req.Members[i] : Client110NoblesseMemberKey.Empty;
-                            state.SelectedTeamIndex = req.TeamSlotIndex;
-                            n2184 = state.BuildN2184();
+                                room.Teams[req.TeamSlotIndex][i] = i < req.Members.Length ? req.Members[i] : Client110NoblesseMemberKey.Empty;
+                            room.SelectedTeamIndex = req.TeamSlotIndex;
                         }
                     }
-                    if (n2184 is null)
+                    if (room is null || !await PersistNoblesseStateAsync(context, character.Id, state, runtime, token, room))
                     {
                         await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110NoblesseCodePackets.AckFailure(7), token);
-                        return new("Client110NoblesseRejected", "Cannot replace an active board team");
+                        return new("Client110NoblesseRejected", "Cannot save the board team");
                     }
-                    await PersistNoblesseStateAsync(context, character.Id, state, runtime, token);
                     await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110NoblesseCodePackets.AckEmptySuccess(), token);
-                    await SendNoticeAsync(context, Client110NoblesseCodePackets.UserDataNoticeOpcode, packet.Sequence, n2184, token);
+                    await SendNoticeAsync(context, Client110NoblesseCodePackets.UserDataNoticeOpcode, packet.Sequence, room.BuildN2184(), token);
                     return new("Client110NoblesseTeamSaved", $"slot={req.TeamSlotIndex}");
                 }
 
@@ -903,12 +902,14 @@ public static partial class Client110NoblesseCodeModule
                     var account = context.Session.Snapshot.Get<LocalAccountSnapshot>();
                     byte[] n2184, n2187;
                     bool inCombat, preserveVictory;
+                    BoardSessionState? room = null;
                     lock (state.SyncRoot)
                     {
                         inCombat = state.InDungeonCombat;
                         preserveVictory = state.LastRunSucceeded;
                         if (!inCombat && state.RoomState == 4 && !state.LastRunSucceeded)
                         {
+                            room = DraftRoomLocked(state, character.Id);
                             int slotIdx = state.SelectedTeamIndex is >= 0 and < 10 ? state.SelectedTeamIndex : 0;
                             bool anyValid = false;
                             for (int i = 0; i < 4; i++)
@@ -921,7 +922,7 @@ public static partial class Client110NoblesseCodeModule
                                         || account.Characters.Any(c => c.Id == incoming.CharacNo);
                                     if (validOnAccount)
                                     {
-                                        state.Teams[slotIdx][i] = incoming with
+                                        room.Teams[slotIdx][i] = incoming with
                                         {
                                             ServerId = incoming.ServerId == 0 ? DefaultServerId : incoming.ServerId
                                         };
@@ -929,17 +930,20 @@ public static partial class Client110NoblesseCodeModule
                                         continue;
                                     }
                                 }
-                                state.Teams[slotIdx][i] = Client110NoblesseMemberKey.Empty;
+                                room.Teams[slotIdx][i] = Client110NoblesseMemberKey.Empty;
                             }
                             if (!anyValid)
-                                state.Teams[slotIdx][0] = new Client110NoblesseMemberKey(DefaultServerId, 0u, checked((int)character.Id));
-                            state.InitializeRoomMembers(character.Id);
+                                room.Teams[slotIdx][0] = new Client110NoblesseMemberKey(DefaultServerId, 0u, checked((int)character.Id));
+                            room.InitializeRoomMembers(character.Id);
                         }
-                        n2184 = state.BuildN2184();
-                        n2187 = state.BuildN2187();
+                        n2184 = (room ?? state).BuildN2184();
+                        n2187 = (room ?? state).BuildN2187();
                     }
-                    if (!preserveVictory)
-                        await PersistNoblesseStateAsync(context, character.Id, state, runtime, token);
+                    if (!preserveVictory && !await PersistNoblesseStateAsync(context, character.Id, state, runtime, token, room))
+                    {
+                        await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110NoblesseCodePackets.AckFailure(7), token);
+                        return new("Client110NoblesseRejected", "Cannot save the room members");
+                    }
                     await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110NoblesseCodePackets.AckEmptySuccess(), token);
                     if (!inCombat)
                     {
@@ -952,50 +956,27 @@ public static partial class Client110NoblesseCodeModule
                 case Client110NoblesseCodePackets.CreateRoomOpcode: // C1994
                 {
                     int diff = Math.Clamp(Client110NoblesseCodePackets.ReadC1994Difficulty(packet.Body), 0, 2);
-                    byte[]? n2184 = null, n2185 = null, n2187 = null;
-                    bool busy = false;
+                    BoardSessionState? room = null;
                     lock (state.SyncRoot)
                     {
-                        if (state.InDungeonCombat
-                            || (state.BoardInitialized && state.RoomState is 1 or 2 or 3)
-                            || state.HasPendingRewards)
+                        if (!state.InDungeonCombat && !(state.BoardInitialized && state.RoomState is 1 or 2 or 3)
+                            && !state.HasPendingRewards)
                         {
-                            busy = true;
-                        }
-                        else
-                        {
-                            state.Difficulty = diff;
-                            state.RoomState = 4;
-                            state.StateTimestamp = 0;
-                            state.BoardInitialized = false;
-                            state.InDungeonCombat = false;
-                            state.PendingTownBoardRefresh = false;
-                            state.ActiveDungeonId = 0;
-                            state.LastRunSucceeded = false;
-                            state.UsedEnhancedTicket = false;
-                            state.LootItems.Clear();
-                            state.ResetRewardSlots();
-                            state.InitializeRoomMembers(character.Id);
-                            n2184 = state.BuildN2184();
-                            n2185 = state.BuildN2185();
-                            n2187 = state.BuildN2187();
+                            room = DraftRoomLocked(state, character.Id, reset: true);
+                            room.Difficulty = diff;
+                            room.InitializeRoomMembers(character.Id);
                         }
                     }
-                    if (busy)
-                    {
-                        await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110NoblesseCodePackets.AckFailure(7), token);
-                        return new("Client110NoblesseRejected", "Board already active");
-                    }
-                    if (!await PersistNoblesseStateAsync(context, character.Id, state, runtime, token))
+                    if (room is null || !await PersistNoblesseStateAsync(context, character.Id, state, runtime, token, room))
                     {
                         await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110NoblesseCodePackets.AckFailure(7), token);
                         return new("Client110NoblesseRejected", "Cannot save the waiting room");
                     }
                     await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110NoblesseCodePackets.AckEmptySuccess(), token);
-                    await SendNoticeAsync(context, Client110NoblesseCodePackets.UserDataNoticeOpcode, packet.Sequence, n2184!, token);
+                    await SendNoticeAsync(context, Client110NoblesseCodePackets.UserDataNoticeOpcode, packet.Sequence, room.BuildN2184(), token);
                     await SendSquadSoloInfoAsync(context, packet.Sequence, character, token);
-                    await SendNoticeAsync(context, Client110NoblesseCodePackets.RoomMembersInfoNoticeOpcode, packet.Sequence, n2187!, token);
-                    await SendNoticeAsync(context, Client110NoblesseCodePackets.RoomInfoNoticeOpcode, packet.Sequence, n2185!, token);
+                    await SendNoticeAsync(context, Client110NoblesseCodePackets.RoomMembersInfoNoticeOpcode, packet.Sequence, room.BuildN2187(), token);
+                    await SendNoticeAsync(context, Client110NoblesseCodePackets.RoomInfoNoticeOpcode, packet.Sequence, room.BuildN2185(), token);
                     await TeleportTownAreaAsync(context, packet.Sequence, targetArea: WaitingArea, token);
                     return new("Client110NoblesseRoomCreated", $"diff={diff}");
                 }
@@ -1003,31 +984,21 @@ public static partial class Client110NoblesseCodeModule
                 case Client110NoblesseCodePackets.ChangeDifficultyOpcode: // C1995
                 {
                     int diff = Math.Clamp(Client110NoblesseCodePackets.ReadC1995Difficulty(packet.Body), 0, 2);
-                    byte[]? n2185 = null;
-                    bool invalidState = false;
+                    BoardSessionState? room = null;
                     lock (state.SyncRoot)
                     {
-                        if (state.RoomState != 4 || state.HasPendingRewards)
+                        if (state.RoomState == 4 && !state.HasPendingRewards)
                         {
-                            invalidState = true;
-                        }
-                        else
-                        {
-                            state.Difficulty = diff;
-                            n2185 = state.BuildN2185();
+                            room = DraftRoomLocked(state, character.Id);
+                            room.Difficulty = diff;
                         }
                     }
-                    if (invalidState)
-                    {
-                        await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110NoblesseCodePackets.AckFailure(7), token);
-                        return new("Client110NoblesseRejected", "Cannot change difficulty after start");
-                    }
-                    if (!await PersistNoblesseStateAsync(context, character.Id, state, runtime, token))
+                    if (room is null || !await PersistNoblesseStateAsync(context, character.Id, state, runtime, token, room))
                     {
                         await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110NoblesseCodePackets.AckFailure(7), token);
                         return new("Client110NoblesseRejected", "Cannot save the waiting room");
                     }
-                    await SendNoticeAsync(context, Client110NoblesseCodePackets.RoomInfoNoticeOpcode, packet.Sequence, n2185!, token);
+                    await SendNoticeAsync(context, Client110NoblesseCodePackets.RoomInfoNoticeOpcode, packet.Sequence, room.BuildN2185(), token);
                     await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110NoblesseCodePackets.AckEmptySuccess(), token);
                     return new("Client110NoblesseDifficultyChanged", $"diff={diff}");
                 }
@@ -1211,6 +1182,7 @@ public static partial class Client110NoblesseCodeModule
                 {
                     int targetIdx = Client110NoblesseCodePackets.ReadC1998TargetArea(packet.Body);
                     byte[]? n2187 = null, n2186 = null;
+                    BoardSessionState? room = null;
                     ushort failCode = 0;
                     string? failReason = null;
                     lock (state.SyncRoot)
@@ -1241,23 +1213,24 @@ public static partial class Client110NoblesseCodeModule
                         }
                         else
                         {
-                            state.CurrentAreaIndex = targetIdx;
-                            state.Areas[targetIdx] = state.Areas[targetIdx] with { IsVisited = 1 };
+                            room = DraftRoomLocked(state, character.Id);
+                            room.CurrentAreaIndex = targetIdx;
+                            room.Areas[targetIdx] = room.Areas[targetIdx] with { IsVisited = 1 };
 
                             // 移动恢复：存活成员 HP +3%, MP +5%
                             for (int i = 0; i < 4; i++)
                             {
-                                if (state.Members[i].ServerId != 0 && state.Members[i].CharacNo >= 0 && state.Members[i].IsDeadOrDisabled == 0)
+                                if (room.Members[i].ServerId != 0 && room.Members[i].CharacNo >= 0 && room.Members[i].IsDeadOrDisabled == 0)
                                 {
-                                    state.Members[i] = state.Members[i] with
+                                    room.Members[i] = room.Members[i] with
                                     {
-                                        HpRate = Math.Min(Client110NoblesseCodePackets.FullHpMpRate, state.Members[i].HpRate + MoveHpRecovery),
-                                        MpRate = Math.Min(Client110NoblesseCodePackets.FullHpMpRate, state.Members[i].MpRate + MoveMpRecovery)
+                                        HpRate = Math.Min(Client110NoblesseCodePackets.FullHpMpRate, room.Members[i].HpRate + MoveHpRecovery),
+                                        MpRate = Math.Min(Client110NoblesseCodePackets.FullHpMpRate, room.Members[i].MpRate + MoveMpRecovery)
                                     };
                                 }
                             }
-                            n2187 = state.BuildN2187();
-                            n2186 = state.BuildN2186All();
+                            n2187 = room.BuildN2187();
+                            n2186 = room.BuildN2186All();
                         }
                     }
 
@@ -1266,7 +1239,11 @@ public static partial class Client110NoblesseCodeModule
                         await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110NoblesseCodePackets.AckFailure(failCode), token);
                         return new("Client110NoblesseRejected", failReason ?? "Move rejected");
                     }
-                    await PersistNoblesseStateAsync(context, character.Id, state, runtime, token);
+                    if (room is null || !await PersistNoblesseStateAsync(context, character.Id, state, runtime, token, room))
+                    {
+                        await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110NoblesseCodePackets.AckFailure(7), token);
+                        return new("Client110NoblesseRejected", "Cannot save the board move");
+                    }
 
                     // 实证：棋盘移动全程保持在 Town 141 Area 2，由客户端 N2186 自动切换覆层地图并刷新 0x973 节点。
                     await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110NoblesseCodePackets.AckEmptySuccess(), token);
@@ -1279,6 +1256,7 @@ public static partial class Client110NoblesseCodeModule
                 {
                     int memberIdx = Math.Clamp(Client110NoblesseCodePackets.ReadC1999MemberIndex(packet.Body), 0, 3);
                     int areaIdx = -1, eventId = 0;
+                    BoardSessionState? room = null;
                     lock (state.SyncRoot)
                     {
                         if (state.BoardInitialized && state.RoomState == 1 && !state.InDungeonCombat
@@ -1287,13 +1265,17 @@ public static partial class Client110NoblesseCodeModule
                             areaIdx = state.CurrentAreaIndex;
                             if (state.Areas[areaIdx].NodeType == 4)
                                 eventId = state.Areas[areaIdx].ContentIndex;
-                            state.ActiveMemberIndex = memberIdx;
+                            if (state.ActiveMemberIndex != memberIdx)
+                            {
+                                room = DraftRoomLocked(state, character.Id);
+                                room.ActiveMemberIndex = memberIdx;
+                            }
                         }
                     }
-                    if (areaIdx < 0)
+                    if (areaIdx < 0 || room is not null && !await PersistNoblesseStateAsync(context, character.Id, state, runtime, token, room))
                     {
                         await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110NoblesseCodePackets.AckFailure(7), token);
-                        return new("Client110NoblesseRejected", "No available member or board for search");
+                        return new("Client110NoblesseRejected", "Cannot select a member for search");
                     }
                     // 实证：ACK 1999 成功分支必带 12B {areaIndex, eventId, memberIndex}
                     await SendReplyAsync(context, packet.Opcode, packet.Sequence,
@@ -1350,6 +1332,7 @@ public static partial class Client110NoblesseCodeModule
                     // 分支 A：事件格 (nodeType == 4)
                     if (nodeType == 4)
                     {
+                        BoardSessionState room;
                         int targetMember = memberIdx;
                         int? teleportToArea = null;
                         int? decreaseCdSec = null;
@@ -1358,22 +1341,27 @@ public static partial class Client110NoblesseCodeModule
 
                         lock (state.SyncRoot)
                         {
-                            state.ActiveMemberIndex = memberIdx;
-                            ApplyBoardEvent(state, areaIdx, contentIdx, memberIdx, character.Id, runtime.EquipmentPool,
+                            room = DraftRoomLocked(state, character.Id);
+                            room.ActiveMemberIndex = memberIdx;
+                            ApplyBoardEvent(room, areaIdx, contentIdx, memberIdx, character.Id, runtime.EquipmentPool,
                                 ref targetMember, out teleportToArea, out decreaseCdSec, out bool lootAdded);
-                            state.Areas[areaIdx] = state.Areas[areaIdx] with { IsCleared = 1 };
+                            room.Areas[areaIdx] = room.Areas[areaIdx] with { IsCleared = 1 };
                             if (teleportToArea is int dest)
                             {
-                                state.CurrentAreaIndex = dest;
-                                state.Areas[dest] = state.Areas[dest] with { IsVisited = 1 };
+                                room.CurrentAreaIndex = dest;
+                                room.Areas[dest] = room.Areas[dest] with { IsVisited = 1 };
                             }
-                            n2187 = state.BuildN2187();
-                            n2186 = state.BuildN2186All();
+                            n2187 = room.BuildN2187();
+                            n2186 = room.BuildN2186All();
                             if (lootAdded)
-                                n2184 = state.BuildN2184();
+                                n2184 = room.BuildN2184();
                         }
 
-                        await PersistNoblesseStateAsync(context, character.Id, state, runtime, token);
+                        if (!await PersistNoblesseStateAsync(context, character.Id, state, runtime, token, room))
+                        {
+                            await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110NoblesseCodePackets.AckFailure(7), token);
+                            return new("Client110NoblesseRejected", "Cannot save the board event");
+                        }
                         await SendReplyAsync(context, packet.Opcode, packet.Sequence,
                             Client110NoblesseCodePackets.AckAction12Success(areaIdx, contentIdx, targetMember), token);
                         if (decreaseCdSec is int cd)
@@ -1484,37 +1472,21 @@ public static partial class Client110NoblesseCodeModule
 
                 case Client110NoblesseCodePackets.GiveUpOpcode: // C2002
                 {
-                    byte[]? n2184 = null, n2189 = null, n2185 = null;
+                    BoardSessionState? room = null;
                     lock (state.SyncRoot)
                     {
                         if (!state.HasPendingRewards)
-                        {
-                            state.LastRunSucceeded = false;
-                            state.InDungeonCombat = false;
-                            state.PendingTownBoardRefresh = false;
-                            state.BoardInitialized = false;
-                            state.ActiveDungeonId = 0;
-                            state.UsedEnhancedTicket = false;
-                            state.LootItems.Clear();
-                            state.ResetRewardSlots();
-                            state.Buffs.Clear();
-                            state.RoomState = 4;
-                            state.StateTimestamp = 0;
-                            n2184 = state.BuildN2184();
-                            n2189 = Client110NoblesseCodePackets.N2189ResultData(false);
-                            n2185 = state.BuildN2185();
-                        }
+                            room = DraftRoomLocked(state, character.Id, reset: true);
                     }
-                    if (n2184 is null || n2189 is null || n2185 is null)
+                    if (room is null || !await PersistNoblesseStateAsync(context, character.Id, state, runtime, token, room))
                     {
                         await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110NoblesseCodePackets.AckFailure(7), token);
-                        return new("Client110NoblesseRejected", "Cannot abandon an unclaimed victory");
+                        return new("Client110NoblesseRejected", "Cannot abandon the board");
                     }
-                    await PersistNoblesseStateAsync(context, character.Id, state, runtime, token);
                     await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110NoblesseCodePackets.AckEmptySuccess(), token);
-                    await SendNoticeAsync(context, Client110NoblesseCodePackets.UserDataNoticeOpcode, packet.Sequence, n2184, token);
-                    await SendNoticeAsync(context, Client110NoblesseCodePackets.ResultDataNoticeOpcode, packet.Sequence, n2189, token);
-                    await SendNoticeAsync(context, Client110NoblesseCodePackets.RoomInfoNoticeOpcode, packet.Sequence, n2185, token);
+                    await SendNoticeAsync(context, Client110NoblesseCodePackets.UserDataNoticeOpcode, packet.Sequence, room.BuildN2184(), token);
+                    await SendNoticeAsync(context, Client110NoblesseCodePackets.ResultDataNoticeOpcode, packet.Sequence, Client110NoblesseCodePackets.N2189ResultData(false), token);
+                    await SendNoticeAsync(context, Client110NoblesseCodePackets.RoomInfoNoticeOpcode, packet.Sequence, room.BuildN2185(), token);
                     await TeleportTownAreaAsync(context, packet.Sequence, targetArea: 1, token);
                     return new("Client110NoblesseGivenUp", "Board run abandoned");
                 }

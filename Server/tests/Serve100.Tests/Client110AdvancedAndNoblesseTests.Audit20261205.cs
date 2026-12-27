@@ -171,7 +171,7 @@ public static partial class Client110AdvancedAndNoblesseTests
         var wcvBossRoom = new LocalDungeonRoom(3, 1, 100008810u, [new LocalDungeonMonster(109015745u, 110, 3, BlocksRoom: true)]);
         var wcvDef = new LocalDungeonDefinition(100003312u, 1, 0, 3, 1, wcvBossRoom) { Difficulty = 0, Rooms = [wcvBossRoom] };
         await session.SubmitAsync(new SeedStateCommand(new LocalDungeonState(session.Id, 1, 1001, LocalDungeonPhase.Ready, 356, [100003312u])
-        { Definition = wcvDef, Room = wcvBossRoom, DungeonCleared = true }));
+        { RunId = Guid.NewGuid(), Definition = wcvDef, Room = wcvBossRoom, DungeonCleared = true }));
         outbound.Clear();
         deliveredMailKeys.Clear();
         await h.SendAsync(46, []);
@@ -201,7 +201,7 @@ public static partial class Client110AdvancedAndNoblesseTests
         var solBossRoom = new LocalDungeonRoom(0, 3, 100008850u, [new LocalDungeonMonster(109015800u, 110, 3, BlocksRoom: true)]);
         var solDef = new LocalDungeonDefinition(100003318u, 1, 0, 0, 3, solBossRoom) { Difficulty = 0, Rooms = [solBossRoom] };
         await session.SubmitAsync(new SeedStateCommand(new LocalDungeonState(session.Id, 1, 1001, LocalDungeonPhase.Ready, 357, [100003318u])
-        { Definition = solDef, Room = solBossRoom, DungeonCleared = true }));
+        { RunId = Guid.NewGuid(), Definition = solDef, Room = solBossRoom, DungeonCleared = true }));
         outbound.Clear();
         deliveredMailKeys.Clear();
         await h.SendAsync(46, []);
@@ -222,7 +222,7 @@ public static partial class Client110AdvancedAndNoblesseTests
         var dcodClearRoom = new LocalDungeonRoom(0, 5, 100008610u, [new LocalDungeonMonster(109015500u, 110, 3, BlocksRoom: true)]);
         var dcodClearDef = new LocalDungeonDefinition(100002627u, 1, 0, 0, 5, dcodClearRoom) { Difficulty = 0, Rooms = [dcodClearRoom] };
         await session.SubmitAsync(new SeedStateCommand(new LocalDungeonState(session.Id, 1, 1001, LocalDungeonPhase.Ready, 328, [100002627u])
-        { Definition = dcodClearDef, Room = dcodClearRoom, DungeonCleared = true }));
+        { RunId = Guid.NewGuid(), Definition = dcodClearDef, Room = dcodClearRoom, DungeonCleared = true }));
         outbound.Clear();
         await h.SendAsync(46, []);
         var dcodClearNotice = outbound.LastOrDefault(p => p.Class == 0 && p.Opcode == 2192)

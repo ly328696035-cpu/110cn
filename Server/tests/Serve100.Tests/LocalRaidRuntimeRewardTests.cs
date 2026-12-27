@@ -1,3 +1,5 @@
+using System.Collections.Immutable;
+using Microsoft.Extensions.Logging.Abstractions;
 using Serve100.Game;
 using Serve100.Host;
 
@@ -11,6 +13,9 @@ internal static partial class LocalRaidSharedPartyTests
         yield return("Siroco rejoined members keep the settlement barrier and release an empty gate party on expiry",()=>RuntimeRejoinedReward(true));
         yield return("Shared actual run clear counts Ready and Dead participants, excludes Exited, retains pending offline result",RuntimeRewardParticipation);
         yield return("Shared reward opaque proof requires actual commit and retains uncertain outcome",RuntimeRewardUnknown);
+        yield return("Shared settlement recovery resolves only the committed phase before first failure close",()=>SettlementRecovery(RecoveryFault.Phase));
+        yield return("Shared settlement recovery switches from failed prepare to read only after uncertain commit",()=>SettlementRecovery(RecoveryFault.PhaseAfterPrepare));
+        yield return("Shared settlement recovery resolves a lost failure close without replaying either write",()=>SettlementRecovery(RecoveryFault.Close));
         yield return("GuaranteedGoldCards always picks gold entries and MaterialMultiplier x10 scales materials with stack splitting",RuntimeRewardGuaranteedGoldAndMultiplier);
         yield return("Ozma normal phase2 party_card uses selector 3 honor boxes only at hard3 without applying MaterialMultiplier",RuntimeRewardOzmaHard3PartyCard);
     }
@@ -127,6 +132,84 @@ internal static partial class LocalRaidSharedPartyTests
         catch(IOException error){Check.True(ReferenceEquals(original,error));}
         var pending=f.Raids.Snapshot.Runtimes[s.Runtime.RaidId];Check.True(pending.SettledRewardPhases.IsEmpty);
         Check.True(pending.AttemptCloseManifest is null);Check.True(ReferenceEquals(s.Runtime.CompletedPhases[0],pending.CompletedPhases[0]));
+    }
+    private enum RecoveryFault { Phase,PhaseAfterPrepare,Close }
+    private static async Task SettlementRecovery(RecoveryFault fault)
+    {
+        // The fixture ends after stage zero. Reward and failed-attempt close are separate transactions.
+        var s=await ClearedRewardFixture();await using var f=s.F;
+        var catalog=new RaidSyntheticRewardCatalog(s.Runtime.Reservation.Program);
+        var store=new SettlementFaultStore(catalog,fault);
+        var memory=new SyntheticRewardClaimStore();
+        await using var admission=new LocalRaidSharedAdmissionCoordinator(f.Raids,memory,memory,new SyntheticSharedAdmissionStore(),4);
+        await using var revival=new LocalRaidSharedRevivalCoordinator(f.Raids,memory,memory,4);
+        await using var players=new LocalPlayerConnections(4);
+        await using var delivery=new LocalRaidRecruitDelivery(players,f.Raids,new DummyLifecycle());
+        var rewards=new LocalRaidSharedRewardCoordinator(f.Raids,store,catalog);
+        using var clock=new LocalRaidSharedClockService(f.Raids,delivery,admission,revival,rewards,NullLogger<LocalRaidSharedClockService>.Instance);
+        using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        LocalRaidSharedRuntime Current()=>f.Raids.Snapshot.Runtimes[s.Runtime.RaidId];
+        await clock.StartAsync(deadline.Token);
+        try
+        {
+            while(Current().AttemptCloseManifest is null&&!store.InvalidOperation.Task.IsCompleted)
+            {
+                await Task.WhenAny(clock.ExecuteTask!,store.InvalidOperation.Task,Task.Delay(25,deadline.Token));
+                if(clock.ExecuteTask!.IsCompleted)await clock.ExecuteTask;
+                deadline.Token.ThrowIfCancellationRequested();
+            }
+        }
+        finally{await clock.StopAsync(CancellationToken.None);}
+        if(store.InvalidOperation.Task.IsCompleted)throw new InvalidOperationException(await store.InvalidOperation.Task);
+        Check.Equal(fault==RecoveryFault.PhaseAfterPrepare?2:1,store.PhasePrepares);
+        Check.Equal(1,store.Phase!.Commits);
+        Check.Equal(fault switch {RecoveryFault.PhaseAfterPrepare=>3,RecoveryFault.Phase=>1,_=>0},store.PhaseReads);
+        Check.Equal(1,store.Close!.Commits);
+        Check.Equal(fault==RecoveryFault.Close?2:0,store.CloseReads);
+        Check.Equal(store.Phase.Completion.Manifest,Current().SettledRewardPhases.Single().Value);
+        Check.Equal(store.Close.Manifest,Current().AttemptCloseManifest);
+        Check.Equal(3,Current().SettledCompletions[0].Members.Count(row=>row.Eligible));
+    }
+    private sealed class SettlementFaultStore(ILocalRaidSourceRewardCatalog catalog,RecoveryFault fault):ILocalRaidRewardStore
+    {
+        public readonly TaskCompletionSource<string> InvalidOperation=new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int PhasePrepares,PhaseReads,CloseReads;
+        public RewardWrite? Phase;
+        public RewardCloseWrite? Close;
+        public ValueTask<IPreparedLocalRaidRewardCompletion> PrepareSharedRaidCompletionAsync(LocalRaidRewardCompletionRequest request,CancellationToken token)
+        {
+            if(Phase is not null)InvalidOperation.TrySetResult("Attempted to rewrite a possibly committed phase");
+            if(++PhasePrepares==1&&fault==RecoveryFault.PhaseAfterPrepare)
+                throw new LocalEntryPersistenceException("RaidCompletionPrepare",new IOException());
+            Phase=new RewardWrite(LocalRaidRewardRules.Complete(request,catalog))
+                {Failure=fault==RecoveryFault.Close?null:new IOException("Lost phase COMMIT response")};
+            return ValueTask.FromResult<IPreparedLocalRaidRewardCompletion>(Phase);
+        }
+        public Task<LocalRaidRewardCompletion?> ReadSharedRaidCompletionAsync(Guid raidId,byte stageIndex,CancellationToken token)
+        {
+            if(Phase?.Commits!=1||Phase.Completion.RaidId!=raidId||Phase.Completion.StageIndex!=stageIndex)
+                InvalidOperation.TrySetResult("Read a different or unattempted phase");
+            PhaseReads++;
+            if(fault==RecoveryFault.PhaseAfterPrepare&&PhaseReads==1)
+                throw new LocalEntryPersistenceException("RaidCompletionRead",new IOException());
+            return Task.FromResult(fault==RecoveryFault.PhaseAfterPrepare&&PhaseReads==2?null:Phase?.Completion);
+        }
+        public ValueTask<IPreparedLocalRaidAttemptClose> PrepareSharedRaidFailureAsync(LocalRaidSharedRuntime runtime,CancellationToken token)
+        {
+            if(Close is not null||!runtime.SettledRewardPhases.ContainsKey(0))
+                InvalidOperation.TrySetResult("Repeated failure close or attempted it before phase confirmation");
+            Close=new RewardCloseWrite(runtime)
+                {Failure=fault==RecoveryFault.Close?new LocalEntryPersistenceException("Lost close COMMIT response",new IOException()):null};
+            return ValueTask.FromResult<IPreparedLocalRaidAttemptClose>(Close);
+        }
+        public Task<string?> ReadSharedRaidFailureAsync(LocalRaidSharedRuntime runtime,CancellationToken token)
+        {
+            if(Close?.Commits!=1||Close.RaidId!=runtime.RaidId)
+                InvalidOperation.TrySetResult("Waited for a failure close that was never attempted");
+            return Task.FromResult(++CloseReads==1?null:Close?.Manifest);
+        }
+        public Task<ImmutableArray<LocalRaidRewardEntitlement>> ReadSharedRaidRewardsAsync(LocalAccountSnapshot expected,CancellationToken token)=>throw new NotSupportedException();
+        public ValueTask<IPreparedLocalAssetsWrite> PrepareSharedRaidRewardClaimAsync(LocalRaidRewardClaim claim,CancellationToken token)=>throw new NotSupportedException();
     }
     private sealed class GoldAndMaterialMultiplierCatalog(StageProgram program):ILocalRaidSourceRewardCatalog
     {
@@ -299,6 +382,7 @@ internal static partial class LocalRaidSharedPartyTests
     {
         public Guid RaidId=>runtime.RaidId;public string Manifest=>LocalRaidRewardRules.FailureManifest(runtime);
         public bool Replay=>false;public int Commits;
-        public void Commit()=>Commits++;public void Dispose(){}
+        public Exception? Failure;
+        public void Commit(){Commits++;if(Failure is {} error)throw error;}public void Dispose(){}
     }
 }

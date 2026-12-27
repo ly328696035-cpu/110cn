@@ -106,11 +106,15 @@ public static partial class Client110AdvancedAndNoblesseTests
         }
 
         public bool FailRead { set => store.FailRead = value; }
+        public bool FailNextWrite { set => store.FailNextWrite = value; }
+        public bool Active => session.Snapshot.Active;
+        public void CheckNoNotices() => Check.True(routes.Outbound.All(p => p.Class != 0),
+            "A rejected board edit must not publish an update or teleport the player");
         public bool LoseWriteReply { set => store.LoseWriteReply = value; }
         public Task ReplaceSaved(Client110NoblessePersistedState state)
             => store.MutateNoblesseAsync(Account, _ => state, default);
 
-        private sealed class BoardStore : IClient110AdvancedDungeonStore
+        public sealed class BoardStore : IClient110AdvancedDungeonStore
         {
             private readonly InMemoryClient110AdvancedDungeonStore inner = new();
             public bool FailRead;
@@ -135,7 +139,7 @@ public static partial class Client110AdvancedAndNoblesseTests
                 if (FailNextWrite)
                 {
                     FailNextWrite = false;
-                    throw new IOException("Failed to persist the victory");
+                    throw new IOException("Failed to persist the board");
                 }
                 var saved = await inner.MutateNoblesseAsync(account, mutate, token);
                 if (LoseWriteReply)
@@ -148,9 +152,20 @@ public static partial class Client110AdvancedAndNoblesseTests
 
             public Task<Client110AdvancedDungeonWeeklyState> ReadWeeklyAsync(string account, CancellationToken token)
                 => inner.ReadWeeklyAsync(account, token);
-            public Task<Client110AdvancedDungeonWeeklyState> MutateWeeklyAsync(string account,
+            public string? WeeklyFault;
+            public string? WeeklyFaultAccount;
+            public async Task<Client110AdvancedDungeonWeeklyState> MutateWeeklyAsync(string account,
                 Func<Client110AdvancedDungeonWeeklyState, Client110AdvancedDungeonWeeklyState> mutate, CancellationToken token)
-                => inner.MutateWeeklyAsync(account, mutate, token);
+            {
+                if (WeeklyFaultAccount is not null && WeeklyFaultAccount != account)
+                    return await inner.MutateWeeklyAsync(account, mutate, token);
+                var fault = WeeklyFault;
+                WeeklyFault = null;
+                if (fault == "before") throw new IOException("Weekly write refused");
+                var saved = await inner.MutateWeeklyAsync(account, mutate, token);
+                if (fault == "after") throw new IOException("Weekly reply lost");
+                return saved;
+            }
             public Task<Client110ElvenmerePersistedState> ReadElvenmereAsync(string account, CancellationToken token)
                 => inner.ReadElvenmereAsync(account, token);
             public Task<Client110ElvenmerePersistedState> MutateElvenmereAsync(string account,
@@ -206,10 +221,11 @@ public static partial class Client110AdvancedAndNoblesseTests
             .Single(c => c.Id == 1002).Gameplay.Mailbox.Mails.Length;
         public int MainMailCount => session.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay.Mailbox.Mails.Length;
         public uint? PreparedAt => store.Prepared?.Created;
-        public async Task<byte> RewardUsage()
+        public async Task<Client110AdvancedDungeonUsageEntry> Usage()
             => Client110AdvancedDungeonWeeklyRules.ReadUsage(await store.ReadWeeklyAsync(Account, default),
                 Client110AdvancedDungeonWeeklyRules.CurrentWeek(DateTimeOffset.FromUnixTimeSeconds(Now)),
-                1001, Client110AdvancedDungeonWeeklyRules.NoblesseBoardFinalDungeonId).RewardUsed;
+                1001, Client110AdvancedDungeonWeeklyRules.NoblesseBoardFinalDungeonId);
+        public async Task<byte> RewardUsage() => (await Usage()).RewardUsed;
 
         public ILocalItemTemplates Templates { get; set; } = new FakeNoblesseItemTemplates();
 
@@ -365,6 +381,130 @@ public static partial class Client110AdvancedAndNoblesseTests
         }
 
         public ValueTask DisposeAsync() => session.DisposeAsync();
+    }
+
+    private static async Task NoblesseFailedBoardEdit(ushort edit)
+    {
+        await using var b = await BoardProbe.Open();
+        if (edit == 2000)
+            await b.StandOnEvent();
+        else
+        {
+            await b.Send(1992, BoardProbe.Team(1992, 1002));
+            await b.Send(1996, []);
+        }
+        var original = await b.Read();
+        var body = BoardProbe.Args(edit == 2000 ? 0 : 1);
+        b.FailNextWrite = true;
+        await b.Send(edit, body, false);
+        b.CheckNoNotices();
+        Check.True(ReferenceEquals(original, await b.Read()));
+        await b.Send(edit, body);
+        b.Restart();
+        await b.Send(1997, []);
+        var saved = await b.Read();
+        Check.Equal(original.RewardRunId, saved.RewardRunId);
+        Check.Equal((byte)1, (await b.Usage()).EntryUsed);
+        if (edit == 1998) Check.Equal(1u, saved.CurrentAreaIndex);
+        if (edit == 1999) Check.Equal(1, saved.ActiveMemberIndex);
+        if (edit == 2000)
+        {
+            Check.Equal(1, b.NoticeInt(2187, 96));
+            await b.Send(2000, body, false);
+        }
+    }
+
+    private static async Task NoblesseFailedTeamSave(bool refresh)
+    {
+        await using var b = await BoardProbe.Open();
+        if (refresh)
+        {
+            await b.Send(1992, BoardProbe.Team(1992, 1002, 3));
+            await b.Send(1993, BoardProbe.Team(1993, 1002));
+        }
+        var original = await b.Read();
+        b.FailNextWrite = true;
+        if (refresh)
+            await b.Send(1993, BoardProbe.Team(1993, -1), false);
+        else
+            await b.Send(1992, BoardProbe.Team(1992, 1002, 7), false);
+        b.CheckNoNotices();
+        Check.True(ReferenceEquals(original, await b.Read()));
+        Check.Equal((byte)0, (await b.Usage()).EntryUsed);
+
+        // Start in the very same room. A rejected edit must not become the paid roster.
+        await b.Send(1996, []);
+        var board = await b.Read();
+        Check.Equal(refresh ? 3 : 0, board.SelectedTeamIndex);
+        Check.Equal(1001, board.Members[0].CharacNo);
+        Check.Equal(refresh ? 1002 : -1, board.Members[1].CharacNo);
+        Check.Equal((byte)1, (await b.Usage()).EntryUsed);
+        b.Restart();
+        await b.Send(1997, []);
+        Check.Equal(board.RewardRunId, (await b.Read()).RewardRunId);
+    }
+
+    private static async Task NoblesseStaleTeamSave()
+    {
+        await using var b = await BoardProbe.Open();
+        await b.Send(1992, BoardProbe.Team(1992, 1002));
+        var victory = BoardProbe.Victory() with { ActiveCharacterId = 1002 };
+        await b.ReplaceSaved(victory);
+        await b.Send(1992, BoardProbe.Team(1992, 1002, 7), false);
+        b.CheckNoNotices();
+        await b.Send(1996, [], false);
+        Check.True(ReferenceEquals(victory, await b.Read()));
+        Check.Equal((byte)0, (await b.Usage()).EntryUsed);
+    }
+
+    private static async Task NoblesseFailedRoomSave()
+    {
+        foreach (ushort edit in new ushort[] { 1994, 1995 })
+        {
+            await using var b = await BoardProbe.Open();
+            await b.Send(1994, BoardProbe.Args(1));
+            b.FailNextWrite = true;
+            await b.Send(edit, BoardProbe.Args(2), false);
+            b.CheckNoNotices();
+            Check.Equal(1, (await b.Read()).Difficulty);
+            await b.Send(1996, []);
+            Check.Equal(1, (await b.Read()).Difficulty);
+            Check.Equal((byte)1, (await b.Usage()).EntryUsed);
+        }
+    }
+
+    private static async Task NoblesseUncertainRoomSave()
+    {
+        await using var b = await BoardProbe.Open();
+        b.LoseWriteReply = true;
+        await Check.ThrowsAsync<IOException>(() => b.Send(1992, BoardProbe.Team(1992, 1002, 3)));
+        Check.False(b.Active);
+        b.CheckNoNotices();
+        var committed = await b.Read();
+        Check.Equal(3, committed.SelectedTeamIndex);
+        Check.Equal(1002, committed.Teams[3].MemberCharacNos[1]);
+        Check.Equal((byte)0, (await b.Usage()).EntryUsed);
+    }
+
+    private static async Task NoblesseFailedAbandon()
+    {
+        await using var b = await BoardProbe.Open();
+        await b.Send(1996, []);
+        await b.Send(1998, BoardProbe.Args(1));
+        var original = await b.Read();
+        b.FailNextWrite = true;
+        await b.Send(2002, [], false);
+        b.CheckNoNotices();
+        Check.True(ReferenceEquals(original, await b.Read()));
+        await b.Send(1997, []);
+        Check.Equal(1, b.NoticeInt(2186));
+        b.Restart();
+        await b.Send(1997, []);
+        Check.Equal(1, b.NoticeInt(2186));
+        Check.Equal(original.RewardRunId, (await b.Read()).RewardRunId);
+        await b.Send(2002, []);
+        Check.True(!(await b.Read()).BoardInitialized);
+        Check.Equal(new Client110AdvancedDungeonUsageEntry(1, 0), await b.Usage());
     }
 
     private static async Task NoblesseTeamPreset(bool duplicate)

@@ -9,7 +9,12 @@ namespace Serve100.Game;
 /// </summary>
 public sealed record Client110AdvancedDungeonUsageEntry(
     byte EntryUsed = 0,
-    byte RewardUsed = 0);
+    byte RewardUsed = 0)
+{
+    // Older weeks have only aggregate counters. Keep those counts without inventing run IDs.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ImmutableHashSet<Guid>? CardClearRuns { get; init; }
+}
 
 /// <summary>
 /// 110CN 高级地下城账号级周次数持久化快照。
@@ -178,12 +183,28 @@ public static class Client110AdvancedDungeonWeeklyRules
         return normalized with { ByCharacter = normalized.ByCharacter.SetItem(characterId, charMap.SetItem(spec.BucketDungeonId, updated)) };
     }
 
+    public static Client110AdvancedDungeonWeeklyState RecordCardClear(
+        Client110AdvancedDungeonWeeklyState previous, long week, ushort characterId, uint dungeonId, Guid runId)
+    {
+        if (runId == Guid.Empty || characterId == 0 || !TryGetSpec(dungeonId, out var spec)
+            || dungeonId is not (DcodDungeonId or WhiteCloudValleyDungeonId or SolidarisDungeonId))
+            throw new InvalidDataException("Missing advanced clear identity");
+        var usage = ReadUsage(previous, week, characterId, dungeonId);
+        if (previous.Week > week || usage.RewardUsed >= spec.WeeklyRewardMax || usage.CardClearRuns?.Contains(runId) == true)
+            return previous;
+        return ApplyClear(previous, week, characterId, dungeonId, true, runId);
+    }
+
     public static Client110AdvancedDungeonWeeklyState RecordClearReward(
         Client110AdvancedDungeonWeeklyState? state,
         long week,
         ushort characterId,
         uint dungeonId,
         bool alsoEnsureEntryCounted = true)
+        => ApplyClear(state, week, characterId, dungeonId, alsoEnsureEntryCounted, null);
+
+    private static Client110AdvancedDungeonWeeklyState ApplyClear(Client110AdvancedDungeonWeeklyState? state,
+        long week, ushort characterId, uint dungeonId, bool alsoEnsureEntryCounted, Guid? cardRun)
     {
         if (!TryGetSpec(dungeonId, out var spec) || characterId == 0)
             return NormalizeForWeek(state, week);
@@ -197,6 +218,8 @@ public static class Client110AdvancedDungeonWeeklyRules
         if (alsoEnsureEntryCounted && nextEntry < nextReward)
             nextEntry = Math.Min(spec.WeeklyEntryMax, nextReward);
         var updated = current with { EntryUsed = nextEntry, RewardUsed = nextReward };
+        if (cardRun is { } id)
+            updated = updated with { CardClearRuns = (current.CardClearRuns ?? ImmutableHashSet<Guid>.Empty).Add(id) };
         return normalized with { ByCharacter = normalized.ByCharacter.SetItem(characterId, charMap.SetItem(spec.BucketDungeonId, updated)) };
     }
 

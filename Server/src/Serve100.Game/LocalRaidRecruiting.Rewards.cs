@@ -10,8 +10,12 @@ public sealed class LocalRaidSharedCommittedReward
     public LocalRaidRewardCompletion Completion {get;}
     public static LocalRaidSharedCommittedReward Commit(LocalRaidRewardCompletionRequest request,ILocalRaidSourceRewardCatalog catalog,
         IPreparedLocalRaidRewardCompletion prepared)
+        =>Commit(request,catalog,prepared,null);
+    internal static LocalRaidSharedCommittedReward Commit(LocalRaidRewardCompletionRequest request,ILocalRaidSourceRewardCatalog catalog,
+        IPreparedLocalRaidRewardCompletion prepared,Action? committing)
     {
         var verified=LocalRaidRewardRules.VerifiedCompletion(request,catalog,prepared.Completion);
+        committing?.Invoke();
         prepared.Commit();return new(request,verified);
     }
     public static async Task<LocalRaidSharedCommittedReward?> ResolveAsync(LocalRaidRewardCompletionRequest request,
@@ -28,9 +32,12 @@ public sealed class LocalRaidSharedClosedAttempt
     public LocalRaidSharedRuntime Runtime {get;}
     public string Manifest {get;}
     public static LocalRaidSharedClosedAttempt Commit(LocalRaidSharedRuntime runtime,IPreparedLocalRaidAttemptClose prepared)
+        =>Commit(runtime,prepared,null);
+    internal static LocalRaidSharedClosedAttempt Commit(LocalRaidSharedRuntime runtime,IPreparedLocalRaidAttemptClose prepared,Action? committing)
     {
         string expected=LocalRaidRewardRules.FailureManifest(runtime);
         if(prepared.RaidId!=runtime.RaidId||prepared.Manifest!=expected)throw new InvalidDataException("Prepared failure close differs from exact terminal attempt");
+        committing?.Invoke();
         prepared.Commit();return new(runtime,expected);
     }
     public static async Task<LocalRaidSharedClosedAttempt?> ResolveAsync(LocalRaidSharedRuntime runtime,ILocalRaidRewardStore store,CancellationToken token=default)

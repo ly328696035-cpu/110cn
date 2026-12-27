@@ -369,8 +369,17 @@ public static partial class Client110BakalRaidTests
                 await DispatchAsync(p2, 2072, [], 66);
                 await DispatchAsync(p3, 2072, [], 67);
                 var currentToken = raid.LastStrikePresentation!.Cancellation.Token;
+                // The timer and the direct call compete for the same ending. Observe the
+                // winning task's committed clear before checking the raid and its members.
+                var committed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                coordinator.OnRaidClearedMember = (_, _, _, _) =>
+                {
+                    committed.TrySetResult();
+                    return ValueTask.CompletedTask;
+                };
                 clock.AdvanceMilliseconds(21260);
                 await coordinator.StartLastStrikeEndingAsync(p1, raid.WireRaidId, currentToken);
+                await committed.Task.WaitAsync(TimeSpan.FromSeconds(5));
                 Check.Equal(Client110BakalRaidModule.RaidStateCleared, raid.StateRaw);
                 Check.True(raid.CardCompletion is not null && raid.LastStrikePresentation is null);
                 Check.True(raid.Members.All(member => member.ClearedDungeonCount == 2));

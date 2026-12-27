@@ -359,7 +359,6 @@ public static partial class Client110AdvancedDungeonModule
                         dcodState.DcodState = useCountdown ? 1 : 2;
                         dcodState.DcodStartedAtUnix = now;
                         dcodState.DcodDifficulty = partyDiff;
-                        dcodState.DcodRewardGranted = false;
                         dcodState.DcodEnhancedMembers.Clear();
                         foreach (var ct in chargedTickets)
                         {
@@ -502,7 +501,6 @@ public static partial class Client110AdvancedDungeonModule
                         wcvState.WcvProgressScore = 0;
                         wcvState.WcvMissionProgress = 0;
                         wcvState.WcvMissionCompleted = false;
-                        wcvState.WcvRewardGranted = false;
                         var missionDef = WcvMissionDefs[(int)(unchecked(now ^ scope.StateKey) % 4u)];
                         wcvState.WcvMissionNo = missionDef.MissionNo;
                         wcvState.WcvMissionTarget = missionDef.TargetCount;
@@ -591,7 +589,6 @@ public static partial class Client110AdvancedDungeonModule
                         solState.SolidarisDifficulty = partyDiff;
                         solState.SolidarisCurrentX = 0;
                         solState.SolidarisCurrentY = 0;
-                        solState.SolidarisRewardGranted = false;
                         solState.SolidarisNodes.Clear();
                         solState.SolidarisNodes.AddRange(BuildSolidarisInitialNodes(partyDiff));
                         Array.Clear(solState.SolidarisBuffLevels);

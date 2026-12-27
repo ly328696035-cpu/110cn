@@ -119,6 +119,29 @@ internal static partial class LocalPartyDungeonStoreTests
             await Verify(2);
             await Submit(fresh with { DeliveryKey = "adv:test:" + Guid.NewGuid().ToString("N") }, LocalCommerceStatus.Rejected, false);
             await Verify(2);
+
+            // The two entries above use the old counter-only shape, shared between the two maps.
+            var first = Guid.NewGuid();
+            var second = Guid.NewGuid();
+            async Task Clear(Guid runId, uint map, byte expected)
+            {
+                var cold = (IClient110AdvancedDungeonStore)fixture.Cold();
+                await cold.MutateWeeklyAsync(account.Account,
+                    state => Weekly.RecordCardClear(state, week, actor, map, runId), token);
+                var saved = await ((IClient110AdvancedDungeonStore)fixture.Cold()).ReadWeeklyAsync(account.Account, token);
+                foreach (var id in new[] { dungeon, Weekly.SolidarisDungeonId })
+                {
+                    var usage = Weekly.ReadUsage(saved, week, actor, id);
+                    Check.Equal((byte)2, usage.EntryUsed);
+                    Check.Equal(expected, usage.RewardUsed);
+                    Check.True(usage.CardClearRuns?.Count == expected && usage.CardClearRuns.Contains(runId));
+                }
+                Check.Equal((byte)0, Weekly.ReadUsage(saved, week + 1, actor, map).RewardUsed);
+            }
+            await Clear(first, dungeon, 1);
+            await Clear(first, dungeon, 1);
+            await Clear(second, Weekly.SolidarisDungeonId, 2);
+            await Clear(first, dungeon, 2);
         }
     }
 }

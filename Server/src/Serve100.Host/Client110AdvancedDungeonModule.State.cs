@@ -71,12 +71,13 @@ public static partial class Client110AdvancedDungeonModule
             Array.Clear(MeisterVoteVotes);
         }
 
+        // 毁坏的寂静城、白云溪谷、索利达里斯共用的当前通关记录。
+        public (Guid Run, DateTimeOffset At, bool Confirmed)? CardClear;
+
         // 毁坏的寂静城
         public int DcodState = 7;
         public uint DcodStartedAtUnix;
         public int DcodDifficulty;
-        public bool DcodRewardGranted;
-        public uint DcodClearCounter;
         public readonly HashSet<uint> DcodEnhancedMembers = [];
         public readonly byte[] DcodAttributes = new byte[5];
 
@@ -102,8 +103,6 @@ public static partial class Client110AdvancedDungeonModule
         public uint WcvMissionTarget = 20;
         public uint WcvMissionProgress;
         public bool WcvMissionCompleted;
-        public bool WcvRewardGranted;
-        public uint WcvClearCounter;
 
         // 索利达里斯
         public int SolidarisState = 7;
@@ -111,8 +110,6 @@ public static partial class Client110AdvancedDungeonModule
         public int SolidarisDifficulty;
         public int SolidarisCurrentX;
         public int SolidarisCurrentY;
-        public bool SolidarisRewardGranted;
-        public uint SolidarisClearCounter;
         public readonly List<Client110SolidarisShipNode> SolidarisNodes = [];
         public readonly uint[] SolidarisBuffLevels = new uint[11];
 

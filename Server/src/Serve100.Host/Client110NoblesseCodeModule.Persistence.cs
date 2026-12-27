@@ -285,15 +285,51 @@ public static partial class Client110NoblesseCodeModule
         }
     }
 
+    // Only reversible room edits use a draft. A completed fight still owns its in-memory result.
+    private static void CopyRoomLocked(BoardSessionState source, BoardSessionState target,
+        Client110NoblessePersistedState snapshot)
+    {
+        ApplyPersistedStateLocked(target, snapshot);
+        // The account save carries character numbers only. Keep live member keys for this connection.
+        for (int i = 0; i < source.Teams.Length; i++)
+            source.Teams[i].CopyTo(target.Teams[i], 0);
+        source.Members.CopyTo(target.Members, 0);
+        source.RewardSlots.CopyTo(target.RewardSlots, 0);
+    }
+
+    private static BoardSessionState DraftRoomLocked(BoardSessionState state, uint characterId, bool reset = false)
+    {
+        var draft = new BoardSessionState();
+        CopyRoomLocked(state, draft, ExportPersistedStateLocked(state, characterId));
+        if (reset)
+        {
+            draft.LastRunSucceeded = false;
+            draft.BoardInitialized = false;
+            draft.UsedEnhancedTicket = false;
+            draft.LootItems.Clear();
+            draft.ResetRewardSlots();
+            draft.Buffs.Clear();
+            draft.RoomState = 4;
+            draft.StateTimestamp = 0;
+        }
+        return draft;
+    }
+
     private static async ValueTask<bool> PersistNoblesseStateAsync(
         RouteContext context,
         uint characterId,
         BoardSessionState state,
         RuntimeState runtime,
-        CancellationToken token)
+        CancellationToken token,
+        BoardSessionState? room = null)
     {
         if (runtime.AdvancedStore is not { } store)
+        {
+            if (room is not null)
+                lock (state.SyncRoot)
+                    CopyRoomLocked(room, state, ExportPersistedStateLocked(room, characterId));
             return true;
+        }
         if (BoardOwner(context, characterId) is not { } owner)
             return false;
 
@@ -302,39 +338,60 @@ public static partial class Client110NoblesseCodeModule
         {
             if (state.HydratedOwner != owner)
                 return false;
-            snapshot = ExportPersistedStateLocked(state, characterId);
+            snapshot = ExportPersistedStateLocked(room ?? state, characterId);
         }
 
+        bool submitted = false;
+        Client110NoblessePersistedState result;
         try
         {
             // 在账号写事务内复核，防止另一个已缓存的角色覆盖进行中或尚未分配的棋盘。
-            var result = await store.MutateNoblesseAsync(owner.Account, saved =>
-                AnotherCharacterIsPlaying(saved, characterId)
-                || (!saved.PendingAssignments.IsDefaultOrEmpty
-                    && saved.RewardDeliverySequence == snapshot.RewardDeliverySequence
-                    && (saved.PendingDeliveryTime != snapshot.PendingDeliveryTime
-                        || !saved.PendingAssignments.AsSpan().SequenceEqual(snapshot.PendingAssignments.AsSpan())))
-                || saved.RunCounter > snapshot.RunCounter
-                || (saved.RunCounter == snapshot.RunCounter && saved.RewardRunId != snapshot.RewardRunId)
-                || saved.RewardDeliverySequence > snapshot.RewardDeliverySequence
-                || (saved.LastRunSucceeded && !snapshot.LastRunSucceeded
-                    && saved.RewardDeliverySequence == snapshot.RewardDeliverySequence)
-                    ? saved : snapshot, token);
-            if (ReferenceEquals(result, snapshot))
+            result = await store.MutateNoblesseAsync(owner.Account, saved =>
             {
-                state.VictoryNeedsSave = false;
-                return true;
-            }
-            lock (state.SyncRoot)
-                if (state.HydratedOwner == owner) state.HydratedOwner = null;
+                if (owner != BoardOwner(context, characterId) || AnotherCharacterIsPlaying(saved, characterId)
+                    || (!saved.PendingAssignments.IsDefaultOrEmpty
+                        && saved.RewardDeliverySequence == snapshot.RewardDeliverySequence
+                        && (saved.PendingDeliveryTime != snapshot.PendingDeliveryTime
+                            || !saved.PendingAssignments.AsSpan().SequenceEqual(snapshot.PendingAssignments.AsSpan())))
+                    || saved.RunCounter > snapshot.RunCounter
+                    || (saved.RunCounter == snapshot.RunCounter && saved.RewardRunId != snapshot.RewardRunId)
+                    || saved.RewardDeliverySequence > snapshot.RewardDeliverySequence
+                    || (saved.LastRunSucceeded && !snapshot.LastRunSucceeded
+                        && saved.RewardDeliverySequence == snapshot.RewardDeliverySequence))
+                    return saved;
+                submitted = true;
+                return snapshot;
+            }, token);
         }
-        catch (Exception) when (!token.IsCancellationRequested)
+        catch (Exception error) when (!token.IsCancellationRequested && context.Session.UncertainCommit is null
+            && (error is LocalEntryPersistenceException or LocalEntryLeaseException || !submitted && error is IOException))
         {
             // 仍保留本次操作的内存进度，已扣费的开局或已结算的战斗不能回退。
-            if (snapshot.LastRunSucceeded)
+            if (room is null && snapshot.LastRunSucceeded)
                 state.VictoryNeedsSave = true;
+            return false;
         }
-        return false;
+        catch (Exception error) when (submitted && error is not OperationCanceledException)
+        {
+            // The write may have committed. The next owner must read the actual board.
+            context.Session.Cancel();
+            throw;
+        }
+
+        lock (state.SyncRoot)
+        {
+            if (state.HydratedOwner != owner)
+                return false;
+            if (!ReferenceEquals(result, snapshot) || owner != BoardOwner(context, characterId))
+            {
+                state.HydratedOwner = null;
+                return false;
+            }
+            if (room is not null)
+                CopyRoomLocked(room, state, snapshot);
+            state.VictoryNeedsSave = false;
+            return true;
+        }
     }
 
     private static async ValueTask<Client110NoblesseMemberInventory> BuildMemberInventorySummaryAsync(

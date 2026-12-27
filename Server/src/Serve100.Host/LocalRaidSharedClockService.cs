@@ -1,6 +1,5 @@
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
-using System.Collections.Immutable;
 using Serve100.Game;
 
 namespace Serve100.Host;
@@ -11,7 +10,7 @@ public sealed class LocalRaidSharedClockService(LocalRaidRecruiting recruiting,L
     LocalRaidSharedAdmissionCoordinator admission,LocalRaidSharedRevivalCoordinator revival,
     LocalRaidSharedRewardCoordinator rewards,ILogger<LocalRaidSharedClockService> log,LocalRaidBiddingCoordinator? bidding=null):BackgroundService
 {
-    private sealed record Recovery(Exception Original,ImmutableHashSet<byte> Phases,bool Close,bool Uncertain)
+    private sealed record Recovery(Exception Original,LocalRaidSharedRewardCoordinator.PendingCommit? Commit)
     {public long Next {get;set;}}
     private readonly Dictionary<Guid,Recovery> _recoveries=[];
     private readonly Dictionary<Guid,(long Next,string? Reason)> _clockRetries=[];
@@ -109,36 +108,34 @@ public sealed class LocalRaidSharedClockService(LocalRaidRecruiting recruiting,L
             ||runtime.Phase==LocalRaidSharedRuntimePhase.Ended&&runtime.AttemptCloseManifest is null);
     private async Task SettleAsync(Guid id,CancellationToken token)
     {
-        if(!recruiting.Snapshot.Runtimes.TryGetValue(id,out var current)||!Pending(current))return;
+        if(!recruiting.Snapshot.Runtimes.TryGetValue(id,out var current)||!Pending(current)){_recoveries.Remove(id);return;}
         var recovery=_recoveries.GetValueOrDefault(id);long now=Environment.TickCount64;
         if(recovery is not null&&now<recovery.Next)return;
+        var commit=recovery?.Commit;
+        long before=recruiting.Snapshot.Version;
         try
         {
-            long before=recruiting.Snapshot.Version;
-            if(recovery?.Uncertain==true)
+            if(commit is {} target)
             {
-                var resolved=await rewards.ResolveAsync(id,token);
-                if(resolved is null||recovery.Phases.All(resolved.SettledRewardPhases.ContainsKey)
-                    &&(!recovery.Close||resolved.AttemptCloseManifest is not null))_recoveries.Remove(id);
-                else recovery.Next=checked(now+1000);
+                var resolved=await rewards.ResolveAsync(id,token,target);
+                if(resolved is null||target.Confirmed(resolved))_recoveries.Remove(id);
+                else recovery!.Next=checked(now+1000);
             }
-            else {await rewards.SettleAsync(id,token);_recoveries.Remove(id);}
-            if(recruiting.Snapshot.Version!=before)delivery.Publish();
+            else {await rewards.SettleAsync(id,token,pending=>commit=pending);_recoveries.Remove(id);}
         }
         catch(OperationCanceledException)when(token.IsCancellationRequested){throw;}
         catch(Exception error)
         {
-            if(recovery is null)
+            // Only a failure before COMMIT may prepare again. A later COMMIT
+            // supersedes a failed prepare, but read errors retain its original cause.
+            if(recovery is null||recovery.Commit!=commit)
             {
-                // Never repeat a potentially committed completion write. Keep
-                // its original failure and read the exact frozen facts instead.
-                recovery=new(error,current.CompletedPhases.Keys.Where(phase=>!current.SettledRewardPhases.ContainsKey(phase)).ToImmutableHashSet(),
-                    current.Phase==LocalRaidSharedRuntimePhase.Ended&&current.AttemptCloseManifest is null,
-                    error is not LocalEntryPersistenceException);
-                _recoveries.Add(id,recovery);
-                log.LogError(error,"SharedRaidSettlementPending Raid={Raid} Uncertain={Uncertain}",id,recovery.Uncertain);
+                recovery=new(error,commit);
+                _recoveries[id]=recovery;
+                log.LogError(error,"SharedRaidSettlementPending Raid={Raid} Uncertain={Uncertain} Stage={Stage}",id,commit.HasValue,commit?.StageIndex);
             }
             recovery.Next=checked(now+1000);
         }
+        if(recruiting.Snapshot.Version!=before)delivery.Publish();
     }
 }

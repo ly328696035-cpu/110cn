@@ -102,7 +102,8 @@ public static partial class Client110BakalRound2AuctionTests
         yield return ("Bakal expired raid yields its recorded auction prize on ordinary town ready", () => RecoverAfterHoldExpired(true));
         yield return ("Bakal expired raid clears a missing debit receipt without charging again", () => RecoverAfterHoldExpired(false));
         yield return ("Bakal auction backpressures debit when receipt slots fill and releases definitively resolved slots", DebitReservationCapacity);
-        yield return ("Bakal clear and auction dividends include eligible held members once", HeldMemberRewards);
+        yield return ("Bakal clear and auction dividends include eligible held members once", () => HeldMemberRewards(false));
+        yield return ("Bakal auction dividends reach a held member already back in ordinary town", () => HeldMemberRewards(true));
         yield return ("Bakal last strike stages one banner and writes the movie with the camp return in one batch", LastStrikeCampReturnProjection);
         yield return ("Bakal last strike rejected camp batch leaves movie delivery uncommitted", RejectedLastStrikeCampReturnProjection);
         yield return ("Bakal last strike late camp receipt survives movie skip and reconnect clears old in-flight state", LateLastStrikeCampReturnProjection);
@@ -717,7 +718,7 @@ public static partial class Client110BakalRound2AuctionTests
         Check.True(fixture.TryReserveDebit(reserved), "Confirmed settlement released its reserved slot");
     }
 
-    private static async Task HeldMemberRewards()
+    private static async Task HeldMemberRewards(bool returnedBeforeSale)
     {
         await using var fixture = await Fixture.CreateAsync();
         long now = fixture.Clock.GetUtcNow().ToUnixTimeSeconds();
@@ -730,10 +731,22 @@ public static partial class Client110BakalRound2AuctionTests
         Check.True(fixture.Coordinator.HasPendingRewards(fixture.Peer.Context), "Eligible held character must receive flip rewards");
         foreach (ushort id in new ushort[] { 1003, 1004 })
             Check.True(!fixture.Coordinator.HasPendingRewards((await fixture.NewPlayerAsync(id)).Context));
+        var recipient = fixture.Peer;
+        if (returnedBeforeSale)
+        {
+            recipient = await fixture.NewPlayerAsync(1002, fixture.Peer.Store, channel: 19);
+            await fixture.TownReady(recipient);
+            Check.True(!fixture.Coordinator.HasPendingRewards(recipient.Context));
+            Check.True(fixture.Coordinator.TryGetRaidId(recipient.Context.Session.Id) is null);
+            fixture.Anchor.Context = fixture.Anchor.Context with { OnlinePeers = () => [recipient.Context] };
+        }
         uint price = auction.CurrentLot!.StartPrice;
         await fixture.Bid(fixture.Anchor, 0, price);
-        await fixture.Coordinator.FlushPendingRewardsIfReadyAsync(fixture.Peer.Context, 0, default);
-        await fixture.Coordinator.FlushPendingRewardsIfReadyAsync(fixture.Peer.Context, 0, default);
+        if (returnedBeforeSale)
+            Check.True(fixture.Delivered.Any(grant => grant.ContentCode == "bakal_raid_auction_dividend"),
+                "A held member already back in town should receive the dividend at settlement");
+        await fixture.Coordinator.FlushPendingRewardsIfReadyAsync(recipient.Context, 0, default);
+        await fixture.Coordinator.FlushPendingRewardsIfReadyAsync(recipient.Context, 0, default);
         var flip = fixture.Delivered.Single(grant => grant.ContentCode == "bakal_raid_flip" && grant.DeliveryKey.EndsWith(":1002"));
         Check.Equal((10336284u, 197u), flip.Items[0]);
         Check.Equal((10336285u, 31u), flip.Items[1]);
