@@ -58,27 +58,66 @@ public static partial class Client110LegionPreBakalModule
         }
     }
 
-    private sealed record FrozenRewardBatch(Guid Key, Guid RunId, long Week, ImmutableArray<Client110PendingMail> Rows,
-        ImmutableArray<CharacterContentState> Recipients)
+    private sealed record FrozenRecipient(string Account, ushort CharacterId, CharacterContentState State,
+        Client110LegionRewardGrant Grant);
+
+    private sealed record FrozenRewardBatch(Guid Key, Guid RunId, long Week, DateTimeOffset SettledAt,
+        ImmutableArray<FrozenRecipient> Recipients)
     {
+        // Freeze the draw before looking up templates. If a template is unavailable when
+        // the week changes, the original grants and expiration origin must remain intact.
+        private ImmutableArray<Client110PendingMail> _rows;
+
+        private bool TryPrepareRows(RuntimeState runtime, out string? reason)
+        {
+            reason = null;
+            if (!_rows.IsDefault) return true;
+            var templates = runtime.ItemTemplates ?? throw new InvalidOperationException("Missing legion reward templates");
+            var rows = ImmutableArray.CreateBuilder<Client110PendingMail>(Recipients.Length);
+            foreach (var recipient in Recipients)
+            {
+                var grant = recipient.Grant;
+                var draft = CreateRewardDraft(grant, templates, runtime, SettledAt, requireAll: true, out var missing);
+                if (draft is null)
+                {
+                    if (missing.Count == 0) throw new InvalidDataException($"Empty {grant.ContentCode} reward");
+                    reason = $"Incomplete {grant.ContentCode} reward, missing templates: {string.Join(",", missing)}";
+                    return false;
+                }
+                rows.Add(new(recipient.Account, recipient.CharacterId, grant.DeliveryKey, draft, PreferDirectBag: true));
+            }
+            ImmutableInterlocked.InterlockedInitialize(ref _rows, rows.MoveToImmutable());
+            return true;
+        }
+
         // A failed dispatch can close the connection and retire the roster. Keep the same
         // immutable rows reachable by each recipient until MySQL confirms the whole batch.
-        public async ValueTask SaveAsync(IClient110PendingMailStore store, CharacterContentState? active, CancellationToken token)
+        public async ValueTask SaveAsync(RuntimeState runtime, CharacterContentState? active, CancellationToken token,
+            RouteContext? town = null)
         {
             try
             {
-                await store.AppendPendingMailAsync(Rows, token);
+                var store = runtime.PendingMail ?? throw new InvalidOperationException("Missing legion reward store");
+                if (!TryPrepareRows(runtime, out var reason))
+                {
+                    if (town is null) throw new InvalidDataException(reason);
+                    // Keep the original batch for a later town sync without interrupting login.
+                    await town.RecordResultAsync("Client110LegionRewardPendingTemplates", reason);
+                    return;
+                }
+                await store.AppendPendingMailAsync(_rows, token);
             }
             catch
             {
-                foreach (var own in Recipients)
-                    lock (own.SyncRoot)
-                        own.UnconfirmedRewards ??= this;
+                foreach (var recipient in Recipients)
+                    lock (recipient.State.SyncRoot)
+                        recipient.State.UnconfirmedRewards ??= this;
                 throw;
             }
 
-            foreach (var own in Recipients)
+            foreach (var recipient in Recipients)
             {
+                var own = recipient.State;
                 if (ReferenceEquals(own, active)) continue; // Released with the active run's progression.
                 lock (own.SyncRoot)
                     if (ReferenceEquals(own.UnconfirmedRewards, this))
@@ -95,40 +134,37 @@ public static partial class Client110LegionPreBakalModule
         List<PlannedReward> rewards, RuntimeState runtime, CharacterContentState state,
         Guid key, Guid runId, long week, DateTimeOffset settledAt, CancellationToken token)
     {
-        if (runtime.PendingMail is not { } store)
-            return;
-
-        FrozenRewardBatch? cached;
+        if (runtime.PendingMail is null) return;
+        FrozenRewardBatch batch;
         lock (state.SyncRoot)
-            cached = state.UnconfirmedRewards;
-
-        if (cached is null || cached.Key != key || cached.RunId != runId)
         {
-            if (rewards.Count == 0) return;
-            var templates = runtime.ItemTemplates ?? throw new InvalidOperationException("Missing legion reward templates");
-            var rows = ImmutableArray.CreateBuilder<Client110PendingMail>(rewards.Count);
-            foreach (var reward in rewards)
+            if (state.UnconfirmedRewards is not { } prior || prior.Key != key || prior.RunId != runId)
             {
-                var grant = reward.Grant;
-                var draft = CreateRewardDraft(grant, templates, runtime, settledAt, requireAll: true, out var missing)
-                    ?? throw new InvalidDataException($"Incomplete {grant.ContentCode} reward, missing templates: {string.Join(",", missing)}");
-                rows.Add(new(reward.Member.Account.Account, reward.Member.Character.Id, grant.DeliveryKey, draft, PreferDirectBag: true));
+                if (rewards.Count == 0) return;
+                state.UnconfirmedRewards = new(key, runId, week, settledAt, rewards.Select(reward =>
+                    new FrozenRecipient(reward.Member.Account.Account, reward.Member.Character.Id,
+                        reward.Member.OwnState, reward.Grant)).ToImmutableArray());
             }
-
-            lock (state.SyncRoot)
-            {
-                if (state.UnconfirmedRewards is not { } prior || prior.Key != key || prior.RunId != runId)
-                    state.UnconfirmedRewards = new(key, runId, week, rows.MoveToImmutable(),
-                        rewards.Select(reward => reward.Member.OwnState).ToImmutableArray());
-                cached = state.UnconfirmedRewards;
-            }
+            batch = state.UnconfirmedRewards;
         }
-        await cached.SaveAsync(store, state, token);
+        await batch.SaveAsync(runtime, state, token);
+    }
+
+    // A member can leave the roster while still on the same cleared map. Preserve
+    // the dungeon identity on each participant, not the party's operation card or phase.
+    private static void RememberPartyClear(LegionPartyScope scope, Guid runId)
+    {
+        if (scope.Roster is null || runId == Guid.Empty) return;
+        foreach (var member in scope.OnlineMembers)
+            lock (member.OwnState.SyncRoot)
+                member.OwnState.LastSettledDungeonRunId = runId;
     }
 
     // Only publish usage and the optional in-memory adapter after the whole party has committed.
-    private static void PublishRewards(List<PlannedReward> rewards, RuntimeState runtime, long week)
+    private static void PublishRewards(List<PlannedReward> rewards, RuntimeState runtime, long week,
+        LegionPartyScope scope, Guid runId)
     {
+        RememberPartyClear(scope, runId);
         foreach (var reward in rewards)
         {
             var own = reward.Member.OwnState;

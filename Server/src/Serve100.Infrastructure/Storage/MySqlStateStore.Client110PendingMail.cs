@@ -35,11 +35,16 @@ internal sealed partial class MySqlStateStore : IClient110PendingMailStore
 
     // All writers, including character deletion, hold the account first. No other
     // recipient's published gameplay snapshot is edited by the issuing transaction.
-    private static async Task LockPendingMailRecipientsAsync(MySqlWriteTransaction write, ImmutableArray<Client110PendingMail> rows,
+    private static async Task LockPendingMailAccountsAsync(MySqlWriteTransaction write, ImmutableArray<Client110PendingMail> rows,
         CancellationToken token)
     {
         foreach (string name in rows.Select(row => row.Account).Distinct().Order(StringComparer.Ordinal))
             await LockLocalAccountAsync(write, name, token);
+    }
+
+    private static async Task LockPendingMailCharactersAsync(MySqlWriteTransaction write, ImmutableArray<Client110PendingMail> rows,
+        CancellationToken token)
+    {
         foreach (var owner in rows.Select(row => (row.Account, row.CharacterId)).Distinct().OrderBy(owner => owner.CharacterId))
         {
             using var query = LocalCommand(write, "SELECT id FROM local_entry_characters WHERE id=@id AND account=@account FOR UPDATE");
@@ -65,13 +70,40 @@ internal sealed partial class MySqlStateStore : IClient110PendingMailStore
         else if (batch.Any(row => row.DeliveryKey.StartsWith("bakal-raid:", StringComparison.Ordinal)))
             throw new InvalidDataException("Bakal payouts require a separate flip settlement or auction debit");
         using var write = await _lease.BeginWriteAsync(token, IsolationLevel.ReadCommitted);
-        await LockPendingMailRecipientsAsync(write, batch, token);
-        await QueuePendingMailAsync(write, batch, standalone: true, token);
+        await LockPendingMailAccountsAsync(write, batch, token);
+
+        // An issued grant survives delivery and character deletion. Under the same account
+        // locks as deletion, require a live recipient only for a genuinely new grant.
+        var fresh = ImmutableArray.CreateBuilder<Client110PendingMail>();
+        var issues = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var row in batch)
+        {
+            string key = PendingMailIssueKey(row);
+            string fingerprint = row.Fingerprint();
+            if (!issues.TryGetValue(key, out var issued))
+                issued = await ReadReturnValueAsync<string>(write.Connection, write.Transaction, key, token);
+            if (issued is not null)
+            {
+                if (issued != fingerprint) throw new InvalidDataException("Reward key already issued with another payload");
+                continue;
+            }
+            issues.Add(key, fingerprint);
+            fresh.Add(row);
+        }
+
+        if (fresh.Count != 0)
+        {
+            var grants = fresh.ToImmutable();
+            await LockPendingMailCharactersAsync(write, grants, token);
+            foreach (var (key, fingerprint) in issues)
+                await SaveReturnValueAsync(write, key, fingerprint, token);
+            await QueuePendingMailAsync(write, grants, token);
+        }
         write.Commit();
     }
 
     private static async Task QueuePendingMailAsync(MySqlWriteTransaction write, ImmutableArray<Client110PendingMail> rows,
-        bool standalone, CancellationToken token)
+        CancellationToken token)
     {
         foreach (var owner in rows.GroupBy(row => (row.Account, row.CharacterId)))
         {
@@ -80,20 +112,6 @@ internal sealed partial class MySqlStateStore : IClient110PendingMailStore
             var next = pending.ToBuilder();
             foreach (var row in owner)
             {
-                // Standalone grants have no payment receipt. Retain their issue
-                // fingerprint past delivery so a lost COMMIT reply cannot requeue them.
-                if (standalone)
-                {
-                    string key = PendingMailIssueKey(row);
-                    var issued = await ReadReturnValueAsync<string>(write.Connection, write.Transaction, key, token);
-                    string fingerprint = row.Fingerprint();
-                    if (issued is not null)
-                    {
-                        if (issued != fingerprint) throw new InvalidDataException("Reward key already issued with another payload");
-                        continue;
-                    }
-                    await SaveReturnValueAsync(write, key, fingerprint, token);
-                }
                 if (next.Any(entry => entry.DeliveryKey == row.DeliveryKey))
                     throw new InvalidDataException("Duplicate pending delivery key");
                 next.Add(row);
@@ -132,12 +150,13 @@ internal sealed partial class MySqlStateStore : IClient110PendingMailStore
         IPreparedLocalAssetsWrite? prepared = null;
         try
         {
-            await LockPendingMailRecipientsAsync(write, rows, token);
+            await LockPendingMailAccountsAsync(write, rows, token);
+            await LockPendingMailCharactersAsync(write, rows, token);
             coreStarted = true;
             prepared = await PrepareGameplayChangeCore(account, before, character, next, null, token,
                 sharedWrite: write, townScene: townScene);
             if (command is LocalGoldDebitCommand)
-                await QueuePendingMailAsync(write, rows, standalone: false, token);
+                await QueuePendingMailAsync(write, rows, token);
             else
             {
                 var pending = await ReadPendingMailAsync(write.Connection, write.Transaction, account.Account, owner.Id, token);

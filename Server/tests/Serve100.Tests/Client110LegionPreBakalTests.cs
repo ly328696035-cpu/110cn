@@ -29,13 +29,27 @@ public static partial class Client110LegionPreBakalTests
             Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is { Length: > 0 } legionProfile)
             yield return ("110CN legion quest materials follow PVF weekly rotation and frozen personal rewards",
                 () => LegionQuestMaterials(legionPvf, legionProfile));
-        yield return ("110CN legion pending exit recovers the original batch on a fresh town session", PendingRewardReentry);
+        yield return ("110CN legion pending exit recovers the original batch on a fresh town session",
+            () => PendingRewardReentry(false));
+        yield return ("110CN legion pending exit lets a character enter town while original reward templates are unavailable",
+            () => PendingRewardReentry(true));
+        foreach (ushort opcode in new ushort[] { 39, 117 })
+        {
+            yield return ($"110CN legion combat delivery C{opcode} persists all four clears before combat and card notices",
+                () => CombatDelivery(opcode));
+            yield return ($"110CN legion combat delivery C{opcode} keeps the original reward after a broken combat reply",
+                () => CombatDelivery(opcode, disconnect: true));
+            yield return ($"110CN legion combat delivery C{opcode} withholds success on failed persistence including replay",
+                () => CombatDelivery(opcode, failWrite: true));
+        }
         foreach (ushort action in new ushort[] { 42, 72 })
         {
             yield return ($"110CN legion pending exit C{action} preserves the frozen batch before returning", () => PendingRewardExit(action));
             yield return ($"110CN legion pending exit C{action} recovers a committed clear before drafts exist", () => PendingRewardExit(action, interruptedClear: true));
         }
         yield return ("110CN legion pending exit requires a current qualified clear and publishes strict usage once", PendingRewardExitEligibility);
+        yield return ("110CN legion pending exit retains the original week when templates return after reset",
+            () => PendingRewardExit(42, interruptedClear: true, delayedTemplates: true));
         yield return ("110CN legion pending lost commit reply restores strict usage and freezes cross-week replay", PendingLostCommitReply);
         yield return ("110CN legion pending routes persist all four clears before announcing and restore strict progress", PendingRewardRoutes);
         yield return ("110CN B526 Legion foreign type cannot start a run", () => LegionTypeMatchesChannel(true));
@@ -129,7 +143,9 @@ public static partial class Client110LegionPreBakalTests
         yield return ("110CN Legion NPC start requires contentState=0 on sync, resets Finished(5)->0 on C72/C2043, and supports round-2 Cloister & C70 N2324",
             LegionNpcStartIdleZeroAndFullClearResetAndAbandon);
         yield return ("110CN Legion ch81 4-player party C1396 search, leader gate, C2044 co-op N26 entry, 4-slot rewards, follower C46/C70/C72 & bag grants",
-            LegionFourPlayerPartySearchEnterAndPerMemberReward);
+            () => LegionFourPlayerPartySearchEnterAndPerMemberReward(false));
+        yield return ("110CN legion roster settlement retains the original four-player clear after leader disconnect and removal",
+            () => LegionFourPlayerPartySearchEnterAndPerMemberReward(true));
         yield return ("110CN Pre-Bakal ch83 multi-player C1396 search, C2064 broadcast, leader-only C16(100003219) co-op N26 entry, C45 sync & N2292 rewards",
             PreBakalMultiPlayerPartyEntryMazeAndReward);
         yield return ("110CN Pre-Bakal consecutive party auto-starts keep two distinct clears and receipts per member",
@@ -2240,7 +2256,7 @@ public static partial class Client110LegionPreBakalTests
     // -------------------------------------------------------------------------
     // Case 15: 军团本 ch81 4 人组队搜队/队长门禁/C2044整队共进/4槽位结算/队友C46+C70+C72护航/各自入包
     // -------------------------------------------------------------------------
-    private static async Task LegionFourPlayerPartySearchEnterAndPerMemberReward()
+    private static async Task LegionFourPlayerPartySearchEnterAndPerMemberReward(bool changeRoster)
     {
         var catalog = Client110LegionBakalCatalog.Default;
         uint ashcoreId = catalog.Ispins.Dragons[0].DungeonId; // 100002985
@@ -2392,6 +2408,12 @@ public static partial class Client110LegionPreBakalTests
             var n2260 = f.Sent[i].Single(p => p.Class == 0 && p.Opcode == 2260 && p.Body.Length == 1772);
             Check.Bytes([0, 0, 0, 0], n2260.Body.AsSpan(1768, 4).ToArray()); // all 4 party slots rewarded!
             Check.True(f.Sent[i].Any(p => p.Class == 0 && p.Opcode == 2261 && p.Body.Length == 1605), $"Member {i} must receive N2261");
+        }
+
+        if (changeRoster)
+        {
+            await VerifyIspinsRosterSettlement(f, splitBreathId, fusedBreathId);
+            return;
         }
 
         // 9) 未单独上报 C39 的队友 P1 因已镜像 Boss 死亡并获得 DungeonCleared=true，依次发 C46 / C69 / C70 / C72(option=0) 均走真实结算不断线，且 C70 幂等补推缓存 4 槽位 N2260
@@ -3262,7 +3284,7 @@ public static partial class Client110LegionPreBakalTests
         IClient110PendingMailStore? pending = null,
         ILocalItemTemplates? templates = null,
         IClient110LegionEntryStore? entryStore = null,
-        int countdownMs = 0, ILocalQuestCatalog? quests = null)
+        int countdownMs = 0, ILocalQuestCatalog? quests = null, Action<WirePacket>? observeSend = null)
     {
         var session = new GameSession(64, new SeedExecutor());
         var character = MakeTestCharacter(level: 110, town: townId);
@@ -3286,7 +3308,9 @@ public static partial class Client110LegionPreBakalTests
         var outbound = new List<WirePacket>();
         ValueTask SendAsync(byte[] raw, CancellationToken _)
         {
-            outbound.Add(PacketCodec.Decode(raw, TransportKind.Game, PacketDirection.ServerToClient));
+            var packet = PacketCodec.Decode(raw, TransportKind.Game, PacketDirection.ServerToClient);
+            observeSend?.Invoke(packet);
+            outbound.Add(packet);
             return ValueTask.CompletedTask;
         }
 

@@ -86,6 +86,24 @@ public static partial class Client110LegionPreBakalModule
             uint dungeonId,
             LocalDungeonState run,
             LegionPartyScope scope,
+            CancellationToken token,
+            CombatDelivery? combat = null)
+        {
+            var notify = await PrepareManagedClearAsync(context, sequence, dungeonId, run, scope, token);
+            if (combat is not null)
+                await combat.SendAsync();
+            if (notify is not null)
+                await notify();
+        }
+
+        // Keep the original draw and stage for presentation. A failed write must not
+        // publish the last kill, and a failed send must not discard the saved rewards.
+        private async ValueTask<Func<ValueTask>?> PrepareManagedClearAsync(
+            RouteContext context,
+            ushort sequence,
+            uint dungeonId,
+            LocalDungeonState run,
+            LegionPartyScope scope,
             CancellationToken token)
         {
             if (scope.IsMultiMemberParty)
@@ -96,7 +114,7 @@ public static partial class Client110LegionPreBakalModule
                     && run.RunId != Guid.Empty && current.RunId == run.RunId && definition.Id == dungeonId
                     && scope.CanDeliver(member)).ToList();
                 if (!participants.Any(member => member.Context.Session == context.Session))
-                    return;
+                    return null;
                 scope = scope with { OnlineMembers = participants };
             }
             var state = scope.AuthoritativeState;
@@ -110,24 +128,25 @@ public static partial class Client110LegionPreBakalModule
                     : replay is not null && replay.RunId == run.RunId ? replay.Key : run.RunId;
                 if ((settleKey != Guid.Empty && state.LastSettledRunId == settleKey)
                     || (run.RunId != Guid.Empty && state.LastSettledDungeonRunId == run.RunId))
-                    return;
+                    return null;
                 if (replay is not null && replay.RunId == run.RunId && replay.Key != settleKey)
-                    return;
+                    return null;
                 if (replay is null || replay.RunId != run.RunId || replay.Week == state.WeekKey)
                     replay = null;
             }
 
             // 跨周已重置作战卡和阶段。只确认原局首次冻结的清单，不用新周的作战规则重抽或记次。
-            if (replay is not null && runtime.PendingMail is { } store)
+            if (replay is not null && runtime.PendingMail is not null)
             {
-                await replay.SaveAsync(store, state, token);
+                await replay.SaveAsync(runtime, state, token);
+                RememberPartyClear(scope, run.RunId);
                 lock (state.SyncRoot)
                 {
                     if (ReferenceEquals(state.UnconfirmedRewards, replay))
                         TryPublishSettlementLocked(state, replay.Key, replay.RunId, state.WeekKey);
                 }
                 await context.RecordResultAsync("Client110LegionPreviousWeekRewardConfirmed", $"dungeon={dungeonId}");
-                return;
+                return null;
             }
             if (runtime.StrictGates)
                 foreach (var member in scope.OnlineMembers)
@@ -146,7 +165,7 @@ public static partial class Client110LegionPreBakalModule
                 lock (state.SyncRoot)
                 {
                     if (state.LastSettledRunId == settleKey && settleKey != Guid.Empty)
-                        return;
+                        return null;
 
                     clearedPhase = runtime.Catalog.Ispins.TryGetDragonByDungeon(dungeonId, out var dragon)
                         ? dragon.DragonIndex
@@ -269,7 +288,7 @@ public static partial class Client110LegionPreBakalModule
                 lock (state.SyncRoot)
                 {
                     if (!TryPublishSettlementLocked(state, settleKey, run.RunId, weekKey))
-                        return;
+                        return null;
                     state.IspinsRunCounter = runSeq;
                     state.IspinsDragonStates[clearedPhase] = 2;
                     allFourCleared = state.IspinsDragonStates.All(s => s >= 2);
@@ -294,7 +313,7 @@ public static partial class Client110LegionPreBakalModule
                         state.RollIspinsOperCards();
                     }
                 }
-                PublishRewards(rewards, runtime, weekKey);
+                PublishRewards(rewards, runtime, weekKey, scope, run.RunId);
 
                 FinalizeLegionPopupMatrices(
                     basicLists,
@@ -315,16 +334,18 @@ public static partial class Client110LegionPreBakalModule
                     state.LastCloisterOperRewardNotice = null;
                 }
 
-                await BroadcastNoticesToPartyAsync(scope, context, sequence,
-                [
-                    (Client110LegionPreBakalPackets.LegionBasicClearRewardNoticeOpcode, n2260),
-                    (Client110LegionPreBakalPackets.LegionAdditionalClearRewardNoticeOpcode, n2261)
-                ], token);
-                await BroadcastLegionPanelsAsync(scope, context, sequence, runtime.Catalog.Ispins.ChannelType, runtime, token);
-                if (allFourCleared)
-                    await NotifyContentClearedToPartyAsync(scope, sequence, runtime.Catalog.Ispins.RewardDungeonId, settleKey, 40, token);
-                await context.RecordResultAsync("Client110IspinsCleared", $"dungeon={dungeonId}; phase={clearedPhase}; allCleared={allFourCleared}; members={scope.OnlineMembers.Count}");
-                return;
+                return async () =>
+                {
+                    await BroadcastNoticesToPartyAsync(scope, context, sequence,
+                    [
+                        (Client110LegionPreBakalPackets.LegionBasicClearRewardNoticeOpcode, n2260),
+                        (Client110LegionPreBakalPackets.LegionAdditionalClearRewardNoticeOpcode, n2261)
+                    ], token);
+                    await BroadcastLegionPanelsAsync(scope, context, sequence, runtime.Catalog.Ispins.ChannelType, runtime, token);
+                    if (allFourCleared)
+                        await NotifyContentClearedToPartyAsync(scope, sequence, runtime.Catalog.Ispins.RewardDungeonId, settleKey, 40, token);
+                    await context.RecordResultAsync("Client110IspinsCleared", $"dungeon={dungeonId}; phase={clearedPhase}; allCleared={allFourCleared}; members={scope.OnlineMembers.Count}");
+                };
             }
 
             if (runtime.Catalog.DimensionCloister.IsCloisterDungeon(dungeonId))
@@ -339,7 +360,7 @@ public static partial class Client110LegionPreBakalModule
                 lock (state.SyncRoot)
                 {
                     if (state.LastSettledRunId == settleKey && settleKey != Guid.Empty)
-                        return;
+                        return null;
 
                     clearedPhase = Math.Clamp(state.CloisterPhaseIndex, 0, 2);
                     if (runtime.Catalog.DimensionCloister.TryGetBossByDungeon(dungeonId, out var boss))
@@ -483,7 +504,7 @@ public static partial class Client110LegionPreBakalModule
                 lock (state.SyncRoot)
                 {
                     if (!TryPublishSettlementLocked(state, settleKey, run.RunId, weekKey))
-                        return;
+                        return null;
                     state.CloisterRunCounter = runSeq;
                     state.CloisterBossStates[clearedBoss] = 2;
                     allThreeCleared = state.AreAllCloisterBossesCleared();
@@ -510,7 +531,7 @@ public static partial class Client110LegionPreBakalModule
                         state.RollCloisterOperCards();
                     }
                 }
-                PublishRewards(rewards, runtime, weekKey);
+                PublishRewards(rewards, runtime, weekKey, scope, run.RunId);
 
                 FinalizeLegionPopupMatrices(
                     basicLists,
@@ -531,16 +552,18 @@ public static partial class Client110LegionPreBakalModule
                     state.LastCloisterOperRewardNotice = n2324;
                 }
 
-                await BroadcastNoticesToPartyAsync(scope, context, sequence,
-                [
-                    (Client110LegionPreBakalPackets.LegionBasicClearRewardNoticeOpcode, n2260),
-                    (Client110LegionPreBakalPackets.DimensionCloisterOperationRewardNoticeOpcode, n2324)
-                ], token);
-                await BroadcastLegionPanelsAsync(scope, context, sequence, runtime.Catalog.DimensionCloister.ChannelType, runtime, token);
-                if (allThreeCleared)
-                    await NotifyContentClearedToPartyAsync(scope, sequence, runtime.Catalog.DimensionCloister.RewardDungeonId, settleKey, 40, token);
-                await context.RecordResultAsync("Client110CloisterCleared", $"dungeon={dungeonId}; phase={clearedPhase}; tier={tier.Code}; members={scope.OnlineMembers.Count}");
-                return;
+                return async () =>
+                {
+                    await BroadcastNoticesToPartyAsync(scope, context, sequence,
+                    [
+                        (Client110LegionPreBakalPackets.LegionBasicClearRewardNoticeOpcode, n2260),
+                        (Client110LegionPreBakalPackets.DimensionCloisterOperationRewardNoticeOpcode, n2324)
+                    ], token);
+                    await BroadcastLegionPanelsAsync(scope, context, sequence, runtime.Catalog.DimensionCloister.ChannelType, runtime, token);
+                    if (allThreeCleared)
+                        await NotifyContentClearedToPartyAsync(scope, sequence, runtime.Catalog.DimensionCloister.RewardDungeonId, settleKey, 40, token);
+                    await context.RecordResultAsync("Client110CloisterCleared", $"dungeon={dungeonId}; phase={clearedPhase}; tier={tier.Code}; members={scope.OnlineMembers.Count}");
+                };
             }
 
             if (runtime.Catalog.DuskyIsland.IsDuskyDungeon(dungeonId))
@@ -554,7 +577,7 @@ public static partial class Client110LegionPreBakalModule
                 lock (state.SyncRoot)
                 {
                     if (state.LastSettledRunId == settleKey && settleKey != Guid.Empty)
-                        return;
+                        return null;
 
                     clearedPhase = runtime.Catalog.DuskyIsland.TryGetBossByDungeon(dungeonId, out var boss)
                         ? boss.BossIndex
@@ -691,7 +714,7 @@ public static partial class Client110LegionPreBakalModule
                 lock (state.SyncRoot)
                 {
                     if (!TryPublishSettlementLocked(state, settleKey, run.RunId, weekKey))
-                        return;
+                        return null;
                     state.DuskyRunCounter = runSeq;
                     state.DuskyBossStates[clearedPhase] = 2;
                     if (allThreeCleared)
@@ -716,7 +739,7 @@ public static partial class Client110LegionPreBakalModule
                         state.RollDuskyOperCards(state.DuskyPhaseIndex);
                     }
                 }
-                PublishRewards(rewards, runtime, weekKey);
+                PublishRewards(rewards, runtime, weekKey, scope, run.RunId);
 
                 FinalizeLegionPopupMatrices(
                     basicLists,
@@ -737,16 +760,18 @@ public static partial class Client110LegionPreBakalModule
                     state.LastCloisterOperRewardNotice = null;
                 }
 
-                await BroadcastNoticesToPartyAsync(scope, context, sequence,
-                [
-                    (Client110LegionPreBakalPackets.LegionBasicClearRewardNoticeOpcode, n2260),
-                    (Client110LegionPreBakalPackets.LegionAdditionalClearRewardNoticeOpcode, n2261)
-                ], token);
-                await BroadcastLegionPanelsAsync(scope, context, sequence, runtime.Catalog.DuskyIsland.ChannelType, runtime, token);
-                if (allThreeCleared)
-                    await CreditDumplingPartyAsync(scope, settleKey, 40, token);
-                await context.RecordResultAsync("Client110DuskyCleared", $"dungeon={dungeonId}; phase={clearedPhase}; allCleared={allThreeCleared}; tier={tier.Code}; members={scope.OnlineMembers.Count}");
-                return;
+                return async () =>
+                {
+                    await BroadcastNoticesToPartyAsync(scope, context, sequence,
+                    [
+                        (Client110LegionPreBakalPackets.LegionBasicClearRewardNoticeOpcode, n2260),
+                        (Client110LegionPreBakalPackets.LegionAdditionalClearRewardNoticeOpcode, n2261)
+                    ], token);
+                    await BroadcastLegionPanelsAsync(scope, context, sequence, runtime.Catalog.DuskyIsland.ChannelType, runtime, token);
+                    if (allThreeCleared)
+                        await CreditDumplingPartyAsync(scope, settleKey, 40, token);
+                    await context.RecordResultAsync("Client110DuskyCleared", $"dungeon={dungeonId}; phase={clearedPhase}; allCleared={allThreeCleared}; tier={tier.Code}; members={scope.OnlineMembers.Count}");
+                };
             }
 
             if (dungeonId == runtime.Catalog.PreBakal.DungeonId)
@@ -759,7 +784,7 @@ public static partial class Client110LegionPreBakalModule
                 lock (state.SyncRoot)
                 {
                     if (state.LastSettledRunId == settleKey && settleKey != Guid.Empty)
-                        return;
+                        return null;
 
                     runSeq = state.PreBakalRunCounter + 1;
                     weekKey = state.WeekKey;
@@ -853,7 +878,7 @@ public static partial class Client110LegionPreBakalModule
                 lock (state.SyncRoot)
                 {
                     if (!TryPublishSettlementLocked(state, settleKey, run.RunId, weekKey))
-                        return;
+                        return null;
                     state.PreBakalRunCounter = runSeq;
                     // 标记三龙全部击杀并清除三龙域（byte[0]=1），地域能量归零，进入胜利演出态 (state=3, subState=1)
                     state.SyncPreBakalProgressFromRun(run, runtime.Catalog.PreBakal);
@@ -878,11 +903,15 @@ public static partial class Client110LegionPreBakalModule
                     }
                 }
 
-                PublishRewards(rewards, runtime, weekKey);
-                await BroadcastPreBakalPanelsAsync(scope, context, sequence, runtime, token, includeCounts: true, clearRewardN2292: n2292);
-                await NotifyContentClearedToPartyAsync(scope, sequence, runtime.Catalog.PreBakal.DungeonId, settleKey, 60, token);
-                await context.RecordResultAsync("Client110PreBakalCleared", $"clearSec={clearSec}; rewarded={grantClearReward}; members={scope.OnlineMembers.Count}");
+                PublishRewards(rewards, runtime, weekKey, scope, run.RunId);
+                return async () =>
+                {
+                    await BroadcastPreBakalPanelsAsync(scope, context, sequence, runtime, token, includeCounts: true, clearRewardN2292: n2292);
+                    await NotifyContentClearedToPartyAsync(scope, sequence, runtime.Catalog.PreBakal.DungeonId, settleKey, 60, token);
+                    await context.RecordResultAsync("Client110PreBakalCleared", $"clearSec={clearSec}; rewarded={grantClearReward}; members={scope.OnlineMembers.Count}");
+                };
             }
+            return null;
         }
 
         private async ValueTask CreditDumplingPartyAsync(LegionPartyScope scope, Guid runId, int count, CancellationToken token)

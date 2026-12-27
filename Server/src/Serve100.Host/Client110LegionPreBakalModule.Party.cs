@@ -593,6 +593,7 @@ public static partial class Client110LegionPreBakalModule
         uint dungeonId,
         LocalDungeonState? afterRun,
         RouteResult innerResult,
+        CombatDelivery combat,
         CancellationToken token)
     {
         if (!scope.IsMultiMemberParty || dungeonId == 0
@@ -683,7 +684,7 @@ public static partial class Client110LegionPreBakalModule
                         peerNotices.Add(EncodeNoticeFrame(31, 0, Client110DungeonPackets.DungeonClearedNoticeN31()));
                     }
                     if (peerNotices.Count > 0)
-                        peer.TrySendBatchChunked(peerNotices, () => scope.CanDeliver(member)
+                        combat.AddPeer(peer, peerNotices, () => scope.CanDeliver(member)
                             && peer.Session.Snapshot.Get<LocalDungeonState>()?.RunId == peerRun.RunId);
                 }
             }

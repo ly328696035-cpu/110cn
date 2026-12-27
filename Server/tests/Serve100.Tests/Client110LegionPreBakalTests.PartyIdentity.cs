@@ -118,6 +118,42 @@ public static partial class Client110LegionPreBakalTests
         Check.Equal(!changed, f.Sent[1].Any(p => p.Opcode == 2260));
     }
 
+    private static async Task VerifyIspinsRosterSettlement(MultiPlayerLegionFixture f, uint splitId, uint fusedId)
+    {
+        // P1 returns first. The previous leader disconnects while P2/P3 still have the cleared map.
+        var runId = f.Sessions[0].Snapshot.Get<LocalDungeonState>()!.RunId;
+        Check.True(runId != Guid.Empty);
+        byte[] ready = new PacketWriter(7).U16(562).U16(234).U8(5).U16(100).Bytes();
+        await f.SendAsync(1, 72, [1, 2, 1], 80);
+        await f.SendAsync(1, 35, ready, 81);
+        Check.True(LocalPartyAuthority.Ready(f.Sessions[1].Snapshot));
+        await f.Sessions[0].DisposeAsync();
+        await f.PartyModule.ClosedAsync(f.Contexts[0], default);
+        var leader = LocalPartyModule.CaptureScope(f.Sessions[1], 81)!;
+        Check.Equal(f.Sessions[1].Id, f.PartyWorld.For(leader)!.Leader);
+
+        // Kicking a member changes the roster but leaves their dungeon session intact.
+        ushort sequence = 82;
+        foreach (byte slot in new byte[] { 2, 3 })
+        {
+            Check.Equal("LocalPartyKicked", (await f.SendAsync(1, 14, [slot], sequence++)).Outcome);
+            var session = f.Sessions[slot];
+            Check.True(f.PartyWorld.For(LocalPartyModule.CaptureScope(session, 81, ready: false)!) is null);
+            var run = session.Snapshot.Get<LocalDungeonState>()!;
+            Check.True(run.DungeonCleared && run.RunId == runId);
+            f.ClearAll();
+            if (slot == 2) await f.SendAsync(slot, 42, [], sequence++);
+            else await f.SendAsync(slot, 72, [1, 2, 1], sequence++);
+            await f.SendAsync(slot, 35, ready, sequence++);
+            Check.Equal(LocalDungeonPhase.Idle, session.Snapshot.Get<LocalDungeonState>()!.Phase);
+            var assets = f.Store.AssetsFor(f.Characters[slot].Id);
+            Check.Equal(1, assets.Receipts.Keys.Count(key => key.StartsWith("direct-reward:ispins:", StringComparison.Ordinal)));
+            Check.Equal(48u, LocalItemRules.All(assets).Single(item => item.Template.TemplateId == splitId).Count);
+            Check.Equal(12u, LocalItemRules.All(assets).Single(item => item.Template.TemplateId == fusedId).Count);
+            Check.True(!f.Sent[slot].Any(p => p.Opcode == 2260));
+        }
+    }
+
     private static async Task LegionRetreatIdentity(bool changed)
     {
         await using var f = await CreateRaidFlowCloisterPartyAsync();

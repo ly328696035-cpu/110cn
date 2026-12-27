@@ -11,6 +11,7 @@ internal static class Client110BakalPendingMailTests
     {
         yield return ("110CN Bakal pending MySQL preserves v1 issue fingerprints and isolates auction and legion grants", Isolation);
         yield return ("110CN Bakal pending MySQL cold delivery commits quest loot expiry and empty flips exactly once", Settlement);
+        yield return ("110CN pending issued replay confirms a deleted recipient without reissuing the party batch", DeletedRecipient);
     }
 
     private sealed class Templates : ILocalItemTemplates
@@ -25,6 +26,57 @@ internal static class Client110BakalPendingMailTests
         return new Client110PendingMail(account.Account, clear.CharacterId, clear.DeliveryKey,
             new("系统", "翻牌", "通关奖励", 0, [new(LocalPlayerTradeTests.Stack, 3, new(0, 0))]),
             PreferDirectBag: true) { BakalClear = clear };
+    }
+
+    private static async Task DeletedRecipient()
+    {
+        await using var f = await LocalGmGameTests.NewMySql();
+        var entry = f.EntryStore;
+        var store = (IClient110PendingMailStore)f.AssetsStore;
+        var peer = MySqlLocalEntryTests.Commit(await entry.PrepareLoginAsync(Guid.NewGuid(), "cloud:882", default));
+        peer = MySqlLocalEntryTests.Commit(await entry.PrepareSaveAsync(peer,
+            peer with { Phase = LocalEntryPhase.CharacterList }, false, default));
+        peer = MySqlLocalEntryTests.Commit(await entry.PrepareCreateAsync(peer, "LegionPeer",
+            new LocalEntryTests.SyntheticTemplates().Get(0)!, 1, default));
+        var run = Guid.NewGuid();
+        var draft = new LocalSystemMailDraft("系统", "作战奖励", "通关奖励", 0,
+            [new(LocalPlayerTradeTests.Stack, 3, new(0, 0))]);
+        Client110PendingMail Grant(string account, ushort id, Guid instance)
+            => new(account, id, $"ispins:1:0:{instance:N}:{account}:{id}", draft, PreferDirectBag: true);
+        var actor = Grant(f.Account.Account, f.Account.Selected!.Id, run);
+        var member = Grant(peer.Account, peer.Characters.Single().Id, run);
+        await store.AppendPendingMailAsync([actor, member, actor], default);
+        var saved = (await store.ReadPendingMailAsync(actor.Account, actor.CharacterId, default)).Single();
+        var command = new LocalSystemMailCommand(saved.DeliveryKey, saved.Draft, 1800000000, PreferDirectBag: true)
+        {
+            ExpectedScope = new(actor.Account, f.Account.OwnerGuid, f.Account.Epoch, actor.CharacterId, 0),
+            PendingMail = saved
+        };
+        var commerce = new LocalCommerceExecutor(f.AssetsStore, new Client110BakalRaidTests.DummyCommerceCatalog(),
+            new Templates(), new FoundationExecutor());
+        var result = (LocalCommerceOutcome)f.Apply(await commerce.ExecuteAsync(command, f.Context, default)).Outcome!;
+        Check.Equal(LocalCommerceStatus.MailDelivered, result.Result);
+        Check.True(f.Assets.Receipts.ContainsKey($"direct-reward:{actor.DeliveryKey}"));
+        var roster = MySqlLocalEntryTests.Commit(await entry.PrepareSaveAsync(f.Account,
+            f.Account with { Phase = LocalEntryPhase.CharacterList, Selected = null }, false, default));
+        var deleted = MySqlLocalEntryTests.Commit(await entry.PrepareDeleteCharacterAsync(roster, roster.Characters.Single(), default));
+        Check.True(deleted.Characters.IsEmpty);
+
+        await f.Database!.Factory.ClearPoolAsync();
+        var cold = new MySqlStateStore(f.Lease!);
+        await cold.AppendPendingMailAsync([member, actor], default);
+        var next = Grant(peer.Account, member.CharacterId, Guid.NewGuid());
+        var changed = actor with { Draft = draft with { Gold = 1 } };
+        await Check.ThrowsAsync<InvalidDataException>(() => cold.AppendPendingMailAsync([next, changed], default));
+        await Check.ThrowsAsync<LocalEntryLeaseException>(() => cold.AppendPendingMailAsync(
+            [next, Grant(actor.Account, actor.CharacterId, Guid.NewGuid())], default));
+        Check.True((await cold.ReadPendingMailAsync(actor.Account, actor.CharacterId, default)).IsEmpty);
+        Check.Equal(member.Fingerprint(), (await cold.ReadPendingMailAsync(peer.Account, member.CharacterId, default)).Single().Fingerprint());
+        await cold.AppendPendingMailAsync([actor, next, next], default);
+        var remaining = await cold.ReadPendingMailAsync(peer.Account, member.CharacterId, default);
+        Check.Equal(2, remaining.Length);
+        Check.Equal(next.Fingerprint(), remaining[1].Fingerprint());
+        Check.True((await cold.ReadPendingMailAsync(actor.Account, actor.CharacterId, default)).IsEmpty);
     }
 
     private static async Task Isolation()

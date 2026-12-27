@@ -17,6 +17,34 @@ public static partial class Client110LegionPreBakalModule
     // Zero side-effects on ordinary channels & ordinary dungeons!
     // -------------------------------------------------------------------------
 
+    // One combat request owns these frames. Resolve the death, party mirrors and dragon
+    // participation before releasing either the sender's reply or a teammate's notice.
+    private sealed class CombatDelivery(RouteContext sender)
+    {
+        private readonly List<Func<ValueTask>> messages = [];
+
+        public ValueTask CaptureAsync(byte[] frame, CancellationToken token)
+        {
+            messages.Add(() => sender.SendAsync(frame, token));
+            return ValueTask.CompletedTask;
+        }
+
+        public void AddPeer(RouteContext peer, IReadOnlyList<byte[]> frames, Func<bool> guard)
+            => messages.Add(() =>
+            {
+                peer.TrySendBatchChunked(frames, guard);
+                return ValueTask.CompletedTask;
+            });
+
+        public void Add(Func<ValueTask> action) => messages.Add(action);
+
+        public async ValueTask SendAsync()
+        {
+            foreach (var message in messages)
+                await message();
+        }
+    }
+
     private sealed partial class PassThroughSyncWrapper(IFrameHandler inner, RuntimeState runtime) : IFrameHandler
     {
         // Only a confirmed entry starts a fresh automatic run. A retreat keeps the board and token.
@@ -447,18 +475,16 @@ public static partial class Client110LegionPreBakalModule
                             || (currentRun.Room is { } room && currentRun.ClearedRooms.Contains((room.X, room.Y))
                                 && MatchesPreBakalDragon(currentRun, preBakalActor, killedPreBakalMonsterCode))))
                         {
-                            await SendNoticeFrameAsync(
-                                Client110DungeonModule.WithBridgeFlag(context),
-                                38,
-                                packet.Sequence,
-                                Client110DungeonPackets.DropsN38((ushort)report.ActorKey, [], activeCharacter.Id),
-                                token);
+                            var replay = new CombatDelivery(context);
+                            await replay.CaptureAsync(EncodeNoticeFrame(38, packet.Sequence,
+                                Client110DungeonPackets.DropsN38((ushort)report.ActorKey, [], activeCharacter.Id)), token);
+                            if (currentRun.DungeonCleared)
+                                await HandleManagedDungeonClearedAsync(context, packet.Sequence, dungeonBefore, currentRun, activeScope, token, replay);
+                            else
+                                await replay.SendAsync();
                             await context.RecordResultAsync(
                                 "Client110DungeonCombatPartyMirroredReplay",
                                 $"actor={report.ActorKey}; run={currentRun.RunId}");
-
-                            if (currentRun.DungeonCleared)
-                                await HandleManagedDungeonClearedAsync(context, packet.Sequence, dungeonBefore, currentRun, activeScope, token);
 
                             return new("LocalDungeonCombatReplay", "PartyMirroredMonsterAlreadyDead");
                         }
@@ -613,6 +639,7 @@ public static partial class Client110LegionPreBakalModule
             // 军团/开战副本已通关（如开战三龙击杀下发 N2292 后直接退图），若客户端未走普通地下城 C46 结算就发 C72 退出，
             // 仅在明确执行退出/撤退 (action == 1) 时直接走 LocalDungeonReturnCommand 回到特殊大厅，避免 action == 2 预选按钮误销毁活跃副本，
             // 同时避免单人结算执行器抛 "No current committed settlement result to exit"。
+            CombatDelivery? combat = null;
             bool directClearedReturn = executeExit
                 && inManagedBefore
                 && clearedBefore
@@ -679,6 +706,14 @@ public static partial class Client110LegionPreBakalModule
                     result = await inner.HandleAsync(dispatchPacket, context, token);
                 }
             }
+            else if (packet.Opcode is 39 or 117)
+            {
+                if (!inManagedBefore && !runtime.Catalog.IsLegionOrPreBakalChannel(channelBefore))
+                    return await inner.HandleAsync(dispatchPacket, context, token);
+
+                combat = new CombatDelivery(context);
+                result = await inner.HandleAsync(dispatchPacket, context with { SendAsync = combat.CaptureAsync }, token);
+            }
             else
             {
                 result = await inner.HandleAsync(dispatchPacket, context, token);
@@ -696,7 +731,7 @@ public static partial class Client110LegionPreBakalModule
             // A reselected character no longer has a live dungeon to finish. Restore only the
             // original issue, before weekly counts are read or the common mailbox is flushed.
             if ((isPreBakalCountSyncOpcode || packet.Opcode == 35) && !inManagedAfter
-                && runtime.PendingMail is { } mail && Client110PendingMail.Ready(context.Session.Snapshot, context.Session.Id)
+                && runtime.PendingMail is not null && Client110PendingMail.Ready(context.Session.Snapshot, context.Session.Id)
                 && TryGetCharacter(context, out var returning, out var recipient))
             {
                 var own = runtime.GetOrCreateState(returning.Account, recipient.Id);
@@ -704,7 +739,7 @@ public static partial class Client110LegionPreBakalModule
                 lock (own.SyncRoot)
                     pending = own.UnconfirmedRewards;
                 if (pending is not null)
-                    await pending.SaveAsync(mail, null, token);
+                    await pending.SaveAsync(runtime, null, token, town: context);
             }
 
             if (!relevantChannel && !inManagedBefore && !inManagedAfter && !requestedManaged)
@@ -723,7 +758,10 @@ public static partial class Client110LegionPreBakalModule
             }
 
             if (!TryGetCharacter(context, out var account, out var character))
+            {
+                if (combat is not null) await combat.SendAsync();
                 return result;
+            }
 
             var ownState = runtime.GetOrCreateState(account.Account, character.Id);
             var scope = ResolvePartyScope(runtime, context, account, character);
@@ -928,12 +966,12 @@ public static partial class Client110LegionPreBakalModule
             }
 
             // 5. 击杀与领主确认（C39 / C117）：镜像同步多人队友怪物死亡，同步开战龙女/兵团/隐藏目标/单龙击杀与 3×3 龙域清空 + 自动复活队友 + 检测通关广播结算面板
-            if (packet.Opcode is 39 or 117)
+            if (combat is not null)
             {
                 var runAfter = context.Session.Snapshot.Get<LocalDungeonState>();
                 uint activeDungeon = dungeonAfter != 0 ? dungeonAfter : dungeonBefore;
                 var confirmedPeer = packet.Opcode == 39
-                    ? await MirrorMonsterDeathToPartyPeersAsync(scope, packet, context, activeDungeon, runAfter, result, token)
+                    ? await MirrorMonsterDeathToPartyPeersAsync(scope, packet, context, activeDungeon, runAfter, result, combat, token)
                     : null;
                 if (runAfter is not null && activeDungeon == runtime.Catalog.PreBakal.DungeonId)
                 {
@@ -1000,20 +1038,22 @@ public static partial class Client110LegionPreBakalModule
                                 continue;
                             var body = Client110DungeonPackets.DropsN38(dragonActor, [], member.Character.Id);
                             if (peer.Session == context.Session)
-                                await SendNoticeFrameAsync(context, 38, packet.Sequence, body, token);
+                                await combat.CaptureAsync(EncodeNoticeFrame(38, packet.Sequence, body), token);
                             else
-                                peer.TrySendBatch?.Invoke([EncodeNoticeFrame(38, 0, body)], () => peer.Session.Snapshot.Active
+                                combat.AddPeer(peer, [EncodeNoticeFrame(38, 0, body)], () => scope.CanDeliver(member)
                                     && peer.Session.Snapshot.Get<LocalDungeonState>()?.RunId == spectator.RunId);
                         }
                     }
                     if (triggerAutoRevive)
-                        await TriggerPreBakalAutoReviveDeadPeersAsync(scope, context, packet.Sequence, runtime, token);
+                        combat.Add(() => TriggerPreBakalAutoReviveDeadPeersAsync(scope, context, packet.Sequence, runtime, token));
 
                     if (boardUpdated && runAfter is not { DungeonCleared: true })
-                        await BroadcastPreBakalPanelsAsync(scope, context, packet.Sequence, runtime, token);
+                        combat.Add(() => BroadcastPreBakalPanelsAsync(scope, context, packet.Sequence, runtime, token));
                 }
                 if (runAfter is { DungeonCleared: true })
-                    await HandleManagedDungeonClearedAsync(context, packet.Sequence, activeDungeon, runAfter, scope, token);
+                    await HandleManagedDungeonClearedAsync(context, packet.Sequence, activeDungeon, runAfter, scope, token, combat);
+                else
+                    await combat.SendAsync();
                 return result;
             }
 
