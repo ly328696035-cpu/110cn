@@ -83,6 +83,16 @@ internal static class Client110SettlementGaeBolgWeiyangFixesTests
             HopeRetryRefused);
         yield return ("110CN B67 dungeon Operation Hope valid retry and town exit do not spend a second visit",
             HopeRetryAllowed);
+        yield return ("110CN GaeBolg direct second F4 clear keeps the victory without a second reward",
+            () => GaeBolgDirectReward(GaeBolgCase.SecondRun));
+        yield return ("110CN GaeBolg direct lost N2362 cannot reopen an already paid quota",
+            () => GaeBolgDirectReward(GaeBolgCase.LostResult));
+        yield return ("110CN GaeBolg direct old weekly totals only suppress the paid character",
+            () => GaeBolgDirectReward(GaeBolgCase.Legacy));
+        yield return ("110CN GaeBolg direct reward in a cleared merchant room keeps player shop checks",
+            () => GaeBolgDirectReward(GaeBolgCase.ClearedRoom));
+        yield return ("110CN GaeBolg direct replay after bag commit and refused delivery mark reuses the receipt",
+            () => GaeBolgDirectReward(GaeBolgCase.RefusedMark));
         yield return ("110CN GaeBolg F4 vehicle-attributed kill on 109015730 commits clear, passes receipt replay, and suppresses N31",
             GaeBolgPhase4VehicleKillClearsAndSuppressesN31);
         yield return ("110CN GaeBolg F4 C1645 handles CloseReplay and disbanded shared fallback without getting stuck",
@@ -857,6 +867,146 @@ internal static class Client110SettlementGaeBolgWeiyangFixesTests
             Check.True(proof.UnattributedDeath);
             Check.True(proof.DungeonCleared);
         }
+    }
+
+    private sealed class GaeBolgDirectTemplates : ILocalItemTemplates
+    {
+        public LocalItemTemplate? Get(uint id) => id is Client110AdvancedDungeonModule.GaeBolgEnergyCoreItemId
+            or Client110AdvancedDungeonModule.GaeBolgSuperCoreBoxItemId
+            ? new(id, LocalItemKind.Stackable, 121, 176, ushort.MaxValue, 1000, 0, 1, ushort.MaxValue, HashA)
+            : null;
+    }
+
+    private enum GaeBolgCase { SecondRun, LostResult, Legacy, ClearedRoom, RefusedMark }
+
+    private static async Task GaeBolgDirectReward(GaeBolgCase scenario)
+    {
+        const string accountKey = "cloud:8503";
+        const ushort first = 8503, other = 8504;
+        const uint floor = LocalDungeonCombatRules.GaeBolgF4DungeonId;
+        const uint entry = Client110AdvancedDungeonWeeklyRules.GaeBolgF1DungeonId;
+        const uint core = Client110AdvancedDungeonModule.GaeBolgEnergyCoreItemId;
+        var clock = new DateTimeOffset(2026, 12, 8, 12, 0, 0, TimeSpan.Zero);
+        var weekly = new Client110AdvancedAndNoblesseTests.BoardProbe.BoardStore();
+        var templates = new GaeBolgDirectTemplates();
+        var room = new LocalDungeonRoom(0, 0, LocalDungeonCombatRules.GaeBolgPhase4BossMapId, []);
+        var def = new LocalDungeonDefinition(floor, 110, 1, 0, 0, room)
+            { Rooms = [room], ResourceHash = HashA, UsesOrdinaryRewards = false, UsesOrdinaryMonsterDrops = false };
+        long Week() => Client110AdvancedDungeonWeeklyRules.CurrentWeek(clock);
+        if (scenario == GaeBolgCase.Legacy)
+            await weekly.MutateWeeklyAsync(accountKey, w =>
+                Client110AdvancedDungeonWeeklyRules.RecordClearReward(w, Week(), first, entry), default);
+
+        async Task Clear(ushort id, bool eligible, bool breakResult = false)
+        {
+            // 模拟重新选角后的新会话。原有通关测试覆盖载具击杀，此处从 C39 确认清房开始，走实际背包发放。
+            var store = new Client110BakalRaidTests.InMemoryBakalMailStore();
+            var commerce = new LocalCommerceExecutor(store, new Client110BakalRaidTests.DummyCommerceCatalog(),
+                templates, new SeedExecutor(), clock: () => clock);
+            await using var session = new GameSession(32, commerce);
+            var actor = MakeCharacter(110, id, $"Gb{id}", fatigue: 156);
+            var acc = new LocalAccountSnapshot(accountKey, session.Id, 1, LocalEntryPhase.Selected, [actor], actor);
+            var bag = new LocalAssetsSnapshot(session.Id, 1, id, actor.Revision, []);
+            store.Seed(acc, bag);
+            var channel = new LocalChannelState(LocalChannelKind.SpecialLobby, Ready: true, Position: new(170, 2, 600, 200, 0))
+                { SpecialChannelId = 88 };
+            var run = new LocalDungeonState(session.Id, 1, id, LocalDungeonPhase.Ready, 355, [floor], def)
+                { RunId = Guid.NewGuid(), Room = room, DungeonCleared = true, Client110SpecialLobbyEntry = true };
+            if (scenario == GaeBolgCase.ClearedRoom)
+            {
+                var rooms = ImmutableHashSet.Create((room.X, room.Y));
+                run = run with { InitializedRooms = rooms, ClearedRooms = rooms };
+                Check.True(LocalDungeonCommerceRules.CurrentRoom(acc, run) == room);
+            }
+            await session.SubmitAsync(new SeedCommand(acc, bag, run, LocalDungeonSettlementState.Empty, channel));
+            if (scenario == GaeBolgCase.ClearedRoom)
+            {
+                var purchase = await session.SubmitAsync(new LocalNpcBuyCommand(12, core, 1, 1000, 1000));
+                Check.True(purchase.Outcome is LocalCommerceOutcome { Result: LocalCommerceStatus.Rejected,
+                    NpcPurchaseStage: LocalNpcPurchaseStage.MerchantEligibility });
+            }
+            var started = await weekly.MutateWeeklyAsync(accountKey, w =>
+                Client110AdvancedDungeonWeeklyRules.RecordEntry(w, Week(), id, entry), default);
+            byte entries = Client110AdvancedDungeonWeeklyRules.ReadUsage(started, Week(), id, floor).EntryUsed;
+            var sent = new List<WirePacket>();
+            var ctx = new RouteContext(session, (raw, _) =>
+            {
+                var packet = PacketCodec.Decode(raw, TransportKind.Game, PacketDirection.ServerToClient);
+                if (breakResult && packet is { Class: 0, Opcode: 2362 })
+                {
+                    breakResult = false;
+                    throw new IOException("GaeBolg result not received");
+                }
+                sent.Add(packet);
+                return ValueTask.CompletedTask;
+            }, (_, _) => ValueTask.CompletedTask) { ChannelId = 88, Client110Bridge = true };
+            var death = new WirePacket(TransportKind.Game, PacketDirection.ClientToServer, 1, 39, 1, false, [], []);
+            var routes = Client110AdvancedDungeonModule.Routes(
+                [new KeyValuePair<RouteKey, IFrameHandler>(death.Key, new PassHandler())],
+                () => clock, templates, advancedStore: weekly).ToDictionary();
+            Task<RouteResult> Finish() => routes[death.Key].HandleAsync(death, ctx, default).AsTask();
+            if (scenario == GaeBolgCase.RefusedMark)
+            {
+                weekly.WeeklyFault = "second-write";
+                await Check.ThrowsAsync<IOException>(() => Finish());
+                Check.True(!sent.Any(p => p.Opcode == 2362));
+                Check.True(!(await weekly.ReadWeeklyAsync(accountKey, default)).DirectRewards.Single().Delivered);
+                Check.Equal(180L, LocalItemRules.All(store.CurrentAssets)
+                    .Where(i => i.Template.TemplateId == core).Sum(i => (long)i.Count));
+                // Use a fresh runtime to rule out a transient "already cleared" flag hiding a duplicate grant.
+                routes = Client110AdvancedDungeonModule.Routes(
+                    [new KeyValuePair<RouteKey, IFrameHandler>(death.Key, new PassHandler())],
+                    () => clock, templates, advancedStore: weekly).ToDictionary();
+            }
+            if (breakResult)
+                await Check.ThrowsAsync<IOException>(() => Finish());
+            else
+            {
+                await Finish();
+                if (!eligible)
+                    Check.Equal(0L, LocalItemRules.All(store.CurrentAssets)
+                        .Where(i => i.Template.TemplateId == core).Sum(i => (long)i.Count));
+                Check.True(sent.Any(p => p is { Class: 0, Opcode: 2361 }
+                    && BinaryPrimitives.ReadInt32LittleEndian(p.Body.AsSpan(4)) == 3));
+                var notice = sent.Single(p => p is { Class: 0, Opcode: 2362 }).Body;
+                Check.Equal((byte)1, notice[4]);
+                if (eligible)
+                {
+                    Check.True(notice[7] > 0);
+                    Check.Equal(core, BinaryPrimitives.ReadUInt32LittleEndian(notice.AsSpan(8)));
+                }
+                else
+                {
+                    Check.Equal(13, notice.Length);
+                    Check.True(notice.AsSpan(6).IndexOfAnyExcept((byte)0) == -1);
+                }
+            }
+            var used = Client110AdvancedDungeonWeeklyRules.ReadUsage(
+                await weekly.ReadWeeklyAsync(accountKey, default), Week(), id, floor);
+            Check.Equal(entries, used.EntryUsed);
+            Check.Equal((byte)1, used.RewardUsed);
+            await Finish();
+            Check.Equal(eligible ? 180L : 0L, LocalItemRules.All(store.CurrentAssets)
+                .Where(i => i.Template.TemplateId == core).Sum(i => (long)i.Count));
+            Check.Equal(eligible ? 1 : 0, store.CurrentAssets.Receipts.Keys.Count(k =>
+                k.StartsWith("direct-reward:client110:gaebolg:", StringComparison.Ordinal)));
+            Check.Equal(0, store.Account.Selected!.Gameplay.Mailbox.Mails.Length);
+            clock = clock.AddMinutes(1);
+        }
+
+        if (scenario is GaeBolgCase.ClearedRoom or GaeBolgCase.RefusedMark)
+        {
+            await Clear(first, eligible: true);
+            Check.True((await weekly.ReadWeeklyAsync(accountKey, default)).DirectRewards.Single().Delivered);
+            return;
+        }
+        if (scenario == GaeBolgCase.Legacy)
+            await Clear(other, eligible: true);
+        else
+            await Clear(first, eligible: true, breakResult: scenario == GaeBolgCase.LostResult);
+        await Clear(first, eligible: false);
+        clock = clock.AddDays(7);
+        await Clear(first, eligible: true);
     }
 
     private static async Task GaeBolgSharedMovieSkipReplayAndDisbandFallback()

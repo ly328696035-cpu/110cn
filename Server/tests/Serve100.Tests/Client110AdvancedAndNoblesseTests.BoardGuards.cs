@@ -173,7 +173,7 @@ public static partial class Client110AdvancedAndNoblesseTests
                 if (WeeklyFaultAccount is not null && WeeklyFaultAccount != account)
                     return await inner.MutateWeeklyAsync(account, mutate, token);
                 var fault = WeeklyFault;
-                WeeklyFault = null;
+                WeeklyFault = fault == "second-write" ? "before" : null;
                 if (fault == "before") throw new IOException("Weekly write refused");
                 var saved = await inner.MutateWeeklyAsync(account, mutate, token);
                 if (fault == "after") throw new IOException("Weekly reply lost");

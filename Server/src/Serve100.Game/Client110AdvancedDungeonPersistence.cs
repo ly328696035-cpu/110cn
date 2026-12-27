@@ -16,6 +16,12 @@ public sealed record Client110AdvancedDungeonUsageEntry(
     public ImmutableHashSet<Guid>? CardClearRuns { get; init; }
 }
 
+public sealed record Client110DirectDrop(uint ItemId, uint Count);
+
+public sealed record Client110DirectReward(
+    Guid RunId, ushort CharacterId, uint DungeonId, long Week, uint CreatedUnix,
+    uint Score, byte Special, ImmutableArray<Client110DirectDrop> Items, bool Delivered = false);
+
 /// <summary>
 /// 110CN 高级地下城账号级周次数持久化快照。
 /// 外层 Key 为角色 ID，内层 Key 为统计桶副本 ID（如白云溪谷/索利达里斯共享桶 100003312）。
@@ -24,6 +30,9 @@ public sealed record Client110AdvancedDungeonWeeklyState(
     long Week,
     ImmutableDictionary<ushort, ImmutableDictionary<uint, Client110AdvancedDungeonUsageEntry>> ByCharacter)
 {
+    // 旧档只有周汇总，不据此补造任何场次或物品。
+    public ImmutableArray<Client110DirectReward> DirectRewards { get; init; } = [];
+
     public static Client110AdvancedDungeonWeeklyState Empty { get; } = new(
         0,
         ImmutableDictionary<ushort, ImmutableDictionary<uint, Client110AdvancedDungeonUsageEntry>>.Empty);
@@ -109,9 +118,16 @@ public static class Client110AdvancedDungeonWeeklyRules
 
     public static Client110AdvancedDungeonWeeklyState NormalizeForWeek(Client110AdvancedDungeonWeeklyState? state, long week)
     {
-        if (state is null || state.Week != week || state.ByCharacter is null)
-            return new Client110AdvancedDungeonWeeklyState(week, ImmutableDictionary<ushort, ImmutableDictionary<uint, Client110AdvancedDungeonUsageEntry>>.Empty);
-        return state;
+        if (state is null)
+            return Client110AdvancedDungeonWeeklyState.Empty with { Week = week };
+        if (state.Week == week && state.ByCharacter is not null)
+            return state;
+        // 切周后旧场次不再占用新额度，但仍需按原抽取结果完成未投递奖励。
+        return Client110AdvancedDungeonWeeklyState.Empty with
+        {
+            Week = week,
+            DirectRewards = [.. state.DirectRewards.Where(r => !r.Delivered)]
+        };
     }
 
     public static Client110AdvancedDungeonUsageEntry ReadUsage(
@@ -171,6 +187,8 @@ public static class Client110AdvancedDungeonWeeklyRules
         ushort characterId,
         uint dungeonId)
     {
+        if (state is not null && state.Week > week)
+            return state;
         if (!TryGetSpec(dungeonId, out var spec) || characterId == 0)
             return NormalizeForWeek(state, week);
         var normalized = NormalizeForWeek(state, week);
@@ -195,6 +213,44 @@ public static class Client110AdvancedDungeonWeeklyRules
         return ApplyClear(previous, week, characterId, dungeonId, true, runId);
     }
 
+    public static bool CanReserveDirectReward(Client110AdvancedDungeonWeeklyState state, long week,
+        ushort characterId, uint dungeonId, Guid runId)
+        => state.Week <= week && HasRewardRemaining(state, week, characterId, dungeonId)
+            && !state.DirectRewards.Any(r => r.CharacterId == characterId && r.RunId == runId);
+
+    // 在同一次账号事务内保留周额度和抽取结果。重放时沿用先提交的物品、评分和时间。
+    public static Client110AdvancedDungeonWeeklyState ReserveDirectReward(
+        Client110AdvancedDungeonWeeklyState previous, Client110DirectReward reward)
+    {
+        if (reward.CharacterId == 0 || reward.RunId == Guid.Empty || reward.Week <= 0 || reward.CreatedUnix == 0
+            || reward.DungeonId is not (GaeBolgF4DungeonId or UnknownForestNormalDungeonId or UnknownForestEvilDungeonId)
+            || reward.Delivered || reward.Items.IsDefaultOrEmpty || reward.Items.Any(i => i is not { ItemId: > 0, Count: > 0 }))
+            throw new InvalidDataException("Invalid advanced dungeon direct reward");
+        if (!CanReserveDirectReward(previous, reward.Week, reward.CharacterId, reward.DungeonId, reward.RunId))
+            return previous;
+        var next = RecordClearReward(previous, reward.Week, reward.CharacterId, reward.DungeonId);
+        return next with { DirectRewards = next.DirectRewards.Add(reward) };
+    }
+
+    public static Client110AdvancedDungeonWeeklyState MarkDirectRewardDelivered(
+        Client110AdvancedDungeonWeeklyState previous, ushort characterId, Guid runId)
+    {
+        var rewards = previous.DirectRewards;
+        for (int i = 0; i < rewards.Length; i++)
+        {
+            var reward = rewards[i];
+            if (reward.CharacterId != characterId || reward.RunId != runId || reward.Delivered)
+                continue;
+            return previous with
+            {
+                DirectRewards = reward.Week == previous.Week
+                    ? rewards.SetItem(i, reward with { Delivered = true })
+                    : rewards.RemoveAt(i)
+            };
+        }
+        return previous;
+    }
+
     public static Client110AdvancedDungeonWeeklyState RecordClearReward(
         Client110AdvancedDungeonWeeklyState? state,
         long week,
@@ -206,6 +262,8 @@ public static class Client110AdvancedDungeonWeeklyRules
     private static Client110AdvancedDungeonWeeklyState ApplyClear(Client110AdvancedDungeonWeeklyState? state,
         long week, ushort characterId, uint dungeonId, bool alsoEnsureEntryCounted, Guid? cardRun)
     {
+        if (state is not null && state.Week > week)
+            return state;
         if (!TryGetSpec(dungeonId, out var spec) || characterId == 0)
             return NormalizeForWeek(state, week);
         var normalized = NormalizeForWeek(state, week);

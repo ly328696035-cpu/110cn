@@ -116,12 +116,10 @@ public static partial class Client110AdvancedDungeonModule
         public uint UnknownForestStartedAtUnix;
         public uint UnknownForestDungeonId = UnknownForestNormalDungeonId;
         public bool UnknownForestCleared;
-        public uint UnknownForestClearCounter;
+        public (Guid Run, uint Created, uint Score, bool Confirmed)? DirectClear;
         public byte[]? LastUnknownForestRewardNotice;
         public readonly HashSet<uint> UnknownForestTownRewardPushedChars = [];
 
-        // 寂静城 / 白云溪谷 / 索利达里斯 / 未知之森 兜底重发队列（通关瞬间直发失败时回城重试）
-        public readonly Queue<SimpleAdvancedPendingReward> PendingSimpleRewards = new();
 
         // 代号：盖波加 (ch88)
         public int GaeBolgStage = -1;
@@ -131,7 +129,6 @@ public static partial class Client110AdvancedDungeonModule
         public uint GaeBolgTotalScore;
         public uint GaeBolgRetryCount;
         public uint GaeBolgStartedAtUnix;
-        public uint GaeBolgClearCounter;
         public int GaeBolgDirectMoveInProgress;
         public bool GaeBolgStageCleared;
         public bool GaeBolgHerzCleared;
@@ -154,7 +151,6 @@ public static partial class Client110AdvancedDungeonModule
         public readonly uint[] GaeBolgAdviceHighlightedIndices = new uint[4];
         // 4 阶段 × 3 槽安全装置 (构建 N2361 时按当前层切片填入 N2361[+0x46..+0x51])
         public readonly int[] GaeBolgSecurityDevices12 = [-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1];
-        public readonly Queue<GaeBolgPendingReward> PendingGaeBolgRewards = new();
 
         public void ClearGaeBolgAdviceCandidatesLocked()
         {
@@ -221,7 +217,6 @@ public static partial class Client110AdvancedDungeonModule
         }
     }
 
-    private sealed record GaeBolgPendingReward(string DeliveryKey, uint TotalScore, ImmutableArray<(uint ItemId, uint Count)> Items);
 
     private sealed record MeisterPendingReward(string DeliveryKey, uint ClearedBossCount, ImmutableArray<(uint ItemId, uint Count)> Items);
 
@@ -269,6 +264,7 @@ public static partial class Client110AdvancedDungeonModule
         public LocalPartyDungeonCoordinator? PartyDungeons { get; } = partyDungeons;
         public Client110LegionEquipmentRewardPool? EquipmentPool { get; } = equipmentPool;
         public IClient110AdvancedDungeonStore? AdvancedStore { get; } = advancedStore;
+        public IClient110AdvancedDungeonStore DirectRewardStore { get; } = advancedStore ?? new InMemoryClient110AdvancedDungeonStore();
         public int StartCountdownMs { get; } = Math.Max(0, startCountdownMs);
         public object PrepareLock { get; } = new();
 

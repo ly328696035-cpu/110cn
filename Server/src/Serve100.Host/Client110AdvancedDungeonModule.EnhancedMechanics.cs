@@ -164,26 +164,14 @@ public static partial class Client110AdvancedDungeonModule
         return true;
     }
 
-    private static async ValueTask RecordWeeklyUsageAndRefreshAsync(
-        MeisterScope scope,
-        RouteContext senderContext,
-        ushort sequence,
-        RuntimeState runtime,
-        uint dungeonId,
-        bool isRewardClear,
-        CancellationToken token)
-    {
-        var store = runtime.AdvancedStore;
-        if (store is null)
-            return;
-        var now = runtime.Clock();
-        if (isRewardClear)
-            await RecordWeeklyUsageAsync(scope, store, dungeonId, now, null, token);
-        await RefreshWeeklyUsageAsync(scope, senderContext, sequence, store, now, token);
-    }
+    private static ValueTask RefreshAdmissionUsageAsync(MeisterScope scope, RouteContext context,
+        ushort sequence, RuntimeState runtime, CancellationToken token)
+        => runtime.AdvancedStore is { } store
+            ? RefreshWeeklyUsageAsync(scope, context, sequence, store, runtime.Clock(), token)
+            : ValueTask.CompletedTask;
 
-    private static async ValueTask RecordWeeklyUsageAsync(MeisterScope scope, IClient110AdvancedDungeonStore store,
-        uint dungeonId, DateTimeOffset now, Guid? cardRun, CancellationToken token)
+    private static async ValueTask RecordCardUsageAsync(MeisterScope scope, IClient110AdvancedDungeonStore store,
+        uint dungeonId, DateTimeOffset now, Guid runId, CancellationToken token)
     {
         long week = Client110AdvancedDungeonWeeklyRules.CurrentWeek(now);
         var visited = new HashSet<(string Account, ushort CharId)>();
@@ -194,14 +182,12 @@ public static partial class Client110AdvancedDungeonModule
             if (snapshot.Get<LocalAccountSnapshot>() is not { Selected: { } selected } acc || selected.Id != member.CharId
                 || !LocalEntryRules.Owns(acc, session.Id) || !visited.Add((acc.Account, selected.Id)))
                 continue;
-            if (cardRun is { } runId && (snapshot.Get<LocalDungeonState>() is not { } run || run.RunId != runId
-                || run.Definition?.Id != dungeonId || run.Owner != acc.OwnerGuid || run.Epoch != acc.Epoch || run.CharacterId != selected.Id))
+            if (snapshot.Get<LocalDungeonState>() is not { } run || run.RunId != runId
+                || run.Definition?.Id != dungeonId || run.Owner != acc.OwnerGuid || run.Epoch != acc.Epoch || run.CharacterId != selected.Id)
                 continue;
 
             await store.MutateWeeklyAsync(acc.Account,
-                prev => cardRun is { } id
-                    ? Client110AdvancedDungeonWeeklyRules.RecordCardClear(prev, week, selected.Id, dungeonId, id)
-                    : Client110AdvancedDungeonWeeklyRules.RecordClearReward(prev, week, selected.Id, dungeonId), token);
+                prev => Client110AdvancedDungeonWeeklyRules.RecordCardClear(prev, week, selected.Id, dungeonId, runId), token);
         }
     }
 
@@ -313,137 +299,6 @@ public static partial class Client110AdvancedDungeonModule
         }
 
         return (true, packet, null);
-    }
-
-    // -------------------------------------------------------------------------
-    // 3. 通关瞬间原子直发入包（落库 MySQL，失败时自动降级回内存队列重试）
-    // -------------------------------------------------------------------------
-
-    private sealed record SimpleAdvancedPendingReward(
-        string DeliveryKey,
-        string Sender,
-        string Subject,
-        string Body,
-        string OptionRuleContent,
-        int Difficulty,
-        ImmutableArray<(uint ItemId, uint Count, bool UseEnhancedOptionRule)> Items);
-
-    private static async ValueTask<bool> TryDeliverDirectRewardImmediateAsync(
-        RouteContext memberContext,
-        ushort sequence,
-        string deliveryKey,
-        string sender,
-        string subject,
-        string body,
-        string optionRuleContent,
-        int difficulty,
-        ImmutableArray<(uint ItemId, uint Count, bool UseEnhancedOptionRule)> items,
-        RuntimeState runtime,
-        CancellationToken token)
-    {
-        if (runtime.ItemTemplates is not { } templates)
-            return false;
-        if (items.IsDefaultOrEmpty)
-            return true;
-
-        try
-        {
-            var ids = items.Where(i => i.ItemId != 0 && i.Count != 0).Select(i => i.ItemId).Distinct().ToArray();
-            if (ids.Length > 0 && runtime.PrepareItems is { } prepare)
-            {
-                lock (runtime.PrepareLock)
-                    prepare(ids);
-            }
-
-            var now = runtime.Clock();
-            var baseRule = Client110LegionPreBakalModule.ResolveContentOptionLevelRule(optionRuleContent);
-            var enhancedRule = ResolveNoblesseSemiOptionLevelRule(difficulty, usedEnhancedTicket: true);
-            var attachments = ImmutableArray.CreateBuilder<LocalAssetGrant>();
-            int eqIndex = 0;
-
-            foreach (var (itemId, count, useEnhanced) in items)
-            {
-                if (itemId == 0 || count == 0 || templates.Get(itemId) is not { } tpl)
-                    continue;
-                if (tpl.Kind is LocalItemKind.Weapon or LocalItemKind.Equipment)
-                {
-                    for (uint q = 0; q < count; q++)
-                    {
-                        int step = eqIndex++;
-                        uint seed = DeterministicRollRange($"{deliveryKey}:q:{step}", 999_999_998u) + 1u;
-                        int rollIdx = 0;
-                        ulong OptionRoll(ulong bound)
-                            => bound <= 1 ? 0 : DeterministicRollRange($"{deliveryKey}:opt:{step}:{rollIdx++}", (uint)Math.Min(bound, uint.MaxValue)) % bound;
-                        attachments.Add(Client110LegionPreBakalModule.BuildDirectRewardGrant(
-                            tpl, 1u, now, seed,
-                            optionLevelRule: useEnhanced ? enhancedRule : baseRule,
-                            random: OptionRoll));
-                    }
-                }
-                else
-                {
-                    uint stackLimit = Math.Max(1u, tpl.StackLimit);
-                    ulong rem = count;
-                    while (rem > 0)
-                    {
-                        uint take = (uint)Math.Min(rem, stackLimit);
-                        attachments.Add(Client110LegionPreBakalModule.BuildDirectRewardGrant(tpl, take, now));
-                        rem -= take;
-                    }
-                }
-            }
-
-            if (attachments.Count == 0)
-                return true;
-
-            var priorAssets = memberContext.Session.Snapshot.Get<LocalAssetsSnapshot>();
-            var draft = new LocalSystemMailDraft(sender, subject, body, Gold: 0, attachments.ToImmutable());
-            uint createdUnix = checked((uint)Math.Clamp(now.ToUnixTimeSeconds(), 1, int.MaxValue));
-            var res = await memberContext.Session.SubmitAsync(
-                new LocalSystemMailCommand(deliveryKey, draft, createdUnix, PreferDirectBag: true),
-                token);
-            if (res.Outcome is LocalCommerceOutcome { Result: LocalCommerceStatus.MailDelivered } deliveredOutcome)
-            {
-                await Client110LegionPreBakalModule.ProjectDirectRewardDeliveryAsync(
-                    memberContext, sequence, priorAssets, deliveredOutcome, token);
-                return true;
-            }
-            return false;
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
-    private static async ValueTask FlushPendingSimpleAdvancedRewardsAsync(
-        RouteContext context,
-        ushort sequence,
-        CharacterState state,
-        RuntimeState runtime,
-        CancellationToken token)
-    {
-        List<SimpleAdvancedPendingReward>? batch = null;
-        lock (state.SyncRoot)
-        {
-            if (state.PendingSimpleRewards.Count == 0 || !IsTownOrSpecialLobbyReadyForMail(context))
-                return;
-            batch = new List<SimpleAdvancedPendingReward>(state.PendingSimpleRewards.Count);
-            while (state.PendingSimpleRewards.Count > 0)
-                batch.Add(state.PendingSimpleRewards.Dequeue());
-        }
-
-        foreach (var reward in batch)
-        {
-            bool delivered = await TryDeliverDirectRewardImmediateAsync(
-                context, sequence, reward.DeliveryKey, reward.Sender, reward.Subject, reward.Body,
-                reward.OptionRuleContent, reward.Difficulty, reward.Items, runtime, token);
-            if (!delivered)
-            {
-                lock (state.SyncRoot)
-                    state.PendingSimpleRewards.Enqueue(reward);
-            }
-        }
     }
 
     // -------------------------------------------------------------------------
@@ -636,7 +491,7 @@ public static partial class Client110AdvancedDungeonModule
 
         // Preserve the original week across a partial party write or lost reply.
         if (runtime.AdvancedStore is { } store)
-            await RecordWeeklyUsageAsync(scope, store, run.Definition!.Id, completedAt, run.RunId, token);
+            await RecordCardUsageAsync(scope, store, run.Definition!.Id, completedAt, run.RunId, token);
 
         lock (state.SyncRoot)
         {
@@ -718,52 +573,6 @@ public static partial class Client110AdvancedDungeonModule
             await BroadcastNoticesAsync(scope, context, sequence, [(opcode, notice)], token);
     }
 
-    private static async ValueTask DeliverSimpleAdvancedClearRewardsAsync(
-        MeisterScope scope,
-        RouteContext senderContext,
-        ushort sequence,
-        RuntimeState runtime,
-        uint now,
-        uint dungeonId,
-        string contentKey,
-        string sender,
-        string subject,
-        string body,
-        string optionRuleContent,
-        int difficulty,
-        uint clearSeq,
-        Func<uint, string, ImmutableArray<(uint ItemId, uint Count, bool UseEnhancedOptionRule)>> buildMemberItems,
-        CancellationToken token)
-    {
-        // 毁坏的寂静城 / 白云溪谷 / 索利达里斯通关奖励已统一并入官方 4 选 1 真实翻牌 (Client110AdvancedClearCardPlanner / N35 + C71)，
-        // 仅非翻牌高级本走此处兜底直发，杜绝与翻牌重复双发。
-        if (!Client110AdvancedClearCards.SupportsClearCards(dungeonId))
-        {
-            var deliveredChars = new HashSet<uint>();
-            foreach (var member in scope.OnlineMembers)
-            {
-                if (member.CharId == 0 || !deliveredChars.Add(member.CharId))
-                    continue;
-                string deliveryKey = $"client110:{contentKey}:{member.CharId}:{scope.StateKey}:{clearSeq}:{now / 60u}";
-                var items = buildMemberItems(member.CharId, deliveryKey);
-                ushort memberSeq = member.Peer.Session.Id == senderContext.Session.Id ? sequence : (ushort)0;
-                bool ok = await TryDeliverDirectRewardImmediateAsync(
-                    member.Peer, memberSeq, deliveryKey, sender, subject, body,
-                    optionRuleContent, difficulty, items, runtime, token);
-                if (!ok)
-                {
-                    var ownState = runtime.GetOrCreate(member.CharId);
-                    lock (ownState.SyncRoot)
-                    {
-                        ownState.PendingSimpleRewards.Enqueue(new SimpleAdvancedPendingReward(
-                            deliveryKey, sender, subject, body, optionRuleContent, difficulty, items));
-                    }
-                }
-            }
-        }
-        await RecordWeeklyUsageAndRefreshAsync(scope, senderContext, sequence, runtime, dungeonId, isRewardClear: true, token);
-    }
-
     // -------------------------------------------------------------------------
     // 7. 未知之森（Channel 87 / Town 183 / Gate 358 / 100003392 & 100003393）完整闭环
     // -------------------------------------------------------------------------
@@ -801,93 +610,31 @@ public static partial class Client110AdvancedDungeonModule
         return true;
     }
 
-    private static async ValueTask TryCommitUnknownForestClearAsync(
-        MeisterScope scope,
-        RouteContext senderContext,
-        ushort sequence,
-        uint clearedDungeonId,
-        RuntimeState runtime,
-        uint now,
-        CancellationToken token)
+    private static (byte[] Reward, byte[] Banner) CompleteForestLocked(CharacterState state, uint dungeon,
+        List<DirectRecipient> recipients, uint now)
     {
-        var ufState = scope.State;
-        uint rewardBoxId = clearedDungeonId == UnknownForestEvilDungeonId
-            ? UnknownForestEvilRewardBoxId
-            : UnknownForestNormalRewardBoxId;
-        string dungeonLabel = clearedDungeonId == UnknownForestEvilDungeonId ? "隐秘之林" : "未知之林";
-        byte[]? rewardN2419 = null;
-        byte[]? clearBannerN2418 = null;
-        uint clearSeq;
-
-        lock (ufState.SyncRoot)
+        var rewards = new List<Client110UnknownForestMemberReward>(recipients.Count);
+        foreach (var entry in recipients)
         {
-            if (ufState.UnknownForestCleared)
-                return;
-            ufState.UnknownForestCleared = true;
-            ufState.UnknownForestDungeonId = clearedDungeonId;
-            ufState.UnknownForestState = 3;
-            ufState.UnknownForestSubState = 0;
-            ufState.UnknownForestClearCounter++;
-            clearSeq = ufState.UnknownForestClearCounter;
-
-            var memberRewards = new List<Client110UnknownForestMemberReward>(Math.Max(1, scope.OnlineMembers.Count));
-            var seenSlots = new HashSet<byte>();
-            foreach (var member in scope.OnlineMembers)
-            {
-                byte slot = (byte)Math.Clamp(member.PartySlot, 0, 7);
-                if (!seenSlots.Add(slot))
-                    continue;
-                memberRewards.Add(new Client110UnknownForestMemberReward(
-                    slot,
-                    [new Client110UnknownForestRewardSlot(RewardType: 1, ItemId: checked((int)rewardBoxId), ItemCount: 1)]));
-            }
-            if (memberRewards.Count == 0)
-            {
-                memberRewards.Add(new Client110UnknownForestMemberReward(
-                    0,
-                    [new Client110UnknownForestRewardSlot(RewardType: 1, ItemId: checked((int)rewardBoxId), ItemCount: 1)]));
-            }
-
-            rewardN2419 = Client110AdvancedDungeonPackets.N2419UnknownForestClearReward(1u, memberRewards);
-            ufState.LastUnknownForestRewardNotice = rewardN2419;
-            ufState.UnknownForestTownRewardPushedChars.Clear();
-            uint remain = ComputeRemainingSeconds(ufState.UnknownForestStartedAtUnix, now, UnknownForestLimitTimeSec);
-            clearBannerN2418 = Client110AdvancedDungeonPackets.N2418UnknownForestInfo(3, 0, remain);
+            if (entry.Reward is not { } reward) continue;
+            var box = reward.Items.Single();
+            rewards.Add(new(checked((byte)entry.Member.PartySlot),
+                [new Client110UnknownForestRewardSlot(1, checked((int)box.ItemId), checked((int)box.Count))]));
         }
-
-        await BroadcastNoticesAsync(scope, senderContext, sequence,
-        [
-            (Client110AdvancedDungeonPackets.UnknownForestClearRewardNoticeOpcode, rewardN2419!),
-            (Client110AdvancedDungeonPackets.UnknownForestInfoNoticeOpcode, clearBannerN2418!)
-        ], token);
-
-        await DeliverSimpleAdvancedClearRewardsAsync(
-            scope, senderContext, sequence, runtime, now,
-            dungeonId: clearedDungeonId,
-            contentKey: "unknownforest",
-            sender: "未知之森",
-            subject: $"{dungeonLabel}通关奖励",
-            body: $"恭喜通关{dungeonLabel}，请查收森林的生命之息奖励礼盒。",
-            optionRuleContent: "seon",
-            difficulty: clearedDungeonId == UnknownForestEvilDungeonId ? 1 : 0,
-            clearSeq: clearSeq,
-            buildMemberItems: (_, _) => [(rewardBoxId, 1u, false)],
-            token);
+        var notice = Client110AdvancedDungeonPackets.N2419UnknownForestClearReward(1u, rewards);
+        state.UnknownForestCleared = true;
+        state.UnknownForestDungeonId = dungeon;
+        state.UnknownForestState = 3;
+        state.UnknownForestSubState = 0;
+        state.LastUnknownForestRewardNotice = notice;
+        state.UnknownForestTownRewardPushedChars.Clear();
+        uint remain = ComputeRemainingSeconds(state.UnknownForestStartedAtUnix, now, UnknownForestLimitTimeSec);
+        return (notice, Client110AdvancedDungeonPackets.N2418UnknownForestInfo(3, 0, remain));
     }
 
-    private static async ValueTask HandleUnknownForestExitAsync(
-        MeisterScope scope,
-        RouteContext context,
-        ushort sequence,
-        uint exitedDungeonId,
-        bool wasCleared,
-        RuntimeState runtime,
-        uint now,
-        CancellationToken token)
+    private static async ValueTask HandleUnknownForestExitAsync(MeisterScope scope,
+        RouteContext context, ushort sequence, bool wasCleared, CancellationToken token)
     {
-        if (wasCleared)
-            await TryCommitUnknownForestClearAsync(scope, context, sequence, exitedDungeonId, runtime, now, token);
-
         var ufState = scope.State;
         byte[] endNotice;
         byte[]? rewardN2419 = null;

@@ -53,6 +53,14 @@ public static partial class Client110AdvancedDungeonModule
             var beforeRun = context.Session.Snapshot.Get<LocalDungeonState>();
             uint beforeDungeonId = beforeRun?.Definition?.Id ?? 0u;
             bool wasCleared = beforeRun?.DungeonCleared == true;
+            // Capture the original run and recipients before leaving the map. C72 previews do not exit.
+            bool executingExit = packet.Opcode == 42
+                || packet.Opcode == 72 && packet.Body.Length is 2 or 3 && packet.Body[0] == 1;
+            if (charId != 0 && beforeRun is { DungeonCleared: true, Phase: not LocalDungeonPhase.Idle }
+                && UsesDirectRewards(beforeDungeonId) && (executingExit
+                    || beforeDungeonId == GaeBolgStageDungeonIds[3] && packet.Opcode == Client110LegionPreBakalPackets.PartyMovieSkipOpcode))
+                await CommitDirectClearAsync(beforeRun, runtime.ResolveMeisterScope(context, charId),
+                    context, packet.Sequence, runtime, runtime.NowUnix(), token);
 
             // C1645 PARTY_MOVIE_SKIP：
             // 1) 机械七战神 1 阶段 (400001561)：DNF.exe 0x15e5955 收到 N2181(phase=0,state=3) 后打开全屏过场窗 0x642 并将本地阶段写 5（不自动发 C72），
@@ -159,7 +167,7 @@ public static partial class Client110AdvancedDungeonModule
                             {
                                 await HandleGaeBolgExitAsync(gbScope, context, packet.Sequence, beforeDungeonId,
                                     wasCleared, runtime, runtime.NowUnix(), token);
-                                await FlushPendingGaeBolgRewardsAsync(context, packet.Sequence, runtime.GetOrCreate(charId), runtime, token);
+                                await FlushPendingDirectRewardsAsync(context, packet.Sequence, runtime, token);
                                 return new("Client110GaeBolgMovieSkipped", "Returned shared F4 to the waiting area with state=5");
                             }
                             if (returned is not null)
@@ -239,8 +247,7 @@ public static partial class Client110AdvancedDungeonModule
             // Capture the original roster while the run still exists. Selecting an exit option
             // (C72 action 2) does not leave the dungeon or consume a pending clear.
             if (charId != 0 && beforeRun is { DungeonCleared: true, Phase: not LocalDungeonPhase.Idle }
-                && Client110AdvancedClearCards.SupportsClearCards(beforeDungeonId)
-                && (packet.Opcode == 42 || packet.Opcode == 72 && packet.Body.Length is 2 or 3 && packet.Body[0] == 1))
+                && Client110AdvancedClearCards.SupportsClearCards(beforeDungeonId) && executingExit)
             {
                 var scope = runtime.ResolveMeisterScope(context, charId);
                 if (await ConfirmCardClearAsync(beforeRun, scope, runtime, token) && runtime.AdvancedStore is { } store)
@@ -500,10 +507,10 @@ public static partial class Client110AdvancedDungeonModule
                 }
 
                 await SyncUnknownForestTownStateAsync(context, packet, charId, runtime, now, token);
-                await FlushPendingGaeBolgRewardsAsync(context, packet.Sequence, state, runtime, token);
+                if (packet.Opcode is 4 or 35 or 36)
+                    await FlushPendingDirectRewardsAsync(context, packet.Sequence, runtime, token);
                 await FlushPendingMeisterRewardsAsync(context, packet.Sequence, state, runtime, token);
                 await FlushPendingNoblesseSemiRewardsAsync(context, packet.Sequence, state, runtime, token);
-                await FlushPendingSimpleAdvancedRewardsAsync(context, packet.Sequence, state, runtime, token);
                 return result;
             }
 
@@ -668,13 +675,9 @@ public static partial class Client110AdvancedDungeonModule
                     await HandleSimpleSemiRaidInDungeonProgressAsync(afterRun, simpleScope, context, packet.Sequence, now, token);
                 }
 
-                // 未知之森 (100003392 / 100003393) 通关瞬间广播 N2419 + N2418(state=3) 并原子直发奖励礼盒
-                if (afterRun is { DungeonCleared: true, Definition.Id: var clearedUfId }
-                    && clearedUfId is UnknownForestNormalDungeonId or UnknownForestEvilDungeonId)
-                {
-                    var ufScope = runtime.ResolveMeisterScope(context, charId);
-                    await TryCommitUnknownForestClearAsync(ufScope, context, packet.Sequence, clearedUfId, runtime, now, token);
-                }
+                if (afterRun is { DungeonCleared: true, Definition.Id: var directId } && UsesDirectRewards(directId))
+                    await CommitDirectClearAsync(afterRun, runtime.ResolveMeisterScope(context, charId),
+                        context, packet.Sequence, runtime, now, token);
 
                 // 贵族机要：暮色 (100003315) 图内实时推进 4 领主 / 边路网格进度、记录博尔特自毁补偿，并在通关瞬间幂等入队全队 PVF 奖励 + 广播 N2325(state=3)
                 if (afterRun?.Definition is { Id: NoblesseSemiDungeonId } semiDef)
@@ -793,12 +796,6 @@ public static partial class Client110AdvancedDungeonModule
                         await BroadcastGaeBolgInfoAsync(gbScope, context, packet.Sequence, gbState, now, token);
                 }
 
-                // 代号：盖波加 F4 (100003325) 通关时（支持 C39/C117/C46 任意入口幂等防重）广播 N2362 + N2361(state=3, subState=1) 并入队全员奖励
-                if (afterRun is { DungeonCleared: true } && afterRun.Definition?.Id == GaeBolgStageDungeonIds[3])
-                {
-                    var gbScope = runtime.ResolveMeisterScope(context, charId);
-                    await TryCommitGaeBolgF4ClearAsync(gbScope, context, packet.Sequence, runtime, now, token);
-                }
                 return result;
             }
 
@@ -831,12 +828,12 @@ public static partial class Client110AdvancedDungeonModule
                     else if (beforeDungeonId is UnknownForestNormalDungeonId or UnknownForestEvilDungeonId)
                     {
                         var ufScope = runtime.ResolveMeisterScope(context, charId);
-                        await HandleUnknownForestExitAsync(ufScope, context, packet.Sequence, beforeDungeonId, wasCleared, runtime, now, token);
+                        await HandleUnknownForestExitAsync(ufScope, context, packet.Sequence, wasCleared, token);
                     }
-                    await FlushPendingGaeBolgRewardsAsync(context, packet.Sequence, state, runtime, token);
+                    if (UsesDirectRewards(beforeDungeonId))
+                        await FlushPendingDirectRewardsAsync(context, packet.Sequence, runtime, token);
                     await FlushPendingMeisterRewardsAsync(context, packet.Sequence, state, runtime, token);
                     await FlushPendingNoblesseSemiRewardsAsync(context, packet.Sequence, state, runtime, token);
-                    await FlushPendingSimpleAdvancedRewardsAsync(context, packet.Sequence, state, runtime, token);
                 }
             }
 

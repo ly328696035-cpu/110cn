@@ -262,7 +262,7 @@ public static partial class Client110AdvancedAndNoblesseTests
         var ufBossRoom = new LocalDungeonRoom(0, 2, 100009416u, [new LocalDungeonMonster(109015995u, 140, 3, BlocksRoom: true)]);
         var ufDef = new LocalDungeonDefinition(100003392u, 100, 0, 0, 2, ufBossRoom) { Rooms = [ufBossRoom] };
         await session.SubmitAsync(new SeedStateCommand(new LocalDungeonState(session.Id, 1, 1001, LocalDungeonPhase.Ready, 358, [100003392u])
-        { Definition = ufDef, Room = ufBossRoom, DungeonCleared = true }));
+        { Definition = ufDef, Room = ufBossRoom, DungeonCleared = true, RunId = Guid.NewGuid() }));
         outbound.Clear();
         deliveredMailKeys.Clear();
         await h.SendAsync(46, []);
@@ -763,6 +763,182 @@ public static partial class Client110AdvancedAndNoblesseTests
             }
             return _inner.ExecuteAsync(command, context, token);
         }
+    }
+
+    private enum ForestFault { Notice, Restart, Replay, Template, Rejected, Unconfirmed, Exit }
+
+    private static readonly DateTimeOffset ForestClearTime = new(2026, 12, 27, 5, 17, 20, TimeSpan.Zero);
+
+    private static Dictionary<RouteKey, IFrameHandler> ForestRoutes(
+        IClient110AdvancedDungeonStore store, LocalPartyWorld? world = null, bool missingTemplate = false)
+    {
+        var items = new Dictionary<uint, LocalItemTemplate>();
+        if (!missingTemplate)
+            foreach (uint box in new uint[] { 10348851, 10348852 })
+                items.Add(box, new(box, LocalItemKind.Stackable, 121, 176, ushort.MaxValue, 10000, 0, 1, ushort.MaxValue, SampleHash));
+        var inner = new DelegateHandler(async (packet, context) =>
+        {
+            if (packet.Opcode == 42 || packet.Opcode == 72 && packet.Body[0] == 1)
+                await context.Session.SubmitAsync(new SeedStateCommand(LocalDungeonState.Empty));
+            return new RouteResult("LocalDungeonCombatReplay");
+        });
+        return Client110AdvancedDungeonModule.Routes(
+            new ushort[] { 35, 42, 46, 72 }.Select(op => new KeyValuePair<RouteKey, IFrameHandler>(
+                new(TransportKind.Game, PacketDirection.ClientToServer, 1, op), inner)),
+            clock: () => ForestClearTime, itemTemplates: new DictItemTemplates(items), parties: world, advancedStore: store)
+            .ToDictionary(pair => pair.Key, pair => pair.Value);
+    }
+
+    private static async Task SeedForestClear(GameSession session, Guid runId, uint dungeon)
+    {
+        var account = session.Snapshot.Get<LocalAccountSnapshot>()!;
+        var actor = account.Selected!;
+        var room = new LocalDungeonRoom(0, 2, 100009416, []);
+        var definition = new LocalDungeonDefinition(dungeon, 110, 0, 0, 2, room) { Rooms = [room], ResourceHash = SampleHash };
+        var run = new LocalDungeonState(session.Id, account.Epoch, actor.Id, LocalDungeonPhase.Ready, 358, [dungeon], definition)
+            { RunId = runId, Room = room, DungeonCleared = true };
+        await session.SubmitAsync(new SeedStateCommand(
+            new LocalAssetsSnapshot(session.Id, account.Epoch, actor.Id, actor.Revision, []), run));
+    }
+
+    private static async Task AssertForestDelivery(IClient110AdvancedDungeonStore store,
+        GameSession session, byte rewards, params uint[] expectedBoxes)
+    {
+        var account = session.Snapshot.Get<LocalAccountSnapshot>()!;
+        var actor = account.Selected!;
+        var saved = await store.ReadWeeklyAsync(account.Account, default);
+        foreach (uint dungeon in new uint[] { 100003392, 100003393 })
+        {
+            var usage = Client110AdvancedDungeonWeeklyRules.ReadUsage(saved,
+                Client110AdvancedDungeonWeeklyRules.CurrentWeek(ForestClearTime), actor.Id, dungeon);
+            Check.Equal(rewards, usage.RewardUsed);
+        }
+        // SeedExecutor uses the real mailbox receipt and attachment rules, including delivery-key replay.
+        var mailbox = actor.Gameplay.Mailbox;
+        Check.Equal(expectedBoxes.Length, mailbox.DeliveryReceipts.Count);
+        Check.Equal(expectedBoxes.Length, mailbox.Mails.Length);
+        for (int i = 0; i < expectedBoxes.Length; i++)
+        {
+            var asset = mailbox.Mails[i].Attachments.Single().Asset;
+            Check.Equal(expectedBoxes[i], asset.Template.TemplateId);
+            Check.Equal(1u, asset.Count);
+        }
+    }
+
+    private static async Task ForestDirect(ForestFault fault)
+    {
+        var store = new BoardProbe.BoardStore();
+        await using var session = new GameSession(64, new SpecialRewardStubExecutor());
+        var actor = WithFame(MakeTestCharacter(110, 183, 2), 60000);
+        var account = new LocalAccountSnapshot("cloud:9188", session.Id, 1, LocalEntryPhase.TownReady, [actor], actor);
+        var lobby = new LocalChannelState(LocalChannelKind.SpecialLobby, Ready: true, Position: new LocalTownPoint(183, 2, 800, 220, 0))
+            { SpecialChannelId = 87 };
+        await session.SubmitAsync(new SeedStateCommand(account, lobby,
+            new LocalAssetsSnapshot(session.Id, account.Epoch, actor.Id, actor.Revision, [])));
+        var delivered = new List<WirePacket>();
+        bool loseNotice = fault == ForestFault.Notice;
+        var context = new RouteContext(session, (raw, _) =>
+        {
+            var frame = PacketCodec.Decode(raw, TransportKind.Game, PacketDirection.ServerToClient);
+            if (loseNotice && frame is { Class: 0, Opcode: 2419 })
+            {
+                loseNotice = false;
+                throw new IOException("Interrupted forest N2419");
+            }
+            delivered.Add(frame);
+            return ValueTask.CompletedTask;
+        }, (_, _) => ValueTask.CompletedTask) { Client110Bridge = true };
+        var harness = new Harness(session, context, ForestRoutes(store, missingTemplate: fault == ForestFault.Template), delivered);
+        Check.Equal("Client110UnknownForestStarted", (await harness.SendAsync(2127, [])).Outcome);
+        Guid runId = Guid.NewGuid();
+        await SeedForestClear(session, runId, 100003392);
+        if (fault == ForestFault.Exit)
+        {
+            await harness.SendAsync(72, [2, 2, 0]);
+            await AssertForestDelivery(store, session, 0);
+            store.WeeklyFault = "before";
+            await Check.ThrowsAsync<IOException>(async () => { await harness.SendAsync(42, []); });
+            Check.Equal(runId, session.Snapshot.Get<LocalDungeonState>()!.RunId);
+            await harness.SendAsync(42, []);
+            await AssertForestDelivery(store, session, 1, 10348851);
+            await SeedForestClear(session, Guid.NewGuid(), 100003393);
+            await harness.SendAsync(72, [1, 2, 0]);
+            await AssertForestDelivery(store, session, 2, 10348851, 10348852);
+            Check.Equal(LocalDungeonPhase.Idle, session.Snapshot.Get<LocalDungeonState>()!.Phase);
+            return;
+        }
+        if (fault is ForestFault.Rejected or ForestFault.Unconfirmed)
+            store.WeeklyFault = fault == ForestFault.Rejected ? "before" : "after";
+        if (fault is ForestFault.Notice or ForestFault.Rejected or ForestFault.Unconfirmed)
+        {
+            await Check.ThrowsAsync<IOException>(async () => { await harness.SendAsync(46, []); });
+            Check.True(!loseNotice);
+            if (fault == ForestFault.Notice)
+                await AssertForestDelivery(store, session, 1, 10348851);
+            else
+            {
+                Check.True(!delivered.Any(p => p.Opcode == 2419));
+                await AssertForestDelivery(store, session, fault == ForestFault.Rejected ? (byte)0 : (byte)1);
+            }
+        }
+        await harness.SendAsync(46, []);
+        if (fault == ForestFault.Template)
+        {
+            await AssertForestDelivery(store, session, 1);
+            await using var next = new GameSession(64, new SpecialRewardStubExecutor());
+            await next.SubmitAsync(new SeedStateCommand(
+                account with { OwnerGuid = next.Id, Epoch = 2 }, lobby,
+                new LocalAssetsSnapshot(next.Id, 2, actor.Id, actor.Revision, []), LocalDungeonState.Empty));
+            var reconnect = new Harness(next, context with { Session = next }, ForestRoutes(store), delivered);
+            await reconnect.SendAsync(35, []);
+            await reconnect.SendAsync(35, []);
+            await AssertForestDelivery(store, next, 1, 10348851);
+            return;
+        }
+        await AssertForestDelivery(store, session, 1, 10348851);
+        if (fault == ForestFault.Replay)
+        {
+            var replay = new Harness(session, context, ForestRoutes(store), delivered);
+            await replay.SendAsync(46, []);
+            await AssertForestDelivery(store, session, 1, 10348851);
+            return;
+        }
+        await harness.SendAsync(42, []);
+        await AssertForestDelivery(store, session, 1, 10348851);
+        if (fault is not (ForestFault.Restart or ForestFault.Notice)) return;
+
+        // The host cache is empty again, while the account, time, character and persistent store are unchanged.
+        var fresh = new Harness(session, context, ForestRoutes(store), delivered);
+        bool evil = fault == ForestFault.Notice;
+        if (!evil)
+            Check.Equal("Client110UnknownForestStarted", (await fresh.SendAsync(2127, [])).Outcome);
+        await SeedForestClear(session, Guid.NewGuid(), evil ? 100003393u : 100003392u);
+        await fresh.SendAsync(46, []);
+        await fresh.SendAsync(46, []);
+        await AssertForestDelivery(store, session, 2, 10348851, evil ? 10348852u : 10348851u);
+    }
+
+    private static async Task ForestPartyNoticeLoss(LocalPartyWorld world, RouteContext lead, RouteContext mate)
+    {
+        var store = new BoardProbe.BoardStore();
+        var routes = ForestRoutes(store, world);
+        var runId = Guid.NewGuid();
+        foreach (var peer in new[] { lead, mate })
+            await SeedForestClear(peer.Session, runId, 100003393);
+        var interrupted = lead with
+        {
+            SendAsync = (raw, token) =>
+                PacketCodec.Decode(raw, TransportKind.Game, PacketDirection.ServerToClient) is { Class: 0, Opcode: 2419 }
+                    ? throw new IOException("Interrupted forest party N2419") : lead.SendAsync(raw, token)
+        };
+        var first = new Harness(lead.Session, interrupted, routes, []);
+        await Check.ThrowsAsync<IOException>(async () => { await first.SendAsync(46, []); });
+        foreach (var peer in new[] { lead, mate })
+            await AssertForestDelivery(store, peer.Session, 1, 10348852);
+        var replay = new Harness(mate.Session, mate, routes, []);
+        await replay.SendAsync(46, []);
+        foreach (var peer in new[] { lead, mate })
+            await AssertForestDelivery(store, peer.Session, 1, 10348852);
     }
 
     private sealed class DictItemTemplates(IReadOnlyDictionary<uint, LocalItemTemplate> map) : ILocalItemTemplates

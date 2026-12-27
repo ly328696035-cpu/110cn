@@ -385,103 +385,26 @@ public static partial class Client110AdvancedDungeonModule
             return null;
         }
     }
-    private static async ValueTask TryCommitGaeBolgF4ClearAsync(
-        MeisterScope scope,
-        RouteContext senderContext,
-        ushort sequence,
-        RuntimeState runtime,
-        uint now,
-        CancellationToken token)
+    private static byte[] CompleteGaeBolgLocked(CharacterState state, uint score, List<DirectRecipient> recipients)
     {
-        var gbState = scope.State;
-        byte[]? rewardN2362 = null;
-        uint clearScore = 0;
-        uint clearSeq = 0;
-        var rewardsByCharacter = new Dictionary<uint, ImmutableArray<(uint ItemId, uint Count)>>();
-
-        lock (gbState.SyncRoot)
+        var members = new List<Client110GaeBolgMemberReward>(recipients.Count);
+        foreach (var entry in recipients)
         {
-            if (gbState.GaeBolgF4Cleared)
-                return;
-
-            gbState.GaeBolgF4Cleared = true;
-            gbState.Active = ActiveKind.GaeBolg;
-            gbState.GaeBolgStage = 3;
-            // DNF.exe 0xa93920 实证：state=3 + subState=1 播放胜利演出并触发客户端自动发送 C1645(1)
-            gbState.GaeBolgState = 3;
-            gbState.GaeBolgSubState = 1;
-            AwardGaeBolgStageScoreLocked(gbState, 3);
-            gbState.GaeBolgTotalScore = Math.Max(gbState.GaeBolgTotalScore, 400u);
-            clearScore = gbState.GaeBolgTotalScore;
-            gbState.GaeBolgClearCounter++;
-            clearSeq = gbState.GaeBolgClearCounter;
-
-            // 各成员单独抽取，通知、即时入包和失败重试共用本次结果。
-            int tier = clearScore switch { >= 1100 => 3, >= 800 => 2, >= 600 => 1, _ => 0 };
-            var memberRewards = new List<Client110GaeBolgMemberReward>(Math.Max(1, scope.OnlineMembers.Count));
-            var seenSlots = new HashSet<byte>();
-            for (int i = 0; i < scope.OnlineMembers.Count; i++)
-            {
-                byte slot = (byte)Math.Clamp(scope.OnlineMembers[i].PartySlot, 0, 3);
-                if (!seenSlots.Add(slot))
-                    continue;
-                var member = scope.OnlineMembers[i];
-                var actor = member.Peer.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected;
-                var cards = runtime.ClearRewards?.Draw(Client110ClearContent.GaeBolg, tier,
-                    actor?.Job ?? 0, actor?.Gameplay.Progression.GrowType ?? 0,
-                    n => (uint)RandomNumberGenerator.GetInt32(checked((int)n)));
-                ImmutableArray<(uint ItemId, uint Count)> items = cards is null
-                    ? BuildGaeBolgClearRewards(clearScore)
-                    : cards.Select(c => (c.Id, (uint)c.Count)).ToImmutableArray();
-                rewardsByCharacter.Add(member.CharId, items);
-                var category0 = items.Select(r => new Client110GaeBolgRewardItem(r.ItemId, r.Count)).ToImmutableArray();
-                memberRewards.Add(new Client110GaeBolgMemberReward(
-                    MemberSlotIndex: slot,
-                    HasSpecialCardFlag: cards is null ? (byte)(tier > 0 ? 1 : 0) : cards.Max(c => c.Gold),
-                    Categories: [category0, [], [], [], [], []]));
-            }
-
-            rewardN2362 = Client110AdvancedDungeonPackets.N2362GaeBolgClearReward(clearScore, memberRewards);
-            gbState.LastGaeBolgRewardNotice = rewardN2362;
-            gbState.GaeBolgTownRewardPushedChars.Clear();
+            // 已领周奖的队员仍参加胜利演出，但该槽位没有物品或特殊牌。
+            ImmutableArray<Client110GaeBolgRewardItem> items = entry.Reward is { } reward
+                ? [.. reward.Items.Select(item => new Client110GaeBolgRewardItem(item.ItemId, item.Count))]
+                : [];
+            members.Add(new(checked((byte)entry.Member.PartySlot), entry.Reward?.Special ?? 0, [items, [], [], [], [], []]));
         }
-
-        // 全队每名成员在通关瞬间即原子直发入包落库 MySQL（彻底杜绝未回城前重启/掉线丢奖），
-        // 若副本内提交因并发暂未成功，再退回 PendingGaeBolgRewards 等候区兜底重试。
-        var deliveredChars = new HashSet<uint>();
-        for (int i = 0; i < scope.OnlineMembers.Count; i++)
-        {
-            var member = scope.OnlineMembers[i];
-            uint memberCharId = member.CharId;
-            if (memberCharId == 0 || !deliveredChars.Add(memberCharId))
-                continue;
-            if (!rewardsByCharacter.TryGetValue(memberCharId, out var rewardItems)) continue;
-            var immediateItems = rewardItems.Select(static r => (r.ItemId, r.Count, false)).ToImmutableArray();
-            string deliveryKey = $"client110:gaebolg:{memberCharId}:{scope.StateKey}:{clearSeq}:{now}";
-            ushort memberSeq = member.Peer.Session.Id == senderContext.Session.Id ? sequence : (ushort)0;
-            bool ok = await TryDeliverDirectRewardImmediateAsync(
-                member.Peer, memberSeq, deliveryKey,
-                sender: "代号：盖波加",
-                subject: "代号：盖波加通关奖励",
-                body: $"恭喜完成代号：盖波加作战（总评分：{clearScore}），请查收能量核心奖励。",
-                optionRuleContent: "gaebolg",
-                difficulty: 0,
-                items: immediateItems,
-                runtime, token);
-            if (!ok)
-            {
-                var ownState = runtime.GetOrCreate(memberCharId);
-                lock (ownState.SyncRoot)
-                    ownState.PendingGaeBolgRewards.Enqueue(new GaeBolgPendingReward(deliveryKey, clearScore, rewardItems));
-            }
-        }
-
-        if (rewardN2362 is not null)
-        {
-            await BroadcastGaeBolgInfoAsync(scope, senderContext, sequence, gbState, now, token,
-                rewardNoticeBefore: rewardN2362);
-        }
-        await RecordWeeklyUsageAndRefreshAsync(scope, senderContext, sequence, runtime, GaeBolgStageDungeonIds[3], isRewardClear: true, token);
+        var notice = Client110AdvancedDungeonPackets.N2362GaeBolgClearReward(score, members);
+        state.GaeBolgF4Cleared = true;
+        state.Active = ActiveKind.GaeBolg;
+        state.GaeBolgStage = 3;
+        state.GaeBolgState = 3;
+        state.GaeBolgSubState = 1;
+        state.LastGaeBolgRewardNotice = notice;
+        state.GaeBolgTownRewardPushedChars.Clear();
+        return notice;
     }
 
     private static async ValueTask ReturnPartyToGaeBolgWaitingAreaAsync(
@@ -556,8 +479,7 @@ public static partial class Client110AdvancedDungeonModule
                 if (cachedN2362 is not null)
                     await SendNoticeAsync(senderContext, Client110AdvancedDungeonPackets.GaeBolgClearRewardNoticeOpcode, sequence, cachedN2362, token);
                 await Client110DungeonModule.ProjectSpecialRewards110Async(senderContext, sequence, token);
-                var ownState = runtime.GetOrCreate(member.CharId);
-                await FlushPendingGaeBolgRewardsAsync(senderContext, sequence, ownState, runtime, token);
+                await FlushPendingDirectRewardsAsync(senderContext, sequence, runtime, token);
                 continue;
             }
 
@@ -610,7 +532,6 @@ public static partial class Client110AdvancedDungeonModule
             {
                 // 玩家通关 F4 后未走 C1645 而直接 C42/C72 退图：
                 // 绝不可立即发 state=7 秒关 0x22e，必须进入 state=5, subState=1 并保留 N2362 供等候区弹出翻牌面板。
-                await TryCommitGaeBolgF4ClearAsync(scope, context, sequence, runtime, now, token);
                 byte[]? rewardN2362;
                 lock (gbState.SyncRoot)
                 {
@@ -887,86 +808,6 @@ public static partial class Client110AdvancedDungeonModule
         return items.ToImmutable();
     }
 
-    private static async ValueTask FlushPendingGaeBolgRewardsAsync(
-        RouteContext context,
-        ushort sequence,
-        CharacterState state,
-        RuntimeState runtime,
-        CancellationToken token)
-    {
-        if (runtime.ItemTemplates is not { } templates)
-            return;
-
-        List<GaeBolgPendingReward>? batch = null;
-        lock (state.SyncRoot)
-        {
-            if (state.PendingGaeBolgRewards.Count == 0 || !IsTownOrSpecialLobbyReadyForMail(context))
-                return;
-            batch = new List<GaeBolgPendingReward>(state.PendingGaeBolgRewards.Count);
-            while (state.PendingGaeBolgRewards.Count > 0)
-                batch.Add(state.PendingGaeBolgRewards.Dequeue());
-        }
-
-        foreach (var reward in batch)
-        {
-            bool delivered = false;
-            try
-            {
-                var ids = reward.Items.Where(i => i.ItemId != 0 && i.Count != 0).Select(i => i.ItemId).Distinct().ToArray();
-                if (ids.Length > 0 && runtime.PrepareItems is { } prepare)
-                {
-                    lock (runtime.PrepareLock)
-                        prepare(ids);
-                }
-
-                var now = runtime.Clock();
-                var attachments = ImmutableArray.CreateBuilder<LocalAssetGrant>();
-                foreach (var (itemId, count) in reward.Items)
-                {
-                    if (itemId == 0 || count == 0 || templates.Get(itemId) is not { } tpl)
-                        continue;
-                    attachments.Add(Client110LegionPreBakalModule.BuildDirectRewardGrant(
-                        tpl, count, now,
-                        optionLevelRule: Client110LegionPreBakalModule.ResolveContentOptionLevelRule("gaebolg")));
-                }
-
-                if (attachments.Count > 0)
-                {
-                    var priorAssets = context.Session.Snapshot.Get<LocalAssetsSnapshot>();
-                    var draft = new LocalSystemMailDraft(
-                        "代号：盖波加",
-                        "代号：盖波加通关奖励",
-                        $"恭喜完成代号：盖波加作战（总评分：{reward.TotalScore}），请查收能量核心奖励。",
-                        Gold: 0,
-                        attachments.ToImmutable());
-                    uint createdUnix = checked((uint)Math.Clamp(now.ToUnixTimeSeconds(), 1, uint.MaxValue));
-                    var res = await context.Session.SubmitAsync(
-                        new LocalSystemMailCommand(reward.DeliveryKey, draft, createdUnix, PreferDirectBag: true),
-                        token);
-                    if (res.Outcome is LocalCommerceOutcome { Result: LocalCommerceStatus.MailDelivered } deliveredOutcome)
-                    {
-                        await Client110LegionPreBakalModule.ProjectDirectRewardDeliveryAsync(context, sequence, priorAssets, deliveredOutcome, token);
-                        delivered = true;
-                    }
-                }
-                else
-                {
-                    // 模板库不包含任何候选材料时直接结束本批次，避免死循环重入
-                    delivered = true;
-                }
-            }
-            catch (Exception)
-            {
-                delivered = false;
-            }
-
-            if (!delivered)
-            {
-                lock (state.SyncRoot)
-                    state.PendingGaeBolgRewards.Enqueue(reward);
-            }
-        }
-    }
 
     private static byte[] BuildGaeBolgInfo(CharacterState state, uint now, uint myPartySlot = 0)
     {

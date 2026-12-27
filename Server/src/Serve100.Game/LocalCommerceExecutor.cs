@@ -419,7 +419,9 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                 ?LocalDungeonCommerceRules.PlacedShopRoom(account,run,recovery,lostLandNpc):null;
             if(catalog.AllowsAccountCargoPurchaseMaterials && lostLandNpc!=0 && lostLandRoom is null)
                 return Failure(LocalCommerceStatus.Rejected,"Lost Land material trade requires the merchant in the cleared room");
-            var dungeonRoom=cashRoom??discardRoom??owlCargoRoom??emergencyCubeRoom??lostLandRoom??(town||rescuedMerchant||deathCoin||challengeShop is not null?null:
+            // A server reward does not use the merchant that becomes available in a cleared room.
+            var dungeonRoom=cashRoom??discardRoom??owlCargoRoom??emergencyCubeRoom??lostLandRoom??(
+                town||rescuedMerchant||deathCoin||challengeShop is not null||commerce is LocalSystemMailCommand?null:
                 portable||placedMerchant!=0?loaded:summonedRoom??LocalDungeonCommerceRules.CurrentRoom(account,run,recovery));
             bool activeRun=run is not null && run.Current(account) && run.Phase!=LocalDungeonPhase.Idle;
             bool serverAuthoritativeCommerce=commerce is LocalEndgameAdmissionCommand or LocalGoldDebitCommand or LocalSystemMailCommand;

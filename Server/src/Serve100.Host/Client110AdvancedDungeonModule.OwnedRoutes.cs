@@ -90,8 +90,7 @@ public static partial class Client110AdvancedDungeonModule
         {
             try
             {
-                await RecordWeeklyUsageAndRefreshAsync(scope, context, packet.Sequence, runtime, scope.AdmissionDungeon,
-                    isRewardClear: false, token);
+                await RefreshAdmissionUsageAsync(scope, context, packet.Sequence, runtime, token);
                 await SendReplyAsync(context, packet.Opcode, packet.Sequence, kind == ActiveKind.UnknownForest
                     ? Client110AdvancedDungeonPackets.AckUnknownForestStartSuccess()
                     : Client110AdvancedDungeonPackets.AckEmptySuccess(), token);
@@ -686,7 +685,7 @@ public static partial class Client110AdvancedDungeonModule
                         gbState.GaeBolgDifficulty = GaeBolgUnselectedDifficulty;
                         gbState.GaeBolgStartedAtUnix = now;
                     }
-                    await RecordWeeklyUsageAndRefreshAsync(scope, context, packet.Sequence, runtime, GaeBolgStageDungeonIds[0], isRewardClear: false, token);
+                    await RefreshAdmissionUsageAsync(scope, context, packet.Sequence, runtime, token);
                     await SendReplyAsync(context, packet.Opcode, packet.Sequence, Client110AdvancedDungeonPackets.AckEmptySuccess(), token);
                     await BroadcastGaeBolgInfoAsync(scope, context, packet.Sequence, gbState, now, token);
                     return new("Client110GaeBolgStarted", "CodeName GaeBolg stage 0 awaiting difficulty selection");

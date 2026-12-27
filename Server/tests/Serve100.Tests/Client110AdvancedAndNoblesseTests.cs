@@ -137,9 +137,25 @@ public static partial class Client110AdvancedAndNoblesseTests
         yield return ("110CN Noblesse Code & Twilight specialized optimization: 35-map clears/scripted kills, squad C1993/N2190/N2191/C2004, 2P Twilight & PVF rewards",
             NoblesseCodeAndTwilightSpecializedOptimizationRegression);
         yield return ("110CN Solidaris/DCOD/WCV 2P party broadcast, mid-run exit reset, Solidaris non-blocking dummy & warp reachability",
-            () => AdvancedPartyFlow(checkUsage: false));
+            () => AdvancedPartyFlow());
         yield return ("110CN advanced clear counts each party member once across the weekly reset after a partial write",
-            () => AdvancedPartyFlow(checkUsage: true));
+            () => AdvancedPartyFlow(PartyClearAcrossReset));
+        yield return ("110CN Forest direct two members both retain boxes after interrupted N2419",
+            () => AdvancedPartyFlow(ForestPartyNoticeLoss));
+        yield return ("110CN Forest direct normal and evil clears survive a lost reward notice",
+            () => ForestDirect(ForestFault.Notice));
+        yield return ("110CN Forest direct separate clears in one minute survive runtime recreation",
+            () => ForestDirect(ForestFault.Restart));
+        yield return ("110CN Forest direct same run replay on a fresh runtime cannot consume another reward",
+            () => ForestDirect(ForestFault.Replay));
+        yield return ("110CN Forest direct absent box template resumes on town load after reconnect",
+            () => ForestDirect(ForestFault.Template));
+        yield return ("110CN Forest direct rejected weekly write issues no items until confirmed",
+            () => ForestDirect(ForestFault.Rejected));
+        yield return ("110CN Forest direct lost weekly acknowledgement retains the original delivery",
+            () => ForestDirect(ForestFault.Unconfirmed));
+        yield return ("110CN Forest direct actual exit reserves the cleared run before C42 or C72 discards the roster",
+            () => ForestDirect(ForestFault.Exit));
         yield return ("110CN 2026-12-05 advanced dungeon audit: WCV/DCOD/Solidaris state=3 & rewards, shared weekly quota, UnknownForest(ch87), Storm 10334795, Noblesse persistence & sub-char mail",
             AdvancedDungeonAudit20261205EndToEnd);
         yield return ("110CN advanced clear C1426 and AutoFreeCard emit N261([9]/[5]) while keeping ordinary dungeons unchanged",
@@ -1598,6 +1614,7 @@ public static partial class Client110AdvancedAndNoblesseTests
         var gbPhase4Run = new LocalDungeonState(dummySession, 1, 1001, LocalDungeonPhase.Ready, 355, [100003325u])
         {
             Definition = gbPhase4Def,
+            RunId = Guid.NewGuid(),
             Room = gbPhase4BossRoom,
             ActorFirst = 402
         };
@@ -1830,7 +1847,8 @@ public static partial class Client110AdvancedAndNoblesseTests
 
         // 盖波加 F4 未经 C1645 直接 C42 退图：必须切入 state=5, subState=1 并保留 N2362，绝不秒发 state=7 关翻牌窗
         await gbHarness.SendAsync(2097, []);
-        await gbSession.SubmitAsync(new SeedStateCommand(gbPhase4Cleared with { Owner = gbSession.Id, DeadActors = [402, 403] }));
+        await gbSession.SubmitAsync(new SeedStateCommand(gbPhase4Cleared with
+            { Owner = gbSession.Id, RunId = Guid.NewGuid(), DeadActors = [402, 403] }));
         gbOutbound.Clear();
         await gbHarness.SendAsync(42, []);
         var directExitN2361 = gbOutbound.LastOrDefault(p => p.Class == 0 && p.Opcode == 2361)
@@ -2550,7 +2568,7 @@ public static partial class Client110AdvancedAndNoblesseTests
 
         async Task ClearF4ToWaitingAsync()
         {
-            await gbSession.SubmitAsync(new SeedStateCommand(f4ClearedRun));
+            await gbSession.SubmitAsync(new SeedStateCommand(f4ClearedRun with { RunId = Guid.NewGuid() }));
             await h.SendAsync(39, []);
             await h.SendAsync(Client110LegionPreBakalPackets.PartyMovieSkipOpcode, [1]);
             await gbSession.SubmitAsync(new SeedStateCommand(LocalDungeonState.Empty, gbCh with { Position = new LocalTownPoint(170, 2, 600, 200, 0) }));
@@ -3287,7 +3305,7 @@ public static partial class Client110AdvancedAndNoblesseTests
         }
     }
 
-    private static async Task AdvancedPartyFlow(bool checkUsage)
+    private static async Task AdvancedPartyFlow(Func<LocalPartyWorld, RouteContext, RouteContext, Task>? check = null)
     {
         // 1. 2P 组队下验证 毁坏的寂静城 (C2007/N2192)、白云溪谷 (C2129/N2422/N2423)、索利达里斯 (C2131/N2424)
         //    全队状态广播、图内事件广播、未通关中途退图 state=4 复位与 C1735 放弃全队复位。
@@ -3343,9 +3361,9 @@ public static partial class Client110AdvancedAndNoblesseTests
             throw new InvalidOperationException("advanced party create failed");
         if (!(await world.InviteAsync(leadId, mateId, 0)).Accepted || !(await world.AnswerAsync(mateId, 301, true)).Accepted)
             throw new InvalidOperationException("2P join failed");
-        if (checkUsage)
+        if (check is not null)
         {
-            await PartyClearAcrossReset(world, leadCtx, mateCtx);
+            await check(world, leadCtx, mateCtx);
             return;
         }
 

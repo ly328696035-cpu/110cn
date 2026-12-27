@@ -5,6 +5,7 @@ using MySqlConnector;
 using Serve100.Game;
 using Serve100.Infrastructure.Storage;
 using Serve100.Infrastructure.Resources;
+using WeeklyRules = Serve100.Game.Client110AdvancedDungeonWeeklyRules;
 
 namespace Serve100.Tests;
 
@@ -15,6 +16,7 @@ internal static partial class LocalPartyDungeonStoreTests
         yield return("110CN strict legion MySQL commits solo and party quotas with fatigue and restores PreBakal", StrictLegionCosts);
         yield return("110CN advanced party MySQL commits weekly use with all ticket and fatigue costs", AdvancedPartyCosts);
         yield return("110CN Unknown Forest MySQL rolls back whole party admission and cold reads shared usage", UnknownForestAdmission);
+        yield return("110CN advanced direct MySQL freezes the original drop with its quota and carries pending deliveries across weeks", AdvancedDirectRewards);
         yield return("110CN solo advanced MySQL shares weekly quota and rolls back charges", () => SoloAdvancedCosts(false));
         yield return("110CN Noblesse start MySQL commits board weekly quota and charges together", () => SoloAdvancedCosts(true));
         yield return("110CN Noblesse MySQL rolls back secondary mail and commits both recipients, board and reward count once", NoblesseRewardCosts);
@@ -37,6 +39,79 @@ internal static partial class LocalPartyDungeonStoreTests
         yield return("Party dungeon MySQL preserves original uncertain commit exception after the database committed all members",UnknownCommit);
         yield return("Party dungeon MySQL refuses duplicate members grants wallet and unrelated profile changes",InvalidPlans);
         yield return("Party dungeon MySQL keeps fatigue Battle Pass progress in the same prepared group transaction",BattlePass);
+    }
+
+    private static async Task AdvancedDirectRewards()
+    {
+        await using var fixture = await Fixture.Create([Guid.NewGuid()]);
+        var member = fixture.Members.Single().Account;
+        var actor = member.Selected!.Id;
+        const uint f4 = WeeklyRules.GaeBolgF4DungeonId, forest = WeeklyRules.UnknownForestNormalDungeonId;
+        var now = new DateTimeOffset(2026, 12, 27, 1, 0, 0, TimeSpan.Zero);
+        long week = WeeklyRules.CurrentWeek(now), nextWeek = WeeklyRules.CurrentWeek(now.AddDays(7));
+        var drop = new Client110DirectReward(Guid.NewGuid(), actor, f4, week, (uint)now.ToUnixTimeSeconds(),
+            1100, 1, [new(10341835, 320), new(10341839, 3)]);
+        var box = drop with { RunId = Guid.NewGuid(), DungeonId = forest, Score = 0, Special = 0, Items = [new(10348851, 1)] };
+        Task<Client110AdvancedDungeonWeeklyState> Read() =>
+            ((IClient110AdvancedDungeonStore)fixture.Cold()).ReadWeeklyAsync(member.Account, fixture.Token);
+        Task<Client110AdvancedDungeonWeeklyState> Write(Func<Client110AdvancedDungeonWeeklyState, Client110AdvancedDungeonWeeklyState> change) =>
+            ((IClient110AdvancedDungeonStore)fixture.Cold()).MutateWeeklyAsync(member.Account, change, fixture.Token);
+        Task<Client110AdvancedDungeonWeeklyState> Reserve(Client110DirectReward reward) =>
+            Write(state => WeeklyRules.ReserveDirectReward(state, reward));
+        Task<Client110AdvancedDungeonWeeklyState> Deliver(Guid id) =>
+            Write(state => WeeklyRules.MarkDirectRewardDelivered(state, actor, id));
+
+        await fixture.Sql($"CREATE TRIGGER fail_direct BEFORE INSERT ON foundation_state FOR EACH ROW BEGIN IF NEW.`key`='client110-adv-weekly:v1:account:{member.Account}' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='direct rollback'; END IF; END");
+        try { await Check.ThrowsAsync<LocalEntryPersistenceException>(() => Reserve(drop)); }
+        finally { await fixture.Sql("DROP TRIGGER fail_direct"); }
+        var empty = await Read();
+        Check.True(empty.DirectRewards.IsEmpty && empty.ByCharacter.IsEmpty);
+        Check.Throws<InvalidDataException>(() => WeeklyRules.ReserveDirectReward(empty, drop with { Items = [] }));
+        await Reserve(drop);
+        await Reserve(drop with { RunId = Guid.NewGuid() });
+        await Reserve(drop with { Items = [new(10341835, 1)] });
+        var stored = await Read();
+        var saved = stored.DirectRewards.Single();
+        Check.True(!saved.Delivered && saved.RunId == drop.RunId && saved.CreatedUnix == drop.CreatedUnix
+            && saved.Score == drop.Score && saved.Special == drop.Special && saved.Items.SequenceEqual(drop.Items));
+        Check.Equal((byte)1, WeeklyRules.ReadUsage(stored, week, actor, WeeklyRules.GaeBolgF1DungeonId).RewardUsed);
+        Check.True(WeeklyRules.HasEntryRemaining(stored, week, actor, f4) && !WeeklyRules.HasRewardRemaining(stored, week, actor, f4));
+        var legacy = JsonSerializer.Deserialize<Client110AdvancedDungeonWeeklyState>(
+            JsonSerializer.Serialize(new { stored.Week, stored.ByCharacter }))!;
+        Check.True(legacy.DirectRewards.IsEmpty && ReferenceEquals(legacy, WeeklyRules.ReserveDirectReward(legacy, drop)));
+
+        await fixture.Sql($"CREATE TRIGGER fail_delivery BEFORE UPDATE ON foundation_state FOR EACH ROW BEGIN IF NEW.`key`='client110-adv-weekly:v1:account:{member.Account}' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='delivery rollback'; END IF; END");
+        try { await Check.ThrowsAsync<LocalEntryPersistenceException>(() => Deliver(drop.RunId)); }
+        finally { await fixture.Sql("DROP TRIGGER fail_delivery"); }
+        Check.True(!(await Read()).DirectRewards.Single().Delivered);
+        await Deliver(drop.RunId);
+        await Reserve(drop);
+        Check.True((await Read()).DirectRewards.Single().Delivered);
+        await Reserve(box);
+        await Reserve(box with { Items = [new(10348852, 1)] });
+        var both = await Read();
+        Check.Equal(2, both.DirectRewards.Length);
+        Check.True(both.DirectRewards.Single(r => !r.Delivered).Items.SequenceEqual(box.Items));
+        Check.Equal((byte)1, WeeklyRules.ReadUsage(both, week, actor, WeeklyRules.UnknownForestEvilDungeonId).RewardUsed);
+        var full = both;
+        for (int i = 1; i < 99; i++)
+            full = WeeklyRules.ReserveDirectReward(full, box with { RunId = Guid.NewGuid() });
+        Check.True(ReferenceEquals(full, WeeklyRules.ReserveDirectReward(full,
+            box with { RunId = Guid.NewGuid(), DungeonId = WeeklyRules.UnknownForestEvilDungeonId })));
+
+        await Write(state => WeeklyRules.RecordEntry(state, nextWeek, actor, WeeklyRules.GaeBolgF1DungeonId));
+        await Reserve(drop);
+        var rolled = await Read();
+        Check.Equal(nextWeek, rolled.Week);
+        Check.Equal(box.RunId, rolled.DirectRewards.Single().RunId);
+        Check.Equal((byte)0, WeeklyRules.ReadUsage(rolled, nextWeek, actor, f4).RewardUsed);
+        await Deliver(box.RunId);
+        await Deliver(box.RunId);
+        Check.True((await Read()).DirectRewards.IsEmpty);
+        await Reserve(drop with { RunId = Guid.NewGuid(), Week = nextWeek, CreatedUnix = (uint)now.AddDays(7).ToUnixTimeSeconds() });
+        var current = await Read();
+        Check.Equal(nextWeek, current.DirectRewards.Single().Week);
+        Check.Equal((byte)1, WeeklyRules.ReadUsage(current, nextWeek, actor, f4).RewardUsed);
     }
 
     private static async Task UnknownForestAdmission()
