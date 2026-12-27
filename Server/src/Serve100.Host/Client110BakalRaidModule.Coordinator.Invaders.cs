@@ -98,9 +98,8 @@ public static partial class Client110BakalRaidModule
         {
             List<(ushort Opcode, byte[] Body)>? outbound = null;
             List<Guid> memberSessions = [];
-            Dictionary<Guid, ushort>? failPartyWires = null;
             List<Guid>? timedOutPalaceSessions = null;
-            bool raidFailed = false;
+            BakalSettlement? failure = null;
             bool raidClearedByLastBlow = false;
             uint clearedWireRaidId = 0;
 
@@ -113,25 +112,25 @@ public static partial class Client110BakalRaidModule
                     outbound = StepInvaderWavesLocked(
                         raid,
                         nowSec,
-                        out raidFailed,
+                        out failure,
                         out timedOutPalaceSessions,
                         out raidClearedByLastBlow,
                         sid => ResolveOnlineMemberContext(context, sid));
                     if (outbound.Count > 0)
                         memberSessions = raid.Members.Select(m => m.SessionId).ToList();
-                    if (raidFailed)
-                        failPartyWires = CaptureMemberPartyWireIdsLocked(raid);
                     if (raidClearedByLastBlow)
                         clearedWireRaidId = raid.WireRaidId;
                 }
             }
 
+            if (failure is not null)
+                return await FinishFailureAsync(failure, context, sequence, token) ? failure.Notices.Count : 0;
             if (outbound is null || outbound.Count == 0)
                 return 0;
 
             if (raidClearedByLastBlow)
             {
-                if (!await IssueRaidClearAsync(clearedWireRaidId, context)) return 0;
+                if (!await IssueSettlementAsync(clearedWireRaidId, context)) return 0;
                 await NotifyRaidClearedMembersAsync(context, sequence, clearedWireRaidId, memberSessions, token);
                 if (_options.EventDrivenEndingEnabled)
                 {
@@ -176,7 +175,7 @@ public static partial class Client110BakalRaidModule
                 await SendNoticeAsync(context, opcode, sequence, body, token);
             BroadcastBatchToMembers(context, memberSessions, outbound);
 
-            if (timedOutPalaceSessions is { Count: > 0 } && !raidFailed)
+            if (timedOutPalaceSessions is { Count: > 0 })
             {
                 await ReturnAllRaidMembersToCampAsync(
                     context,
@@ -188,19 +187,6 @@ public static partial class Client110BakalRaidModule
                     teleportAllToCamp: true);
             }
 
-            if (raidFailed)
-            {
-                await ReturnAllRaidMembersToCampAsync(
-                    context,
-                    memberSessions,
-                    Client110BakalRaidPackets.WaitingAreaId,
-                    sequence,
-                    flushRewards: true,
-                    token,
-                    teleportAllToCamp: true,
-                    sendForceCleanup: true,
-                    removePartyWireIds: failPartyWires);
-            }
             return outbound.Count;
         }
 
@@ -233,10 +219,9 @@ public static partial class Client110BakalRaidModule
 
                         List<(ushort Opcode, byte[] Body)>? notices = null;
                         List<Guid> memberSessions = [];
-                        Dictionary<Guid, ushort>? failPartyWires = null;
                         List<Guid>? timedOutPalaceSessions = null;
                         bool keepRunning = false;
-                        bool raidFailed = false;
+                        BakalSettlement? failure = null;
                         bool raidClearedByLastBlow = false;
 
                         lock (_gate)
@@ -250,21 +235,24 @@ public static partial class Client110BakalRaidModule
                                 notices = StepInvaderWavesLocked(
                                     raid,
                                     nowSec,
-                                    out raidFailed,
+                                    out failure,
                                     out timedOutPalaceSessions,
                                     out raidClearedByLastBlow,
                                     sid => ResolveOnlineMemberContext(initiatorContext, sid));
                                 if (notices.Count > 0)
                                     memberSessions = raid.Members.Select(m => m.SessionId).ToList();
-                                if (raidFailed)
-                                    failPartyWires = CaptureMemberPartyWireIdsLocked(raid);
                             }
                         }
 
                         if (!keepRunning)
                             break;
 
-                        if (raidClearedByLastBlow && !await IssueRaidClearAsync(wireRaidId, initiatorContext))
+                        if (failure is not null)
+                        {
+                            await FinishFailureAsync(failure, initiatorContext, 0, CancellationToken.None, background: true);
+                            break;
+                        }
+                        if (raidClearedByLastBlow && !await IssueSettlementAsync(wireRaidId, initiatorContext))
                             break;
 
                         if (notices is { Count: > 0 } && memberSessions.Count > 0)
@@ -345,7 +333,7 @@ public static partial class Client110BakalRaidModule
                                     peer.TrySendBatchChunked(frames, () => peer.Session.Snapshot.Active);
                             }
 
-                            if (timedOutPalaceSessions is { Count: > 0 } && !raidFailed && !raidClearedByLastBlow && anchorPeer is not null)
+                            if (timedOutPalaceSessions is { Count: > 0 } && !raidClearedByLastBlow && anchorPeer is not null)
                             {
                                 await ReturnAllRaidMembersToCampAsync(
                                     anchorPeer,
@@ -358,21 +346,6 @@ public static partial class Client110BakalRaidModule
                                     forceUsePeerBatch: true).ConfigureAwait(false);
                             }
 
-                            if (raidFailed && anchorPeer is not null)
-                            {
-                                await ReturnAllRaidMembersToCampAsync(
-                                    anchorPeer,
-                                    memberSessions,
-                                    Client110BakalRaidPackets.WaitingAreaId,
-                                    sequence: 0,
-                                    flushRewards: true,
-                                    CancellationToken.None,
-                                    teleportAllToCamp: true,
-                                    sendForceCleanup: true,
-                                    removePartyWireIds: failPartyWires,
-                                    forceUsePeerBatch: true).ConfigureAwait(false);
-                                break;
-                            }
                         }
                     }
                 }
@@ -401,7 +374,7 @@ public static partial class Client110BakalRaidModule
         private List<(ushort Opcode, byte[] Body)> StepInvaderWavesLocked(
             BakalRaidInstance raid,
             long nowUnixSec,
-            out bool raidFailed,
+            out BakalSettlement? failure,
             out List<Guid>? timedOutPalaceSessions,
             out bool raidClearedByLastBlow,
             Func<Guid, RouteContext?>? resolveMember = null)
@@ -409,7 +382,7 @@ public static partial class Client110BakalRaidModule
             var outbound = new List<(ushort Opcode, byte[] Body)>();
             var monsterUpdates = new List<Client110BakalMonsterInfoView>();
             bool symbolsChanged = false;
-            raidFailed = false;
+            failure = null;
             timedOutPalaceSessions = null;
             raidClearedByLastBlow = false;
 
@@ -802,11 +775,8 @@ public static partial class Client110BakalRaidModule
                 bool timedOut = ComputeRemainingSeconds(raid) == 0;
                 if (angerFull || timedOut)
                 {
-                    raidFailed = true;
-                    AppendAbortedByVoteNoticesLocked(raid, outbound);
-                    outbound.Add((LocalServerNoticePackets.Opcode,
-                        LocalServerNoticePackets.Announcement(
-                            angerFull ? "巴卡尔狂暴值已满，攻坚战失败。" : "攻坚战时间耗尽，攻坚战失败。")));
+                    failure = PlanFailureLocked(raid, outbound, nowUnixSec,
+                        angerFull ? "巴卡尔狂暴值已满，攻坚战失败。" : "攻坚战时间耗尽，攻坚战失败。");
                 }
             }
 

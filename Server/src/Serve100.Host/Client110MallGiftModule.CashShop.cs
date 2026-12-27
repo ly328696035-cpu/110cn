@@ -274,17 +274,19 @@ public static partial class Client110MallGiftModule
                     return new("Client110ShopPurchaseCountRemoteEmpty", remoteReason);
                 }
 
-                (byte Group, uint Product, int Purchased)[] rows;
-                if (outcome.Result == LocalFateExchangeQueryStatus.Projected && !outcome.Counts.IsDefaultOrEmpty)
+                if (outcome.Result != LocalFateExchangeQueryStatus.Projected)
                 {
-                    rows = outcome.Counts.Select(r => (r.Group, r.Product, r.Purchased)).ToArray();
+                    string failure = "Client110ShopPurchaseCount" + outcome.Result;
+                    await SendAckAsync(context, Client110MallGiftPackets.ShopPurchaseCountOpcode, packet.Sequence,
+                        Client110MallGiftPackets.ShopPurchaseCountRejected(), token);
+                    await context.RecordResultAsync(failure, outcome.Reason);
+                    return new(failure, outcome.Reason);
                 }
-                else
-                {
-                    var assets = outcome.Assets ?? context.Session.Snapshot.Get<LocalAssetsSnapshot>();
-                    rows = BuildSnapshotPurchaseCounts(outcome.Account, assets, commerce);
-                }
-
+                // An empty merchant projection is complete (e.g. summoned Delilah).
+                // Snapshot-only providers supply no projection at all.
+                var rows = outcome.Counts.IsDefault
+                    ? BuildSnapshotPurchaseCounts(outcome.Account, outcome.Assets ?? context.Session.Snapshot.Get<LocalAssetsSnapshot>(), commerce)
+                    : outcome.Counts.Select(r => (r.Group, r.Product, r.Purchased)).ToArray();
                 byte[] reply = Client110MallGiftPackets.ShopPurchaseCount6Tables(rows);
                 await SendAckAsync(context, Client110MallGiftPackets.ShopPurchaseCountOpcode, packet.Sequence, reply, token);
                 await context.RecordResultAsync("Client110ShopPurchaseCount" + outcome.Result, JsonSerializer.Serialize(new

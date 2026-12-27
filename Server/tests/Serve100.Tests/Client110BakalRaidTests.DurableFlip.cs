@@ -9,15 +9,15 @@ namespace Serve100.Tests;
 
 public static partial class Client110BakalRaidTests
 {
-    private enum FlipFault { None, BeforeCommit, LostReply, LostReplyThenRestart }
+    internal enum FlipFault { None, BeforeCommit, LostReply, LostReplyThenRestart }
     private enum FlipExit { Disconnect, Disband, Leave, Returning }
 
     // This store survives the coordinator and the session. The actual inventory,
     // overflow and quest changes are planned by the production commerce executor.
-    private sealed class FlipStore(FlipFault fault) : InMemoryBakalMailStore, IClient110PendingMailStore
+    internal sealed class FlipStore(FlipFault fault, bool ticketRefund = false) : InMemoryBakalMailStore, IClient110PendingMailStore
     {
         public List<ImmutableArray<Client110PendingMail>> Attempts { get; } = [];
-        public Dictionary<string, Client110PendingMail> Pending { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string, Client110PendingMail> Pending { get; init; } = new(StringComparer.Ordinal);
         public int Deliveries { get; private set; }
 
         public Task AppendPendingMailAsync(IEnumerable<Client110PendingMail> rows, CancellationToken token)
@@ -47,7 +47,7 @@ public static partial class Client110BakalRaidTests
             LocalCommerceCommand command, LocalChannelTownScene? townScene, CancellationToken token)
         {
             if (command is not LocalSystemMailCommand { PendingMail: { } row } delivery ||
-                row.BakalClear is null || row.BakalClear != delivery.BakalClear || row.CharacterId != character.Id ||
+                (row.BakalClear is null) != ticketRefund || row.BakalClear != delivery.BakalClear || row.CharacterId != character.Id ||
                 row.Account != account.Account || row.Fingerprint() != Pending[delivery.DeliveryKey].Fingerprint())
                 throw new InvalidDataException("Unexpected Bakal pending delivery");
             return new FlipWrite(this, delivery.DeliveryKey,

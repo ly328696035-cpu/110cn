@@ -3,6 +3,7 @@ using Serve100.Game;
 using Serve100.Host;
 using Serve100.Infrastructure.Resources;
 using Serve100.Protocol;
+using FlipFault = Serve100.Tests.Client110BakalRaidTests.FlipFault;
 
 namespace Serve100.Tests;
 
@@ -87,7 +88,17 @@ public static partial class Client110EndgameEntryCostTests
         yield return ("110CN B47 dungeon advanced admission checks and consumes the same free-fatigue ticket",
             () => WithAdmissionExpiryPolicy(AdvancedAdmissionExpiry));
         yield return ("110CN Bakal raid enforces 10337790 entry ticket, deducts on start, refunds on vote abort, and does not refund on clear",
-            BakalTicketDeductAndRefundFlow);
+            () => BakalTicketDeductAndRefundFlow());
+        yield return ("110CN Bakal ticket refund survives the first vote frame disconnect and a new owner",
+            () => BakalTicketDeductAndRefundFlow(FlipFault.None));
+        yield return ("110CN Bakal ticket refund resumes a rejected vote batch on town sync",
+            () => BakalTicketDeductAndRefundFlow(FlipFault.BeforeCommit));
+        yield return ("110CN Bakal ticket refund reuses the issued vote batch after a lost commit reply",
+            () => BakalTicketDeductAndRefundFlow(FlipFault.LostReply));
+        yield return ("110CN Bakal ticket refund on full anger reaches the payer at camp",
+            () => BakalTicketDeductAndRefundFlow(FlipFault.None, anger: true));
+        yield return ("110CN Bakal ticket refund on timeout reaches the payer before the next run",
+            () => BakalTicketDeductAndRefundFlow(FlipFault.None, timeout: true));
         yield return ("110CN Arbitrator (36 mist core) and StormWrath Normal (30 beryl core) enforce materials, free pass priority, and rechallenge rules",
             ArbitratorAndStormWrathMaterialEntryCostFlow);
         yield return ("110CN special guide uses the PVF difficulty routes, fame and entry costs",
@@ -413,9 +424,11 @@ public static partial class Client110EndgameEntryCostTests
     // -------------------------------------------------------------------------
     // Case 1: 巴卡尔攻坚战门票扣除与炸团/放弃返还
     // -------------------------------------------------------------------------
-    private static async Task BakalTicketDeductAndRefundFlow()
+    private static async Task BakalTicketDeductAndRefundFlow(FlipFault? fault = null, bool anger = false, bool timeout = false)
     {
-        var store = new Client110BakalRaidTests.InMemoryBakalMailStore();
+        var pending = fault is null ? null : new Client110BakalRaidTests.FlipStore(fault.Value, ticketRefund: true);
+        var store = pending ?? new Client110BakalRaidTests.InMemoryBakalMailStore();
+        var clock = new Client110BakalRaidTests.ManualTimeProvider(DateTimeOffset.UtcNow);
         var templates = new SimpleItemTemplates();
         var bakalTicketTpl = MakeStackable(10337790u, 100);
         templates.Add(bakalTicketTpl);
@@ -441,13 +454,15 @@ public static partial class Client110EndgameEntryCostTests
 
         var options = new Client110BakalRaidOptions(
             StrictGates: false,
+            Clock: clock,
+            RaidDurationSeconds: timeout ? 60u : 3600u,
             ItemTemplates: templates,
             EnableInvaderWaveTimer: false,
             EnableAuctionTimer: false,
             StartCountdownSeconds: 0,
             EntryTicketItemId: 10337790u,
             EnforceEntryTicket: true);
-        var coordinator = new Client110BakalRaidModule.Client110BakalRaidCoordinator(options);
+        var coordinator = new Client110BakalRaidModule.Client110BakalRaidCoordinator(options, pendingMail: pending);
 
         var sent = new List<WirePacket>();
         RouteContext MakeCtx() => new(session,
@@ -499,12 +514,73 @@ public static partial class Client110EndgameEntryCostTests
         sent.Clear();
         byte[] voteBody = new byte[13 + 5];
         voteBody[13] = 0; // open vote
-        var voteRes = await coordinator.HandleVoteAsync(
-            Packet(Client110BakalRaidPackets.VoteRequestOrCastOpcode, 5, voteBody),
-            MakeCtx(), default);
-        Check.Equal("Client110BakalVoteProcessed", voteRes.Outcome);
-        uint countAfterAbort = CountItem(session.Snapshot.Get<LocalAssetsSnapshot>()!, 10337790u);
-        Check.Equal(2u, countAfterAbort);
+        var vote = Packet(Client110BakalRaidPackets.VoteRequestOrCastOpcode, 5, voteBody);
+        if (pending is null)
+        {
+            var voteRes = await coordinator.HandleVoteAsync(vote, MakeCtx(), default);
+            Check.Equal("Client110BakalVoteProcessed", voteRes.Outcome);
+            Check.Equal(2u, CountItem(session.Snapshot.Get<LocalAssetsSnapshot>()!, 10337790u));
+            return;
+        }
+
+        const string debitPrefix = "endgame-admission:bakal:entry:";
+        string debit = store.CurrentAssets.Receipts.Keys.Single(key => key.StartsWith(debitPrefix, StringComparison.Ordinal));
+        string refundKey = $"bakal:retry-ticket:{coordinator.TryGetRaidId(session.Id)}:{debit[debitPrefix.Length..]}";
+        if (anger || timeout)
+        {
+            // No palace occupation. Separate the anger cap from a shortened raid deadline.
+            clock.AdvanceSeconds(timeout ? 61 : 1000);
+            await coordinator.AdvanceInvaderWavesAsync(MakeCtx(), 5, default);
+            Check.True(sent.Any(p => p.Class == 0 && p.Opcode == Client110BakalRaidPackets.ResultNoticeOpcode
+                && p.Body[0] == LocalRaidStagePackets.ResultFailure));
+            Check.Equal(1, pending.Deliveries);
+        }
+        else if (fault == FlipFault.None)
+        {
+            var lost = MakeCtx() with { SendAsync = (_, _) => throw new IOException("Lost first vote frame") };
+            await Check.ThrowsAsync<IOException>(async () => { await coordinator.HandleVoteAsync(vote, lost, default); });
+            Check.Equal(refundKey, pending.Pending.Values.Single().DeliveryKey);
+            Check.Equal(0, pending.Deliveries);
+            Check.Equal(1u, CountItem(store.CurrentAssets, 10337790u));
+        }
+        else
+        {
+            await coordinator.HandleVoteAsync(vote, MakeCtx(), default);
+            Check.True(sent.All(p => p.Class != 0 || p.Opcode != Client110BakalRaidPackets.ResultNoticeOpcode));
+            Check.Equal(1, pending.Attempts.Count);
+            Check.Equal(fault == FlipFault.BeforeCommit ? 0 : 1, pending.Pending.Count);
+            Check.Equal(1u, CountItem(store.CurrentAssets, 10337790u));
+            clock.AdvanceSeconds(5);
+            await coordinator.FlushPersistedMailAsync(MakeCtx(), 6, default);
+            Check.Equal(2, pending.Attempts.Count);
+            Check.Equal(pending.Attempts[0].Single().Fingerprint(), pending.Attempts[1].Single().Fingerprint());
+            Check.Equal(1, pending.Deliveries);
+        }
+
+        var refund = pending.Attempts[0].Single();
+        Check.Equal(account.Account, refund.Account);
+        Check.Equal((ushort)1001, refund.CharacterId);
+        Check.Equal(refundKey, refund.DeliveryKey);
+        Check.True(refund.BakalClear is null && refund.PreferDirectBag && refund.Draft.Gold == 0);
+        var returned = refund.Draft.Attachments.Single();
+        Check.Equal(10337790u, returned.Template.TemplateId);
+        Check.Equal(1u, returned.Count);
+
+        var cold = new Client110BakalRaidModule.Client110BakalRaidCoordinator(options, pendingMail: pending);
+        await using var next = new GameSession(64, chain);
+        var owner = store.Account with { OwnerGuid = next.Id, Epoch = store.Account.Epoch + 1 };
+        var inventory = await store.ReadAssetsAsync(owner, default);
+        store.Seed(owner, inventory);
+        await next.SubmitAsync(new SeedSnapshotCommand(owner, inventory, channel));
+        var login = MakeCtx() with { Session = next };
+        await cold.FlushPersistedMailAsync(login, 7, default);
+        await cold.FlushPersistedMailAsync(login, 8, default);
+        Check.Equal(0, pending.Pending.Count);
+        Check.Equal(1, pending.Deliveries);
+        Check.Equal(2u, CountItem(next.Snapshot.Get<LocalAssetsSnapshot>()!, 10337790u));
+        Check.Equal(2u, CountItem(store.CurrentAssets, 10337790u));
+        Check.True(store.CurrentAssets.Receipts.ContainsKey($"direct-reward:{refundKey}"));
+        Check.True(store.Account.Selected!.Gameplay.Mailbox.Mails.IsEmpty);
     }
 
     // -------------------------------------------------------------------------

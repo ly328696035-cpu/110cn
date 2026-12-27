@@ -133,8 +133,13 @@ public static partial class Client110BakalRaidModule
                         await TeleportPeerToCampAsync(peer, campArea, token, returnedAssets);
                 }
 
-                if (flushRewards && HasPendingRewards(peer))
-                    await FlushPendingRewardsIfReadyAsync(peer, useDirectInitiatorSend ? sequence : (ushort)0, token);
+                if (flushRewards)
+                {
+                    ushort reply = useDirectInitiatorSend ? sequence : (ushort)0;
+                    if (HasPendingRewards(peer))
+                        await FlushPendingRewardsIfReadyAsync(peer, reply, token);
+                    await FlushPersistedMailAsync(peer, reply, token, resumeSettlement: false);
+                }
             }
 
             if (initiator is not null)

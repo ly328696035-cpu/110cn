@@ -99,7 +99,7 @@ public static partial class Client110BakalRaidModule
                     ], waitForEndingMovie: true);
                 plan.Completion!.InRoomEndingRecipients.UnionWith(recipients);
             }
-            if (!await IssueRaidClearAsync(wireRaidId, reference)) return;
+            if (!await IssueSettlementAsync(wireRaidId, reference)) return;
             // Completing the raid cancels the preceding presentation timer's token.
             await RecordAuctionDiagnosticAsync(reference, "Client110BakalLastStrikeBannerDue", $"raid={wireRaidId}; readyDelayMs=21260");
             await NotifyRaidClearedMembersAsync(reference, 0, wireRaidId, memberSessionsOverride: null, CancellationToken.None);

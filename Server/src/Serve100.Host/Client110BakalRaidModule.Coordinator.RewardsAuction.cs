@@ -119,11 +119,11 @@ public static partial class Client110BakalRaidModule
             await Task.WhenAll(recipients.Select(async peer =>
             {
                 using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(2));
-                await FlushFlipIfReadyAsync(peer, 0, deadline.Token);
+                await FlushIssuedRewardsAsync(peer, 0, deadline.Token);
             }));
         }
 
-        private ValueTask FlushFlipIfReadyAsync(RouteContext peer, ushort sequence, CancellationToken token)
+        private ValueTask FlushIssuedRewardsAsync(RouteContext peer, ushort sequence, CancellationToken token)
             => PendingMail is not null ? FlushPersistedMailAsync(peer, sequence, token)
                 : FlushQueuedRewardsIfReadyAsync(peer, sequence, token);
 
@@ -761,12 +761,14 @@ public static partial class Client110BakalRaidModule
             await FlushPersistedMailAsync(peer, sequence, CancellationToken.None);
         }
 
-        internal async ValueTask FlushPersistedMailAsync(RouteContext peer, ushort sequence, CancellationToken token)
+        internal async ValueTask FlushPersistedMailAsync(RouteContext peer, ushort sequence, CancellationToken token,
+            bool resumeSettlement = true)
         {
             if (PendingMail is null) return;
             try
             {
-                await ResumeDeferredClearAsync(peer, sequence, token, forRecipient: true);
+                if (resumeSettlement)
+                    await ResumeDeferredSettlementAsync(peer, sequence, token);
                 await Client110PendingMailDelivery.FlushAsync(PendingMail, peer, sequence, token, CanDeliverFlip);
             }
             catch (Exception error) when (!token.IsCancellationRequested && peer.Session.UncertainCommit is null)
@@ -1314,56 +1316,6 @@ public static partial class Client110BakalRaidModule
                 outbound.Add((Client110BakalRaidPackets.BiddingStartNoticeOpcode,
                     Client110BakalRaidPackets.BiddingStart(new LocalRaidBiddingStartView(first.TemplateId, 0, first.StartPrice))));
             }
-        }
-
-        private void AppendAbortedByVoteNoticesLocked(BakalRaidInstance raid, List<(ushort Opcode, byte[] Body)> outbound)
-        {
-            raid.StopWaveLoop();
-            raid.StateRaw = RaidStateRecruiting;
-            raid.DisconnectedSlots.Clear();
-            raid.PalaceEnteredOnce = false;
-            if (raid.ChargedTicketMembers.Count > 0)
-            {
-                foreach (var (account, charId, ticketId) in raid.ChargedTicketMembers)
-                {
-                    if (ticketId == 0)
-                        continue;
-                    EnqueueRewardLocked(account, charId, new Client110LegionRewardGrant(
-                        DeliveryKey: $"bakal:retry-ticket:{raid.WireRaidId}:{raid.AdmissionId:N}:{charId}",
-                        ContentCode: "bakal-retry-ticket",
-                        MailSender: "联合军司令伊列娜",
-                        MailTitle: "巴卡尔攻坚战重试入场券返还",
-                        MailBody: "本次巴卡尔攻坚战未能通关，现已返还您的入场道具「不灭之火花意志」。",
-                        Gold: 0,
-                        Items: [(ticketId, 1u)]));
-                }
-                raid.ChargedTicketMembers.Clear();
-            }
-            foreach (var m in raid.Members)
-            {
-                m.ClearedDungeonCount = 0;
-                m.PalaceRetryAvailableUnixSec = 0;
-            }
-            foreach (var p in raid.Parties)
-            {
-                p.ActiveDungeonId = 0;
-                p.ResetCreatedRoomsForRun(Guid.Empty, null, []);
-                p.CurrentLocation = Client110BakalRaidPackets.MainBaseLocationId;
-                p.PalaceEnteredUnixSec = 0;
-            }
-            if (raid.Members.Count == 0)
-                return;
-
-            long nowSec = _clock.GetUtcNow().ToUnixTimeSeconds();
-            uint elapsed = (uint)Math.Clamp(nowSec - raid.StartedAtUnixSec, 1, _options.RaidDurationSeconds);
-            outbound.Add((Client110BakalRaidPackets.ResultNoticeOpcode,
-                Client110BakalRaidPackets.Result110(LocalRaidStagePackets.ResultFailure, phaseIndexRaw: 1, clearSeconds: elapsed)));
-            outbound.Add((Client110BakalRaidPackets.StateNoticeOpcode,
-                Client110BakalRaidPackets.State(RaidStateRecruiting, 0)));
-            outbound.Add((Client110BakalRaidPackets.RaidChangedNoticeOpcode,
-                Client110BakalRaidPackets.RaidChanged110Metadata(BuildMetadata110(raid))));
-            outbound.Add((Client110BakalRaidPackets.RaidChangedNoticeOpcode,
-                Client110BakalRaidPackets.RaidChanged110Members(raid.WireRaidId, BuildMembers110(raid))));
         }
 
         private const uint ItemBakalSeal = 10336284u;              // 爆龙王印章

@@ -628,7 +628,7 @@ public static partial class Client110BakalRaidModule
         {
             if (beforeRun?.Definition?.Id != BakalFinalStrikeDungeonId || !UsesLastBlowTransition)
                 return false;
-            if (await ResumeDeferredClearAsync(context, sequence, token, forRecipient: false) is { } resumed)
+            if (await ResumeDeferredSettlementAsync(context, sequence, token, SettlementKind.Clear) is { } resumed)
                 return resumed;
 
             var outbound = new List<(ushort Opcode, byte[] Body)>();
@@ -669,7 +669,7 @@ public static partial class Client110BakalRaidModule
                     raid.PendingClearResultReplaySessions.Add(context.Session.Id);
             }
 
-            if (!await IssueRaidClearAsync(clearedWireRaidId, context)) return false;
+            if (!await IssueSettlementAsync(clearedWireRaidId, context)) return false;
             if (_options.EventDrivenEndingEnabled && IsEndingCampLocation(context.Session.Snapshot))
                 MarkEndingCampReturnSent(context);
 

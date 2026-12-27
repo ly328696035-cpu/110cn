@@ -43,6 +43,12 @@ public static class Client110HostM6Tests
             ShopPurchaseCountC707StaleAssets);
         yield return ("110CN C707 snapshot fallback hides Daphne quota keys without suppressing ordinary products",
             ShopPurchaseCountC707DaphneCounters);
+        yield return ("110CN C707 merchant empty projection excludes other shops and expired counts",
+            () => ShopPurchaseCountC707Merchant(LocalFateExchangeQueryStatus.Projected));
+        yield return ("110CN C707 merchant rejection does not publish stale purchases",
+            () => ShopPurchaseCountC707Merchant(LocalFateExchangeQueryStatus.Rejected));
+        yield return ("110CN C707 merchant read failure does not publish stale purchases",
+            () => ShopPurchaseCountC707Merchant(LocalFateExchangeQueryStatus.PersistenceFailure));
         yield return ("110CN Host M6 gift box C160 parses unstripped padded selection box, emits 19B+11B*n ACK160 + 188B avatar/pet/N105/10B N103 refresh and 30B fate box ACK160",
             GiftBoxC160SelectionWithPaddedBodyAndSpecialContainers188);
         yield return ("110CN Host M6 lottery C27 emits 195B ACK27 (equipment & talisman) and random boxes C1122/C208 emit 15+188*n / 9+188*n with padded C2S tolerance",
@@ -315,6 +321,33 @@ public static class Client110HostM6Tests
             Check.Equal(0, reader.I32());
             reader.End();
         }
+    }
+
+    private static async Task ShopPurchaseCountC707Merchant(LocalFateExchangeQueryStatus status)
+    {
+        // The summoned Delilah has no limited products. Other shops' past purchases
+        // must not reappear here or on a failed query for the activity exchange.
+        var accountLedger = ImmutableDictionary<uint, LocalCashPurchaseCount>.Empty
+            .Add(LocalNpcPurchaseRules.Counter(490023504), new(1, 2));
+        var characterLedger = ImmutableDictionary<uint, LocalCashPurchaseCount>.Empty.Add(2600010, new(1, 4));
+        bool recovered = false;
+        await using var harness = await Harness.CreateAsync(cashPurchases: accountLedger, charNpcPurchases: characterLedger,
+            shopQuery: account => recovered
+                ? new(LocalFateExchangeQueryStatus.Projected, account, [new(490023504, 0)])
+                : new(status, account, [], status == LocalFateExchangeQueryStatus.Projected ? null : "Activity exchange unavailable"));
+        bool empty = status == LocalFateExchangeQueryStatus.Projected;
+        byte[] request = new PacketWriter(4).U32(empty ? LocalDungeonMerchantSummons.Npc : 400001285u).Bytes();
+        var result = await harness.DispatchAsync(707, request, seq: 35);
+        Check.Equal("Client110ShopPurchaseCount" + status, result.Outcome);
+        var ack = harness.Sent.Single();
+        Check.Equal((byte)1, ack.Class);
+        Check.Equal((ushort)707, ack.Opcode);
+        Check.Bytes(empty ? Client110MallGiftPackets.ShopPurchaseCount6Tables() : new byte[] { 0, 0, 0 }, ack.Body);
+
+        recovered = true;
+        harness.ClearSent();
+        await harness.DispatchAsync(707, new PacketWriter(4).U32(400001285u).Bytes(), seq: 36);
+        Check.Bytes(Client110MallGiftPackets.ShopPurchaseCount6Tables([(2, 490023504u, 0)]), harness.Sent.Single().Body);
     }
 
     private static async Task ShopPurchaseCountC707ReservedCounters()
@@ -940,9 +973,10 @@ public static class Client110HostM6Tests
             ILocalCommerceCatalog? commerce = null,
             LocalBattlePassDefinition? battlePass = null,
             ILocalFateRewardBoxCatalog? fateRewards = null,
-            Func<LocalAssetsSnapshot, LocalAssetsSnapshot>? initialSnapshot = null)
+            Func<LocalAssetsSnapshot, LocalAssetsSnapshot>? initialSnapshot = null,
+            Func<LocalAccountSnapshot, LocalFateExchangeQueryOutcome>? shopQuery = null)
         {
-            var executor = new SyntheticExecutor(battlePass);
+            var executor = new SyntheticExecutor(battlePass, shopQuery);
             var session = new GameSession(16, executor);
             Harness? holder = null;
 
@@ -1218,7 +1252,8 @@ public static class Client110HostM6Tests
         public ImmutableArray<IModuleState> StateChanges => [Account, Assets];
     }
 
-    private sealed class SyntheticExecutor(LocalBattlePassDefinition? battlePass) : ICommandExecutor
+    private sealed class SyntheticExecutor(LocalBattlePassDefinition? battlePass,
+        Func<LocalAccountSnapshot, LocalFateExchangeQueryOutcome>? shopQuery) : ICommandExecutor
     {
         public SessionCommand? LastCommand { get; private set; }
 
@@ -1270,8 +1305,11 @@ public static class Client110HostM6Tests
                 }
 
                 case LocalFateExchangeQueryCommand:
+                    if (shopQuery is not null)
+                        return ValueTask.FromResult(new CommandEffect("FateExchangeQuery", shopQuery(account)));
+                    // Snapshot-only fixture. No merchant projection was supplied.
                     return ValueTask.FromResult(new CommandEffect("FateExchangeQuery",
-                        new LocalFateExchangeQueryOutcome(LocalFateExchangeQueryStatus.Projected, account, []) { Assets = assets }));
+                        new LocalFateExchangeQueryOutcome(LocalFateExchangeQueryStatus.Projected, account, default) { Assets = assets }));
 
                 case LocalCashPackageOpenCommand open:
                 {

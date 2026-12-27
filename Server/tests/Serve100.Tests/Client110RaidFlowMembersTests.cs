@@ -3,6 +3,7 @@ using System.Reflection;
 using Serve100.Game;
 using Serve100.Host;
 using Serve100.Protocol;
+using FlipFault = Serve100.Tests.Client110BakalRaidTests.FlipFault;
 using Coordinator = Serve100.Host.Client110BakalRaidModule.Client110BakalRaidCoordinator;
 
 namespace Serve100.Tests;
@@ -17,6 +18,10 @@ internal static class Client110RaidFlowMembersTests
     {
         yield return ("110CN Bakal reconnect preserves combat progress and potion wire projection", ReconnectPreservesProgress);
         yield return ("110CN Bakal start rejects changed party slots and refunds charges", ChangedRosterRejectsStart);
+        foreach (var fault in new[] { FlipFault.None, FlipFault.BeforeCommit, FlipFault.LostReply })
+            yield return ($"110CN Bakal partial admission returns only charged tickets once after {fault}", () => PartialRefund(fault));
+        yield return ("110CN Bakal group refund on town recovery restores both payers before a new start", () => GroupRefund(true));
+        yield return ("110CN Bakal group refund reaches the other member when the final voter disconnects", () => GroupRefund(false));
         yield return ("110CN Bakal refunded admission receives a fresh charge receipt on retry", RefundedAdmissionChargesAgain);
         yield return ("110CN Bakal queued admission fences a character selection change", QueuedAdmissionRejectsCharacterChange);
         yield return ("110CN Bakal bag send failure retains a committed admission", BagSendFailureDoesNotUndoAdmission);
@@ -101,6 +106,104 @@ internal static class Client110RaidFlowMembersTests
         Check.Equal(0, raid.ChargedTicketMembers.Count);
         Check.Equal(1u, leader.Tickets);
         Check.Equal(1u, peer.Tickets);
+    }
+
+    private static async Task GroupRefund(bool rollback)
+    {
+        var store = new Client110BakalRaidTests.FlipStore(rollback ? FlipFault.BeforeCommit : FlipFault.None, ticketRefund: true);
+        var other = new Client110BakalRaidTests.FlipStore(FlipFault.None, ticketRefund: true) { Pending = store.Pending };
+        var leader = new AdmissionPlayer(1001, store);
+        var peer = new AdmissionPlayer(1002, other);
+        var last = new AdmissionPlayer(1003) { RejectCharge = true };
+        await using var leaderSession = leader.Session;
+        await using var peerSession = peer.Session;
+        await using var lastSession = last.Session;
+        await leader.SeedAsync();
+        await peer.SeedAsync();
+        var coordinator = CreateCoordinator(store);
+        var raid = RegisterRaid(coordinator, leader, peer);
+        var online = peer.Context();
+        var start = Packet(Client110BakalRaidPackets.StartOpcode);
+        if (rollback)
+        {
+            await last.SeedAsync();
+            raid.Members.Add(last.Member(party: 3));
+            ReadField<Dictionary<Guid, uint>>(coordinator, "_sessionToRaidId").Add(lastSession.Id, RaidId);
+            var third = last.Context();
+            var ctx = leader.Context() with
+            {
+                FindOnlinePeer = sid => sid == peerSession.Id ? online : sid == lastSession.Id ? third : null
+            };
+            Check.Equal("Client110BakalStartRejected", (await coordinator.HandleStartAsync(start, ctx, default)).Outcome);
+            Check.Equal(0u, leader.Tickets);
+            Check.Equal(0u, peer.Tickets);
+            Check.Equal(1u, last.Tickets);
+            await coordinator.FlushPersistedMailAsync(ctx, 1, default);
+            Check.Equal(1u, peer.Tickets);
+            Check.Equal(1, other.Deliveries);
+        }
+        else
+        {
+            var lead = leader.Context(online);
+            Check.Equal("Client110BakalRaidStarted", (await coordinator.HandleStartAsync(start, lead, default)).Outcome);
+            var vote = Packet(Client110BakalRaidPackets.VoteRequestOrCastOpcode, new byte[18]);
+            await coordinator.HandleVoteAsync(vote, lead, default);
+            var lost = peer.Context(lead) with { SendAsync = (_, _) => throw new IOException("Lost vote response") };
+            var cast = Packet(Client110BakalRaidPackets.VoteRequestOrCastOpcode, [.. new byte[13], 1, 1, 0, 0, 0]);
+            await Check.ThrowsAsync<IOException>(async () => { await coordinator.HandleVoteAsync(cast, lost, default); });
+            Check.Equal(1u, leader.Tickets);
+            Check.Equal((ushort)1002, store.Pending.Values.Single().CharacterId);
+            await CreateCoordinator(store).FlushPersistedMailAsync(online, 2, default);
+        }
+        Check.Equal(1, store.Deliveries);
+        Check.Equal(1, other.Deliveries);
+        Check.Equal(0, store.Pending.Count);
+        Check.Equal(1u, leader.Tickets);
+        Check.Equal(1u, peer.Tickets);
+        Check.Equal(0, raid.ChargedTicketMembers.Count);
+    }
+
+    private static async Task PartialRefund(FlipFault fault)
+    {
+        var store = new Client110BakalRaidTests.FlipStore(fault, ticketRefund: true);
+        var leader = new AdmissionPlayer(1001, store);
+        var peer = new AdmissionPlayer(1002) { RejectCharge = true };
+        await using var leaderSession = leader.Session;
+        await using var peerSession = peer.Session;
+        await leader.SeedAsync();
+        await peer.SeedAsync();
+        var coordinator = CreateCoordinator(store);
+        var raid = RegisterRaid(coordinator, leader, peer);
+        var context = leader.Context(peer.Context());
+        var start = Packet(Client110BakalRaidPackets.StartOpcode);
+        Check.Equal("Client110BakalStartRejected", (await coordinator.HandleStartAsync(start, context, default)).Outcome);
+        Check.Equal(1, leader.AdmissionReceiptCount);
+        Check.Equal(0, peer.AdmissionReceiptCount);
+        Check.Equal(1u, peer.Tickets);
+        Check.Equal(1, store.Attempts.Count);
+        var row = store.Attempts.Single().Single();
+        Check.Equal(leader.Account, row.Account);
+        Check.Equal(leader.CharacterId, row.CharacterId);
+        Check.True(row.DeliveryKey.StartsWith("bakal:rollback-ticket:", StringComparison.Ordinal));
+        Check.True(row.PreferDirectBag && row.BakalClear is null);
+        Check.Equal(TicketId, row.Draft.Attachments.Single().Template.TemplateId);
+        Check.Equal(1u, row.Draft.Attachments.Single().Count);
+        Check.Equal(fault == FlipFault.None ? 1u : 0u, leader.Tickets);
+
+        await coordinator.FlushPersistedMailAsync(context, 2, default);
+        await CreateCoordinator(store).FlushPersistedMailAsync(context, 3, default);
+        Check.Equal(Guid.Empty, raid.PendingAdmissionId);
+        Check.Equal(fault == FlipFault.None ? 1 : 2, store.Attempts.Count);
+        Check.Equal(row.Fingerprint(), store.Attempts.Last().Single().Fingerprint());
+        Check.Equal(1, store.Deliveries);
+        Check.Equal(0, store.Pending.Count);
+        Check.Equal(1u, leader.Tickets);
+        peer.RejectCharge = false;
+        Check.Equal("Client110BakalRaidStarted", (await coordinator.HandleStartAsync(start, context, default)).Outcome);
+        Check.Equal(2, leader.AdmissionReceiptCount);
+        Check.Equal(1, peer.AdmissionReceiptCount);
+        Check.Equal(0u, leader.Tickets);
+        Check.Equal(0u, peer.Tickets);
     }
 
     private static async Task RefundedAdmissionChargesAgain()
@@ -300,9 +403,9 @@ internal static class Client110RaidFlowMembersTests
         Check.Equal(75L, session.Snapshot.Get<LocalAssetsSnapshot>()!.Gold);
     }
 
-    private static Coordinator CreateCoordinator()
+    private static Coordinator CreateCoordinator(IClient110PendingMailStore? store = null)
         => new(new(StrictGates: false, EnableInvaderWaveTimer: false, EnableAuctionTimer: false,
-            StartCountdownSeconds: 0, EnforceEntryTicket: true, EntryTicketItemId: TicketId, ItemTemplates: Templates));
+            StartCountdownSeconds: 0, EnforceEntryTicket: true, EntryTicketItemId: TicketId, ItemTemplates: Templates), pendingMail: store);
     private static Coordinator.BakalRaidInstance RegisterRaid(Coordinator coordinator, AdmissionPlayer leader, AdmissionPlayer? peer = null)
     {
         var dungeons = ReadField<ImmutableArray<Client110BakalDungeonSpec>>(coordinator, "_dungeons");
@@ -332,11 +435,12 @@ internal static class Client110RaidFlowMembersTests
 
     private sealed class AdmissionPlayer : ICommandExecutor
     {
-        private readonly Client110BakalRaidTests.InMemoryBakalMailStore _store = new();
+        private readonly Client110BakalRaidTests.InMemoryBakalMailStore _store;
         private readonly LocalCommerceExecutor _commerce;
 
-        public AdmissionPlayer(ushort characterId)
+        public AdmissionPlayer(ushort characterId, Client110BakalRaidTests.InMemoryBakalMailStore? store = null)
         {
+            _store = store ?? new();
             CharacterId = characterId;
             _commerce = new(_store, new Client110BakalRaidTests.DummyCommerceCatalog(), Templates,
                 new LocalEntryExecutor(_store, new LocalEntryTests.SyntheticTemplates()));

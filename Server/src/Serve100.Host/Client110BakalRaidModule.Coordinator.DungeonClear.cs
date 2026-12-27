@@ -55,7 +55,7 @@ public static partial class Client110BakalRaidModule
             if (!_dungeonsById.TryGetValue(dungeonId, out var spec))
                 return false;
 
-            if (spec.IsFinalBoss && await ResumeDeferredClearAsync(context, sequence, token, forRecipient: false) is { } resumed)
+            if (spec.IsFinalBoss && await ResumeDeferredSettlementAsync(context, sequence, token, SettlementKind.Clear) is { } resumed)
                 return resumed;
             bool directPalaceClear = _options.EndRaidOnPalaceClear && dungeonId == BakalPalaceDungeonId;
             var outbound = new List<(ushort Opcode, byte[] Body)>();
@@ -241,7 +241,7 @@ public static partial class Client110BakalRaidModule
                 memberSessions = raid.Members.Select(m => m.SessionId).ToList();
             }
 
-            if (raidJustCleared && !await IssueRaidClearAsync(clearedWireRaidId, context)) return false;
+            if (raidJustCleared && !await IssueSettlementAsync(clearedWireRaidId, context)) return false;
             bool kickKillerPartyFirst = raidJustCleared && (dungeonId == BakalFinalStrikeDungeonId || directPalaceClear);
             bool broadcastOk = await FinishDungeonClearBroadcastAsync(
                 context, sequence, outbound, memberSessions, raidJustCleared, clearedWireRaidId, killerPartySessions,

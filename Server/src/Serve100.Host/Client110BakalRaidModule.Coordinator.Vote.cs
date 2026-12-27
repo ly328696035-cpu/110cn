@@ -17,8 +17,9 @@ public static partial class Client110BakalRaidModule
             var req = Client110BakalRaidPackets.ReadVoteRequestOrCast(packet.Body);
             var outbound = new List<(ushort Opcode, byte[] Body)>();
             List<Guid> memberSessions = [];
-            Dictionary<Guid, ushort>? abortPartyWires = null;
-            bool voteAborted = false;
+            if (await ResumeDeferredSettlementAsync(context, packet.Sequence, token, SettlementKind.Failure) is { } resumed)
+                return new(resumed ? "Client110BakalVoteProcessed" : "Client110BakalRefundDeferred");
+            BakalSettlement? failure = null;
 
             lock (_gate)
             {
@@ -50,11 +51,7 @@ public static partial class Client110BakalRaidModule
                                     Client110BakalRaidPackets.BakalVoteUpdateN2352(vote.ToView(voteStatus: 1))));
                                 raid.ActiveVote = null;
                                 if (passed)
-                                {
-                                    voteAborted = true;
-                                    abortPartyWires = CaptureMemberPartyWireIdsLocked(raid);
-                                    AppendAbortedByVoteNoticesLocked(raid, outbound);
-                                }
+                                    failure = PlanFailureLocked(raid, outbound, _clock.GetUtcNow().ToUnixTimeSeconds());
                             }
                         }
                         // The electorate and its denominator remain the same through disconnect/rejoin.
@@ -72,33 +69,23 @@ public static partial class Client110BakalRaidModule
                             {
                                 raid.ActiveVote = null;
                                 if (passed)
-                                {
-                                    voteAborted = true;
-                                    abortPartyWires = CaptureMemberPartyWireIdsLocked(raid);
-                                    AppendAbortedByVoteNoticesLocked(raid, outbound);
-                                }
+                                    failure = PlanFailureLocked(raid, outbound, _clock.GetUtcNow().ToUnixTimeSeconds());
                             }
                         }
                     }
                 }
             }
 
-            foreach (var (opcode, body) in outbound)
-                await SendNoticeAsync(context, opcode, packet.Sequence, body, token);
-            if (outbound.Count > 0)
-                BroadcastBatchToMembers(context, memberSessions, outbound);
-            if (voteAborted)
+            if (failure is not null)
             {
-                await ReturnAllRaidMembersToCampAsync(
-                    context,
-                    memberSessions,
-                    Client110BakalRaidPackets.WaitingAreaId,
-                    packet.Sequence,
-                    flushRewards: true,
-                    token,
-                    teleportAllToCamp: true,
-                    sendForceCleanup: true,
-                    removePartyWireIds: abortPartyWires);
+                if (!await FinishFailureAsync(failure, context, packet.Sequence, token))
+                    return new("Client110BakalRefundDeferred");
+            }
+            else if (outbound.Count > 0)
+            {
+                foreach (var (opcode, body) in outbound)
+                    await SendNoticeAsync(context, opcode, packet.Sequence, body, token);
+                BroadcastBatchToMembers(context, memberSessions, outbound);
             }
 
             return new("Client110BakalVoteProcessed", $"choice={req.ActionOrChoice}; voteId={req.VoteId}; frames={outbound.Count}");
@@ -121,8 +108,8 @@ public static partial class Client110BakalRaidModule
             var map = new Dictionary<Guid, ushort>(raid.Members.Count);
             foreach (var m in raid.Members)
             {
-                if (m.PartyIndex is >= 1 and <= 3)
-                    map[m.SessionId] = raid.Parties[m.PartyIndex - 1].WirePartyId;
+                map[m.SessionId] = m.PartyIndex is >= 1 and <= 3
+                    ? raid.Parties[m.PartyIndex - 1].WirePartyId : (ushort)0;
             }
             return map;
         }

@@ -9,6 +9,7 @@ internal static class Client110BakalPendingMailTests
 {
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        yield return ("110CN Bakal pending MySQL returns distinct admission tickets across rollback and cold replay", TicketRefunds);
         yield return ("110CN Bakal pending MySQL preserves v1 issue fingerprints and isolates auction and legion grants", Isolation);
         yield return ("110CN Bakal pending MySQL cold delivery commits quest loot expiry and empty flips exactly once", Settlement);
         yield return ("110CN pending issued replay confirms a deleted recipient without reissuing the party batch", DeletedRecipient);
@@ -16,7 +17,8 @@ internal static class Client110BakalPendingMailTests
 
     private sealed class Templates : ILocalItemTemplates
     {
-        public LocalItemTemplate? Get(uint id) => id == LocalPlayerTradeTests.Stack.TemplateId ? LocalPlayerTradeTests.Stack : null;
+        public LocalItemTemplate? Get(uint id) => id == 10337790 ? LocalPlayerTradeTests.Stack with { TemplateId = id }
+            : id == LocalPlayerTradeTests.Stack.TemplateId ? LocalPlayerTradeTests.Stack : null;
     }
 
     private static Client110PendingMail Flip(LocalAccountSnapshot account, DateTimeOffset at, uint raidId = 78)
@@ -153,6 +155,48 @@ internal static class Client110BakalPendingMailTests
         Check.Equal(2, saved.Length);
         Check.Equal(old.Fingerprint(), saved[0].Fingerprint());
         Check.Equal(flip.Fingerprint(), saved[1].Fingerprint());
+    }
+
+    private static async Task TicketRefunds()
+    {
+        await using var f = await LocalGmGameTests.NewMySql();
+        var account = f.Account;
+        var id = account.Selected!.Id;
+        var templates = new Templates();
+        var ticket = templates.Get(10337790)!;
+        var draft = new LocalSystemMailDraft("系统", "入场券", "未通关退票", 0, [new(ticket, 1, new(0, 0))]);
+        var first = new Client110PendingMail(account.Account, id, $"bakal:rollback-ticket:{Guid.NewGuid():N}:{id}", draft, true);
+        var second = first with { DeliveryKey = $"bakal:retry-ticket:232:{Guid.NewGuid():N}:{id}" };
+        await ((IClient110PendingMailStore)f.AssetsStore).AppendPendingMailAsync([first, second], default);
+        await f.Database!.Factory.ClearPoolAsync();
+        var cold = new MySqlStateStore(f.Lease!);
+        var commerce = new LocalCommerceExecutor(cold, new Client110BakalRaidTests.DummyCommerceCatalog(),
+            templates, new FoundationExecutor());
+        var rows = await cold.ReadPendingMailAsync(account.Account, id, default);
+        Check.Equal(2, rows.Length);
+        var before = f.Assets;
+        foreach (var row in rows)
+        {
+            var cmd = new LocalSystemMailCommand(row.DeliveryKey, row.Draft, 1800000000, true)
+            {
+                ExpectedScope = new(account.Account, account.OwnerGuid, account.Epoch, id, 0), PendingMail = row
+            };
+            if (row == rows[0])
+            {
+                var staged = await commerce.ExecuteAsync(cmd, f.Context, default);
+                using (var rollback = staged.Prepared) Check.True(rollback is not null);
+                await f.ColdUnchanged(before);
+                Check.Equal(2, (await cold.ReadPendingMailAsync(account.Account, id, default)).Length);
+            }
+            var outcome = (LocalCommerceOutcome)f.Apply(await commerce.ExecuteAsync(cmd, f.Context, default)).Outcome!;
+            Check.Equal(LocalCommerceStatus.MailDelivered, outcome.Result);
+        }
+        await cold.AppendPendingMailAsync([second, first], default);
+        Check.True((await cold.ReadPendingMailAsync(account.Account, id, default)).IsEmpty);
+        var assets = await f.ReadColdAssets(await LocalGmGameTests.ColdAccount(f));
+        Check.Equal(2u, assets.Items.Single(i => i.Template.TemplateId == 10337790).Count);
+        foreach (var row in rows)
+            Check.True(assets.Receipts.ContainsKey($"direct-reward:{row.DeliveryKey}"));
     }
 
     private static async Task Settlement()

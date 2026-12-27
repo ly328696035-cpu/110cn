@@ -1686,7 +1686,7 @@ public static partial class Client110BakalRaidModule
                 await TeleportToCampAsync(context, targetArea: 1, packet.Sequence, token);
                 if (flipOwner is not null && context.Session.Snapshot is { Active: true } current
                     && flipOwner.Matches(current.Get<LocalAccountSnapshot>(), current.Get<LocalChannelState>()))
-                    await FlushFlipIfReadyAsync(context, packet.Sequence, token);
+                    await FlushIssuedRewardsAsync(context, packet.Sequence, token);
             }
 
             if (disbanded)
@@ -2124,7 +2124,8 @@ public static partial class Client110BakalRaidModule
 
                         resolvedRaidId = targetRaid.WireRaidId;
                         replayFrames = BuildActiveSnapshotNoticesLocked(targetRaid, context.Session.Id, context);
-                        if (targetRaid.StateRaw is RaidStateCleared or RaidStateSettling)
+                        if (targetRaid.StateRaw == RaidStateCleared || targetRaid.StateRaw == RaidStateSettling
+                            && _settlements.GetValueOrDefault(resolvedRaidId)?.Kind == SettlementKind.Clear)
                         {
                             // A reconnect can finish while the frozen batch is being written.
                             var completion = targetRaid.CardCompletion ?? _settlements.GetValueOrDefault(resolvedRaidId)?.Completion;
@@ -2358,6 +2359,7 @@ public static partial class Client110BakalRaidModule
         public async ValueTask<RouteResult> HandleStartAsync(WirePacket packet, RouteContext context, CancellationToken token)
         {
             Client110BakalRaidPackets.ReadStart(packet.Body);
+            await ResumeDeferredSettlementAsync(context, packet.Sequence, token, SettlementKind.AdmissionRollback);
             List<(ushort Opcode, byte[] Body)>? startNotices = null;
             List<Guid> memberSessions = [];
             List<BakalPartyProjectionSnapshot> activePartySnaps = [];
@@ -2496,6 +2498,7 @@ public static partial class Client110BakalRaidModule
             {
                 var confirmed = new List<(Client110EndgameEntryCostHelper.MemberTarget Target, LocalCommerceOutcome Outcome)>();
                 bool committed = false;
+                bool refundsIssued = false;
 
                 bool IsAdmissionCurrent()
                 {
@@ -2552,27 +2555,29 @@ public static partial class Client110BakalRaidModule
                 }
                 finally
                 {
+                    // Even if a later member failed with an exception, each confirmed
+                    // payment is owed back. Never infer a debit from the initial roster.
+                    BakalSettlement? rollback = null;
                     lock (_gate)
                     {
                         if (!committed)
                         {
                             foreach (var (target, outcome) in confirmed)
                             {
-                                if (outcome.ConsumedTicketId == 0)
-                                    continue;
-                                EnqueueRewardLocked(target.Account, target.CharacterId, new Client110LegionRewardGrant(
-                                    DeliveryKey: $"bakal:rollback-ticket:{admission.Id:N}:{target.CharacterId}",
-                                    ContentCode: "bakal-retry-ticket",
-                                    MailSender: "联合军司令伊列娜",
-                                    MailTitle: "巴卡尔攻坚战入场券退还",
-                                    MailBody: "本次未能开启攻坚战，现已退还您的「不灭之火花意志」。",
-                                    Gold: 0,
-                                    Items: [(outcome.ConsumedTicketId, 1u)]));
+                                if (outcome.ConsumedTicketId == 0) continue;
+                                rollback ??= new BakalSettlement(admission.Raid, null, [], false)
+                                    { Kind = SettlementKind.AdmissionRollback };
+                                rollback.Grants.Add((target.Account, target.CharacterId, RefundTicket(
+                                    $"bakal:rollback-ticket:{admission.Id:N}:{target.CharacterId}", outcome.ConsumedTicketId, rollback: true)));
                             }
                         }
-
-                        admission.Raid.PendingAdmissionId = Guid.Empty;
+                        if (rollback is null)
+                            admission.Raid.PendingAdmissionId = Guid.Empty;
+                        else
+                            _settlements.Add(admission.Raid.WireRaidId, rollback);
                     }
+                    if (rollback is not null)
+                        refundsIssued = await IssueSettlementAsync(admission.Raid.WireRaidId, context);
                 }
 
                 foreach (var (target, outcome) in confirmed)
@@ -2585,13 +2590,11 @@ public static partial class Client110BakalRaidModule
                     }
                 }
 
-                if (!committed)
+                if (refundsIssued)
                 {
-                    foreach (var (target, _) in confirmed)
-                    {
-                        if (HasPendingRewards(target.Context))
-                            await FlushPendingRewardsIfReadyAsync(target.Context, target.Sequence, token);
-                    }
+                    foreach (var (target, outcome) in confirmed)
+                        if (outcome.ConsumedTicketId != 0)
+                            await FlushIssuedRewardsAsync(target.Context, target.Sequence, token);
                 }
             }
 

@@ -18,8 +18,8 @@ internal static class Client110BakalAuctionFixture
         var notices = new List<(ushort Opcode, byte[] Body)>();
         var plan = typeof(Coord).GetMethod("PlanRaidClearLocked", flags)
             ?? throw new MissingMethodException(nameof(Coord), "PlanRaidClearLocked");
-        var issue = typeof(Coord).GetMethod("IssueRaidClearAsync", flags)
-            ?? throw new MissingMethodException(nameof(Coord), "IssueRaidClearAsync");
+        var issue = typeof(Coord).GetMethod("IssueSettlementAsync", flags)
+            ?? throw new MissingMethodException(nameof(Coord), "IssueSettlementAsync");
         lock (typeof(Coord).GetField("_gate", flags)!.GetValue(coordinator)!)
             plan.Invoke(coordinator, [raid, notices, waitForMovie]);
         Check.True(await (ValueTask<bool>)issue.Invoke(coordinator, [raid.WireRaidId, anchor])!);
