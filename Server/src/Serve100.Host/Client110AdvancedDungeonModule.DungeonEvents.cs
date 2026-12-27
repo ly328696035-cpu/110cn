@@ -250,7 +250,7 @@ public static partial class Client110AdvancedDungeonModule
                 && Client110AdvancedClearCards.SupportsClearCards(beforeDungeonId) && executingExit)
             {
                 var scope = runtime.ResolveMeisterScope(context, charId);
-                if (await ConfirmCardClearAsync(beforeRun, scope, runtime, token) && runtime.AdvancedStore is { } store)
+                if (await ConfirmCardClearAsync(beforeRun, scope, context, runtime, token) && runtime.AdvancedStore is { } store)
                     await RefreshWeeklyUsageAsync(scope, context, packet.Sequence, store, runtime.Clock(), token);
             }
 
@@ -523,7 +523,7 @@ public static partial class Client110AdvancedDungeonModule
                     && Client110AdvancedClearCards.SupportsClearCards(clearDefinition.Id))
                 {
                     cardScope = runtime.ResolveMeisterScope(context, charId);
-                    if (!await ConfirmCardClearAsync(afterRun, cardScope, runtime, token))
+                    if (!await ConfirmCardClearAsync(afterRun, cardScope, context, runtime, token))
                         return result;
                 }
                 // 机械七战神 1 阶段 (400001561)：DNF.exe 0x15e5955 实证，击败 Boss 通关瞬间必须广播 N2181(phase=0, state=3)，

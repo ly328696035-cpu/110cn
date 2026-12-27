@@ -170,25 +170,35 @@ public static partial class Client110AdvancedDungeonModule
             ? RefreshWeeklyUsageAsync(scope, context, sequence, store, runtime.Clock(), token)
             : ValueTask.CompletedTask;
 
-    private static async ValueTask RecordCardUsageAsync(MeisterScope scope, IClient110AdvancedDungeonStore store,
-        uint dungeonId, DateTimeOffset now, Guid runId, CancellationToken token)
+    private sealed record ClearMember(MeisterScopeMember Member, LocalAccountSnapshot Account, long SelectionGeneration);
+
+    // Snapshot the active run before the first await. Lobby members and other runs do not earn a clear.
+    private static ImmutableArray<ClearMember> CaptureClearMembers(
+        LocalDungeonState run, MeisterScope scope, RouteContext sender)
     {
-        long week = Client110AdvancedDungeonWeeklyRules.CurrentWeek(now);
-        var visited = new HashSet<(string Account, ushort CharId)>();
+        if (run.RunId == Guid.Empty)
+            throw new InvalidDataException("Missing advanced dungeon clear identity");
+
+        var members = ImmutableArray.CreateBuilder<ClearMember>(scope.OnlineMembers.Count);
         foreach (var member in scope.OnlineMembers)
         {
             var session = member.Peer.Session;
             var snapshot = session.Snapshot;
-            if (snapshot.Get<LocalAccountSnapshot>() is not { Selected: { } selected } acc || selected.Id != member.CharId
-                || !LocalEntryRules.Owns(acc, session.Id) || !visited.Add((acc.Account, selected.Id)))
+            if (snapshot.Get<LocalDungeonState>() is not { } participant || participant.RunId != run.RunId
+                || participant.Definition?.Id != run.Definition!.Id)
                 continue;
-            if (snapshot.Get<LocalDungeonState>() is not { } run || run.RunId != runId
-                || run.Definition?.Id != dungeonId || run.Owner != acc.OwnerGuid || run.Epoch != acc.Epoch || run.CharacterId != selected.Id)
-                continue;
-
-            await store.MutateWeeklyAsync(acc.Account,
-                prev => Client110AdvancedDungeonWeeklyRules.RecordCardClear(prev, week, selected.Id, dungeonId, runId), token);
+            if (snapshot.Get<LocalAccountSnapshot>() is not { Selected: { } actor } account
+                || actor.Id != member.CharId || !LocalEntryRules.Owns(account, session.Id)
+                || participant.Owner != account.OwnerGuid || participant.Epoch != account.Epoch
+                || participant.CharacterId != actor.Id
+                || session == sender.Session && (run.Owner != account.OwnerGuid || run.Epoch != account.Epoch
+                    || run.CharacterId != actor.Id))
+                throw new LocalEntryLeaseException();
+            members.Add(new(member, account, snapshot.Get<LocalChannelState>()?.SelectionGeneration ?? 0));
         }
+        if (!members.Any(m => m.Member.Peer.Session == sender.Session))
+            throw new LocalEntryLeaseException();
+        return members.ToImmutable();
     }
 
     private static async ValueTask RefreshWeeklyUsageAsync(MeisterScope scope, RouteContext senderContext,
@@ -471,7 +481,7 @@ public static partial class Client110AdvancedDungeonModule
     // -------------------------------------------------------------------------
 
     private static async ValueTask<bool> ConfirmCardClearAsync(
-        LocalDungeonState run, MeisterScope scope, RuntimeState runtime, CancellationToken token)
+        LocalDungeonState run, MeisterScope scope, RouteContext sender, RuntimeState runtime, CancellationToken token)
     {
         var state = scope.State;
         DateTimeOffset completedAt;
@@ -489,9 +499,15 @@ public static partial class Client110AdvancedDungeonModule
             }
         }
 
-        // Preserve the original week across a partial party write or lost reply.
+        // Preserve the original week across a rolled-back transaction or a lost commit reply.
         if (runtime.AdvancedStore is { } store)
-            await RecordCardUsageAsync(scope, store, run.Definition!.Id, completedAt, run.RunId, token);
+        {
+            var members = CaptureClearMembers(run, scope, sender);
+            long week = Client110AdvancedDungeonWeeklyRules.CurrentWeek(completedAt);
+            await store.CommitPartyClearsAsync([.. members.Select(m => m.Account)], (account, previous) =>
+                Client110AdvancedDungeonWeeklyRules.RecordCardClear(previous, week, account.Selected!.Id,
+                    run.Definition!.Id, run.RunId), token);
+        }
 
         lock (state.SyncRoot)
         {

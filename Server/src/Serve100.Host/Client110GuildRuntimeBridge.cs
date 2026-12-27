@@ -49,7 +49,7 @@ internal static class Client110GuildRuntimeBridge
         // 4. 110CN 副本结算后只刷新公会信息（C46）
         WrapIfPresent(builder, 46, inner => new DungeonClearGuildRefreshHandler(inner, extStore, guilds));
 
-        // 6. 110CN 聊天记录（N2081 回放）、/公会捐献扩展同步、/抢红包命令钩子（C17）
+        // 6. 110CN 聊天记录（N2081 回放）与 /抢红包 命令钩子（C17）
         WrapIfPresent(builder, Client110SocialPackets.ChatOpcode, inner => new GuildChatHookHandler(inner, extStore, guilds));
 
         // 7. 退回选角(C7) / 退出游戏(C3) 向同公会成员广播 N64 下线
@@ -195,20 +195,6 @@ internal static class Client110GuildRuntimeBridge
             uint guildId = selected?.Gameplay.Guild?.Id ?? 0u;
             if (guildId == 0 || selected is null)
                 return result;
-
-            // 1. 聊天 /公会捐献 成功后同步追加 110CN 公会资金/经验/硬币
-            if (result.Outcome == "LocalGuildGrowthChanged"
-                && LocalGuildGrowthModule.CommandText(parsed.Text, "/公会捐献 ", out uint goldAmount, out bool valid) && valid)
-            {
-                try
-                {
-                    await Client110GuildHallModule.AwardChatDonationAsync(context, extStore, guildId, goldAmount, packet.Sequence, token);
-                }
-                catch
-                {
-                }
-                return result;
-            }
 
             // 仅已通过公会频道校验的发言可以进入 N2081，普通聊天不能跨场景回放。
             if (parsed.Kind == 6 && result.Outcome == "Client110GuildChatDelivered"

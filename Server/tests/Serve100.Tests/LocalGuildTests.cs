@@ -30,8 +30,8 @@ internal static partial class LocalGuildTests
         yield return("110CN B164 guild packet command tolerates an ordinary revision",()=>ChatSelection(false));
         yield return("110CN B165 guild rejected roster return keeps online presence",()=>GuildLogout(false));
         yield return("110CN B165 guild completed roster return notifies the peer",()=>GuildLogout(true));
-        yield return("110CN B166 guild full width donation credits the same extension",()=>Donation("１０００", true));
-        yield return("110CN B166 guild ordinary donation still credits the extension",()=>Donation("1000", true));
+        yield return("110CN B166 guild full width donation reply cannot issue another award",()=>Donation("１０００", true));
+        yield return("110CN B166 guild ordinary donation reply cannot issue another award",()=>Donation("1000", true));
         yield return("110CN B166 guild replayed donation cannot award twice",()=>Donation("1000", false));
         yield return("110CN B167 guild completed donation cannot credit another guild",()=>DonationSelection(true));
         yield return("110CN B167 guild donation survives a stationary revision",()=>DonationSelection(false));
@@ -234,25 +234,35 @@ internal static partial class LocalGuildTests
         return peer.Select(peer.Account with { Account = "cloud:3", Selected = next, Characters = [next] });
     }
 
+    private static void CreditDonation(GuildClient player)
+        => player.Store.Mutate(7, GuildNow, guild =>
+        {
+            Client110GuildRules.CreditChatDonation(guild, player.Account.Selected!, GuildNow, 1);
+            return true;
+        });
+
     private static async Task Donation(string amount, bool changed)
     {
         await using var player = new GuildClient();
         await player.Select();
+        CreditDonation(player);
         await player.Chat("/公会捐献 " + amount, 6, new InnerRoute(() => Task.CompletedTask,
             changed ? "LocalGuildGrowthChanged" : "LocalGuildGrowthReplayed"));
-        Check.Equal(changed ? 10u : 0u, player.Store.Read(7, GuildNow, rec => rec.PublicFunds));
+        Check.Equal(10u, player.Store.Read(7, GuildNow, rec => rec.PublicFunds));
+        Check.Equal(1, player.Store.Read(7, GuildNow, rec => rec.MileageHistory.Count));
     }
 
     private static async Task DonationSelection(bool moved)
     {
         await using var player = new GuildClient();
         await player.Select();
+        CreditDonation(player);
         var actor = player.Account.Selected!;
         var next = moved ? actor with { Gameplay = actor.Gameplay with { Guild = new(9, "Other", 4, 1) } } : actor;
         await player.Chat("/公会捐献 1000", 3, new InnerRoute(
             () => player.Select(player.Account with { Selected = next, Characters = [next] }), "LocalGuildGrowthChanged"));
         Check.Equal(0u, player.Store.Read(9, GuildNow, rec => rec.PublicFunds));
-        Check.Equal(moved ? 0u : 10u, player.Store.Read(7, GuildNow, rec => rec.PublicFunds));
+        Check.Equal(10u, player.Store.Read(7, GuildNow, rec => rec.PublicFunds));
     }
 
     private static ValueTask<RouteResult> Manage(GuildClient player, LocalGuildSnapshot guild, ushort opcode, byte[] body)

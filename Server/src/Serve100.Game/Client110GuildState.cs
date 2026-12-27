@@ -392,16 +392,20 @@ public static class Client110GuildRules
     }
 
     public static void CreditDungeonClear(Client110GuildRecord rec, LocalCharacter actor, DateTimeOffset ts)
+        => CreditActivity(rec, actor, ts, reasonType: 0, expGain: 5000, rawFundsGain: 500, pointsGain: 10, rawCoinGain: 30);
+
+    // The growth plan has already validated the amount and credited the legacy fund.
+    public static void CreditChatDonation(Client110GuildRecord rec, LocalCharacter actor, DateTimeOffset ts, uint units)
+        => CreditActivity(rec, actor, ts, reasonType: 2, expGain: checked(units * 100), rawFundsGain: checked(units * 10),
+            pointsGain: 0, rawCoinGain: units);
+
+    private static void CreditActivity(Client110GuildRecord rec, LocalCharacter actor, DateTimeOffset ts, byte reasonType,
+        uint expGain, uint rawFundsGain, uint pointsGain, uint rawCoinGain)
     {
         var member = Client110GuildStateStore.EnsureMember(rec, actor.Id, actor.Name, ts);
         byte guardianLevel = Client110GuildStateStore.GuardianLevel(rec);
         uint fundsCap = GetPublicFundsCap(guardianLevel);
         uint coinCap = GetGuildCoinCap(guardianLevel);
-
-        const uint expGain = 5000u;
-        const uint rawFundsGain = 500u;
-        const uint pointsGain = 10u;
-        const uint rawCoinGain = 30u;
 
         int actualExperience = CreditExperience(rec, expGain);
         CreditContribution(rec, member, ts, guardianLevel, expGain);
@@ -422,7 +426,7 @@ public static class Client110GuildRules
         AppendMileageHistory(
             rec,
             ts.ToUnixTimeSeconds(),
-            reasonType: 0,
+            reasonType,
             actor.Name,
             deltaPoints: (int)actualPoints,
             deltaFunds: (int)actualFunds,

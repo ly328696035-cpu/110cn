@@ -12,6 +12,7 @@ internal static class LocalGuildGrowthHostTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Guild growth Host wraps only explicit donation chat and preserves full native body metadata",Chat);
+        yield return("110CN guild donation publishes one committed guild snapshot and leaves old receipt inputs unchanged",DonationProjection110);
         yield return("Guild member expansion chat binds each requested capacity and shows committed capacity and real point balance",ExpansionChat);
         yield return("Guild growth Host uses exact native ACKs and only affected cargo and personal projections",Native);
         yield return("Guild hall upgrade accepts exact C1762, normalizes unrelated bytes and projects the native result",HallUpgrade);
@@ -67,6 +68,45 @@ internal static class LocalGuildGrowthHostTests
         Check.Equal(6,fallback.Count);Check.Equal(commands,executor.Commands.Count);
         var changed=command with{NativeInput="wire:17:0000"};Check.True(!LocalGuildGrowthRules.SameRequest(command,changed));
         Check.True(LocalGuildGrowthRules.SameRequest(command,command with{NativeRequestIsNew=false}));
+    }
+    private static async Task DonationProjection110()
+    {
+        var executor=new Executor();
+        await using var session=new GameSession(16,executor);
+        var (account,assets,guild)=Fixture(session.Id);
+        await session.SubmitAsync(new Seed(account,assets));
+        var frames=new List<WirePacket>();
+        var context=Context(session,frames) with{Client110Bridge=true,NativeRequestPosition=41,NativeRequestIsNew=true};
+        var ext=new Client110GuildStateStore();
+        var original=new KeyValuePair<RouteKey,IFrameHandler>(RouteTableBuilder.GameKey(17),new Fallback());
+        var builder=new RouteTableBuilder();
+        builder.AddRangeUnique(LocalGuildGrowthModule.Routes([original],ext),"Growth");
+        Client110GuildRuntimeBridge.Apply(builder,ext,null);
+        var handler=builder.Build().Single(p=>p.Key.Opcode==17).Value;
+        var packet=Packet(17,41,ChatBody("/公会捐献 １０００",6));
+        var accepted=Accepted(account,assets,guild,346,1000);
+        var committed=accepted.Guild!;
+        ext.Mutate(guild.Id,DateTimeOffset.UtcNow,row=>
+        {
+            row.PublicFunds=755;
+            row.Experience=123456;
+            return true;
+        },committed);
+        foreach(bool fresh in new[]{true,false})
+        {
+            frames.Clear();
+            executor.Respond=(_,_,_)=>accepted with{Result=fresh?LocalGuildGrowthStatus.Changed:LocalGuildGrowthStatus.Replayed};
+            await handler.HandleAsync(packet,context with{NativeRequestIsNew=fresh},default);
+            var submitted=executor.Commands[^1];
+            Check.Equal<ushort?>(17,submitted.Client110SourceOpcode);
+            var legacy=new LocalGuildGrowthCommand(346,1000,41,41,fresh){NativeInput="wire:17:"+Convert.ToHexString(packet.Body)};
+            Check.Equal(System.Text.Json.JsonSerializer.Serialize(legacy),System.Text.Json.JsonSerializer.Serialize(submitted));
+            Check.True(frames.Select(p=>p.Opcode).SequenceEqual(new ushort[]{17,70,13,488}));
+            var expected=ext.Read(guild.Id,DateTimeOffset.UtcNow,row=>
+                Client110GuildHallModule.BuildGuildInfo110(LocalGuildModule.InfoView(committed),1,row),committed);
+            Check.Bytes(expected,frames[1].Body);
+            Check.Equal(0,ext.Read(guild.Id,DateTimeOffset.UtcNow,row=>row.MileageHistory.Count));
+        }
     }
     private static async Task HallUpgrade()
     {

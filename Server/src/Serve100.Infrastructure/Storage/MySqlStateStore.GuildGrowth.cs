@@ -28,6 +28,8 @@ internal sealed partial class MySqlStateStore:ILocalGuildGrowthStore
     {
         if(_guildGrowthDefinition is null||!SameGuildJson(_guildGrowthDefinition,definition))throw new InvalidDataException("Guild growth policy differs from its frozen resource owner");
         var cargoPolicy=_guildCargoPolicy??throw new InvalidDataException("Guild cargo resource owner is absent");
+        bool chatDonation=command is {Opcode:346,Client110SourceOpcode:17};
+        if(chatDonation)RequireGuildExtensionOutsideMutation();
         string source=LocalGuildGrowthRules.SourceKey(expected,command);MySqlWriteTransaction? write=null;
         try
         {
@@ -74,6 +76,16 @@ internal sealed partial class MySqlStateStore:ILocalGuildGrowthStore
             await SaveGuildProgressCoreAsync(write,guild.Progress,plan.Progress,token);
             var proposedGuild=await ReadGuildCoreAsync(write.Connection,write.Transaction,proposedAccount.Selected!,token)
                 ??throw new InvalidDataException("Guild growth lost its committed guild projection");
+            if(chatDonation)
+            {
+                var now=_clock.GetUtcNow();
+                await MutateGuildExtensionAsync(write,extension =>
+                {
+                    var row=Client110GuildStateStore.PrepareGuild(extension,guild.Id,now,proposedGuild);
+                    Client110GuildRules.CreditChatDonation(row,current.Account.Selected!,now,command.Argument/definition.DonationUnit);
+                    return true;
+                },token);
+            }
             const uint resultValue=0;
             var prepared=new GuildGrowthWrite(write,proposedAccount,proposedAssets,proposedGuild,proposedCargo,LocalGuildGrowthStatus.Changed,resultValue);
             LocalGuildGrowthRules.ValidatePrepared(current.Account,current.Assets!,actual,command,definition,prepared);

@@ -358,7 +358,7 @@ internal static partial class LocalGuildTests
             int room = nearLimit ? 5 : award;
             player.Store.Mutate(7, GuildNow, row => row.Experience = ulong.MaxValue - (ulong)room);
             if (award == 100)
-                await Client110GuildHallModule.AwardChatDonationAsync(player.Context, player.Store, 7, 1000, 1, default, GuildNow);
+                CreditDonation(player);
             else if (award == 1000)
                 await Client110GuildManageModule.ProjectTownEntryAsync(player.Context, player.Guild, player.Store, 1, default, GuildNow);
             else
@@ -380,7 +380,7 @@ internal static partial class LocalGuildTests
             return Client110GuildStateStore.EnsureMember(row, 2, "Cinema", week).WeeklyContribution = 50;
         });
         CreditClear(player);
-        await Client110GuildHallModule.AwardChatDonationAsync(player.Context, player.Store, 7, 1000, 2, default, GuildNow);
+        CreditDonation(player);
         var saved = player.Store.Read(7, week, row => row);
         Check.Equal(late ? 50u : 5150u, saved.WeeklyContribution);
         Check.Equal(saved.WeeklyContribution, saved.Members[2].WeeklyContribution);

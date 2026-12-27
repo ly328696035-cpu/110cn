@@ -167,14 +167,34 @@ public static partial class Client110AdvancedAndNoblesseTests
                 return inner.EnterUnknownForestAsync(admission, token);
             }
 
-            public async Task<Client110AdvancedDungeonWeeklyState> MutateWeeklyAsync(string account,
-                Func<Client110AdvancedDungeonWeeklyState, Client110AdvancedDungeonWeeklyState> mutate, CancellationToken token)
+            private string? TakeWeeklyFault(string account)
             {
-                if (WeeklyFaultAccount is not null && WeeklyFaultAccount != account)
-                    return await inner.MutateWeeklyAsync(account, mutate, token);
+                if (WeeklyFaultAccount is not null && WeeklyFaultAccount != account) return null;
                 var fault = WeeklyFault;
                 WeeklyFault = fault == "second-write" ? "before" : null;
                 if (fault == "before") throw new IOException("Weekly write refused");
+                return fault;
+            }
+
+            public async Task<ImmutableArray<Client110AdvancedDungeonWeeklyState>> CommitPartyClearsAsync(
+                ImmutableArray<LocalAccountSnapshot> members,
+                Func<LocalAccountSnapshot, Client110AdvancedDungeonWeeklyState, Client110AdvancedDungeonWeeklyState> apply,
+                CancellationToken token)
+            {
+                bool replyLost = false;
+                var saved = await inner.CommitPartyClearsAsync(members, (account, previous) =>
+                {
+                    replyLost |= TakeWeeklyFault(account.Account) == "after";
+                    return apply(account, previous);
+                }, token);
+                if (replyLost) throw new IOException("Weekly reply lost");
+                return saved;
+            }
+
+            public async Task<Client110AdvancedDungeonWeeklyState> MutateWeeklyAsync(string account,
+                Func<Client110AdvancedDungeonWeeklyState, Client110AdvancedDungeonWeeklyState> mutate, CancellationToken token)
+            {
+                var fault = TakeWeeklyFault(account);
                 var saved = await inner.MutateWeeklyAsync(account, mutate, token);
                 if (fault == "after") throw new IOException("Weekly reply lost");
                 return saved;

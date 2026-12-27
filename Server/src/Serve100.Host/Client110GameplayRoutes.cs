@@ -417,7 +417,8 @@ internal static class Client110GameplayRoutes
             builder.AddRangeUnique(guildLifecycle110.Routes(), "LocalGuildLifecycle");
         if (services.GetService<LocalGuildCreationModule>() is { } guildCreation110)
             builder.ApplyAdapter(guildCreation110.Routes, "LocalGuildCreation");
-        builder.ApplyAdapter(LocalGuildGrowthModule.Routes, "LocalGuildGrowth");
+        var guildExt110 = services.GetService<Client110GuildStateStore>() ?? new Client110GuildStateStore();
+        builder.ApplyAdapter(routes => LocalGuildGrowthModule.Routes(routes, guildExt110), "LocalGuildGrowth");
 
         var auction110 = services.GetService<LocalAuctionModule>();
         if (auction110 is not null)
@@ -439,7 +440,6 @@ internal static class Client110GameplayRoutes
             "Client110DungeonAndLife");
         builder.AddRangeUnique(new Client110TitleBookModule().Routes(skinAudience), "Client110TitleBook");
 
-        var guildExt110 = services.GetService<Client110GuildStateStore>() ?? new Client110GuildStateStore();
         Client110GuildRuntimeBridge.Apply(builder, guildExt110, guilds110);
 
         // 12. Unified C120 / C143 town entry/bootstrap projection pipeline (exact 7-layer order & gate boundary)

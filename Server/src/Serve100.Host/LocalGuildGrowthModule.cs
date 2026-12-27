@@ -7,10 +7,14 @@ namespace Serve100.Host;
 public static class LocalGuildGrowthModule
 {
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner)
+        =>Routes(inner,null);
+
+    internal static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,
+        Client110GuildStateStore? guildExtension)
     {
         foreach(var route in inner)
             yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:17}
-                ?new(route.Key,new ChatHandler(route.Value)):route;
+                ?new(route.Key,new ChatHandler(route.Value,guildExtension)):route;
         foreach(var route in Routes())yield return route;
     }
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes()
@@ -42,7 +46,7 @@ public static class LocalGuildGrowthModule
         return Execute(packet,context,new(packet.Opcode,request.NpcId,packet.Sequence,context.NativeRequestPosition,context.NativeRequestIsNew)
             {NativeInput=FormattableString.Invariant($"wire:{packet.Opcode}:{Convert.ToHexString(packet.Body.AsSpan(13))}")},false,token);
     }
-    private sealed class ChatHandler(IFrameHandler inner):IFrameHandler
+    private sealed class ChatHandler(IFrameHandler inner,Client110GuildStateStore? guildExtension):IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
@@ -64,7 +68,7 @@ public static class LocalGuildGrowthModule
             if(!LocalChatRules.Ready(context.Session.Snapshot))
                 return await Reject(packet,context,true,"当前角色尚未就绪，请进入城镇后再进行公会操作。",token);
             return await Execute(packet,context,new(donation?(ushort)346:(ushort)753,argument,packet.Sequence,context.NativeRequestPosition,context.NativeRequestIsNew)
-                {NativeInput=Input(packet),ExpectedMemberCapacity=capacity},true,token);
+                {NativeInput=Input(packet),ExpectedMemberCapacity=capacity},true,token,donation?guildExtension:null);
         }
     }
     internal static bool CommandText(string text,string prefix,out uint amount,out bool valid)
@@ -84,11 +88,14 @@ public static class LocalGuildGrowthModule
         if(valid)amount=(uint)parsed;return true;
     }
     private static string Input(WirePacket packet)=>FormattableString.Invariant($"wire:{packet.Opcode}:{Convert.ToHexString(packet.Body)}");
-    private static ValueTask<RouteResult> Execute(WirePacket packet,RouteContext context,LocalGuildGrowthCommand command,bool chat,CancellationToken token)
-        =>LocalSessionProjectionGate.RunAsync(context,token,()=>ExecuteOwned(packet,context,command,chat,token));
+    private static ValueTask<RouteResult> Execute(WirePacket packet,RouteContext context,LocalGuildGrowthCommand command,bool chat,CancellationToken token,
+        Client110GuildStateStore? donationStore=null)
+        =>LocalSessionProjectionGate.RunAsync(context,token,()=>ExecuteOwned(packet,context,command,chat,token,donationStore));
 
-    private static async ValueTask<RouteResult> ExecuteOwned(WirePacket packet,RouteContext context,LocalGuildGrowthCommand command,bool chat,CancellationToken token)
+    private static async ValueTask<RouteResult> ExecuteOwned(WirePacket packet,RouteContext context,LocalGuildGrowthCommand command,bool chat,CancellationToken token,
+        Client110GuildStateStore? donationStore)
     {
+        if(context.Client110Bridge)command=command with{Client110SourceOpcode=packet.Opcode};
         var result=await context.Session.SubmitAsync(command,token);
         var outcome=result.Outcome as LocalGuildGrowthOutcome??throw new ProtocolException("Guild growth owner omitted its result");
         if(outcome.Result==LocalGuildGrowthStatus.LeaseLost)throw new ProtocolException("Guild growth account lease lost");
@@ -102,10 +109,13 @@ public static class LocalGuildGrowthModule
             :chat?LocalChatPackets.Reply(true):command.Opcode==753?LocalGuildProgressPackets.ContentPurchased(command.Argument):LocalGuildPackets.Accepted();
         var hall=hallAction?outcome.Hall??throw new ProtocolException("Committed guild guardian upgrade omitted its hall state"):null;
         var info=LocalGuildModule.InfoView(guild with{Progress=progress,Hall=hall??guild.Hall});
-        var frames=new List<byte[]>{Frame(1,packet.Opcode,accepted),Frame(0,70,LocalGuildPackets.Info(
-            info,outcome.Account.Selected!.Gameplay.Guild!.Grade,context.Client110Bridge))};
+        byte grade=outcome.Account.Selected!.Gameplay.Guild!.Grade;
+        byte[] guildInfo=context.Client110Bridge&&donationStore is not null
+            ?donationStore.Read(guild.Id,DateTimeOffset.UtcNow,record=>Client110GuildHallModule.BuildGuildInfo110(info,grade,record),guild)
+            :LocalGuildPackets.Info(info,grade,context.Client110Bridge);
+        var frames=new List<byte[]>{Frame(1,packet.Opcode,accepted),Frame(0,70,guildInfo)};
         if(hall is not null)frames.Add(LocalGuildModule.HallFrame(hall,packet.Sequence));
-        if(outcome.CargoChanged&&outcome.Account.Selected!.Gameplay.Guild!.Grade is >=1 and <=4)frames.Add(Frame(0,237,LocalGuildCargoPackets.Snapshot(outcome.Cargo.Capacity,
+        if(outcome.ShowCargo)frames.Add(Frame(0,237,LocalGuildCargoPackets.Snapshot(outcome.Cargo.Capacity,
             outcome.Cargo.Items.Select(LocalAssetsModule.ItemView).ToArray(),false,context.Client110Bridge)));
         if(outcome.PersonalChanged)frames.Add(Frame(0,13,context.Client110Bridge?Client110AssetsSkillsModule.OrdinaryBagPacket110(outcome.Assets):LocalAssetsModule.BagPacket(outcome.Assets)));
         if(command.Opcode==265)

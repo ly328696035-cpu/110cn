@@ -123,43 +123,95 @@ public static partial class Client110AdvancedAndNoblesseTests
             "The native reward card owns item delivery");
     }
 
-    private static async Task PartyClearAcrossReset(LocalPartyWorld world, RouteContext lead, RouteContext mate)
+    private static async Task PartyClearAcrossReset(LocalPartyWorld world, RouteContext lead, RouteContext mate,
+        uint dungeon, string fault)
     {
-        const uint dungeon = Client110AdvancedDungeonModule.WhiteCloudValleyDungeonId;
         var now = new DateTimeOffset(2026, 12, 30, 21, 59, 59, TimeSpan.Zero);
+        uint clearedAt = (uint)now.ToUnixTimeSeconds();
         long week = Client110AdvancedDungeonWeeklyRules.CurrentWeek(now);
-        var room = new LocalDungeonRoom(3, 1, 100008810, []);
-        var def = new LocalDungeonDefinition(dungeon, 110, 0, 3, 1, room) { Rooms = [room], ResourceHash = SampleHash };
+        long next = Client110AdvancedDungeonWeeklyRules.CurrentWeek(now.AddSeconds(1));
+        Check.True(next != week);
+        // The death is already committed. Only direct rewards should generate mail in the seed executor.
+        var (item, amount) = dungeon switch
+        {
+            LocalDungeonCombatRules.GaeBolgF4DungeonId => (10341835u, 180u),
+            Client110AdvancedClearCards.UnknownForestNormalDungeonId => (10348851u, 1u),
+            Client110AdvancedClearCards.UnknownForestEvilDungeonId => (10348852u, 1u),
+            _ => (0u, 0u)
+        };
+        var templates = new Dictionary<uint, LocalItemTemplate>();
+        if (item != 0)
+            templates.Add(item, new(item, LocalItemKind.Stackable, 121, 176, ushort.MaxValue, 10000, 0, 1, ushort.MaxValue, SampleHash));
+        var room = new LocalDungeonRoom(0, 0, dungeon == LocalDungeonCombatRules.GaeBolgF4DungeonId
+            ? LocalDungeonCombatRules.GaeBolgPhase4BossMapId : 100008810u, []);
+        var def = new LocalDungeonDefinition(dungeon, 110, 0, 0, 0, room) { Rooms = [room], ResourceHash = SampleHash };
         var runId = Guid.NewGuid();
-        var store = new BoardProbe.BoardStore { WeeklyFault = "before", WeeklyFaultAccount = "cloud:302" };
+        var store = new BoardProbe.BoardStore();
         var inner = new DelegateHandler((_, _) => ValueTask.FromResult(new RouteResult("LocalDungeonCombatReplay")));
         var key = new RouteKey(TransportKind.Game, PacketDirection.ClientToServer, 1, 39);
         var handler = Client110AdvancedDungeonModule.Routes([new(key, inner)],
-            parties: world, advancedStore: store, clock: () => now).Single(row => row.Key == key).Value;
-        foreach (var peer in new[] { lead, mate })
+            parties: world, advancedStore: store, clock: () => now, itemTemplates: new DictItemTemplates(templates))
+            .Single(row => row.Key == key).Value;
+        var peers = new[] { lead, mate };
+        foreach (var peer in peers)
         {
             var session = peer.Session;
             var account = session.Snapshot.Get<LocalAccountSnapshot>()!;
-            var run = new LocalDungeonState(session.Id, account.Epoch, account.Selected!.Id,
+            var actor = account.Selected!;
+            var run = new LocalDungeonState(session.Id, account.Epoch, actor.Id,
                 LocalDungeonPhase.Ready, 356, [dungeon], def) { RunId = runId, Room = room, DungeonCleared = true };
-            await session.SubmitAsync(new SeedStateCommand(run));
+            await session.SubmitAsync(new SeedStateCommand(run,
+                new LocalAssetsSnapshot(session.Id, account.Epoch, actor.Id, actor.Revision, [])));
+            await store.MutateWeeklyAsync(account.Account, prior =>
+                Client110AdvancedDungeonWeeklyRules.RecordEntry(prior, week, actor.Id, dungeon), default);
         }
+        async Task VerifyParty(byte booked, bool delivered)
+        {
+            foreach (var peer in peers)
+            {
+                var account = peer.Session.Snapshot.Get<LocalAccountSnapshot>()!;
+                var actor = account.Selected!;
+                var saved = await store.ReadWeeklyAsync(account.Account, default);
+                var original = Client110AdvancedDungeonWeeklyRules.ReadUsage(saved, week, actor.Id, dungeon);
+                Check.Equal((byte)1, original.EntryUsed);
+                Check.Equal(booked, original.RewardUsed);
+                Check.Equal((byte)0, Client110AdvancedDungeonWeeklyRules.ReadUsage(saved, next, actor.Id, dungeon).RewardUsed);
+                Check.Equal(item == 0 ? (int)booked : 0, original.CardClearRuns?.Count ?? 0);
+                if (item == 0 && booked == 1) Check.Equal(runId, original.CardClearRuns!.Single());
+                Check.Equal(item == 0 ? 0 : (int)booked, saved.DirectRewards.Length);
+                if (item != 0 && booked == 1)
+                {
+                    var reward = saved.DirectRewards.Single();
+                    Check.Equal(runId, reward.RunId);
+                    Check.Equal(actor.Id, reward.CharacterId);
+                    Check.Equal(dungeon, reward.DungeonId);
+                    Check.Equal(week, reward.Week);
+                    Check.Equal(clearedAt, reward.CreatedUnix);
+                    Check.Equal(new Client110DirectDrop(item, amount), reward.Items.Single());
+                    Check.Equal(delivered, reward.Delivered);
+                }
+                var mailbox = actor.Gameplay.Mailbox;
+                int expected = item != 0 && delivered ? 1 : 0;
+                Check.Equal(expected, mailbox.DeliveryReceipts.Count);
+                Check.Equal(expected, mailbox.Mails.Length);
+                if (expected == 1)
+                {
+                    var asset = mailbox.Mails.Single().Attachments.Single().Asset;
+                    Check.Equal(item, asset.Template.TemplateId);
+                    Check.Equal(amount, asset.Count);
+                }
+            }
+        }
+        store.WeeklyFaultAccount = mate.Session.Snapshot.Get<LocalAccountSnapshot>()!.Account;
+        store.WeeklyFault = fault;
         var request = new WirePacket(TransportKind.Game, PacketDirection.ClientToServer, 1, 39, 1, false, [], []);
         await Check.ThrowsAsync<IOException>(async () => { await handler.HandleAsync(request, lead, default); });
-        async Task<byte> Count(ushort actor, long period) => Client110AdvancedDungeonWeeklyRules.ReadUsage(
-            await store.ReadWeeklyAsync($"cloud:{actor}", default), period, actor, dungeon).RewardUsed;
-        Check.Equal((byte)1, await Count(301, week));
-        Check.Equal((byte)0, await Count(302, week));
+        await VerifyParty(fault == "before" ? (byte)0 : (byte)1, delivered: false);
         now = now.AddSeconds(1);
-        long next = Client110AdvancedDungeonWeeklyRules.CurrentWeek(now);
-        Check.True(next != week);
         await handler.HandleAsync(request with { Sequence = 2 }, mate, default);
+        await VerifyParty(1, delivered: true);
         await handler.HandleAsync(request with { Sequence = 3 }, lead, default);
-        foreach (ushort actor in new ushort[] { 301, 302 })
-        {
-            Check.Equal((byte)1, await Count(actor, week));
-            Check.Equal((byte)0, await Count(actor, next));
-        }
+        await VerifyParty(1, delivered: true);
     }
 
     internal static async Task AdvancedClearCardSkipAndAutoFreeCardEmitN261()

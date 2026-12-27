@@ -20,13 +20,7 @@ public static partial class Client110AdvancedDungeonModule
         var state = scope.State;
         uint dungeon = run.Definition!.Id;
         bool gae = dungeon == GaeBolgStageDungeonIds[3];
-        if (run.RunId == Guid.Empty)
-            throw new InvalidDataException("Missing advanced dungeon clear identity");
-        var senderSnapshot = sender.Session.Snapshot;
-        if (senderSnapshot.Get<LocalAccountSnapshot>() is not { Selected: { } selected } active
-            || !LocalEntryRules.Owns(active, sender.Session.Id) || active.OwnerGuid != run.Owner
-            || active.Epoch != run.Epoch || selected.Id != run.CharacterId)
-            throw new LocalEntryLeaseException();
+        var members = CaptureClearMembers(run, scope, sender);
         uint score;
         uint created;
         lock (state.SyncRoot)
@@ -52,36 +46,27 @@ public static partial class Client110AdvancedDungeonModule
 
         var store = runtime.DirectRewardStore;
         var week = Client110AdvancedDungeonWeeklyRules.CurrentWeek(DateTimeOffset.FromUnixTimeSeconds(created));
-        var recipients = new List<DirectRecipient>(scope.OnlineMembers.Count);
-        // Record every eligible member before the first network write, including bag projections.
-        foreach (var member in scope.OnlineMembers)
+        // Reserve all draws and weekly usage together. Delivery retains a separate receipt per character.
+        var saved = await store.CommitPartyClearsAsync([.. members.Select(m => m.Account)], (account, previous) =>
         {
-            var session = member.Peer.Session;
-            var snapshot = session.Snapshot;
-            if (snapshot.Get<LocalAccountSnapshot>() is not { Selected: { } actor } account
-                || actor.Id != member.CharId || !LocalEntryRules.Owns(account, session.Id)
-                || snapshot.Get<LocalDungeonState>() is not { } participant || participant.RunId != run.RunId
-                || participant.Definition?.Id != dungeon || participant.Owner != account.OwnerGuid
-                || participant.Epoch != account.Epoch || participant.CharacterId != actor.Id)
-                continue;
-
-            var owner = new LocalCommerceOwnerScope(account.Account, account.OwnerGuid, account.Epoch,
-                actor.Id, snapshot.Get<LocalChannelState>()?.SelectionGeneration ?? 0);
-            var saved = await store.MutateWeeklyAsync(owner.Account, previous =>
-            {
-                if (!Client110AdvancedDungeonWeeklyRules.CanReserveDirectReward(previous, week, actor.Id, dungeon, run.RunId))
-                    return previous;
-                var draw = DrawDirectReward(run.RunId, actor, dungeon, week, created, score, runtime);
-                return Client110AdvancedDungeonWeeklyRules.ReserveDirectReward(previous, draw);
-            }, token);
-            var reward = saved.DirectRewards.SingleOrDefault(r => r.RunId == run.RunId && r.CharacterId == actor.Id);
-            if (reward is not null && reward.DungeonId != dungeon)
+            var actor = account.Selected!;
+            if (previous.DirectRewards.Any(r => r.RunId == run.RunId && r.CharacterId == actor.Id && r.DungeonId != dungeon))
                 throw new InvalidDataException("Advanced reward belongs to another dungeon");
+            if (!Client110AdvancedDungeonWeeklyRules.CanReserveDirectReward(previous, week, actor.Id, dungeon, run.RunId))
+                return previous;
+            var draw = DrawDirectReward(run.RunId, actor, dungeon, week, created, score, runtime);
+            return Client110AdvancedDungeonWeeklyRules.ReserveDirectReward(previous, draw);
+        }, token);
+
+        var recipients = new List<DirectRecipient>(members.Length);
+        for (int i = 0; i < members.Length; i++)
+        {
+            var (member, account, generation) = members[i];
+            var owner = new LocalCommerceOwnerScope(account.Account, account.OwnerGuid, account.Epoch,
+                account.Selected!.Id, generation);
+            var reward = saved[i].DirectRewards.SingleOrDefault(r => r.RunId == run.RunId && r.CharacterId == owner.CharacterId);
             recipients.Add(new(member, owner, reward));
         }
-
-        if (!recipients.Any(r => r.Member.Peer.Session == sender.Session))
-            throw new LocalEntryLeaseException();
         foreach (var entry in recipients)
             if (entry.Reward is { Delivered: false } reward)
                 await DeliverDirectRewardAsync(entry.Member.Peer, entry.Member.Peer.Session == sender.Session ? sequence : (ushort)0,

@@ -15,6 +15,7 @@ internal static partial class LocalPartyDungeonStoreTests
     {
         yield return("110CN strict legion MySQL commits solo and party quotas with fatigue and restores PreBakal", StrictLegionCosts);
         yield return("110CN advanced party MySQL commits weekly use with all ticket and fatigue costs", AdvancedPartyCosts);
+        yield return("110CN advanced party clear MySQL rolls back both teammates, guards ownership and replays card and direct receipts", AdvancedPartyClear);
         yield return("110CN Unknown Forest MySQL rolls back whole party admission and cold reads shared usage", UnknownForestAdmission);
         yield return("110CN advanced direct MySQL freezes the original drop with its quota and carries pending deliveries across weeks", AdvancedDirectRewards);
         yield return("110CN solo advanced MySQL shares weekly quota and rolls back charges", () => SoloAdvancedCosts(false));
@@ -39,6 +40,80 @@ internal static partial class LocalPartyDungeonStoreTests
         yield return("Party dungeon MySQL preserves original uncertain commit exception after the database committed all members",UnknownCommit);
         yield return("Party dungeon MySQL refuses duplicate members grants wallet and unrelated profile changes",InvalidPlans);
         yield return("Party dungeon MySQL keeps fatigue Battle Pass progress in the same prepared group transaction",BattlePass);
+    }
+
+    private static async Task AdvancedPartyClear()
+    {
+        await using var fixture = await Fixture.Create([Guid.NewGuid(), Guid.NewGuid()]);
+        IClient110AdvancedDungeonStore store = fixture.Store;
+        var members = fixture.Members.Select(m => m.Account).OrderByDescending(a => a.Account, StringComparer.Ordinal).ToImmutableArray();
+        var last = members[^1];
+        var now = new DateTimeOffset(2026, 12, 27, 1, 0, 0, TimeSpan.Zero);
+        long week = WeeklyRules.CurrentWeek(now);
+        const uint forest = WeeklyRules.UnknownForestNormalDungeonId, card = WeeklyRules.WhiteCloudValleyDungeonId;
+        var forestRun = Guid.NewGuid();
+        var cardRun = Guid.NewGuid();
+        Client110AdvancedDungeonWeeklyState Reserve(LocalAccountSnapshot a, Client110AdvancedDungeonWeeklyState previous)
+            => WeeklyRules.ReserveDirectReward(previous, new(forestRun, a.Selected!.Id, forest, week,
+                (uint)now.ToUnixTimeSeconds(), 0, 0, [new(10348851, 1)]));
+        Client110AdvancedDungeonWeeklyState Record(LocalAccountSnapshot a, Client110AdvancedDungeonWeeklyState previous)
+            => WeeklyRules.RecordCardClear(previous, week, a.Selected!.Id, card, cardRun);
+
+        async Task Verify(byte boxes, byte cards)
+        {
+            IClient110AdvancedDungeonStore cold = fixture.Cold();
+            foreach (var member in members)
+            {
+                var actor = member.Selected!.Id;
+                var saved = await cold.ReadWeeklyAsync(member.Account, fixture.Token);
+                Check.Equal(boxes, WeeklyRules.ReadUsage(saved, week, actor, forest).RewardUsed);
+                Check.Equal((int)boxes, saved.DirectRewards.Length);
+                if (boxes > 0)
+                {
+                    var box = saved.DirectRewards.Single();
+                    Check.True(!box.Delivered && box.RunId == forestRun && box.CharacterId == actor
+                        && box.Items.Single() == new Client110DirectDrop(10348851, 1));
+                }
+                var usage = WeeklyRules.ReadUsage(saved, week, actor, card);
+                Check.Equal(cards, usage.RewardUsed);
+                Check.Equal(cards, usage.EntryUsed);
+                if (cards > 0) Check.Equal(cardRun, usage.CardClearRuns!.Single());
+            }
+        }
+
+        await Check.ThrowsAsync<InvalidDataException>(() => store.CommitPartyClearsAsync([], Reserve, fixture.Token));
+        await Check.ThrowsAsync<InvalidDataException>(() => store.CommitPartyClearsAsync([last, last], Reserve, fixture.Token));
+        foreach (var stale in new[]
+        {
+            last with { OwnerGuid = Guid.NewGuid() },
+            last with { Epoch = last.Epoch + 1 },
+            last with { AssetRevision = last.AssetRevision + 1 },
+            last with { Selected = last.Selected! with { Revision = last.Selected!.Revision + 1 } }
+        })
+            await Check.ThrowsAsync<LocalEntryLeaseException>(() => store.CommitPartyClearsAsync(
+                members.SetItem(1, stale), Reserve, fixture.Token));
+
+        string failLast = $"ON foundation_state FOR EACH ROW BEGIN IF NEW.`key`='client110-adv-weekly:v1:account:{last.Account}' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='party clear rollback'; END IF; END";
+        await fixture.Sql("CREATE TRIGGER fail_party_clear BEFORE INSERT " + failLast);
+        try { await Check.ThrowsAsync<LocalEntryPersistenceException>(() => store.CommitPartyClearsAsync(members, Reserve, fixture.Token)); }
+        finally { await fixture.Sql("DROP TRIGGER fail_party_clear"); }
+        await Verify(0, 0);
+        var results = await store.CommitPartyClearsAsync(members, Reserve, fixture.Token);
+        Check.True(results.Select(r => r.DirectRewards.Single().CharacterId).SequenceEqual(members.Select(a => a.Selected!.Id)));
+        await fixture.Sql("CREATE TRIGGER fail_party_clear BEFORE UPDATE " + failLast);
+        try
+        {
+            await store.CommitPartyClearsAsync(members, Reserve, fixture.Token); // Same run must not rewrite either row.
+            await Check.ThrowsAsync<LocalEntryPersistenceException>(() => store.CommitPartyClearsAsync(members, Record, fixture.Token));
+        }
+        finally { await fixture.Sql("DROP TRIGGER fail_party_clear"); }
+        await Verify(1, 0);
+
+        // An older server may have written only the first member before the reply was lost.
+        await store.MutateWeeklyAsync(members[0].Account, previous => Record(members[0], previous), fixture.Token);
+        await store.CommitPartyClearsAsync(members, Record, fixture.Token);
+        await ((IClient110AdvancedDungeonStore)fixture.Cold()).CommitPartyClearsAsync(members, Record, fixture.Token);
+        await Verify(1, 1);
     }
 
     private static async Task AdvancedDirectRewards()

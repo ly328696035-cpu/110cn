@@ -7664,7 +7664,11 @@ public static class Client110RuntimeFixesTests
                 return true;
             }, coreGuild);
             await Client110GuildHallModule.ProjectDungeonClearAsync(ctxMaster, extStore, null, 1, CancellationToken.None, fixedNow);
-            await Client110GuildHallModule.AwardChatDonationAsync(ctxMaster, extStore, 1001u, 1_000_000u, 2, CancellationToken.None, fixedNow);
+            extStore.Mutate(1001u, fixedNow, guild =>
+            {
+                Client110GuildRules.CreditChatDonation(guild, chMaster, fixedNow, 1000u);
+                return true;
+            }, coreGuild);
             Check.True(sentMaster.All(p => !(p.Class == 0 && p.Opcode == 1714)), "通关/捐献严禁误发 N1714 周贡献换算弹窗");
 
             // 预写入 25 条历史聊天，验证 N2081 硬截断 <= 20 条 × 1040B

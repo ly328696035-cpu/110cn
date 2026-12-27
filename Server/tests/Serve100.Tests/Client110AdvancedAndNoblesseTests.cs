@@ -138,8 +138,19 @@ public static partial class Client110AdvancedAndNoblesseTests
             NoblesseCodeAndTwilightSpecializedOptimizationRegression);
         yield return ("110CN Solidaris/DCOD/WCV 2P party broadcast, mid-run exit reset, Solidaris non-blocking dummy & warp reachability",
             () => AdvancedPartyFlow());
-        yield return ("110CN advanced clear counts each party member once across the weekly reset after a partial write",
-            () => AdvancedPartyFlow(PartyClearAcrossReset));
+        foreach (uint dungeon in new[]
+        {
+            Client110AdvancedClearCards.DcodDungeonId, Client110AdvancedClearCards.MeisterPhase2DungeonId,
+            Client110AdvancedClearCards.NoblesseSemiDungeonId, Client110AdvancedClearCards.WhiteCloudValleyDungeonId,
+            Client110AdvancedClearCards.SolidarisDungeonId, LocalDungeonCombatRules.GaeBolgF4DungeonId,
+            Client110AdvancedClearCards.UnknownForestNormalDungeonId, Client110AdvancedClearCards.UnknownForestEvilDungeonId
+        })
+        {
+            yield return ($"110CN advanced party clear {dungeon} last member refusal rolls back all rewards before reset",
+                () => AdvancedPartyFlow((world, lead, mate) => PartyClearAcrossReset(world, lead, mate, dungeon, "before")));
+            yield return ($"110CN advanced party clear {dungeon} lost commit reply preserves both rewards across reset",
+                () => AdvancedPartyFlow((world, lead, mate) => PartyClearAcrossReset(world, lead, mate, dungeon, "after")));
+        }
         yield return ("110CN Forest direct two members both retain boxes after interrupted N2419",
             () => AdvancedPartyFlow(ForestPartyNoticeLoss));
         yield return ("110CN Forest direct normal and evil clears survive a lost reward notice",

@@ -13,9 +13,13 @@ internal static class LocalGuildGrowthHostTcpTests
 {
     public static IEnumerable<(string,Func<Task>)> MySqlCases()
     {
+        yield return("110CN guild transaction rolls back chat gold, fund and receipt when the extension cannot be saved",()=>ChatDonation110(true));
+        yield return("110CN guild transaction commits the donation before a failed reply and never credits a replay or native donation",()=>ChatDonation110(false));
+        yield return("110CN guild transaction preserves the viewed cargo UID across donation, replay and member growth",CargoViewing110);
         yield return("Guild hall over TCP loads all eight facilities, charges one promotion and restores its timer on reopen",Guardian);
         yield return("Guild donation and member expansion real TCP chat commit exact gold and points once replay complete frames and preserve ordinary chat",Donation);}
     private sealed record Seed(LocalSocialParticipant Participant):SessionCommand;
+    private sealed record Viewed(LocalGuildCargoViewing Cargo):SessionCommand;
     private sealed record Catalog(LocalGuildGrowthDefinition Definition):ILocalGuildGrowthCatalog;
     private sealed class Templates:ILocalItemTemplates {public LocalItemTemplate? Get(uint id)=>null;}
     private sealed class Executor:ICommandExecutor
@@ -23,12 +27,150 @@ internal static class LocalGuildGrowthHostTcpTests
         public ICommandExecutor? Growth;
         public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
         {
+            if(command is Viewed seen)return ValueTask.FromResult(new CommandEffect("GuildGrowthView",new LocalSocialOutcome("Viewed",[seen.Cargo])));
             if(command is Seed seed)return ValueTask.FromResult(new CommandEffect("GuildGrowthTcpSeed",new LocalSocialOutcome("Seeded",
                 [seed.Participant.Account,seed.Participant.Assets!,new LocalChannelState(LocalChannelKind.Town,true)])));
             return Growth!.ExecuteAsync(command,context,token);
         }
     }
     private sealed record GuildCatalog(LocalGuildDefinition Definition):ILocalGuildCatalog;
+
+    private static async Task<Dictionary<ushort,IFrameHandler>> GrowthRoutes110(
+        LocalGuildGrowthMySqlTests.Fixture f, Executor executor, GameSession session, Client110GuildStateStore ext,
+        CancellationToken token)
+    {
+        var definition=LocalGuildGrowthCatalog.Parse(LocalGuildGrowthTests.GuildText,LocalGuildGrowthTests.GuardianReformText);
+        executor.Growth=new LocalGuildGrowthExecutor(f.Store,f.Store,new Catalog(definition),new FoundationExecutor());
+        await session.SubmitAsync(new Seed(f.Participant),token);
+        var builder=new RouteTableBuilder();
+        builder.AddUnique(RouteTableBuilder.GameKey(17),Client110SocialModule.CommandRoutes().Single(r=>r.Key.Opcode==17).Value,"Chat");
+        builder.ApplyAdapter(inner=>LocalGuildGrowthModule.Routes(inner,ext),"Growth");
+        Client110GuildRuntimeBridge.Apply(builder,ext,f.Store);
+        return builder.Build().Where(r=>r.Key.Opcode is 17 or 346 or 753).ToDictionary(r=>r.Key.Opcode,r=>r.Value);
+    }
+
+    private static async Task ChatDonation110(bool failSave)
+    {
+        using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var token=deadline.Token;
+        var executor=new Executor();
+        await using var session=new GameSession(16,executor);
+        await using var f=await LocalGuildGrowthMySqlTests.Fixture.Create(token,owner:session.Id);
+        var ext=new Client110GuildStateStore(persistence:f.Store);
+        var routes=await GrowthRoutes110(f,executor,session,ext,token);
+        var frames=new List<WirePacket>();
+        var context=LocalGuildGrowthHostTests.Context(session,frames) with{Client110Bridge=true,NativeRequestPosition=17,NativeRequestIsNew=true};
+        var packet=LocalGuildGrowthHostTests.Packet(17,17,LocalGuildGrowthHostTests.ChatBody(
+            failSave?"/公会捐献 １０００":"/公会捐献 1000",failSave?(byte)6:(byte)3));
+        var before=await f.Read();
+        var actor=f.Account.Selected!;
+        long gold=f.Assets.Gold;
+        void Sync()=>f.Participant=new(session.Snapshot.Get<LocalAccountSnapshot>()!,session.Snapshot.Get<LocalAssetsSnapshot>()!);
+        Client110GuildRecord Load()=>new Client110GuildStateStore(persistence:new MySqlStateStore(f.Lease))
+            .Read(before.Guild.Id,DateTimeOffset.UtcNow,row=>row);
+        if(failSave)
+        {
+            string facts=await f.Facts();
+            await f.Sql("""
+                CREATE TRIGGER guild_donation_fail BEFORE UPDATE ON foundation_state FOR EACH ROW BEGIN
+                    IF OLD.`key`='client110:guild:extension:v1' THEN
+                        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='synthetic guild donation failure';
+                    END IF;
+                END
+                """);
+            try
+            {
+                var failure=await routes[17].HandleAsync(packet,context,token);
+                Check.Equal("LocalGuildGrowthRejected",failure.Outcome);
+            }
+            finally{await f.Sql("DROP TRIGGER guild_donation_fail");}
+            Sync();
+            Check.Equal(facts,await f.Facts());
+            Check.Equal(gold,f.Assets.Gold);
+            Check.Equal(0,Load().MileageHistory.Count);
+            frames.Clear();
+            context=context with{NativeRequestPosition=18};
+            packet=LocalGuildGrowthHostTests.Packet(17,18,packet.Body);
+            Check.Equal("LocalGuildGrowthChanged",(await routes[17].HandleAsync(packet,context,token)).Outcome);
+            Check.True(frames.Select(p=>p.Opcode).SequenceEqual(new ushort[]{17,70,13,488}));
+        }
+        else
+        {
+            var interrupted=context with{SendAsync=(_,_)=>throw new IOException("synthetic lost reply")};
+            await Check.ThrowsAsync<IOException>(async()=>{await routes[17].HandleAsync(packet,interrupted,token);});
+        }
+        Sync();
+        Check.True(session.Snapshot.Get<LocalGuildCargoViewing>() is null);
+        Check.Equal(gold-1000,f.Assets.Gold);
+        Check.Equal(1000u,(await f.Read()).Progress.LegacyGoldFund);
+        Check.Equal(1L,await f.Count("SELECT COUNT(*) FROM local_guild_progress_receipts"));
+        var earned=Load();
+        Check.Equal(before.Progress.PublicFunds+10,earned.PublicFunds);
+        Check.Equal(before.Progress.Experience+100,earned.Experience);
+        Check.Equal(1000u,earned.LegacyGoldFund);
+        Check.Equal(100u,earned.Members[actor.Id].TotalContribution);
+        Check.Equal(1u,earned.Members[actor.Id].GuildCoin);
+        var history=earned.MileageHistory.Single();
+        Check.Equal((byte)2,history.ReasonType);
+        Check.Equal(actor.Name,history.CharacterName);
+        Check.Equal(10,history.DeltaFunds);
+        Check.Equal(100,history.DeltaExperience);
+        string committed=await f.Facts();
+        frames.Clear();
+        var replay=await routes[17].HandleAsync(packet,context with{NativeRequestIsNew=false},token);
+        Check.Equal("LocalGuildGrowthReplayed",replay.Outcome);
+        Check.True(session.Snapshot.Get<LocalGuildCargoViewing>() is null);
+        var expected=Client110GuildHallModule.BuildGuildInfo110(LocalGuildModule.InfoView((await f.Read()).Guild),
+            actor.Gameplay.Guild!.Grade,earned);
+        Check.Bytes(expected,frames.Single(p=>p.Opcode==70).Body);
+        Sync();
+        Check.Equal(committed,await f.Facts());
+        Check.Equal(1,Load().MileageHistory.Count);
+        var native=LocalGuildGrowthHostTests.Packet(346,19,new PacketWriter().I32(1000).Bytes());
+        Check.Equal("LocalGuildGrowthChanged",(await routes[346].HandleAsync(native,context with{NativeRequestPosition=19},token)).Outcome);
+        Sync();
+        Check.Equal(gold-2000,f.Assets.Gold);
+        Check.Equal(2000u,(await f.Read()).Progress.LegacyGoldFund);
+        var after=Load();
+        Check.Equal(1,after.MileageHistory.Count);
+        Check.Equal(earned.Experience,after.Experience);
+        Check.Equal(earned.PublicFunds,after.PublicFunds);
+        Check.Equal(1u,after.Members[actor.Id].GuildCoin);
+    }
+
+    private static async Task CargoViewing110()
+    {
+        using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var token=deadline.Token;
+        var executor=new Executor();
+        await using var session=new GameSession(16,executor);
+        await using var f=await LocalGuildGrowthMySqlTests.Fixture.Create(token,owner:session.Id);
+        var routes=await GrowthRoutes110(f,executor,session,new Client110GuildStateStore(persistence:f.Store),token);
+        var frames=new List<WirePacket>();
+        var context=LocalGuildGrowthHostTests.Context(session,frames) with{Client110Bridge=true,NativeRequestPosition=20,NativeRequestIsNew=true};
+        var current=(await f.Read()).Cargo;
+        var stale=current with{Revision=current.Revision-1,Items=[current.Items.Single() with{InstanceId=Guid.NewGuid()}]};
+        var seen=new LocalGuildCargoViewing(f.Account.OwnerGuid,f.Account.Epoch,f.Account.Selected!.Id,stale);
+        await session.SubmitAsync(new Viewed(seen),token);
+        var donation=LocalGuildGrowthHostTests.Packet(17,20,LocalGuildGrowthHostTests.ChatBody("/公会捐献 1000"));
+        foreach(bool fresh in new[]{true,false})
+        {
+            var result=await routes[17].HandleAsync(donation,context with{NativeRequestIsNew=fresh},token);
+            Check.Equal(fresh?"LocalGuildGrowthChanged":"LocalGuildGrowthReplayed",result.Outcome);
+            Check.False(frames.Any(p=>p.Opcode==237));
+            Check.Equal(seen,session.Snapshot.Get<LocalGuildCargoViewing>());
+        }
+        var members=LocalGuildGrowthHostTests.Packet(753,21,new PacketWriter().U32(16).Bytes());
+        Check.Equal("LocalGuildGrowthChanged",(await routes[753].HandleAsync(members,context with{NativeRequestPosition=21},token)).Outcome);
+        Check.False(frames.Any(p=>p.Opcode==237));
+        Check.Equal(seen,session.Snapshot.Get<LocalGuildCargoViewing>());
+        var expansion=LocalGuildGrowthHostTests.Packet(753,22,new PacketWriter().U32(11).Bytes());
+        Check.Equal("LocalGuildGrowthChanged",(await routes[753].HandleAsync(expansion,context with{NativeRequestPosition=22},token)).Outcome);
+        Check.Equal(1,frames.Count(p=>p.Opcode==237));
+        var refreshed=session.Snapshot.Get<LocalGuildCargoViewing>()!.Cargo;
+        Check.Equal((ushort)24,refreshed.Capacity);
+        Check.True(LocalItemRules.Same(current.Items.Single(),refreshed.Items.Single()));
+    }
 
     private static async Task Guardian()
     {

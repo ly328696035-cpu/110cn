@@ -16,43 +16,71 @@ internal sealed partial class MySqlStateStore : IClient110AdvancedDungeonStore
     private static string ElvenmereKey(string account) => Client110ElvenmerePrefix + account;
 
     // All callers hold the account and character locks in the admission transaction.
-    private static async Task EnterAdvancedWeekAsync(MySqlWriteTransaction write, string account,
+    private static Task EnterAdvancedWeekAsync(MySqlWriteTransaction write, string account,
         long week, ushort characterId, uint dungeonId, CancellationToken token)
+        => MutateAdvancedWeekAsync(write, account, previous =>
+            Client110AdvancedAdmission.Enter(previous, week, characterId, dungeonId), token);
+
+    private static async Task<Client110AdvancedDungeonWeeklyState> MutateAdvancedWeekAsync(
+        MySqlWriteTransaction write, string account,
+        Func<Client110AdvancedDungeonWeeklyState, Client110AdvancedDungeonWeeklyState> mutate, CancellationToken token)
     {
         string key = AdvWeeklyKey(account);
         var previous = await ReadReturnValueAsync<Client110AdvancedDungeonWeeklyState>(
             write.Connection, write.Transaction, key, token) ?? Client110AdvancedDungeonWeeklyState.Empty;
-        var next = Client110AdvancedAdmission.Enter(previous, week, characterId, dungeonId);
-        await SaveReturnValueAsync(write, key, next, token);
+        var next = mutate(previous);
+        if (!ReferenceEquals(next, previous))
+            await SaveReturnValueAsync(write, key, next, token);
+        return next;
     }
 
-    async Task IClient110AdvancedDungeonStore.EnterUnknownForestAsync(Client110ForestAdmission admission, CancellationToken token)
+    Task IClient110AdvancedDungeonStore.EnterUnknownForestAsync(Client110ForestAdmission admission, CancellationToken token)
     {
         admission.Validate();
+        return MutatePartyWeeksAsync(admission.Members, (member, previous) => Client110AdvancedAdmission.Enter(
+            previous, admission.Week, member.Selected!.Id, admission.DungeonId), admission.IsCurrent, token);
+    }
+
+    Task<ImmutableArray<Client110AdvancedDungeonWeeklyState>> IClient110AdvancedDungeonStore.CommitPartyClearsAsync(
+        ImmutableArray<LocalAccountSnapshot> members,
+        Func<LocalAccountSnapshot, Client110AdvancedDungeonWeeklyState, Client110AdvancedDungeonWeeklyState> apply,
+        CancellationToken token)
+    {
+        Client110AdvancedDungeonWeeklyRules.ValidateParty(members);
+        return MutatePartyWeeksAsync(members, apply, null, token);
+    }
+
+    private async Task<ImmutableArray<Client110AdvancedDungeonWeeklyState>> MutatePartyWeeksAsync(
+        ImmutableArray<LocalAccountSnapshot> members,
+        Func<LocalAccountSnapshot, Client110AdvancedDungeonWeeklyState, Client110AdvancedDungeonWeeklyState> apply,
+        Func<bool>? isCurrent, CancellationToken token)
+    {
         MySqlWriteTransaction? write = null;
+        bool committing = false;
         try
         {
             write = await _lease.BeginWriteAsync(token, IsolationLevel.RepeatableRead);
-            foreach (var member in admission.Members.OrderBy(a => a.Account, StringComparer.Ordinal))
+            foreach (var member in members.OrderBy(a => a.Account, StringComparer.Ordinal))
                 await LockLocalAccountAsync(write, member.Account, token);
-            foreach (var member in admission.Members)
-            {
+            foreach (var member in members)
                 if (!await IsLocalEntryCurrentAsync(write.Connection, write.Transaction, member, token))
                     throw new LocalEntryLeaseException();
-                await EnterAdvancedWeekAsync(write, member.Account, admission.Week,
-                    member.Selected!.Id, admission.DungeonId, token);
-            }
+
+            var states = ImmutableArray.CreateBuilder<Client110AdvancedDungeonWeeklyState>(members.Length);
+            foreach (var member in members)
+                states.Add(await MutateAdvancedWeekAsync(write, member.Account, previous => apply(member, previous), token));
             token.ThrowIfCancellationRequested();
-            if (!admission.IsCurrent()) throw new LocalEntryLeaseException();
-            write.Commit();
+            if (isCurrent?.Invoke() == false) throw new LocalEntryLeaseException();
+            write.Commit(() => committing = true);
             write.Dispose();
             write = null;
+            return states.MoveToImmutable();
         }
         catch (Exception error)
         {
             DisposeFailedLocalWrite(write, error);
-            if (error is MySqlException)
-                throw new LocalEntryPersistenceException("UnknownForestEntry", error);
+            if (!committing && error is MySqlException)
+                throw new LocalEntryPersistenceException(isCurrent is null ? "AdvancedPartyClear" : "UnknownForestEntry", error);
             throw;
         }
     }
@@ -124,12 +152,7 @@ internal sealed partial class MySqlStateStore : IClient110AdvancedDungeonStore
         {
             write = await _lease.BeginWriteAsync(token, IsolationLevel.RepeatableRead);
             await LockLocalAccountAsync(write, account, token);
-            var previous = await ReadReturnValueAsync<Client110AdvancedDungeonWeeklyState>(
-                write.Connection, write.Transaction, AdvWeeklyKey(account), token)
-                ?? Client110AdvancedDungeonWeeklyState.Empty;
-            var next = mutate(previous);
-            if (!ReferenceEquals(next, previous))
-                await SaveReturnValueAsync(write, AdvWeeklyKey(account), next, token);
+            var next = await MutateAdvancedWeekAsync(write, account, mutate, token);
             write.Commit();
             write.Dispose();
             write = null;

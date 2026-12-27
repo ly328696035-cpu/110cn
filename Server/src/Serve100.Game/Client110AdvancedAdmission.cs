@@ -7,12 +7,9 @@ public sealed record Client110ForestAdmission(uint DungeonId, long Week,
     public void Validate()
     {
         if (DungeonId is not (Client110AdvancedDungeonWeeklyRules.UnknownForestNormalDungeonId
-                or Client110AdvancedDungeonWeeklyRules.UnknownForestEvilDungeonId)
-            || Members.IsDefaultOrEmpty || Members.Length > 6
-            || Members.Any(a => a.Selected is not { Id: > 0 } || a.OwnerGuid == Guid.Empty)
-            || Members.DistinctBy(a => a.Account, StringComparer.Ordinal).Count() != Members.Length
-            || Members.DistinctBy(a => a.Selected!.Id).Count() != Members.Length)
+                or Client110AdvancedDungeonWeeklyRules.UnknownForestEvilDungeonId))
             throw new InvalidDataException("Invalid Unknown Forest admission");
+        Client110AdvancedDungeonWeeklyRules.ValidateParty(Members);
     }
 }
 

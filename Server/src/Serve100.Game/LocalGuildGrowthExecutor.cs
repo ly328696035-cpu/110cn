@@ -9,6 +9,9 @@ public sealed record LocalGuildGrowthCommand(ushort Opcode,uint Argument=0,ushor
     public ushort? ExpectedMemberCapacity {get;init;}
     [System.Text.Json.Serialization.JsonIgnore]
     public DateTimeOffset? HallTime {get;init;}
+    // The complete wire input already identifies the origin in permanent receipts.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public ushort? Client110SourceOpcode {get;init;}
 }
 public sealed record LocalGuildGrowthSnapshot(LocalGuildSnapshot Guild,LocalGuildProgressState Progress,LocalGuildCargoSnapshot Cargo);
 public interface ILocalGuildGrowthStore:ILocalGuildStore
@@ -31,12 +34,14 @@ public sealed record LocalGuildGrowthOutcome(LocalGuildGrowthStatus Result,Local
     bool Apply=false,string? Reason=null):IModuleOutcome
 {
     public bool CargoChanged {get;init;}
+    public bool Client110Bridge {get;init;}
+    public bool ShowCargo=>CargoChanged&&Account.Selected?.Gameplay.Guild?.Grade is >=1 and <=4;
     public bool PersonalChanged {get;init;}
     public LocalGuildHallView? Hall {get;init;}
     public LocalGuildGuardianRequirements? GuardianRequirements {get;init;}
     public string Status=>Result.ToString();
     public ImmutableArray<IModuleState> StateChanges=>Apply&&Assets is not null&&Cargo is not null&&Account.Selected is {} character
-        ?character.Gameplay.Guild?.Grade is >=1 and <=4
+        ?(Client110Bridge?ShowCargo:character.Gameplay.Guild?.Grade is >=1 and <=4)
             ?[Account,Assets,new LocalGuildCargoViewing(Account.OwnerGuid,Account.Epoch,character.Id,Cargo)]
             :[Account,Assets]:[];
 }
@@ -132,7 +137,7 @@ public sealed class LocalGuildGrowthExecutor(ILocalGuildGrowthStore store,ILocal
                 var success=new CommandEffect("LocalGuildGrowth",new LocalGuildGrowthOutcome(write.ResultKind,write.ProposedAccount,
                     write.ProposedAssets,write.Guild,write.Progress,write.Cargo,write.ResultValue,true)
                 {Hall=request.HallTime is {} hallTime?LocalGuildGrowthRules.Hall(write.Progress,catalog.Definition,hallTime):null,
-                    PersonalChanged=request.Opcode is 265 or 346,
+                    PersonalChanged=request.Opcode is 265 or 346,Client110Bridge=request.Client110SourceOpcode.HasValue,
                     CargoChanged=request.Opcode==265||request.Opcode==753&&catalog.Definition.Contents.TryGetValue(request.Argument,out var content)&&content.Type==4});
                 return new("LocalGuildGrowth",Prepared:new LocalDungeonPreparedEffect(write,success,
                     Result(LocalGuildGrowthStatus.PersistenceFailure,"Commit rolled back")));

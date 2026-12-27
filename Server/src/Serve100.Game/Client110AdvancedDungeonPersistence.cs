@@ -86,6 +86,16 @@ public static class Client110AdvancedDungeonWeeklyRules
 
     public static long CurrentWeek(DateTimeOffset now) => LocalOculusEntryRules.Periods(now).Week;
 
+    public static void ValidateParty(ImmutableArray<LocalAccountSnapshot> members)
+    {
+        if (members.IsDefaultOrEmpty || members.Length > 6
+            || members.Any(a => a.Selected is not { Id: > 0 } || !LocalEntryRules.Owns(a, a.OwnerGuid))
+            || members.DistinctBy(a => a.Account, StringComparer.Ordinal).Count() != members.Length
+            || members.DistinctBy(a => a.OwnerGuid).Count() != members.Length
+            || members.DistinctBy(a => a.Selected!.Id).Count() != members.Length)
+            throw new InvalidDataException("Invalid advanced dungeon party");
+    }
+
     public static uint ResolveBucket(uint dungeonId) => dungeonId switch
     {
         MeisterPhase1DungeonId or MeisterPhase2DungeonId => MeisterPhase1DungeonId,
@@ -428,6 +438,12 @@ public interface IClient110AdvancedDungeonStore
 {
     Task EnterUnknownForestAsync(Client110ForestAdmission admission, CancellationToken token);
 
+    // Commit the participating characters' clear receipts together, returning states in roster order.
+    Task<ImmutableArray<Client110AdvancedDungeonWeeklyState>> CommitPartyClearsAsync(
+        ImmutableArray<LocalAccountSnapshot> members,
+        Func<LocalAccountSnapshot, Client110AdvancedDungeonWeeklyState, Client110AdvancedDungeonWeeklyState> apply,
+        CancellationToken token);
+
     Task<Client110AdvancedDungeonWeeklyState> ReadWeeklyAsync(string account, CancellationToken token);
 
     Task<Client110AdvancedDungeonWeeklyState> MutateWeeklyAsync(
@@ -466,7 +482,7 @@ public interface IClient110AdvancedDungeonStore
 /// </summary>
 public sealed partial class InMemoryClient110AdvancedDungeonStore : IClient110AdvancedDungeonStore
 {
-    private readonly ConcurrentDictionary<string, Client110AdvancedDungeonWeeklyState> _weekly = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Client110AdvancedDungeonWeeklyState> _weekly = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, Client110NoblessePersistedState> _noblesse = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, Client110ElvenmerePersistedState> _elvenmere = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<(string Account, ushort CharacterId), LocalAssetsSnapshot> _characterAssets = new();
@@ -487,21 +503,43 @@ public sealed partial class InMemoryClient110AdvancedDungeonStore : IClient110Ad
     }
 
     public Task<Client110AdvancedDungeonWeeklyState> ReadWeeklyAsync(string account, CancellationToken token)
-        => Task.FromResult(_weekly.TryGetValue(account, out var state) ? state : Client110AdvancedDungeonWeeklyState.Empty);
+    {
+        lock (_gate)
+            return Task.FromResult(_weekly.GetValueOrDefault(account, Client110AdvancedDungeonWeeklyState.Empty));
+    }
 
     public Task EnterUnknownForestAsync(Client110ForestAdmission admission, CancellationToken token)
     {
         admission.Validate();
+        return MutatePartyWeeksAsync(admission.Members, (member, previous) => Client110AdvancedAdmission.Enter(
+            previous, admission.Week, member.Selected!.Id, admission.DungeonId), admission.IsCurrent, token);
+    }
+
+    public Task<ImmutableArray<Client110AdvancedDungeonWeeklyState>> CommitPartyClearsAsync(
+        ImmutableArray<LocalAccountSnapshot> members,
+        Func<LocalAccountSnapshot, Client110AdvancedDungeonWeeklyState, Client110AdvancedDungeonWeeklyState> apply,
+        CancellationToken token)
+    {
+        Client110AdvancedDungeonWeeklyRules.ValidateParty(members);
+        return MutatePartyWeeksAsync(members, apply, null, token);
+    }
+
+    private Task<ImmutableArray<Client110AdvancedDungeonWeeklyState>> MutatePartyWeeksAsync(
+        ImmutableArray<LocalAccountSnapshot> members,
+        Func<LocalAccountSnapshot, Client110AdvancedDungeonWeeklyState, Client110AdvancedDungeonWeeklyState> apply,
+        Func<bool>? isCurrent, CancellationToken token)
+    {
         lock (_gate)
         {
-            var changes = admission.Members.Select(a => (a.Account, Next: Client110AdvancedAdmission.Enter(
-                _weekly.GetValueOrDefault(a.Account, Client110AdvancedDungeonWeeklyState.Empty),
-                admission.Week, a.Selected!.Id, admission.DungeonId))).ToArray();
             token.ThrowIfCancellationRequested();
-            if (!admission.IsCurrent()) throw new LocalEntryLeaseException();
-            foreach (var change in changes) _weekly[change.Account] = change.Next;
+            var states = members.Select(a => apply(a, _weekly.GetValueOrDefault(a.Account,
+                Client110AdvancedDungeonWeeklyState.Empty))).ToImmutableArray();
+            token.ThrowIfCancellationRequested();
+            if (isCurrent?.Invoke() == false) throw new LocalEntryLeaseException();
+            for (int i = 0; i < members.Length; i++)
+                _weekly[members[i].Account] = states[i];
+            return Task.FromResult(states);
         }
-        return Task.CompletedTask;
     }
 
     public Task<Client110AdvancedDungeonWeeklyState> MutateWeeklyAsync(
