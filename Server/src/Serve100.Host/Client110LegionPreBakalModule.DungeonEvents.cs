@@ -19,6 +19,22 @@ public static partial class Client110LegionPreBakalModule
 
     private sealed partial class PassThroughSyncWrapper(IFrameHandler inner, RuntimeState runtime) : IFrameHandler
     {
+        // Only a confirmed entry starts a fresh automatic run. A retreat keeps the board and token.
+        private bool EnteredPreBakal(LocalDungeonState? before, LocalDungeonState? after) =>
+            after is { Phase: LocalDungeonPhase.Loading or LocalDungeonPhase.Ready, Definition: { } dungeon }
+            && dungeon.Id == runtime.Catalog.PreBakal.DungeonId && after.RunId != Guid.Empty
+            && after.RunId != before?.RunId;
+
+        private ImmutableArray<(byte X, byte Y)> EnterPreBakalBoard(CharacterContentState state)
+        {
+            lock (state.SyncRoot)
+            {
+                if (!runtime.StrictGates && state.PreBakalState != PreBakalStateInProgress)
+                    state.BeginPreBakalRunLocked(runtime, Guid.NewGuid());
+                return state.GetPreBakalClearedRoomsSnapshot();
+            }
+        }
+
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)
         {
             int channelBefore = ResolveActiveChannelType(context);
@@ -173,27 +189,12 @@ public static partial class Client110LegionPreBakalModule
                             }
                         };
                         var enterResult = await inner.HandleAsync(packet, captureCtx, token);
-                        bool enteredNow = IsInManagedDungeon(context, runtime.Catalog, out uint enteredId)
-                            && enteredId == runtime.Catalog.PreBakal.DungeonId;
-
+                        var leaderRun = context.Session.Snapshot.Get<LocalDungeonState>();
+                        bool enteredNow = EnteredPreBakal(initialRun, leaderRun);
                         ImmutableArray<(byte X, byte Y)> inheritedCleared = [];
                         if (enteredNow)
                         {
-                            var authState = preScope.AuthoritativeState;
-                            lock (authState.SyncRoot)
-                            {
-                                if (!runtime.StrictGates && authState.PreBakalState != PreBakalStateInProgress)
-                                {
-                                    authState.ResetPreBakalBoard(runtime.Catalog.PreBakal, runtime.StrictGates);
-                                    authState.PreBakalState = PreBakalStateInProgress;
-                                    authState.PreBakalSubState = 1;
-                                    authState.PreBakalStartedAtUtc = runtime.Clock();
-                                    authState.PreBakalRunCounter++;
-                                }
-                                if (authState.ActivePartyRunToken == Guid.Empty)
-                                    authState.ActivePartyRunToken = Guid.NewGuid();
-                                inheritedCleared = authState.GetPreBakalClearedRoomsSnapshot();
-                            }
+                            inheritedCleared = EnterPreBakalBoard(preScope.AuthoritativeState);
 
                             var ctxLeader110 = Client110DungeonModule.WithBridgeFlag(context);
                             foreach (var member in preScope.OnlineMembers)
@@ -246,10 +247,8 @@ public static partial class Client110LegionPreBakalModule
                                     LocalDungeonPackets.State(member.Character.Id),
                                     token);
                             }
-                            var leaderRun = context.Session.Snapshot.Get<LocalDungeonState>();
-                            LocalDungeonPlanningIdentity? sharedIdentity = leaderRun is { Phase: LocalDungeonPhase.Loading or LocalDungeonPhase.Ready }
-                                ? new LocalDungeonPlanningIdentity(leaderRun.RunId, leaderRun.Seed, leaderRun.ActorFirst, leaderRun.StartedAtTimestamp)
-                                : null;
+                            var sharedIdentity = new LocalDungeonPlanningIdentity(
+                                leaderRun!.RunId, leaderRun.Seed, leaderRun.ActorFirst, leaderRun.StartedAtTimestamp);
                             foreach (var member in preScope.OnlineMembers)
                             {
                                 if (member.Context.Session == context.Session)
@@ -390,6 +389,19 @@ public static partial class Client110LegionPreBakalModule
                 }
 
                 var activeScope = ResolvePartyScope(runtime, context, activeAccount, activeCharacter);
+                // C42 and an executed C72 can bypass the ordinary results screen. Finish the
+                // same clear before the return command removes its run and party context.
+                if (initialRun is { DungeonCleared: true }
+                    && (packet.Opcode == 42 || packet.Opcode == 72 && packet.Body.Length >= 2 && packet.Body[0] == 1))
+                {
+                    var auth = activeScope.AuthoritativeState;
+                    FrozenRewardBatch? pending;
+                    lock (auth.SyncRoot)
+                        pending = auth.UnconfirmedRewards;
+                    if (pending is not null && pending.RunId == initialRun.RunId)
+                        await HandleManagedDungeonClearedAsync(context, packet.Sequence, dungeonBefore, initialRun, activeScope, pending.Key, token);
+                }
+
                 // 对齐巴卡尔攻坚战：多人军团本/开战战斗中（未通关）严禁非队长私自 C42 或未结算 C72 [1,2,0] 撤退，防止撕裂队伍
                 if (!clearedBefore && activeScope.IsMultiMemberParty && !activeScope.IsSenderLeader)
                 {
@@ -697,6 +709,20 @@ public static partial class Client110LegionPreBakalModule
             bool isDuelChannel = context.Session.Snapshot.Get<LocalChannelState>()?.Kind
                 is LocalChannelKind.FreeDuel or LocalChannelKind.RankedDuel;
 
+            // A reselected character no longer has a live dungeon to finish. Restore only the
+            // original issue, before weekly counts are read or the common mailbox is flushed.
+            if ((isPreBakalCountSyncOpcode || packet.Opcode == 35) && !inManagedAfter
+                && runtime.PendingMail is { } mail && Client110PendingMail.Ready(context.Session.Snapshot, context.Session.Id)
+                && TryGetCharacter(context, out var returning, out var recipient))
+            {
+                var own = runtime.GetOrCreateState(returning.Account, recipient.Id);
+                FrozenRewardBatch? pending;
+                lock (own.SyncRoot)
+                    pending = own.UnconfirmedRewards;
+                if (pending is not null)
+                    await pending.SaveAsync(mail, null, token);
+            }
+
             if (!relevantChannel && !inManagedBefore && !inManagedAfter && !requestedManaged)
             {
                 if (isPreBakalCountSyncOpcode && !isDuelChannel
@@ -822,33 +848,13 @@ public static partial class Client110LegionPreBakalModule
             // 2. 选图/进图（C15/C16）：单人开战进 100003219 时确保状态就绪、同步 N2290+N2291，并继承撤退前已击杀三龙与已清迷宫房间
             if (packet.Opcode is 15 or 16)
             {
-                uint targetId = dungeonAfter != 0 ? dungeonAfter : requestedDungeon ?? 0;
-                if (targetId == runtime.Catalog.PreBakal.DungeonId)
+                if (packet.Opcode == 16 && EnteredPreBakal(initialRun, context.Session.Snapshot.Get<LocalDungeonState>()))
                 {
-                    bool autoStarted = false;
-                    ImmutableArray<(byte X, byte Y)> inheritedCleared = [];
-                    lock (state.SyncRoot)
-                    {
-                        if (!runtime.StrictGates && state.PreBakalState != PreBakalStateInProgress)
-                        {
-                            state.ResetPreBakalBoard(runtime.Catalog.PreBakal, runtime.StrictGates);
-                            state.PreBakalState = PreBakalStateInProgress;
-                            state.PreBakalSubState = 1;
-                            state.PreBakalStartedAtUtc = runtime.Clock();
-                            state.PreBakalRunCounter++;
-                            state.ActivePartyRunToken = Guid.NewGuid();
-                            autoStarted = true;
-                        }
-                        if (packet.Opcode == 16 && dungeonAfter == runtime.Catalog.PreBakal.DungeonId && state.PreBakalState == PreBakalStateInProgress)
-                            inheritedCleared = state.GetPreBakalClearedRoomsSnapshot();
-                    }
-
+                    var inheritedCleared = EnterPreBakalBoard(state);
                     if (!inheritedCleared.IsDefaultOrEmpty)
                         await SyncPreBakalClearedRoomsToPartyRunsAsync(scope, inheritedCleared, markDungeonCleared: false, runtime.Catalog.PreBakal.DungeonId,
-                            context.Session.Snapshot.Get<LocalDungeonState>()?.RunId ?? Guid.Empty, token);
-
-                    if (autoStarted || (packet.Opcode == 16 && dungeonAfter == runtime.Catalog.PreBakal.DungeonId))
-                        await BroadcastPreBakalPanelsAsync(scope, context, packet.Sequence, runtime, token);
+                            context.Session.Snapshot.Get<LocalDungeonState>()!.RunId, token);
+                    await BroadcastPreBakalPanelsAsync(scope, context, packet.Sequence, runtime, token);
                 }
                 return result;
             }

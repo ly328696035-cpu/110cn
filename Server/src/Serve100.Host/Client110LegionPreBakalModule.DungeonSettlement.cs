@@ -118,7 +118,7 @@ public static partial class Client110LegionPreBakalModule
             // 跨周已重置作战卡和阶段。只确认原局首次冻结的清单，不用新周的作战规则重抽或记次。
             if (replay is not null && runtime.PendingMail is { } store)
             {
-                await store.AppendPendingMailAsync(replay.Rows, token);
+                await replay.SaveAsync(store, state, token);
                 lock (state.SyncRoot)
                 {
                     if (ReferenceEquals(state.UnconfirmedRewards, replay))

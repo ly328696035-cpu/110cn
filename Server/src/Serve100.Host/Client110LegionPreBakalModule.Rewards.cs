@@ -58,7 +58,35 @@ public static partial class Client110LegionPreBakalModule
         }
     }
 
-    private sealed record FrozenRewardBatch(Guid Key, Guid RunId, long Week, ImmutableArray<Client110PendingMail> Rows);
+    private sealed record FrozenRewardBatch(Guid Key, Guid RunId, long Week, ImmutableArray<Client110PendingMail> Rows,
+        ImmutableArray<CharacterContentState> Recipients)
+    {
+        // A failed dispatch can close the connection and retire the roster. Keep the same
+        // immutable rows reachable by each recipient until MySQL confirms the whole batch.
+        public async ValueTask SaveAsync(IClient110PendingMailStore store, CharacterContentState? active, CancellationToken token)
+        {
+            try
+            {
+                await store.AppendPendingMailAsync(Rows, token);
+            }
+            catch
+            {
+                foreach (var own in Recipients)
+                    lock (own.SyncRoot)
+                        own.UnconfirmedRewards ??= this;
+                throw;
+            }
+
+            foreach (var own in Recipients)
+            {
+                if (ReferenceEquals(own, active)) continue; // Released with the active run's progression.
+                lock (own.SyncRoot)
+                    if (ReferenceEquals(own.UnconfirmedRewards, this))
+                        own.UnconfirmedRewards = null;
+            }
+        }
+    }
+
 
     private sealed record PlannedReward(LegionPartyMemberContext Member, Client110LegionRewardGrant Grant,
         ushort[]? PhaseUsage = null, int Phase = 0);
@@ -67,7 +95,7 @@ public static partial class Client110LegionPreBakalModule
         List<PlannedReward> rewards, RuntimeState runtime, CharacterContentState state,
         Guid key, Guid runId, long week, DateTimeOffset settledAt, CancellationToken token)
     {
-        if (runtime.PendingMail is not { } store || rewards.Count == 0)
+        if (runtime.PendingMail is not { } store)
             return;
 
         FrozenRewardBatch? cached;
@@ -76,6 +104,7 @@ public static partial class Client110LegionPreBakalModule
 
         if (cached is null || cached.Key != key || cached.RunId != runId)
         {
+            if (rewards.Count == 0) return;
             var templates = runtime.ItemTemplates ?? throw new InvalidOperationException("Missing legion reward templates");
             var rows = ImmutableArray.CreateBuilder<Client110PendingMail>(rewards.Count);
             foreach (var reward in rewards)
@@ -89,11 +118,12 @@ public static partial class Client110LegionPreBakalModule
             lock (state.SyncRoot)
             {
                 if (state.UnconfirmedRewards is not { } prior || prior.Key != key || prior.RunId != runId)
-                    state.UnconfirmedRewards = new(key, runId, week, rows.MoveToImmutable());
+                    state.UnconfirmedRewards = new(key, runId, week, rows.MoveToImmutable(),
+                        rewards.Select(reward => reward.Member.OwnState).ToImmutableArray());
                 cached = state.UnconfirmedRewards;
             }
         }
-        await store.AppendPendingMailAsync(cached.Rows, token);
+        await cached.SaveAsync(store, state, token);
     }
 
     // Only publish usage and the optional in-memory adapter after the whole party has committed.

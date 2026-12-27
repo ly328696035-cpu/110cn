@@ -525,6 +525,17 @@ public static partial class Client110LegionPreBakalModule
             PreBakalSoloCountdownOwner = null;
         }
 
+        public void BeginPreBakalRunLocked(RuntimeState runtime, Guid runToken, uint countdownSeconds = 0)
+        {
+            ResetPreBakalBoard(runtime.Catalog.PreBakal, runtime.StrictGates);
+            PreBakalState = countdownSeconds > 0 ? PreBakalStateStarting : PreBakalStateInProgress;
+            PreBakalSubState = 1;
+            PreBakalCountdownSeconds = countdownSeconds;
+            PreBakalStartedAtUtc = countdownSeconds > 0 ? null : runtime.Clock();
+            PreBakalRunCounter++;
+            ActivePartyRunToken = runToken;
+        }
+
         public void ResetPreBakalBoard(Client110PreBakalCatalog cfg, bool strictGates = false)
         {
             ManagedEntryAttempt = Guid.Empty;

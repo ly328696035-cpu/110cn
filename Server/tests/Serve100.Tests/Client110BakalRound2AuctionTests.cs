@@ -8,6 +8,26 @@ using Coord = Serve100.Host.Client110BakalRaidModule.Client110BakalRaidCoordinat
 
 namespace Serve100.Tests;
 
+internal static class Client110BakalAuctionFixture
+{
+    // Stop after the two production settlement stages, before host broadcasts and mail delivery.
+    public static async Task<List<(ushort Opcode, byte[] Body)>> SettleClearAsync(
+        Coord coordinator, Coord.BakalRaidInstance raid, RouteContext anchor, bool waitForMovie)
+    {
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        var notices = new List<(ushort Opcode, byte[] Body)>();
+        var plan = typeof(Coord).GetMethod("PlanRaidClearLocked", flags)
+            ?? throw new MissingMethodException(nameof(Coord), "PlanRaidClearLocked");
+        var issue = typeof(Coord).GetMethod("IssueRaidClearAsync", flags)
+            ?? throw new MissingMethodException(nameof(Coord), "IssueRaidClearAsync");
+        lock (typeof(Coord).GetField("_gate", flags)!.GetValue(coordinator)!)
+            plan.Invoke(coordinator, [raid, notices, waitForMovie]);
+        Check.True(await (ValueTask<bool>)issue.Invoke(coordinator, [raid.WireRaidId, anchor])!);
+        Check.Equal(Client110BakalRaidModule.RaidStateCleared, raid.StateRaw);
+        return notices;
+    }
+}
+
 public static partial class Client110BakalRound2AuctionTests
 {
     public static IEnumerable<(string, Func<Task>)> Cases()
@@ -71,6 +91,8 @@ public static partial class Client110BakalRound2AuctionTests
         yield return ("110CN B15 raid rejected nonzero bid ACK queue never retries without its guard", RejectedBidAck);
         yield return ("110CN B15 raid new selection may bid when the current member still matches", CurrentBidder);
         yield return ("Bakal auction rejects bids at the exact deadline before the timer steps", BidAtDeadline);
+        yield return ("Bakal auction stale native bid cannot buy out the next lot", () => StaleNativeBid(buyout: true));
+        yield return ("Bakal auction stale native bid cannot raise the next lot", () => StaleNativeBid(buyout: false));
         yield return ("Bakal sold final lot sends the native auction end phase and clears raid presentation", () => FinalLotEndsPresentation(sold: true));
         yield return ("Bakal unsold final lot sends the native auction end phase and clears raid presentation", () => FinalLotEndsPresentation(sold: false));
         yield return ("Bakal buyout freezes the winner and lot before sending ACK", BuyoutFreezesWinner);
@@ -230,7 +252,7 @@ public static partial class Client110BakalRound2AuctionTests
     private static async Task FinalLotEndsPresentation(bool sold)
     {
         await using var fixture = await Fixture.CreateAsync();
-        var auction = fixture.Clear();
+        var auction = await fixture.ClearAsync();
         auction.UsesEndingPresentation = true;
         auction.CurrentLotIndex = auction.Lots.Count - 1;
 
@@ -289,7 +311,7 @@ public static partial class Client110BakalRound2AuctionTests
     private static async Task StaleBidder()
     {
         await using var fixture = await Fixture.CreateAsync();
-        var auction = fixture.Clear();
+        var auction = await fixture.ClearAsync();
         var lot = auction.CurrentLot!;
         var session = fixture.Anchor.Context.Session;
         var account = session.Snapshot.Get<LocalAccountSnapshot>()!;
@@ -304,7 +326,7 @@ public static partial class Client110BakalRound2AuctionTests
     private static async Task CurrentBidder()
     {
         await using var fixture = await Fixture.CreateAsync();
-        var lot = fixture.Clear().CurrentLot!;
+        var lot = (await fixture.ClearAsync()).CurrentLot!;
         await Reselect(fixture.Anchor);
         Check.Equal("Client110BakalBidAccepted", (await fixture.Bid(fixture.Anchor, 0, lot.StartPrice)).Outcome);
         Check.Equal((ushort)1001, lot.HighestBidderUid);
@@ -313,7 +335,7 @@ public static partial class Client110BakalRound2AuctionTests
     private static async Task BidAudienceChanged(bool reselect)
     {
         await using var fixture = await Fixture.CreateAsync();
-        var lot = fixture.Clear().CurrentLot!;
+        var lot = (await fixture.ClearAsync()).CurrentLot!;
         int sent = 0;
         bool changed = false;
         fixture.Anchor.OnSend = async frame =>
@@ -341,7 +363,7 @@ public static partial class Client110BakalRound2AuctionTests
     private static async Task DeferredBid(bool reselect)
     {
         await using var fixture = await Fixture.CreateAsync();
-        var lot = fixture.Clear().CurrentLot!;
+        var lot = (await fixture.ClearAsync()).CurrentLot!;
         var pending = new List<Func<bool>>();
         var peer = fixture.Peer.Context with { TrySendBatch = (_, guard) => { pending.Add(guard); return true; } };
         fixture.Anchor.Context = fixture.Anchor.Context with { FindOnlinePeer = id => id == peer.Session.Id ? peer : null };
@@ -358,7 +380,7 @@ public static partial class Client110BakalRound2AuctionTests
     private static async Task DeferredBuyout()
     {
         await using var fixture = await Fixture.CreateAsync();
-        var auction = fixture.Clear();
+        var auction = await fixture.ClearAsync();
         auction.UsesEndingPresentation = true;
         auction.CurrentLotIndex = auction.Lots.Count - 1;
         uint price = auction.CurrentLot!.StartPrice * 3;
@@ -386,7 +408,7 @@ public static partial class Client110BakalRound2AuctionTests
     private static async Task RejectedBidAck()
     {
         await using var fixture = await Fixture.CreateAsync();
-        var lot = fixture.Clear().CurrentLot!;
+        var lot = (await fixture.ClearAsync()).CurrentLot!;
         int attempts = 0, direct = 0, peerUpdates = 0;
         fixture.Anchor.Context = fixture.Anchor.Context with
         {
@@ -409,7 +431,7 @@ public static partial class Client110BakalRound2AuctionTests
     private static async Task BidAtDeadline()
     {
         await using var fixture = await Fixture.CreateAsync();
-        var auction = fixture.Clear();
+        var auction = await fixture.ClearAsync();
         fixture.Clock.AdvanceSeconds(9);
         uint price = auction.CurrentLot!.StartPrice;
         Check.Equal("Client110BakalBidAccepted", (await fixture.Bid(fixture.Anchor, 0, price)).Outcome);
@@ -421,10 +443,68 @@ public static partial class Client110BakalRound2AuctionTests
         Check.Equal(100_000_000u - price, fixture.Anchor.Store.Data.CurrentAssets.Gold);
     }
 
+    private static async Task StaleNativeBid(bool buyout)
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var auction = await fixture.ClearAsync();
+        var next = auction.Lots[1];
+        uint price = Math.Max(auction.CurrentLot!.StartPrice, next.StartPrice) * (buyout ? 3u : 1u);
+        // The client sends the mode and price only. Both lots accept this price.
+        var body = new PacketWriter().U8(buyout ? (byte)1 : (byte)0).U32(price).Bytes();
+        var native = new NativeRequestSequence();
+        var route = Client110BakalRaidModule.Routes([], new(), fixture.Coordinator)
+            .Single(r => r.Key.Opcode == Client110BakalRaidPackets.BiddingBidOpcode);
+        ValueTask<RouteResult> Bid(ushort sequence)
+        {
+            var context = fixture.Anchor.Context with
+            {
+                NativeRequestPosition = native.Observe(sequence),
+                NativeRequestIsNew = native.IsNew
+            };
+            return route.Value.HandleAsync(new(TransportKind.Game, PacketDirection.ClientToServer, 1,
+                Client110BakalRaidPackets.BiddingBidOpcode, sequence, false, body, []), context, default);
+        }
+
+        ushort first = buyout ? ushort.MaxValue : (ushort)(ushort.MaxValue - 1);
+        Check.Equal("Client110BakalBidAccepted", (await Bid(first)).Outcome);
+        if (!buyout)
+        {
+            fixture.Clock.AdvanceSeconds(10);
+            Check.True(await fixture.Step(fixture.Peer));
+            native.Observe(ushort.MaxValue); // Unrelated traffic before an older bid returns.
+        }
+        Check.Equal(1, auction.CurrentLotIndex);
+        long deadline = auction.LotDueUtcMs;
+        fixture.Clock.AdvanceSeconds(1);
+        var stale = await Bid(first);
+        var store = fixture.Anchor.Store;
+        Check.True(stale.Outcome == "Client110BakalBidRejected",
+            $"Replay returned {stale.Outcome}, lot={auction.CurrentLotIndex}, next bidder={next.HighestBidderUid}, gold={store.Data.CurrentAssets.Gold}");
+        Check.Equal(1, auction.CurrentLotIndex);
+        Check.Equal((ushort)0, next.HighestBidderUid);
+        Check.Equal(deadline, auction.LotDueUtcMs);
+        Check.Equal(100_000_000u - price, store.Data.CurrentAssets.Gold);
+        Check.Equal(1, store.Commits);
+        Check.Equal(1, fixture.Delivered.Count(grant => grant.ContentCode == "bakal_raid_auction"));
+        Check.Equal(1, fixture.Delivered.Count(grant => grant.ContentCode == "bakal_raid_auction_dividend"));
+
+        Check.Equal("Client110BakalBidAccepted", (await Bid(0)).Outcome);
+        if (!buyout)
+        {
+            fixture.Clock.AdvanceSeconds(10);
+            Check.True(await fixture.Step(fixture.Peer));
+        }
+        Check.Equal(2, auction.CurrentLotIndex);
+        Check.Equal(100_000_000u - 2 * price, store.Data.CurrentAssets.Gold);
+        Check.Equal(2, store.Commits);
+        Check.Equal(2, fixture.Delivered.Count(grant => grant.ContentCode == "bakal_raid_auction"));
+        Check.Equal(2, fixture.Delivered.Count(grant => grant.ContentCode == "bakal_raid_auction_dividend"));
+    }
+
     private static async Task BuyoutFreezesWinner()
     {
         await using var fixture = await Fixture.CreateAsync();
-        var auction = fixture.Clear();
+        var auction = await fixture.ClearAsync();
         var firstLot = auction.CurrentLot!;
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -457,7 +537,7 @@ public static partial class Client110BakalRound2AuctionTests
     private static async Task KnownDebitFailure()
     {
         await using var fixture = await Fixture.CreateAsync(enableTimer: true);
-        var auction = fixture.Clear();
+        var auction = await fixture.ClearAsync();
         var firstLot = auction.CurrentLot!;
         uint price = firstLot.StartPrice * 3;
         fixture.Anchor.Store.PrepareError = new IOException("Injected failure before debit commit");
@@ -494,7 +574,7 @@ public static partial class Client110BakalRound2AuctionTests
     private static async Task UnknownDebit(bool committed)
     {
         await using var fixture = await Fixture.CreateAsync();
-        var auction = fixture.Clear();
+        var auction = await fixture.ClearAsync();
         uint price = auction.CurrentLot!.StartPrice;
         await fixture.Bid(fixture.Anchor, 0, price);
         fixture.Clock.AdvanceSeconds(10);
@@ -534,7 +614,7 @@ public static partial class Client110BakalRound2AuctionTests
     private static async Task RecoverAfterHoldExpired(bool committed)
     {
         await using var fixture = await Fixture.CreateAsync();
-        var auction = fixture.Clear();
+        var auction = await fixture.ClearAsync();
         uint price = auction.CurrentLot!.StartPrice;
         Check.Equal("Client110BakalBidAccepted", (await fixture.Bid(fixture.Anchor, 0, price)).Outcome);
         fixture.Clock.AdvanceSeconds(10);
@@ -608,7 +688,7 @@ public static partial class Client110BakalRound2AuctionTests
     private static async Task DebitReservationCapacity()
     {
         await using var fixture = await Fixture.CreateAsync();
-        var auction = fixture.Clear();
+        var auction = await fixture.ClearAsync();
         var lot = auction.CurrentLot!;
         uint price = lot.StartPrice * 3;
         var reserved = fixture.FillDebitReservations();
@@ -646,7 +726,7 @@ public static partial class Client110BakalRound2AuctionTests
         fixture.Raid.DisconnectedSlots[(peer.Account, peer.CharacterId)] = new(peer, now + 120);
         fixture.HoldMember(1003, 2, now);
         fixture.HoldMember(1004, 1, now + 120);
-        var auction = fixture.Clear();
+        var auction = await fixture.ClearAsync();
         Check.True(fixture.Coordinator.HasPendingRewards(fixture.Peer.Context), "Eligible held character must receive flip rewards");
         foreach (ushort id in new ushort[] { 1003, 1004 })
             Check.True(!fixture.Coordinator.HasPendingRewards((await fixture.NewPlayerAsync(id)).Context));
@@ -667,7 +747,7 @@ public static partial class Client110BakalRound2AuctionTests
     {
         await using var fixture = await Fixture.CreateAsync(breakSeconds: 1);
         fixture.Clock.AdvanceMilliseconds(650);
-        var auction = fixture.Clear();
+        var auction = await fixture.ClearAsync();
         auction.SetDueAfterSeconds(fixture.Clock.GetUtcNow().ToUnixTimeMilliseconds(), 10);
         uint price = auction.CurrentLot!.StartPrice;
         Check.Equal("Client110BakalBidAccepted", (await fixture.Bid(fixture.Anchor, 0, price)).Outcome);
@@ -692,7 +772,7 @@ public static partial class Client110BakalRound2AuctionTests
     private static async Task NextLotPublishedBeforeConcurrentMailFlush()
     {
         await using var fixture = await Fixture.CreateAsync(breakSeconds: 0);
-        var auction = fixture.Clear();
+        var auction = await fixture.ClearAsync();
         uint price = auction.CurrentLot!.StartPrice;
         Check.Equal("Client110BakalBidAccepted", (await fixture.Bid(fixture.Anchor, 0, price)).Outcome);
 
@@ -824,10 +904,12 @@ public static partial class Client110BakalRound2AuctionTests
             return player;
         }
 
-        public Coord.BakalAuctionState Clear()
+        public Task<List<(ushort Opcode, byte[] Body)>> SettleClearAsync(bool waitForMovie = false)
+            => Client110BakalAuctionFixture.SettleClearAsync(Coordinator, Raid, Anchor.Context, waitForMovie);
+
+        public async Task<Coord.BakalAuctionState> ClearAsync()
         {
-            typeof(Coord).GetMethod("CompleteRaidAndOpenAuctionLocked", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .Invoke(Coordinator, [Raid, new List<(ushort, byte[])>(), false]);
+            await SettleClearAsync();
             Raid.Auction!.LotDueUnixSec = Clock.GetUtcNow().ToUnixTimeSeconds() + 10;
             return Raid.Auction;
         }

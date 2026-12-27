@@ -282,7 +282,9 @@ public static partial class Client110BakalRaidModule
 
             lock (_gate)
             {
-                if (TryFindSessionRaidLocked(context.Session.Id, out var raid)
+                // C1901 has no lot index. An old bid must not bind to the next lot after settlement.
+                if (context.NativeRequestIsNew != false
+                    && TryFindSessionRaidLocked(context.Session.Id, out var raid)
                     && raid.Auction is { Closed: false, InBreak: false } auction
                     && !raid.PendingEndingAuctionSessions.Contains(context.Session.Id)
                     && raid.FindMember(context.Session.Id) is { } bidder

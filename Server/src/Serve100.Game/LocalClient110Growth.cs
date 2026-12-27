@@ -1424,7 +1424,6 @@ public static partial class LocalClient110GrowthRules
             var nextGameplay = character.Gameplay;
             for (int i = 0; i < 4; i++)
                 nextGameplay = LocalCustomOptionCollectionRules.ConsumeOption(nextGameplay, targetTemplate.WornSlot, opts[i], 1);
-            var nextCharacter = character with { Gameplay = nextGameplay };
 
             ulong keptExp = Math.Max(oldOpt.OptionExp, catalog.Lv75Exp);
             var nextOpt = oldOpt with
@@ -1451,6 +1450,10 @@ public static partial class LocalClient110GrowthRules
             };
             if (LocalItemRules.Same(source, updated))
                 throw new InvalidDataException("MistGear already has the selected form and options");
+            // Q21405 tracks an attribute change on existing gear, not a different form or order.
+            if (!chosen.SetEquals([oldOpt.Option0, oldOpt.Option1, oldOpt.Option2, oldOpt.Option3]))
+                nextGameplay = LocalGrowthGuideEquipmentRules.RecordMistGearOptionChange(nextGameplay);
+            var nextCharacter = character with { Gameplay = nextGameplay };
             var next = LocalItemRules.WithItems(before, rows.Select(r => r.InstanceId == source.InstanceId ? updated : r));
             ValidatePlannedAssets(account, nextCharacter, next);
             return new LocalClient110GrowthPlan(cmd, now, seed, nextCharacter, next,

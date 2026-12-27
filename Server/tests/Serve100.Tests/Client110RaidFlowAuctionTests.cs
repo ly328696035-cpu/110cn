@@ -111,9 +111,7 @@ internal static class Client110RaidFlowAuctionTests
     private static async Task ClearSenderFailure(ushort failedOpcode)
     {
         await using var fixture = await Fixture.Create(enableAuctionTimer: true);
-        var outbound = new List<(ushort, byte[])>();
-        typeof(Coordinator).GetMethod("CompleteRaidAndOpenAuctionLocked", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .Invoke(fixture.Coordinator, [fixture.Raid, outbound, true]);
+        var outbound = await fixture.SettleClearAsync();
         fixture.FailOpcode = failedOpcode;
         var finish = typeof(Coordinator).GetMethod("FinishDungeonClearBroadcastAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
         bool anchorReturnFailed = false;
@@ -139,9 +137,7 @@ internal static class Client110RaidFlowAuctionTests
         await fixture.Peer.Session.SubmitAsync(new Seed([new LocalChannelState(LocalChannelKind.SpecialLobby, Ready: true,
             Position: new LocalTownPoint(152, 3, 480, 240, 0)) { SpecialChannelId = Client110BakalRaidPackets.ChannelId }]));
         fixture.PeerReturnStarted = fixture.Peer.Session.Cancel;
-        var outbound = new List<(ushort, byte[])>();
-        typeof(Coordinator).GetMethod("CompleteRaidAndOpenAuctionLocked", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .Invoke(fixture.Coordinator, [fixture.Raid, outbound, true]);
+        var outbound = await fixture.SettleClearAsync();
 
         var finish = typeof(Coordinator).GetMethod("FinishDungeonClearBroadcastAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
         Check.True(await (ValueTask<bool>)finish.Invoke(fixture.Coordinator,
@@ -170,9 +166,7 @@ internal static class Client110RaidFlowAuctionTests
     private static async Task ClearReplayFailure(bool useCompletedSend)
     {
         await using var fixture = await Fixture.Create();
-        var outbound = new List<(ushort, byte[])>();
-        typeof(Coordinator).GetMethod("CompleteRaidAndOpenAuctionLocked", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .Invoke(fixture.Coordinator, [fixture.Raid, outbound, true]);
+        await fixture.SettleClearAsync();
         fixture.Raid.PendingClearResultReplaySessions.Add(fixture.Anchor.Session.Id);
         await fixture.Anchor.Session.SubmitAsync(new Seed([new LocalChannelState(LocalChannelKind.SpecialLobby, Ready: true,
             Position: new LocalTownPoint(152, 2, 480, 240, 0)) { SpecialChannelId = Client110BakalRaidPackets.ChannelId }]));
@@ -307,6 +301,12 @@ internal static class Client110RaidFlowAuctionTests
             foreach (var member in result.Raid.Members)
                 Field<Dictionary<Guid, uint>>(result.Coordinator, "_sessionToRaidId").Add(member.SessionId, 321);
             return result;
+        }
+
+        public Task<List<(ushort Opcode, byte[] Body)>> SettleClearAsync()
+        {
+            Raid.StartRaid(DateTimeOffset.UtcNow.ToUnixTimeSeconds(), 3600);
+            return Client110BakalAuctionFixture.SettleClearAsync(Coordinator, Raid, Anchor, waitForMovie: true);
         }
 
         public Coordinator.BakalAuctionLot WinningLot() => new(100, 1, 10, false, 0)

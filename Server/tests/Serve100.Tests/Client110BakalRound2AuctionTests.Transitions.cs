@@ -23,7 +23,7 @@ public static partial class Client110BakalRound2AuctionTests
     private static async Task AuctionWallet(bool changed)
     {
         await using var f = await Fixture.CreateAsync();
-        var lot = f.Clear().CurrentLot!;
+        var lot = (await f.ClearAsync()).CurrentLot!;
         var session = f.Anchor.Context.Session;
         var wallet = session.Snapshot.Get<LocalAssetsSnapshot>()!;
         if (changed) await session.SubmitAsync(new Seed(wallet with { Epoch = wallet.Epoch + 1 }));
@@ -35,7 +35,7 @@ public static partial class Client110BakalRound2AuctionTests
     private static async Task PendingAuction(bool changed)
     {
         await using var f = await Fixture.CreateAsync();
-        var auction = f.Clear();
+        var auction = await f.ClearAsync();
         var lot = auction.CurrentLot!;
         if (changed) f.Raid.PendingEndingAuctionSessions.Add(f.Anchor.Context.Session.Id);
         long due = auction.LotDueUtcMs;
@@ -52,7 +52,7 @@ public static partial class Client110BakalRound2AuctionTests
     private static async Task ReplaySelection(bool changed)
     {
         await using var f = await Fixture.CreateAsync();
-        f.Clear();
+        await f.ClearAsync();
         Func<bool>? guard = null;
         var peer = f.Anchor.Context with { TrySendBatch = (_, current) => { guard = current; return true; } };
         await Replay(f, peer);
@@ -64,7 +64,7 @@ public static partial class Client110BakalRound2AuctionTests
     private static async Task ReplayRefusal(bool changed)
     {
         await using var f = await Fixture.CreateAsync();
-        f.Clear();
+        await f.ClearAsync();
         var session = f.Anchor.Context.Session;
         await session.SubmitAsync(new Seed(new LocalChannelState(LocalChannelKind.Town, Ready: true)));
         f.Raid.PendingEndingAuctionSessions.Add(session.Id);
@@ -82,9 +82,7 @@ public static partial class Client110BakalRound2AuctionTests
         await using var f = await Fixture.CreateAsync();
         long now = f.Clock.GetUtcNow().ToUnixTimeSeconds();
         f.HoldMember(1003, 2, changed ? now + 10 : now);
-        var notices = new List<(ushort Opcode, byte[] Body)>();
-        typeof(Coord).GetMethod("CompleteRaidAndOpenAuctionLocked", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .Invoke(f.Coordinator, [f.Raid, notices, false]);
+        var notices = await f.SettleClearAsync();
         var expected = f.Raid.GetRewardParticipants(now).Select(m => new LocalRaidBiddingJoinView(m.CharacterId, true)).ToArray();
         Check.Equal(changed ? 3 : 2, expected.Length);
         Check.Bytes(Packets.BiddingJoinState(expected), notices.Single(x => x.Opcode == Packets.BiddingJoinStateNoticeOpcode).Body);
@@ -151,9 +149,7 @@ public static partial class Client110BakalRound2AuctionTests
 
     private static async Task<Coord.BakalCardCompletion> EndingAtCamp(Fixture f)
     {
-        var notices = new List<(ushort, byte[])>();
-        typeof(Coord).GetMethod("CompleteRaidAndOpenAuctionLocked", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .Invoke(f.Coordinator, [f.Raid, notices, true]);
+        await f.SettleClearAsync(waitForMovie: true);
         var completion = f.Raid.CardCompletion!;
         completion.MovieEnded = true;
         completion.CampReturned.UnionWith(f.Raid.Members.Select(m => m.SessionId));
@@ -261,7 +257,7 @@ public static partial class Client110BakalRound2AuctionTests
     private static async Task RewardOwner(bool changed)
     {
         await using var f = await Fixture.CreateAsync();
-        f.Clear();
+        await f.ClearAsync();
         var session = f.Anchor.Context.Session;
         var account = session.Snapshot.Get<LocalAccountSnapshot>()!;
         if (changed) await session.SubmitAsync(new Seed(account with { Phase = LocalEntryPhase.Exited }));
@@ -361,9 +357,7 @@ public static partial class Client110BakalRound2AuctionTests
         long now = f.Clock.GetUtcNow().ToUnixTimeSeconds();
         f.HoldMember(1003, 2, changed ? now + 10 : now);
         f.Raid.DisconnectedSlots.Values.Single().Member.CombatStats[0] = 87;
-        var notices = new List<(ushort Opcode, byte[] Body)>();
-        typeof(Coord).GetMethod("CompleteRaidAndOpenAuctionLocked", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .Invoke(f.Coordinator, [f.Raid, notices, false]);
+        var notices = await f.SettleClearAsync();
         var body = notices.Single(x => x.Opcode == Packets.CombatReportResultNoticeOpcode).Body;
         Check.Equal(1296, body.Length);
         Check.Equal(changed ? 1003u : 0u, System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(216)));

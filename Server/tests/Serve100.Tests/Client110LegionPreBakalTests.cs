@@ -29,6 +29,9 @@ public static partial class Client110LegionPreBakalTests
             Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is { Length: > 0 } legionProfile)
             yield return ("110CN legion quest materials follow PVF weekly rotation and frozen personal rewards",
                 () => LegionQuestMaterials(legionPvf, legionProfile));
+        yield return ("110CN legion pending exit recovers the original batch on a fresh town session", PendingRewardReentry);
+        foreach (ushort action in new ushort[] { 42, 72 })
+            yield return ($"110CN legion pending exit C{action} preserves the frozen batch before returning", () => PendingRewardExit(action));
         yield return ("110CN legion pending lost commit reply restores strict usage and freezes cross-week replay", PendingLostCommitReply);
         yield return ("110CN legion pending routes persist all four clears before announcing and restore strict progress", PendingRewardRoutes);
         yield return ("110CN B526 Legion foreign type cannot start a run", () => LegionTypeMatchesChannel(true));
@@ -125,6 +128,8 @@ public static partial class Client110LegionPreBakalTests
             LegionFourPlayerPartySearchEnterAndPerMemberReward);
         yield return ("110CN Pre-Bakal ch83 multi-player C1396 search, C2064 broadcast, leader-only C16(100003219) co-op N26 entry, C45 sync & N2292 rewards",
             PreBakalMultiPlayerPartyEntryMazeAndReward);
+        yield return ("110CN Pre-Bakal consecutive party auto-starts keep two distinct clears and receipts per member",
+            PreBakalConsecutivePartyAutoStarts);
         yield return ("110CN Legion waiting area (Area>=2) C14 kick and C13 leave auto-evict removed members to lobby Area=1 with N23+N12 and N6 ghosts cleared",
             LegionWaitingAreaKickAndLeaveEvictsToLobbyAndClearsGhosts);
         yield return ("110CN Ispins C2045 carrying post-clear advanced phaseIndex (1/2/3) marks cleared dragon by active dungeonId and keeps 4th purple dragon playable",
@@ -2429,7 +2434,7 @@ public static partial class Client110LegionPreBakalTests
     // -------------------------------------------------------------------------
     // Case 16: 机械崛起：开战 (ch83) 多人组队 C1396 搜队 + C2064 广播 + 队长 C16(100003219) 共进 + C45 广播 + 全员 N2292 入包
     // -------------------------------------------------------------------------
-    private static async Task PreBakalMultiPlayerPartyEntryMazeAndReward()
+    private static Task<MultiPlayerLegionFixture> CreatePreBakalPairAsync()
     {
         var catalog = Client110LegionBakalCatalog.Default;
         uint preBakalId = catalog.PreBakal.DungeonId; // 100003219
@@ -2465,14 +2470,17 @@ public static partial class Client110LegionPreBakalTests
             ExperienceMultiplier = 0
         };
 
-        await using var f = await MultiPlayerLegionFixture.CreateAsync(
+        return MultiPlayerLegionFixture.CreateAsync(
             memberCount: 2,
             channelId: 83,
             townId: 161,
             initialArea: 2,
             dungeons: new Dictionary<(int Gate, uint Id), LocalDungeonDefinition> { [(339, preBakalId)] = preBakalDef },
             rewardTemplateIds: [catalog.PreBakal.ClearRewardBoxItemId, catalog.PreBakal.ClearRewardMaterialItemId]);
+    }
 
+    private static async Task FormPreBakalPairAsync(MultiPlayerLegionFixture f)
+    {
         for (int i = 0; i < 2; i++)
             Check.Equal("LocalPartyPeerRegistered", (await f.SendAsync(i, 2, BuildUdpRegister((ushort)(7201 + i)), (ushort)(1 + i))).Outcome);
 
@@ -2489,6 +2497,13 @@ public static partial class Client110LegionPreBakalTests
         Check.Equal("LocalPartyInvited", (await f.SendAsync(0, 10, c10, seq: 12)).Outcome);
         byte[] c11 = new PacketWriter(7).U16(f.Characters[0].Id).U8(0).U32(0).Bytes();
         Check.Equal("LocalPartyJoined", (await f.SendAsync(1, 11, c11, seq: 13)).Outcome);
+    }
+
+    private static async Task PreBakalMultiPlayerPartyEntryMazeAndReward()
+    {
+        uint preBakalId = Client110LegionBakalCatalog.Default.PreBakal.DungeonId;
+        await using var f = await CreatePreBakalPairAsync();
+        await FormPreBakalPairAsync(f);
 
         // 队员 P1 发 C2064 / C15 / C16 均被拒
         f.ClearAll();
@@ -2507,13 +2522,21 @@ public static partial class Client110LegionPreBakalTests
             Check.True(f.Sent[i].Any(p => p.Class == 0 && p.Opcode == 1434), $"Member {i} must receive N1434");
         }
 
+        await ClearPreBakalPartyRoundAsync(f, 1);
+    }
+
+    private static async Task<Guid> ClearPreBakalPartyRoundAsync(MultiPlayerLegionFixture f, uint round)
+    {
+        var catalog = Client110LegionBakalCatalog.Default;
+        uint preBakalId = catalog.PreBakal.DungeonId;
+        ushort seq = checked((ushort)(23 + (round - 1) * 200));
         // 队长 P0 走门 C15 + C16 (100003219) -> 绕过 100 级 LocalPartySharedAdmissionUnavailable，双方均收 N26(Host=0)+N28+N29 且进图
         f.ClearAll();
-        var c15Res = await f.SendAsync(0, 15, new PacketWriter(4).U32(preBakalId).Bytes(), seq: 23);
+        var c15Res = await f.SendAsync(0, 15, new PacketWriter(4).U32(preBakalId).Bytes(), seq++);
         Check.True(f.Sent[0].Any(p => p.Class == 1 && p.Opcode == 15 && p.Body[0] == 1), $"Pre-Bakal C15 must succeed, got {c15Res.Outcome}");
         f.ClearAll();
         byte[] enter16 = new PacketWriter(25).U32(preBakalId).U8(0).U16(0).U8(0).U8(0).U16(0).U32(0).U8(0).U32(0).U8(0).U32(0).Bytes();
-        await f.SendAsync(0, 16, enter16, seq: 24);
+        await f.SendAsync(0, 16, enter16, seq++);
         for (int i = 0; i < 2; i++)
         {
             var n26 = f.Sent[i].Single(p => p.Class == 0 && p.Opcode == 26);
@@ -2523,10 +2546,12 @@ public static partial class Client110LegionPreBakalTests
             Check.Equal(preBakalId, f.Sessions[i].Snapshot.Get<LocalDungeonState>()!.Definition!.Id);
         }
 
+        var runId = f.Sessions[0].Snapshot.Get<LocalDungeonState>()!.RunId;
+        Check.True(runId != Guid.Empty);
+        Check.Equal(runId, f.Sessions[1].Snapshot.Get<LocalDungeonState>()!.RunId);
         for (int i = 0; i < 2; i++)
-            await f.SendAsync(i, 37, new byte[8], (ushort)(30 + i));
+            await f.SendAsync(i, 37, new byte[8], seq++);
 
-        ushort seq = 40;
         async Task MoveLeaderToAsync(byte x, byte y, bool verifyBroadcast = false)
         {
             f.ClearAll();
@@ -2595,7 +2620,9 @@ public static partial class Client110LegionPreBakalTests
         Check.True(f.Sessions[0].Snapshot.Get<LocalDungeonState>()!.DungeonCleared, "3rd dragon kill must clear Pre-Bakal");
         for (int i = 0; i < 2; i++)
         {
-            var n2292 = f.Sent[i].Single(p => p.Class == 0 && p.Opcode == 2292);
+            var notices = f.Sent[i].Where(p => p.Class == 0 && p.Opcode == 2292).ToArray();
+            Check.True(notices.Length == 1, $"Round {round}, member {i}: expected one N2292, got {notices.Length}");
+            var n2292 = notices.Single();
             Check.Equal((byte)2, n2292.Body[4]); // 2 party members rewarded in N2292!
         }
 
@@ -2606,9 +2633,10 @@ public static partial class Client110LegionPreBakalTests
             await f.SendAsync(i, 72, [1, 2, 1], seq++);
             await f.SendAsync(i, 35, c35, seq++);
             var assets = f.Store.AssetsFor(f.Characters[i].Id);
-            Check.Equal(88u, LocalItemRules.All(assets).Single(r => r.Location == 0 && r.Template.TemplateId == catalog.PreBakal.ClearRewardBoxItemId).Count);
-            Check.Equal(33u, LocalItemRules.All(assets).Single(r => r.Location == 0 && r.Template.TemplateId == catalog.PreBakal.ClearRewardMaterialItemId).Count);
+            Check.Equal(88u * round, LocalItemRules.All(assets).Single(r => r.Location == 0 && r.Template.TemplateId == catalog.PreBakal.ClearRewardBoxItemId).Count);
+            Check.Equal(33u * round, LocalItemRules.All(assets).Single(r => r.Location == 0 && r.Template.TemplateId == catalog.PreBakal.ClearRewardMaterialItemId).Count);
         }
+        return runId;
     }
 
     // -------------------------------------------------------------------------
@@ -3158,6 +3186,21 @@ public static partial class Client110LegionPreBakalTests
     {
         public GameSession Session => session;
 
+        public async Task ReenterTownAsync(GameSession next)
+        {
+            var account = session.Snapshot.Get<LocalAccountSnapshot>()! with
+            {
+                OwnerGuid = next.Id, Epoch = 2, Phase = LocalEntryPhase.TownReady
+            };
+            var channel = session.Snapshot.Get<LocalChannelState>()! with
+            {
+                Kind = LocalChannelKind.Town, SpecialChannelId = 0
+            };
+            await next.SubmitAsync(new SeedStateCommand(account, channel));
+            var packet = new WirePacket(TransportKind.Game, PacketDirection.ClientToServer, 1, 120, 1, false, [], []);
+            await routes[120].HandleAsync(packet, context with { Session = next, ChannelId = 1 }, CancellationToken.None);
+        }
+
         public async Task<List<WirePacket>> SendAsync(ushort opcode, byte[] body, ushort seq)
         {
             outbound.Clear();
@@ -3253,7 +3296,7 @@ public static partial class Client110LegionPreBakalTests
         if (innerFallback is not null)
         {
             var fallbackHandler = new DelegateHandler(innerFallback);
-            foreach (ushort op in new ushort[] { 4, 15, 16, 35, 36, 37, 39, 45, 70, 72, 117, 120, 143 })
+            foreach (ushort op in new ushort[] { 4, 15, 16, 35, 36, 37, 39, 42, 45, 70, 72, 117, 120, 143 })
                 inner.Add(new(new(TransportKind.Game, PacketDirection.ClientToServer, 1, op), fallbackHandler));
         }
 

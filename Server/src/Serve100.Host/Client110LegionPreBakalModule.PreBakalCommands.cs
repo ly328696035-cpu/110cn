@@ -81,16 +81,9 @@ public static partial class Client110LegionPreBakalModule
 
             lock (state.SyncRoot)
             {
-                state.ResetPreBakalBoard(runtime.Catalog.PreBakal, runtime.StrictGates);
-                state.PreBakalState = useCountdown ? PreBakalStateStarting : PreBakalStateInProgress;
+                state.BeginPreBakalRunLocked(runtime, runToken, countdownSeconds);
                 if (useCountdown && scope.Roster is null)
                     state.PreBakalSoloCountdownOwner = context.Session;
-                state.PreBakalSubState = 1;
-                state.PreBakalCountdownSeconds = countdownSeconds;
-                state.PreBakalStartedAtUtc = useCountdown ? null : runtime.Clock();
-                state.PreBakalReenterCooldownEndUnix = 0;
-                state.PreBakalRunCounter++;
-                state.ActivePartyRunToken = runToken;
             }
 
             try

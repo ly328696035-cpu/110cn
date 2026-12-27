@@ -8,6 +8,7 @@ internal static class LocalGrowthGuideEquipmentRules
     private const ushort CraftBakalWeapon = 21391;
     private const ushort ChangeBakalOption = 21392;
     private const ushort UpgradeSeonEquipment = 21395;
+    private const ushort ChangeMistGearOption = 21405;
     private static ReadOnlySpan<ushort> SpecificityByPoints => [21396, 21410, 21411];
 
     internal static LocalActiveQuest Confirm(LocalActiveQuest active) =>
@@ -24,6 +25,9 @@ internal static class LocalGrowthGuideEquipmentRules
 
     internal static LocalGameplayProfile RecordCustomOption(LocalGameplayProfile profile) =>
         Record(profile, RegisterCustomOption);
+
+    internal static LocalGameplayProfile RecordMistGearOptionChange(LocalGameplayProfile profile) =>
+        Record(profile, ChangeMistGearOption);
 
     // Record the completed action in its equipment transaction. Owning a weapon
     // or seeing a furnace preview does not establish how the item was obtained.
@@ -66,6 +70,7 @@ internal static class LocalGrowthGuideEquipmentRules
             or { Id: InheritEquipment, Subtype: 7, Data: [1], AccountShared: true }
             or { Id: CraftBakalWeapon, Subtype: 12, Data: [1] }
             or { Id: ChangeBakalOption, Subtype: 13, Data: [-1] }
+            or { Id: ChangeMistGearOption, Subtype: 16, Data: [1], AccountShared: true }
             or { Id: UpgradeSeonEquipment, Subtype: 6, Data: [1] })
             return true;
         if (quest is { ObjectiveType: "equipment system", Subtype: 15, Data: [int points] })

@@ -193,6 +193,88 @@ internal static class Client110EquipmentBookGuideTests
         Check.Equal(1L, LocalItemRules.All(f.Assets).Where(i => i.Template.TemplateId == reward).Sum(i => (long)i.Count));
     }
 
+    internal static async Task MistGear(string pvf, string profile)
+    {
+        const ushort id = 21405;
+        const uint material = 10342938, reward = 10349195;
+        using var provider = new PvfResourceProvider(pvf, profile, budgetPolicy: ResourceBudgetPolicy.Client110);
+        var catalog = new LocalQuestCatalog(provider);
+        catalog.Prepare([id]);
+        var guide = catalog.Get(id)!;
+        var items = new LocalPvfItemTemplates(provider);
+        items.Prepare([material, reward]);
+        var book = new Client110GrowthCatalog(provider, items);
+        var shirt = book.CustomEquipmentLotteryCandidates().Select(book.PrepareEquipmentTemplate)
+            .First(row => row is { WornSlot: 14, MinimumLevel: 105, InitialSealed: false })!;
+        var pool = book.ValidCustomOptions(shirt.TemplateId, 14);
+        await using var f = await QuestCinematicTests.Fixture.CreateMySql(catalog: catalog);
+        var hero = LocalQuestsRules.SyncGrowthGuideActive(f.Account.Selected! with { Level = 110 }, catalog);
+        var progression = new LocalProgressionCatalog(provider);
+        progression.Prepare([hero.Job]);
+        var claims = new LocalQuestsExecutor(f.AssetsStore, catalog, progression, items.Get, new FoundationExecutor());
+        var growth = new LocalClient110GrowthExecutor(f.AssetsStore, book, new FoundationExecutor());
+        async Task Claim(LocalGameplayStatus expected, bool commit = false)
+        {
+            var effect = await claims.ExecuteAsync(new LocalQuestCompleteCommand(id), f.Context(), default);
+            using var write = effect.Prepared;
+            var result = (LocalGameplayOutcome)(write?.Success ?? effect).Outcome!;
+            Check.True(result.Result == expected, $"Q{id} expected {expected}, got {result.Result} {result.Reason}");
+            Check.Equal(commit, write is not null);
+            if (commit) Check.True(write!.Commit() is null);
+        }
+        async Task Exchange(LocalClient110MistGearExchangeCommand request, bool commit)
+        {
+            var effect = await growth.ExecuteAsync(request, f.Context(), default);
+            using (var write = effect.Prepared)
+            {
+                var result = (LocalClient110GrowthOutcome)(write?.Success ?? effect).Outcome!;
+                Check.True(result.StatusKind == LocalClient110GrowthStatus.Succeeded, result.Reason ?? "Expected C1561 success");
+                if (commit) Check.True(write!.Commit() is null);
+            }
+            await f.Reconnect(Guid.NewGuid());
+        }
+        Check.Equal(1u, LocalQuestsRules.Remaining(hero, f.Assets, guide, catalog));
+        var old = hero.Gameplay.Quests;
+        var callback = old.Active[id] with { Remaining = [0], Receipts = ["client-action:0"] };
+        var stock = LocalCustomOptionCollectionRules.AddOptions(hero.Gameplay, 14, pool.Take(5).Concat(pool.Take(4)));
+        await f.Save(hero with { Gameplay = stock with { Quests = old with { Active = old.Active.SetItem(id, callback) } } });
+        var grant = LocalGiftBoxRules.Grant(items.Get(material)!, 1, DateTimeOffset.UtcNow);
+        var seed = LocalAssetMutations.PlanChange(f.Account, f.Assets, [], [grant], new());
+        using (var write = await f.AssetsStore.PrepareGameplayChangeAsync(f.Account, f.Assets, f.Account.Selected!, seed, default))
+            write.Commit();
+        await f.Reconnect(Guid.NewGuid());
+        await Claim(LocalGameplayStatus.Rejected);
+        Check.Throws<InvalidDataException>(() => LocalQuestsRules.Trigger(f.Account.Selected!, f.Assets, guide, 0, 1, catalog));
+        var raw = LocalItemRules.All(f.Assets).Single(row => row.Template.TemplateId == material);
+        var create = new LocalClient110MistGearExchangeCommand(1, raw.Slot, material, raw.Location,
+            shirt.TemplateId, 10, pool[0], pool[1], pool[2], pool[3], 1);
+        await Exchange(create, commit: true);
+        await Claim(LocalGameplayStatus.Rejected);
+        var gear = LocalItemRules.All(f.Assets).Single(row => row.Template.TemplateId == shirt.TemplateId);
+        Check.True(LocalMistGearRules.IsPureMistGear(gear));
+        var change = create with { Sequence = 2, SourceSlot = gear.Slot, SourceItemId = shirt.TemplateId, SourceList = gear.Location };
+        var rejected = await growth.ExecuteAsync(change, f.Context(), default);
+        Check.True(rejected.Prepared is null && rejected.Outcome is LocalClient110GrowthOutcome { StatusKind: LocalClient110GrowthStatus.Rejected });
+        var swapped = LocalClient110GrowthRules.Plan(f.Account, f.Assets, change with { Option0 = pool[1], Option1 = pool[0] },
+            book, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), 7);
+        Check.Equal(1u, LocalQuestsRules.Remaining(swapped.Character, swapped.Assets, guide, catalog));
+        foreach (bool commit in new[] { false, true })
+        {
+            await Exchange(change with { Option3 = pool[4] }, commit);
+            var current = LocalItemRules.All(f.Assets).Single(row => row.InstanceId == gear.InstanceId);
+            Check.Equal(commit ? pool[4] : pool[3], current.Attributes.Epic110Options!.Option3);
+            Check.Equal(commit ? 0u : 1u, LocalCustomOptionCollectionRules.GetCount(f.Account.Selected!.Gameplay, 14, pool[4]));
+            Check.Equal(commit ? 0u : 1u, LocalQuestsRules.Remaining(f.Account.Selected!, f.Assets, guide, catalog));
+            if (!commit) await Claim(LocalGameplayStatus.Rejected);
+        }
+        await Claim(LocalGameplayStatus.Completed, commit: true);
+        await f.Reconnect(Guid.NewGuid());
+        Check.True(f.Account.Adventure.AccountClearedQuests.Contains(id));
+        Check.False(LocalQuestsRules.SyncGrowthGuideActive(f.Account.Selected!, catalog).Gameplay.Quests.Active.ContainsKey(id));
+        await Claim(LocalGameplayStatus.Completed);
+        Check.Equal(1L, LocalItemRules.All(f.Assets).Where(i => i.Template.TemplateId == reward).Sum(i => (long)i.Count));
+    }
+
     internal static async Task Settlement(string pvf, string profile)
     {
         using var provider = new PvfResourceProvider(pvf, profile, budgetPolicy: ResourceBudgetPolicy.Client110);

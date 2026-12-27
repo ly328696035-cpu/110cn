@@ -103,6 +103,8 @@ internal static class Client110QuestClaimFlowTests
                 () => Client110EquipmentBookGuideTests.Inheritance(pvf, profile));
             yield return ("110CN growth guide MySQL Q21391 Q21392 Q21395 uses committed equipment book actions",
                 () => Client110EquipmentBookGuideTests.Settlement(pvf, profile));
+            yield return ("110CN growth guide MySQL Q21405 requires a committed MistGear option change",
+                () => Client110EquipmentBookGuideTests.MistGear(pvf, profile));
         }
         yield return ("110CN B13 quest MySQL locked first stack preserves its identity across claim and reconnect",
             () => ClaimUsableStack(true));
