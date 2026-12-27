@@ -33,6 +33,9 @@ public sealed record Client110AdvancedDungeonWeeklyState(
     // 旧档只有周汇总，不据此补造任何场次或物品。
     public ImmutableArray<Client110DirectReward> DirectRewards { get; init; } = [];
 
+    public IEnumerable<Client110DirectReward> PendingRewards(ushort characterId)
+        => DirectRewards.Where(reward => reward.CharacterId == characterId && !reward.Delivered);
+
     public static Client110AdvancedDungeonWeeklyState Empty { get; } = new(
         0,
         ImmutableDictionary<ushort, ImmutableDictionary<uint, Client110AdvancedDungeonUsageEntry>>.Empty);
@@ -377,6 +380,42 @@ public sealed record Client110NoblessePersistedState
 
     [JsonIgnore]
     public bool HasSavedData => BoardInitialized || LootItems.Length > 0 || Teams.Length > 0 || RunCounter > 0;
+
+    // RoomState 4 also covers a victory after the movie, before loot distribution.
+    [JsonIgnore]
+    public bool HasUnfinishedRun => BoardInitialized || LastRunSucceeded && !LootItems.IsDefaultOrEmpty
+        || !PendingAssignments.IsDefaultOrEmpty;
+
+    public Client110NoblessePersistedState WithoutCharacter(ushort id)
+    {
+        bool owner = ActiveCharacterId == id;
+        bool member = Members.Any(m => m.CharacNo == id);
+        bool recipient = RewardSlots.Any(slot => slot.CharacNo == id);
+        if (HasUnfinishedRun && (owner || member || recipient))
+            throw new LocalCharacterDeleteBlockedException();
+
+        // Saved lineups are editable presets. Keep the position of every surviving member.
+        var teams = Teams;
+        for (int i = 0; i < teams.Length; i++)
+        {
+            var team = teams[i];
+            if (team.MemberCharacNos is not { } slots || !slots.Contains((int)id)) continue;
+            teams = teams.SetItem(i, team with
+            {
+                MemberCharacNos = Array.ConvertAll(slots, slot => slot == id ? -1 : slot)
+            });
+        }
+        if (!owner && !member && !recipient && teams == Teams) return this;
+        return this with
+        {
+            ActiveCharacterId = owner ? 0u : ActiveCharacterId,
+            Teams = teams,
+            Members = member ? [.. Members.Select(m => m.CharacNo == id
+                ? new Client110NoblessePersistedMember(-1, 0, 0, 0, 0) : m)] : Members,
+            RewardSlots = recipient ? [.. RewardSlots.Select(slot => slot.CharacNo == id
+                ? new Client110NoblessePersistedRewardSlot(-1, 0) : slot)] : RewardSlots
+        };
+    }
 }
 
 /// <summary>

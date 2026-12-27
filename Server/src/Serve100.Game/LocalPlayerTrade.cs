@@ -189,10 +189,7 @@ public static class LocalPlayerTradeRules
         {
             if(verified is null||!LocalItemRules.SameBoxSourceTemplate(row.Template,verified))
                 return "无法核对该道具的期限或交易属性，无法放入交易栏。";
-            var baseCore=row;
-            byte level=row.Attributes.EnchantUpgradeCount;
-            if(level!=0&&row.Raw119[18]==level&&rule.TradeEnchantLevels is {IsDefaultOrEmpty:false} levels&&levels.Contains(level))
-                baseCore=row with {Attributes=row.Attributes with {EnchantUpgradeCount=0},Raw119=row.Raw119.SetItem(18,0)};
+            var baseCore=rule.CoreForTradeValidation(row);
             if(row.Template.Kind==LocalItemKind.Stackable&&!LocalItemRules.OrdinaryCore(baseCore))
                 return "无法核对该道具的期限或交易属性，无法放入交易栏。";
             if(timed&&!SupportedTradeDeadline(baseCore,policy,now))

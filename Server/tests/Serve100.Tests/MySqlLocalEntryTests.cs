@@ -21,6 +21,17 @@ internal static partial class MySqlLocalEntryTests
         yield return ("MySQL local entry preserves roster names, imported high water, location and owner fences", RosterAndOwner);
         yield return ("MySQL local entry rolls back ID and character if its receipt row cannot be born", CreateRollback);
         yield return ("MySQL 110CN C6 protects the lease and guild, rolls back children, and deletes the owned roster row", DeleteCharacter);
+        yield return ("MySQL 110CN C6 protects unclaimed Gae Bolg loot and keeps the weekly receipt after delivery",
+            () => DeleteWithDirectReward(Client110AdvancedDungeonWeeklyRules.GaeBolgF4DungeonId, 10341835, false));
+        yield return ("MySQL 110CN C6 protects Unknown Forest loot after the weekly reset without blocking a sibling",
+            () => DeleteWithDirectReward(Client110AdvancedDungeonWeeklyRules.UnknownForestNormalDungeonId, 10348851, true));
+        yield return ("MySQL 110CN C6 protects Hidden Forest loot without blocking a sibling",
+            () => DeleteWithDirectReward(Client110AdvancedDungeonWeeklyRules.UnknownForestEvilDungeonId, 10348852, false));
+        yield return ("MySQL 110CN C6 protects a live Noblesse board owner and its deployed members",
+            () => DeleteWithNoblesseBoard(false));
+        yield return ("MySQL 110CN C6 protects undistributed Noblesse rewards after the ending movie",
+            () => DeleteWithNoblesseBoard(true));
+        yield return ("MySQL 110CN C6 clears only backup Noblesse slots atomically with character deletion", DeleteNoblesseReserve);
         yield return ("MySQL 110CN C781 sends only the authenticated account roster by N705", ServerCharacterList);
         yield return ("MySQL raid identity format 11 resumes a stopped format 10 upgrade and preserves completed ledgers", RaidIdentityMigration);
         yield return ("MySQL 110CN guild extension imports once and shares its transactional coin balance", GuildExtensionPersistence);

@@ -50,6 +50,7 @@ internal sealed partial class MySqlStateStore
             if (Convert.ToInt64(await obligations.ExecuteScalarAsync(token)) != 0)
                 throw new LocalCharacterDeleteBlockedException();
 
+            await RemoveAdvancedDungeonCharacterAsync(write, expected.Account, target.Id, token);
             await PreserveClient110AchievementLevelsAsync(write, current, token);
             await ReserveOldCharacterNameAsync(write, persisted, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), token);
 

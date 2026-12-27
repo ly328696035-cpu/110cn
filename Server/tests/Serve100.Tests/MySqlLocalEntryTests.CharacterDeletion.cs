@@ -1,11 +1,184 @@
 using MySqlConnector;
 using Serve100.Game;
 using Serve100.Infrastructure.Storage;
+using WeeklyRules = Serve100.Game.Client110AdvancedDungeonWeeklyRules;
 
 namespace Serve100.Tests;
 
 internal static partial class MySqlLocalEntryTests
 {
+    private static async Task DeleteWithDirectReward(uint dungeon, uint item, bool reset)
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        var token = deadline.Token;
+        await using var fixture = await MySqlTestDatabase.CreateAsync();
+        await using var lease = await Activate(fixture, 40);
+        ILocalEntryStore store = new MySqlStateStore(lease);
+        IClient110AdvancedDungeonStore advanced = (IClient110AdvancedDungeonStore)store;
+        var roster = await Roster(store, Guid.NewGuid());
+        roster = Commit(await store.PrepareCreateAsync(roster, "雪山", Template, 100, token));
+        roster = Commit(await store.PrepareCreateAsync(roster, "白河", Template, 101, token));
+        var actor = roster.Characters[0];
+        var now = new DateTimeOffset(2026, 12, 30, 21, 59, 59, TimeSpan.Zero);
+        long week = WeeklyRules.CurrentWeek(now);
+        long current = reset ? WeeklyRules.CurrentWeek(now.AddSeconds(1)) : week;
+        var run = Guid.NewGuid();
+        var drop = new Client110DirectDrop(item, dungeon == WeeklyRules.GaeBolgF4DungeonId ? 180u : 1u);
+        var reward = new Client110DirectReward(run, actor.Id, dungeon, week, (uint)now.ToUnixTimeSeconds(),
+            dungeon == WeeklyRules.GaeBolgF4DungeonId ? 400u : 0u, 0, [drop]);
+        await advanced.MutateWeeklyAsync(roster.Account, previous => WeeklyRules.NormalizeForWeek(
+            WeeklyRules.ReserveDirectReward(previous, reward), current), token);
+
+        roster = Commit(await store.PrepareDeleteCharacterAsync(roster, roster.Characters[1], token));
+        Check.Equal(actor.Id, roster.Characters.Single().Id);
+        await Check.ThrowsAsync<LocalCharacterDeleteBlockedException>(async () =>
+        {
+            using var blocked = await store.PrepareDeleteCharacterAsync(roster, actor, token);
+        });
+
+        IClient110AdvancedDungeonStore cold = new MySqlStateStore(lease);
+        var saved = await cold.ReadWeeklyAsync(roster.Account, token);
+        var pending = saved.DirectRewards.Single();
+        Check.True(!pending.Delivered && pending.RunId == run && pending.CharacterId == actor.Id
+            && pending.Week == week && pending.Items.Single() == drop);
+        Check.Equal(current, saved.Week);
+        Check.Equal(reset, current != week);
+        await cold.MutateWeeklyAsync(roster.Account, previous =>
+            WeeklyRules.MarkDirectRewardDelivered(previous, actor.Id, run), token);
+        var deleted = Commit(await store.PrepareDeleteCharacterAsync(roster, actor, token));
+        Check.True(deleted.Characters.IsEmpty);
+        var after = await advanced.ReadWeeklyAsync(roster.Account, token);
+        if (reset)
+            Check.True(after.DirectRewards.IsEmpty);
+        else
+        {
+            var receipt = after.DirectRewards.Single();
+            Check.True(receipt.Delivered && receipt.RunId == run && receipt.CharacterId == actor.Id);
+            Check.Equal((byte)1, WeeklyRules.ReadUsage(after, week, actor.Id, dungeon).RewardUsed);
+        }
+    }
+
+    private static async Task DeleteWithNoblesseBoard(bool victory)
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        var token = deadline.Token;
+        await using var fixture = await MySqlTestDatabase.CreateAsync();
+        await using var lease = await Activate(fixture, 40);
+        ILocalEntryStore store = new MySqlStateStore(lease);
+        IClient110AdvancedDungeonStore advanced = (IClient110AdvancedDungeonStore)store;
+        var roster = await Roster(store, Guid.NewGuid());
+        roster = Commit(await store.PrepareCreateAsync(roster, "雪山", Template, 100, token));
+        roster = Commit(await store.PrepareCreateAsync(roster, "白河", Template, 101, token));
+        var owner = roster.Characters[0];
+        var member = roster.Characters[1];
+
+        // The ending movie returns to room 4 before loot allocation. A legacy
+        // snapshot may identify recipients through the reward slots alone.
+        var board = new Client110NoblessePersistedState
+        {
+            ActiveCharacterId = owner.Id, RunCounter = 3, RewardRunId = Guid.NewGuid(),
+            RoomState = victory ? (byte)4 : (byte)1, BoardInitialized = !victory, LastRunSucceeded = victory,
+            Members = victory ? [] : [new(member.Id, 100, 0, 100, 100)],
+            RewardSlots = victory ? [new(member.Id, 1)] : [],
+            LootItems = victory ? [new(10348851, 1, new byte[188])] : []
+        };
+        await advanced.MutateNoblesseAsync(roster.Account, _ => board, token);
+        foreach (var target in new[] { member, owner })
+            await Check.ThrowsAsync<LocalCharacterDeleteBlockedException>(async () =>
+            {
+                using var blocked = await store.PrepareDeleteCharacterAsync(roster, target, token);
+            });
+
+        IClient110AdvancedDungeonStore cold = new MySqlStateStore(lease);
+        var restored = await cold.ReadNoblesseAsync(roster.Account, token);
+        Check.Equal(board.RewardRunId, restored.RewardRunId);
+        Check.Equal(board.RoomState, restored.RoomState);
+        Check.Equal(board.LootItems.Length, restored.LootItems.Length);
+        await advanced.MutateNoblesseAsync(roster.Account, current => current with
+        {
+            RoomState = 4, BoardInitialized = false, LastRunSucceeded = false, LootItems = []
+        }, token);
+        roster = Commit(await store.PrepareDeleteCharacterAsync(roster, member, token));
+        Check.Equal(owner.Id, roster.Characters.Single().Id);
+        Check.True(Commit(await store.PrepareDeleteCharacterAsync(roster, owner, token)).Characters.IsEmpty);
+    }
+
+    private static async Task DeleteNoblesseReserve()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        var token = deadline.Token;
+        await using var fixture = await MySqlTestDatabase.CreateAsync();
+        await using var lease = await Activate(fixture, 40);
+        ILocalEntryStore store = new MySqlStateStore(lease);
+        IClient110AdvancedDungeonStore advanced = (IClient110AdvancedDungeonStore)store;
+        var roster = await Roster(store, Guid.NewGuid());
+        roster = Commit(await store.PrepareCreateAsync(roster, "雪山", Template, 100, token));
+        roster = Commit(await store.PrepareCreateAsync(roster, "白河", Template, 101, token));
+        var owner = roster.Characters[0];
+        var reserve = roster.Characters[1];
+        var run = Guid.NewGuid();
+        var week = WeeklyRules.CurrentWeek(new DateTimeOffset(2026, 12, 28, 1, 0, 0, TimeSpan.Zero));
+        await advanced.MutateWeeklyAsync(roster.Account, previous =>
+            WeeklyRules.RecordEntry(previous, week, owner.Id, WeeklyRules.NoblesseBoardFinalDungeonId), token);
+        await advanced.MutateNoblesseAsync(roster.Account, _ => new Client110NoblessePersistedState
+        {
+            ActiveCharacterId = owner.Id, RunCounter = 7, RewardRunId = run, CurrentAreaIndex = 11,
+            BoardInitialized = true, RoomState = 1, SelectedTeamIndex = 0,
+            Teams = [new(0, [owner.Id, -1, -1, -1]), new(2, [reserve.Id, -1, owner.Id, -1]),
+                new(9, [-1, owner.Id, -1, reserve.Id])],
+            Members = [new(owner.Id, 81, 0, 62, 100)]
+        }, token);
+
+        async Task Verify(bool deleted)
+        {
+            ILocalEntryStore fresh = new MySqlStateStore(lease);
+            var restored = await fresh.ReadLocalEntryAsync(roster.OwnerGuid, roster.Epoch, token);
+            Check.Equal(!deleted, restored.Characters.Any(c => c.Id == reserve.Id));
+            var cold = (IClient110AdvancedDungeonStore)fresh;
+            var board = await cold.ReadNoblesseAsync(roster.Account, token);
+            Check.True(board.BoardInitialized && board.RoomState == 1 && board.RewardRunId == run
+                && board.ActiveCharacterId == owner.Id && board.CurrentAreaIndex == 11 && board.RunCounter == 7);
+            Check.Equal(81u, board.Members.Single().CurHp);
+            Check.True(board.Teams.Select(t => t.Index).SequenceEqual(new[] { 0, 2, 9 }));
+            int slot = deleted ? -1 : reserve.Id;
+            Check.True(board.Teams[0].MemberCharacNos.SequenceEqual(new int[] { owner.Id, -1, -1, -1 }));
+            Check.True(board.Teams[1].MemberCharacNos.SequenceEqual(new int[] { slot, -1, owner.Id, -1 }));
+            Check.True(board.Teams[2].MemberCharacNos.SequenceEqual(new int[] { -1, owner.Id, -1, slot }));
+            var weekly = await cold.ReadWeeklyAsync(roster.Account, token);
+            Check.Equal((byte)1, WeeklyRules.ReadUsage(weekly, week, owner.Id, WeeklyRules.NoblesseBoardFinalDungeonId).EntryUsed);
+        }
+
+        await using var db = await fixture.Factory.OpenAsync(token);
+        using var sql = db.CreateCommand();
+        sql.CommandText = """
+            CREATE TRIGGER fail_board_cleanup BEFORE UPDATE ON foundation_state FOR EACH ROW BEGIN
+                IF OLD.`key`='client110-noblesse:v1:account:local' THEN
+                    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='synthetic board cleanup failure';
+                END IF;
+            END
+            """;
+        await sql.ExecuteNonQueryAsync(token);
+        try
+        {
+            await Check.ThrowsAsync<LocalEntryPersistenceException>(async () =>
+            {
+                using var failed = await store.PrepareDeleteCharacterAsync(roster, reserve, token);
+            });
+        }
+        finally
+        {
+            sql.CommandText = "DROP TRIGGER fail_board_cleanup";
+            await sql.ExecuteNonQueryAsync(token);
+        }
+        await Verify(false);
+        using (var abandoned = await store.PrepareDeleteCharacterAsync(roster, reserve, token))
+            Check.Equal(owner.Id, abandoned.Proposed.Characters.Single().Id);
+        await Verify(false);
+        var committed = Commit(await store.PrepareDeleteCharacterAsync(roster, reserve, token));
+        Check.Equal(owner.Id, committed.Characters.Single().Id);
+        await Verify(true);
+    }
+
     private static async Task DeleteCharacter()
     {
         await using var fixture = await MySqlTestDatabase.CreateAsync();

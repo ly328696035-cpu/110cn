@@ -41,6 +41,7 @@ public static partial class Client110LegionPreBakalModule
             bool inManagedBefore = IsInManagedDungeon(context, runtime.Catalog, out uint dungeonBefore);
             var initialRun = context.Session.Snapshot.Get<LocalDungeonState>();
             bool clearedBefore = initialRun?.DungeonCleared == true;
+            bool executeExit = packet.Opcode == 72 && packet.Body.Length is 2 or 3 && packet.Body[0] == 1;
 
             // 快速判定是否与频道 81/84/83/91 或对应副本相关；完全无关时 100% 透传零介入！
             uint? requestedDungeon = TryPeekRequestedDungeon(packet);
@@ -389,17 +390,13 @@ public static partial class Client110LegionPreBakalModule
                 }
 
                 var activeScope = ResolvePartyScope(runtime, context, activeAccount, activeCharacter);
-                // C42 and an executed C72 can bypass the ordinary results screen. Finish the
-                // same clear before the return command removes its run and party context.
-                if (initialRun is { DungeonCleared: true }
-                    && (packet.Opcode == 42 || packet.Opcode == 72 && packet.Body.Length >= 2 && packet.Body[0] == 1))
+                // 清房已经提交时，战斗回包或构建奖励清单仍可能失败。退出会销毁原局，
+                // 必须和正常清房共用本局结算入口，不能只看有没有已冻结的邮件。
+                if (initialRun is { DungeonCleared: true, Definition: not null, Phase: LocalDungeonPhase.Loading or LocalDungeonPhase.Ready }
+                    && initialRun.RunId != Guid.Empty && initialRun.Current(activeAccount)
+                    && (packet.Opcode == 42 && packet.Body.Length == 0 || executeExit))
                 {
-                    var auth = activeScope.AuthoritativeState;
-                    FrozenRewardBatch? pending;
-                    lock (auth.SyncRoot)
-                        pending = auth.UnconfirmedRewards;
-                    if (pending is not null && pending.RunId == initialRun.RunId)
-                        await HandleManagedDungeonClearedAsync(context, packet.Sequence, dungeonBefore, initialRun, activeScope, pending.Key, token);
+                    await HandleManagedDungeonClearedAsync(context, packet.Sequence, dungeonBefore, initialRun, activeScope, token);
                 }
 
                 // 对齐巴卡尔攻坚战：多人军团本/开战战斗中（未通关）严禁非队长私自 C42 或未结算 C72 [1,2,0] 撤退，防止撕裂队伍
@@ -461,18 +458,7 @@ public static partial class Client110LegionPreBakalModule
                                 $"actor={report.ActorKey}; run={currentRun.RunId}");
 
                             if (currentRun.DungeonCleared)
-                            {
-                                Guid settleKey;
-                                bool shouldSettle;
-                                var auth = activeScope.AuthoritativeState;
-                                lock (auth.SyncRoot)
-                                {
-                                    settleKey = auth.ActivePartyRunToken != Guid.Empty ? auth.ActivePartyRunToken : currentRun.RunId;
-                                    shouldSettle = settleKey == Guid.Empty || auth.LastSettledRunId != settleKey;
-                                }
-                                if (shouldSettle)
-                                    await HandleManagedDungeonClearedAsync(context, packet.Sequence, dungeonBefore, currentRun, activeScope, settleKey, token);
-                            }
+                                await HandleManagedDungeonClearedAsync(context, packet.Sequence, dungeonBefore, currentRun, activeScope, token);
 
                             return new("LocalDungeonCombatReplay", "PartyMirroredMonsterAlreadyDead");
                         }
@@ -627,11 +613,9 @@ public static partial class Client110LegionPreBakalModule
             // 军团/开战副本已通关（如开战三龙击杀下发 N2292 后直接退图），若客户端未走普通地下城 C46 结算就发 C72 退出，
             // 仅在明确执行退出/撤退 (action == 1) 时直接走 LocalDungeonReturnCommand 回到特殊大厅，避免 action == 2 预选按钮误销毁活跃副本，
             // 同时避免单人结算执行器抛 "No current committed settlement result to exit"。
-            bool directClearedReturn = packet.Opcode == 72
+            bool directClearedReturn = executeExit
                 && inManagedBefore
                 && clearedBefore
-                && packet.Body.Length >= 2
-                && packet.Body[0] == 1
                 && context.Session.Snapshot.Get<LocalDungeonSettlementState>() is not { ResultSent: true };
             if (packet.Opcode == 45
                 && inManagedBefore
@@ -1029,17 +1013,7 @@ public static partial class Client110LegionPreBakalModule
                         await BroadcastPreBakalPanelsAsync(scope, context, packet.Sequence, runtime, token);
                 }
                 if (runAfter is { DungeonCleared: true })
-                {
-                    Guid settleKey;
-                    bool shouldSettle;
-                    lock (state.SyncRoot)
-                    {
-                        settleKey = state.ActivePartyRunToken != Guid.Empty ? state.ActivePartyRunToken : runAfter.RunId;
-                        shouldSettle = !clearedBefore || settleKey == Guid.Empty || state.LastSettledRunId != settleKey;
-                    }
-                    if (shouldSettle)
-                        await HandleManagedDungeonClearedAsync(context, packet.Sequence, activeDungeon, runAfter, scope, settleKey, token);
-                }
+                    await HandleManagedDungeonClearedAsync(context, packet.Sequence, activeDungeon, runAfter, scope, token);
                 return result;
             }
 
@@ -1114,7 +1088,7 @@ public static partial class Client110LegionPreBakalModule
 
                     if (needSettle && runAfter is not null)
                     {
-                        await HandleManagedDungeonClearedAsync(context, packet.Sequence, activeDungeon, runAfter, scope, settleKey, token);
+                        await HandleManagedDungeonClearedAsync(context, packet.Sequence, activeDungeon, runAfter, scope, token);
                     }
                     else
                     {

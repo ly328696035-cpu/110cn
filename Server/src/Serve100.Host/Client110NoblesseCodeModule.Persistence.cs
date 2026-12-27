@@ -214,8 +214,7 @@ public static partial class Client110NoblesseCodeModule
     }
 
     private static bool AnotherCharacterIsPlaying(Client110NoblessePersistedState saved, uint characterId)
-        => saved.ActiveCharacterId != 0 && saved.ActiveCharacterId != characterId
-            && (saved.BoardInitialized || (saved.LastRunSucceeded && !saved.LootItems.IsDefaultOrEmpty));
+        => saved.ActiveCharacterId != 0 && saved.ActiveCharacterId != characterId && saved.HasUnfinishedRun;
 
     private static LocalCommerceOwnerScope? BoardOwner(RouteContext context, uint characterId)
     {

@@ -86,7 +86,6 @@ public static partial class Client110LegionPreBakalModule
             uint dungeonId,
             LocalDungeonState run,
             LegionPartyScope scope,
-            Guid settleKey,
             CancellationToken token)
         {
             if (scope.IsMultiMemberParty)
@@ -102,13 +101,16 @@ public static partial class Client110LegionPreBakalModule
             }
             var state = scope.AuthoritativeState;
             var settledAt = runtime.Clock();
+            Guid settleKey;
             FrozenRewardBatch? replay;
             lock (state.SyncRoot)
             {
+                replay = state.UnconfirmedRewards;
+                settleKey = state.ActivePartyRunToken != Guid.Empty ? state.ActivePartyRunToken
+                    : replay is not null && replay.RunId == run.RunId ? replay.Key : run.RunId;
                 if ((settleKey != Guid.Empty && state.LastSettledRunId == settleKey)
                     || (run.RunId != Guid.Empty && state.LastSettledDungeonRunId == run.RunId))
                     return;
-                replay = state.UnconfirmedRewards;
                 if (replay is not null && replay.RunId == run.RunId && replay.Key != settleKey)
                     return;
                 if (replay is null || replay.RunId != run.RunId || replay.Week == state.WeekKey)

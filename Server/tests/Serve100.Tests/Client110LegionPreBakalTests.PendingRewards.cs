@@ -156,7 +156,14 @@ public static partial class Client110LegionPreBakalTests
         Check.Equal(2, store.Attempts);
     }
 
-    private static async Task PendingRewardExit(ushort action)
+    private sealed class RecoveringTemplates : ILocalItemTemplates
+    {
+        private readonly PendingTemplates templates = new();
+        public bool Available { get; set; }
+        public LocalItemTemplate? Get(uint template) => Available ? templates.Get(template) : null;
+    }
+
+    private static async Task PendingRewardExit(ushort action, bool interruptedClear = false)
     {
         var catalog = Client110LegionBakalCatalog.Default;
         foreach (var (channel, town, dungeon) in new[]
@@ -169,6 +176,7 @@ public static partial class Client110LegionPreBakalTests
         {
             var now = new DateTimeOffset(2026, 12, 30, 21, 59, 59, TimeSpan.Zero);
             var store = new PendingProbe();
+            var templates = new RecoveringTemplates { Available = !interruptedClear };
             var runId = Guid.NewGuid();
             int returns = 0;
             async ValueTask<RouteResult> Inner(WirePacket packet, RouteContext ctx)
@@ -180,6 +188,7 @@ public static partial class Client110LegionPreBakalTests
                     await ctx.Session.SubmitAsync(new SeedStateCommand(
                         new LocalDungeonState(ctx.Session.Id, 1, 1001, LocalDungeonPhase.Ready, -channel, [dungeon], def, 1)
                         { RunId = runId, Room = room, DungeonCleared = true, Client110SpecialLobbyEntry = true }));
+                    if (interruptedClear) throw new IOException("Combat reply lost after committing the clear");
                 }
                 else if (packet.Opcode == 42 || packet.Opcode == 72 && packet.Body[0] == 1)
                 {
@@ -191,11 +200,19 @@ public static partial class Client110LegionPreBakalTests
                 return new("Handled");
             }
             await using var h = await CreateHarnessAsync(channel, (ushort)town, catalog, false,
-                innerFallback: Inner, clock: () => now, pending: store, templates: new PendingTemplates());
+                innerFallback: Inner, clock: () => now, pending: store, templates: templates);
             byte[] body = action == 42 ? [] : [1, 2, 0];
             await Check.ThrowsAsync<IOException>(() => h.SendAsync(39, new byte[4], 1));
             await h.SendAsync(72, [2, 2, 0], 2);
             Check.Equal(0, store.Rows.Count);
+            if (interruptedClear)
+            {
+                await Check.ThrowsAsync<InvalidDataException>(() => h.SendAsync(action, body, 3));
+                Check.Equal(0, store.Attempts);
+                Check.Equal(0, returns);
+                Check.Equal(LocalDungeonPhase.Ready, h.Session.Snapshot.Get<LocalDungeonState>()!.Phase);
+                templates.Available = true;
+            }
             await Check.ThrowsAsync<IOException>(() => h.SendAsync(action, body, 3));
             Check.Equal(0, returns);
             Check.Equal(runId, h.Session.Snapshot.Get<LocalDungeonState>()!.RunId);
@@ -213,6 +230,43 @@ public static partial class Client110LegionPreBakalTests
             Check.Equal(LocalDungeonPhase.Idle, h.Session.Snapshot.Get<LocalDungeonState>()!.Phase);
             Check.Equal(original.Fingerprint(), store.Rows.Single().Fingerprint());
         }
+    }
+
+    private static async Task PendingRewardExitEligibility()
+    {
+        var catalog = Client110LegionBakalCatalog.Default;
+        uint dungeon = catalog.Ispins.Dragons[0].DungeonId;
+        var store = new PendingProbe { Fail = false };
+        // Keep the run alive after each exit request to exercise a replay before the return commits.
+        await using var h = await CreateHarnessAsync(81, catalog.Ispins.TownId, catalog, true,
+            innerFallback: (_, _) => ValueTask.FromResult(new RouteResult("Handled")),
+            clock: () => new DateTimeOffset(2026, 12, 26, 9, 0, 0, TimeSpan.Zero),
+            pending: store, templates: new PendingTemplates());
+        var room = new LocalDungeonRoom(0, 0, dungeon, []);
+        var def = new LocalDungeonDefinition(dungeon, 110, 0, 0, 0, room);
+        var run = new LocalDungeonState(h.Session.Id, 1, 1001, LocalDungeonPhase.Ready, -81, [dungeon], def, 1)
+            { RunId = Guid.NewGuid(), Room = room, DungeonCleared = true, Client110SpecialLobbyEntry = true };
+        await h.Session.SubmitAsync(new SeedStateCommand(new LocalAssetsSnapshot(h.Session.Id, 1, 1001, 1, [])));
+        foreach (var invalid in new[] { run with { DungeonCleared = false }, run with { Epoch = 2 },
+                     run with { CharacterId = 1002 }, run with { Owner = Guid.NewGuid() }, run with { RunId = Guid.Empty } })
+        {
+            await h.Session.SubmitAsync(new SeedStateCommand(invalid));
+            await h.SendAsync(42, [], 1);
+        }
+        await h.Session.SubmitAsync(new SeedStateCommand(run));
+        await h.SendAsync(72, [2, 2, 0], 2);
+        await h.SendAsync(72, [1, 2, 0, 0], 3);
+        await h.SendAsync(42, [1], 4);
+        Check.Equal(0, store.Attempts);
+        await h.SendAsync(72, [1, 2], 5);
+        Check.True(store.Rows.Single().DeliveryKey.Contains(run.RunId.ToString("N"), StringComparison.Ordinal));
+        await h.SendAsync(42, [], 6);
+        await h.SendAsync(70, [], 7);
+        await h.Session.SubmitAsync(new SeedStateCommand(run with { RunId = Guid.NewGuid() }));
+        await h.SendAsync(42, [], 8);
+        Check.Equal(1, store.Attempts);
+        var sync = await h.SendAsync(4, new byte[4], 9);
+        Check.Equal((ushort)1, BinaryPrimitives.ReadUInt16LittleEndian(sync.Single(p => p.Opcode == 2262).Body.AsSpan(2)));
     }
 
     private static async Task PendingRewardRoutes()

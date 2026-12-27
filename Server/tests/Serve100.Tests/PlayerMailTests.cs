@@ -11,6 +11,15 @@ internal static partial class PlayerMailTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN traded enchant mail keeps a timed upgraded stack through sibling claim",
+            ()=>Client110ExpiryTestScope.Run(false,()=>TimedEnchantMail(2)));
+        yield return ("110CN traded enchant mail preserves ordinary level zero and rejects invalid levels and deadlines",
+            ()=>Client110ExpiryTestScope.Run(false,()=>TimedEnchantMail(0)));
+        var pvf=Environment.GetEnvironmentVariable("DNF110_PVF_PATH");
+        var profile=Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH");
+        if(File.Exists(pvf)&&File.Exists(profile))
+            yield return ("110CN traded enchant mail verifies live card and bead levels from trade to sibling claim",
+                ()=>ActualEnchantMail(pvf,profile));
         yield return ("110CN B434 mail cannot replace delivery identity or the frozen claim identifier",()=>LetterIdentity(true));
         yield return ("110CN B434 mail preserves stable identifiers when replanning the same split",()=>LetterIdentity(false));
         yield return ("110CN B433 mail cannot rewrite shared savings or mileage along with postage",()=>MailWalletProof(true));
@@ -624,6 +633,94 @@ internal static partial class PlayerMailTests
         var assets=LocalItemRules.WithItems(first.Assets!,[source]);
         LocalAssetsRules.Validate(assets,account);
         return (account,assets,new(10,peer.Name,0,[new(0,source.Slot,source.Template.TemplateId,source.Count)],"item"));
+    }
+
+    private static Task ActualEnchantMail(string pvf,string profile)
+    {
+        using var resources=new PvfResourceProvider(pvf,profile,budgetPolicy:ResourceBudgetPolicy.Client110);
+        uint[] ids=[10316083,10316084,10317424];
+        var items=new LocalPvfItemTemplates(resources);
+        items.Prepare(ids);
+        var policy=new LocalPlayerMailPolicy(resources,items);
+        policy.Prepare(ids);
+        foreach(uint id in ids)
+        {
+            var template=policy.TradeTemplate(id)!;
+            var rule=policy.Attachment(id)!;
+            Check.True(template.TradePolicy is {Limit:1,AccountAfterTrade:true});
+            Check.True(rule is {Rule:LocalMailAttachmentRule.TradeLimit,TradeOnlyAuction:false});
+            byte highest=id==10317424?(byte)1:(byte)2;
+            Check.True(rule.TradeEnchantLevels.Contains(highest)&&!rule.TradeEnchantLevels.Contains((byte)(highest+1)));
+            VerifyEnchantMail(template,policy,highest,(byte)(highest+1));
+        }
+        return Task.CompletedTask;
+    }
+
+    private static Task TimedEnchantMail(byte level)
+    {
+        var template=Stack with {PvfGiftItem=true,RelativeLifetimeSeconds=3600,AccountAfterFirstTrade=true,
+            TradePolicy=new(1,true,Stack.ResourceHash)};
+        var policy=new LocalPlayerTradeTests.Policy{Prepared=template,Rule=LocalMailAttachmentRule.TradeLimit,
+            AllowClient110ExtendedMail=true,Timed=true,TradeEnchantLevels=[0,1,2]};
+        VerifyEnchantMail(template,policy,level,3);
+        return Task.CompletedTask;
+    }
+
+    private static void VerifyEnchantMail(LocalItemTemplate template,ILocalPlayerMailPolicy policy,byte level,byte unsupported)
+    {
+        var at=DateTimeOffset.UtcNow;
+        long now=at.ToUnixTimeSeconds();
+        var grant=LocalGiftBoxRules.Grant(template,1,at);
+        var source=new LocalItemAsset(Guid.NewGuid(),template,1,0,template.FirstBagSlot,
+            grant.Attributes with {EnchantUpgradeCount=level},grant.Raw119.SetItem(18,level),[]);
+        var seller=LocalPlayerTradeTests.Participant(1,"cloud:1",0,source);
+        var buyer=LocalPlayerTradeTests.Participant(2,"cloud:2",10000);
+        var proof=new LocalPlayerTradeProof(Guid.NewGuid(),[new(3,source,1)],[],0,0,now);
+        var trade=LocalPlayerTradeRules.Plan(seller,buyer,proof,policy);
+        proof.Validate(trade,policy);
+        var sender=trade.RecipientNext.Character;
+        var peer=buyer.Account.Selected! with {Id=3,Name="Other",StorageSlot=1};
+        var account=buyer.Account with {Selected=sender,Characters=[sender,peer]};
+        var assets=trade.RecipientNext.Assets!;
+        var row=assets.Items.Single();
+        Check.Equal(source.InstanceId,row.InstanceId);
+        Check.True(row.Attributes.TradeState is {Completed:1,Limit:1,AccountAfterTrade:true,BoundByWear:false});
+        Check.Equal(level,row.Attributes.EnchantUpgradeCount);
+        Check.Equal(level,row.Raw119[18]);
+        Check.Equal(source.Attributes.ExpiresAt,row.Attributes.ExpiresAt);
+        var request=new LocalPlayerMailSendCommand(10,peer.Name,0,[new(0,row.Slot,template.TemplateId,1)],"item");
+        Check.Throws<LocalPlayerMailRejectedException>(()=>LocalPlayerMailRules.PlanToRecipient(account,assets,
+            seller.Account,1,request with {Recipient=seller.Account.Selected!.Name},policy,now,Guid.NewGuid()));
+        LocalPlayerMailPlan Mail(LocalItemAsset item,long time)=>LocalPlayerMailRules.Plan(account,
+            assets with {Items=[item]},request,policy,time,Guid.NewGuid());
+        Check.Throws<LocalPlayerMailRejectedException>(()=>Mail(row with {Raw119=row.Raw119.SetItem(18,(byte)(level^1))},now));
+        Check.Throws<LocalPlayerMailRejectedException>(()=>Mail(row with {Attributes=row.Attributes with {EnchantUpgradeCount=unsupported},
+            Raw119=row.Raw119.SetItem(18,unsupported)},now));
+        if(row.Attributes.ExpiresAt is {} end)
+        {
+            Check.Equal(now+3600,end);
+            Check.Throws<LocalPlayerMailRejectedException>(()=>Mail(row,end));
+            Check.Throws<LocalPlayerMailRejectedException>(()=>Mail(row with {Raw119=row.Raw119.SetItem(56,(byte)(row.Raw119[56]^1))},now));
+            if(level!=0)
+            {
+                var restricted=new LocalPlayerTradeTests.Policy{Prepared=template,Rule=LocalMailAttachmentRule.TradeLimit,
+                    Timed=true,TradeEnchantLevels=[0,1,2]};
+                Check.Throws<LocalPlayerMailRejectedException>(()=>LocalPlayerMailRules.Plan(account,assets,request,restricted,now,Guid.NewGuid()));
+            }
+        }
+        var plan=Mail(row,now);
+        LocalPlayerMailValidation.ValidatePlan(account,assets,plan);
+        Check.True(plan.Assets.Items.IsEmpty);
+        Check.Equal(assets.Gold-1000,plan.Assets.Gold);
+        var escrow=plan.Recipient.Gameplay.Mailbox.Mails.Single().Attachments.Single();
+        Check.True(LocalItemRules.Same(row,escrow.Asset));
+        var recipient=account with {Selected=plan.Recipient,Characters=[plan.Sender,plan.Recipient]};
+        var empty=new LocalAssetsSnapshot(recipient.OwnerGuid,recipient.Epoch,peer.Id,peer.Revision,[]);
+        var (claim,after)=LocalMailboxRules.ClaimIntoInventory(recipient,empty,[escrow.ClaimId]);
+        var claimed=after.Items.Single();
+        Check.True(LocalItemRules.Same(row with {Slot=claimed.Slot},claimed));
+        Check.Equal(source.InstanceId,claim.Mailbox.ClaimTransfers[escrow.ClaimId].Targets.Single().InstanceId);
+        Check.Throws<InvalidDataException>(()=>LocalPlayerTradeRules.RequireOffer(claimed,1,policy,now));
     }
 
     private static Task WearBinding(bool worn)

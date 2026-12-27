@@ -15,6 +15,24 @@ internal sealed partial class MySqlStateStore : IClient110AdvancedDungeonStore
     private static string NoblesseKey(string account) => Client110NoblessePrefix + account;
     private static string ElvenmereKey(string account) => Client110ElvenmerePrefix + account;
 
+    // Character deletion already owns the same account lock as weekly settlement and board saves.
+    private static async Task RemoveAdvancedDungeonCharacterAsync(
+        MySqlWriteTransaction write, string account, ushort characterId, CancellationToken token)
+    {
+        var weekly = await ReadReturnValueAsync<Client110AdvancedDungeonWeeklyState>(
+            write.Connection, write.Transaction, AdvWeeklyKey(account), token);
+        if (weekly is not null && weekly.PendingRewards(characterId).Any())
+            throw new LocalCharacterDeleteBlockedException();
+
+        string key = NoblesseKey(account);
+        var board = await ReadReturnValueAsync<Client110NoblessePersistedState>(
+            write.Connection, write.Transaction, key, token);
+        if (board is null) return;
+        var next = board.WithoutCharacter(characterId);
+        if (!ReferenceEquals(next, board))
+            await SaveReturnValueAsync(write, key, next, token);
+    }
+
     // All callers hold the account and character locks in the admission transaction.
     private static Task EnterAdvancedWeekAsync(MySqlWriteTransaction write, string account,
         long week, ushort characterId, uint dungeonId, CancellationToken token)

@@ -123,9 +123,8 @@ public static partial class Client110AdvancedDungeonModule
         var owner = new LocalCommerceOwnerScope(account.Account, account.OwnerGuid, account.Epoch,
             actor.Id, snapshot.Get<LocalChannelState>()?.SelectionGeneration ?? 0);
         var weekly = await runtime.DirectRewardStore.ReadWeeklyAsync(owner.Account, token);
-        foreach (var reward in weekly.DirectRewards)
-            if (!reward.Delivered && reward.CharacterId == owner.CharacterId)
-                await DeliverDirectRewardAsync(context, sequence, owner, reward, runtime, token);
+        foreach (var reward in weekly.PendingRewards(owner.CharacterId))
+            await DeliverDirectRewardAsync(context, sequence, owner, reward, runtime, token);
     }
 
     private static async ValueTask DeliverDirectRewardAsync(RouteContext context, ushort sequence,

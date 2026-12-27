@@ -31,7 +31,11 @@ public static partial class Client110LegionPreBakalTests
                 () => LegionQuestMaterials(legionPvf, legionProfile));
         yield return ("110CN legion pending exit recovers the original batch on a fresh town session", PendingRewardReentry);
         foreach (ushort action in new ushort[] { 42, 72 })
+        {
             yield return ($"110CN legion pending exit C{action} preserves the frozen batch before returning", () => PendingRewardExit(action));
+            yield return ($"110CN legion pending exit C{action} recovers a committed clear before drafts exist", () => PendingRewardExit(action, interruptedClear: true));
+        }
+        yield return ("110CN legion pending exit requires a current qualified clear and publishes strict usage once", PendingRewardExitEligibility);
         yield return ("110CN legion pending lost commit reply restores strict usage and freezes cross-week replay", PendingLostCommitReply);
         yield return ("110CN legion pending routes persist all four clears before announcing and restore strict progress", PendingRewardRoutes);
         yield return ("110CN B526 Legion foreign type cannot start a run", () => LegionTypeMatchesChannel(true));

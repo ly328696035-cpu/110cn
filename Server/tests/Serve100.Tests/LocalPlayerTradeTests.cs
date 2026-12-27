@@ -116,13 +116,15 @@ internal static partial class LocalPlayerTradeTests
     {
         public LocalMailAttachmentRule Rule=LocalMailAttachmentRule.Free;
         public bool AllowClient110ExtendedMail {get;init;}
+        public ImmutableArray<byte> TradeEnchantLevels {get;init;}=[];
         public bool AuctionOnly {get;set;}
         public bool Timed;
         public LocalItemTemplate? Prepared;
         public LocalItemTemplate? TradeTemplate(uint id)=>Prepared?.TemplateId==id?Prepared:null;
         public long GoldCarryLimit(byte level)=>10000000;
         public long ItemWeight(uint id)=>1;
-        public LocalPlayerMailAttachmentPolicy? Attachment(uint id)=>new(id,new string('A',64),Rule,Timed){TradeOnlyAuction=AuctionOnly};
+        public LocalPlayerMailAttachmentPolicy? Attachment(uint id)=>new(id,new string('A',64),Rule,Timed)
+            {TradeOnlyAuction=AuctionOnly,TradeEnchantLevels=TradeEnchantLevels};
     }
     internal static LocalItemTemplate Stack=>new(110,LocalItemKind.Stackable,121,176,ushort.MaxValue,100,0,1,ushort.MaxValue,new string('A',64));
     internal static LocalItemAsset Item(uint count,ushort slot=121)=>new(Guid.NewGuid(),Stack,count,0,slot,new(0,0),ImmutableArray.CreateRange(new byte[119]),[]);
