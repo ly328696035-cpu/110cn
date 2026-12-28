@@ -221,7 +221,8 @@ public sealed partial class LocalExpertJobShopModule(ILocalSocialTransferStore s
         var snapshot=owners.Snapshot(context);
         if(snapshot.Get<LocalExpertJobShopState>() is not {Active:true} shop||shop.ShopId!=closing.ShopId)return;
         if(placementMovement&&snapshot.Get<LocalAccountSnapshot>() is {} account
-            &&shop.Job==1&&shop.AdvancePlacement(account) is {} advanced&&Live(context,advanced))
+            &&(shop.Job==1||context.Client110Bridge&&shop.Job==3)
+            &&shop.AdvancePlacement(account) is {} advanced&&Live(context,advanced))
         {
             owners.Commit(new Dictionary<GameSession,CommandEffect>{{context.Session,Effect("PlacementAdvanced",advanced)}},static()=>{},token);
             return;

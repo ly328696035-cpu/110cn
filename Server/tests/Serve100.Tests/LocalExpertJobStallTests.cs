@@ -451,6 +451,21 @@ internal static partial class LocalExpertJobStallTests
         return baseP with { Account = baseP.Account with { Selected = updatedChar, Characters = [updatedChar] } };
     }
 
+    private sealed class PlacementMotion : IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            var motion=LocalEntryPackets.ReadMotionRequest(packet.Body);
+            await context.Session.SubmitAsync(new ChangeStall(snapshot=>
+            {
+                var account=snapshot.Get<LocalAccountSnapshot>()!;
+                var moved=account.Selected! with {X=motion.X,Y=motion.Y};
+                return [account with {Selected=moved,Characters=[moved]}];
+            }),token);
+            return new("LocalEntryMotionSaved");
+        }
+    }
+
     private static async Task Client110ExpertJobAndShopEndToEnd()
     {
         var store = new InMemoryExpertShopStore110();
@@ -538,14 +553,32 @@ internal static partial class LocalExpertJobStallTests
         peers = [buyerCtx, keeperCtx];
 
         var shopModule = new LocalExpertJobShopModule(store, resources, resources, resources, resources);
-        var shopRoutes = shopModule.Routes(LocalExpertJobModule.CommandRoutes(resources)).ToDictionary(k => k.Key.Opcode, v => v.Value);
+        var routes = LocalExpertJobModule.CommandRoutes(resources).Append(
+            new KeyValuePair<RouteKey,IFrameHandler>(new(TransportKind.Game, PacketDirection.ClientToServer, 1, 623), new PlacementMotion()));
+        var shopRoutes = shopModule.Routes(routes).ToDictionary(k => k.Key.Opcode, v => v.Value);
         var projection = new LocalExpertJobShopProjection(shopModule);
+        async Task Move(ushort x,ushort sequence)
+        {
+            byte[] body = new PacketWriter(13).U16(x).U16(300).U8(5).U16(100).U8(0).U16(0).U8(0).U16(0).Bytes();
+            var packet = PacketCodec.Decode(PacketCodec.EncodeGame(PacketDirection.ClientToServer, 1, 623, sequence, body),
+                TransportKind.Game, PacketDirection.ClientToServer);
+            Check.Equal("LocalEntryMotionSaved", (await shopRoutes[623].HandleAsync(packet, keeperCtx, default)).Outcome);
+        }
 
         // C590 开分解摊
         byte[] c590 = new PacketWriter(16).U8(0).U32(1).U8(1).U32(Fee).U16(410).U16(300).U16(0).Bytes();
         await shopRoutes[590].HandleAsync(PacketCodec.Decode(PacketCodec.EncodeGame(PacketDirection.ClientToServer, 1, 590, 10, c590), TransportKind.Game, PacketDirection.ClientToServer), keeperCtx, default);
         Check.Equal((byte)1, keeperSent.Single(p => p.Class == 1 && p.Opcode == 590).Body[0]);
         Check.Equal(1, keeperSent.Count(p => p.Class == 0 && p.Opcode == 525));
+
+        // 从 (400,300) 自动走到开摊落点。中途及到点时必须仍为同一个分解摊。
+        var deployed = keeperSession.Snapshot.Get<LocalExpertJobShopState>()!;
+        keeperSent.Clear();
+        await Move(405, 11);
+        Check.Equal(deployed with { AnchorX = 405 }, keeperSession.Snapshot.Get<LocalExpertJobShopState>());
+        await Move(410, 12);
+        Check.Equal(deployed with { AnchorX = 410 }, keeperSession.Snapshot.Get<LocalExpertJobShopState>());
+        Check.Equal(0, keeperSent.Count(p => p.Opcode == 526));
 
         // 城镇围观广播 N525
         projection.RefreshAll(() => peers);
@@ -578,5 +611,19 @@ internal static partial class LocalExpertJobStallTests
         Check.Equal(1, keeperSent.Count(p => p.Class == 0 && p.Opcode == 526));
         projection.RefreshAll(() => peers);
         Check.Equal(1, buyerSent.Count(p => p.Class == 0 && p.Opcode == 526));
+
+        // 在目标点重新开摊，离开后摊主和旁观者都应只收到一次收摊通知。
+        buyerSent.Clear();
+        keeperSent.Clear();
+        await shopRoutes[590].HandleAsync(PacketCodec.Decode(PacketCodec.EncodeGame(PacketDirection.ClientToServer, 1, 590, 14, c590), TransportKind.Game, PacketDirection.ClientToServer), keeperCtx, default);
+        var reopened = keeperSession.Snapshot.Get<LocalExpertJobShopState>()!;
+        Check.True(reopened.Active && reopened.ShopId != deployed.ShopId);
+        projection.RefreshAll(() => peers);
+        Check.Equal(1, buyerSent.Count(p => p.Opcode == 525));
+        await Move(411, 15);
+        Check.Equal(reopened with { Active = false }, keeperSession.Snapshot.Get<LocalExpertJobShopState>());
+        Check.Equal(1, keeperSent.Count(p => p.Opcode == 526));
+        projection.RefreshAll(() => peers);
+        Check.Equal(1, buyerSent.Count(p => p.Opcode == 526));
     }
 }

@@ -92,6 +92,10 @@ internal static partial class LocalDungeonSettlementTests
         yield return("Aganzo spice terminal real TCP commits quest projection before pending boss confirmation and settlement",()=>AganzoSpiceTcp(false));
         yield return("Aganzo player-owned spice report commits task progress and releases pending settlement",()=>AganzoSpiceTcp(true));
         yield return("Ruel3232 visible movie deaths preserve zero rewards rollback replay and real TCP room transition",()=>RuelEscortOpening(false));
+        yield return("110CN jungle 3199 removes all four adds after the combat boss",()=>JungleBossCleanup(4));
+        yield return("110CN jungle 3199 drains early cleanup after the combat boss",()=>JungleBossCleanup(4,early:true));
+        yield return("110CN jungle 3199 removes the last add after the combat boss",()=>JungleBossCleanup(1));
+        yield return("110CN jungle 3199 retains normal boss last settlement",()=>JungleBossCleanup(0));
         yield return("Dungeon treant breeding boss room native reason7 add cleanup reaches settlement",TreantBreedingBossCleanup);
         yield return("Dungeon equipment movement allows living loaded combat while preserving loading recovery and cargo restrictions",ClearedEquipmentGates);
         yield return("Dungeon combat and cleared equipment TCP wear unequip occupied swap replay SQL rollback and cold reload preserve receipts",ClearedEquipmentTcp);
