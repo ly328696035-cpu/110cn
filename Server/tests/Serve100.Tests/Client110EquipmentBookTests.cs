@@ -21,9 +21,13 @@ public static partial class Client110EquipmentBookTests
         {
             yield return ("110CN scent fusion and reroll follow weapon pools and selected payment stacks", () => ScentResources(pvf, profile));
             yield return ("110CN Ozma film fusion recovers legacy options and preserves selected variants", () => OzmaBookOptions(pvf, profile));
+            yield return ("110CN socket opening blocks film consumption and keeps sockets on the receiver", () => FilmSockets(pvf, profile));
         }
         yield return ("110CN scent reroll guards the source and preserves unrecognized lanes", ScentGuard);
         yield return ("110CN stale growth frames preserve the paid stack and pending dragon flame roll", GrowthReplay);
+        yield return ("110CN Siroco film keeps five options without sacrificing independent donor data", () => FilmData(2));
+        yield return ("110CN armor film protects crafted inputs and occupied ability bytes", () => FilmData(6));
+        yield return ("110CN Bakal film protects crafted inputs and preserves three options", () => FilmData(7));
         foreach (var test in GrowthSafetyCases()) yield return test;
         yield return ("110CN B303 scent reroll protects unopened weapon row", () => ScentAccess(41, 121, 0, 1));
         yield return ("110CN B303 scent reroll cannot spend unopened material stack", () => ScentAccess(9, 153, 0, 1));

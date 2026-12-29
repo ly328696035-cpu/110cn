@@ -91,12 +91,33 @@ public static class LocalAmalgamationCore
         return grant with { Template = grant.Template with { OzmaFilmVariants = variants }, Raw119 = [..raw] };
     }
 
+    // Only the source template and its fusion options survive separation. Never
+    // consume another item's independent equipment data as part of that operation.
+    internal static void RequireRecoverableFilm(LocalItemAsset donor)
+    {
+        var attributes = donor.Attributes;
+        if (donor.Raw119.IsDefault || donor.Raw119.Length != 119 || !donor.Detail.IsEmpty || attributes.Selection is not null || attributes.Epic110Options is not null
+            || attributes.Mythology is not null || attributes.Reinforcement != 0 || attributes.Forge != 0
+            || attributes.AmplificationType != 0 || attributes.AmplificationValue != 0
+            || attributes.Enchantment != 0 || attributes.EnchantUpgradeCount != 0
+            || donor.Raw119.AsSpan(LocalEquipmentSocketRules.BlockOffset, LocalEquipmentSocketRules.BlockSize).IndexOfAnyExcept((byte)0) >= 0
+            || donor.Raw119[10] != 0 || donor.Raw119[0x57] != 0
+            || donor.Raw119.AsSpan(14, 8).IndexOfAnyExcept((byte)0) >= 0)
+            throw new InvalidDataException("The fusion material carries independent equipment data");
+    }
+
     // Check at mutation time. An existing row with unfamiliar bytes must still load unchanged.
+    internal static void RequireEmptyAbilityTail(LocalItemAsset row, int preserved)
+    {
+        if (row.Raw119.IsDefault || row.Raw119.Length != 119 || preserved is < 0 or > AbilityLength
+            || row.Raw119.AsSpan(AbilityOffset + preserved, AbilityLength - preserved).IndexOfAnyExcept((byte)0) >= 0)
+            throw new InvalidDataException("Fusion change cannot discard unrecognized ability bytes");
+    }
+
     internal static void RequireKnownScentLanes(LocalItemAsset row)
     {
-        if(row.Attributes.Amalgamation?.SourceTemplateId==ScentTemplateId
-            &&row.Raw119.AsSpan(AbilityOffset+2,AbilityLength-2).IndexOfAnyExcept((byte)0)>=0)
-            throw new InvalidDataException("Scent change cannot discard unrecognized ability bytes");
+        if (row.Attributes.Amalgamation?.SourceTemplateId == ScentTemplateId)
+            RequireEmptyAbilityTail(row, 2);
     }
 
     public static LocalItemAsset RerollScent(LocalItemAsset weapon,byte first,byte second)

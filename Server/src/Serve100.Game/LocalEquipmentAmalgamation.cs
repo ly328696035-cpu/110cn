@@ -41,9 +41,7 @@ public static partial class LocalEquipmentCraftRules
         else
         {
             RequireAmalgamationEquipment(donor,catalog);
-            // Separation can only reconstruct the template and its native film options.
-            if(!donor.Detail.IsEmpty||donor.Attributes.Selection is not null||donor.Attributes.Epic110Options is not null)
-                throw new InvalidDataException("The fusion material carries independent equipment data");
+            LocalAmalgamationCore.RequireRecoverableFilm(donor);
         }
         var fusionDonor = recipe.Group == 4 ? LocalAmalgamationCore.PrepareOzmaDonor(donor,catalog) : donor;
         var changed=LocalAmalgamationCore.Apply(target,fusionDonor,first,second);

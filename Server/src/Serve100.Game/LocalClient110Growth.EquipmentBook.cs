@@ -524,6 +524,8 @@ public static partial class LocalClient110GrowthRules
         bool isMistGear = recipe.IsMistGearPart;
         if (cmd.IsMistGearFlag > 1 || cmd.IsMistGearFlag != 0 && !isMistGear)
             throw new InvalidDataException("The selected fusion recipe cannot grant MistGear status");
+        if (donor.Template.Kind is LocalItemKind.Equipment or LocalItemKind.Weapon)
+            LocalAmalgamationCore.RequireRecoverableFilm(donor);
         byte[] raw = target.Raw119.ToArray();
         LocalItemAttributes nextAttrs;
 
@@ -551,6 +553,8 @@ public static partial class LocalClient110GrowthRules
                 // 巴卡尔融合武器贴膜：将焚烬龙焰 3 条属性 (Raw119[114..116]) 完整迁移到主武器
                 if (donor.Template.Kind != LocalItemKind.Weapon || donor.Count != 1)
                     throw new InvalidDataException("Bakal weapon fusion requires a Bakal fusion weapon donor");
+                LocalAmalgamationCore.RequireEmptyAbilityTail(target, 0);
+                LocalAmalgamationCore.RequireEmptyAbilityTail(donor, 3);
                 byte opt0 = donor.Raw119[FusionOptionOffset];
                 byte opt1 = donor.Raw119[FusionOptionOffset + 1];
                 byte opt2 = donor.Raw119[FusionOptionOffset + 2];
@@ -563,8 +567,6 @@ public static partial class LocalClient110GrowthRules
                 raw[FusionOptionOffset] = opt0;
                 raw[FusionOptionOffset + 1] = opt1;
                 raw[FusionOptionOffset + 2] = opt2;
-                raw[FusionOptionOffset + 3] = 0;
-                raw[FusionOptionOffset + 4] = 0;
                 nextAttrs = target.Attributes with
                 {
                     Amalgamation = new LocalAmalgamationState(donor.Template.TemplateId) { Group = 7 },
@@ -590,7 +592,7 @@ public static partial class LocalClient110GrowthRules
             if (donor.Template.Kind != LocalItemKind.Equipment || donor.Count != 1
                 || donor.Template.WornSlot != target.Template.WornSlot)
                 throw new InvalidDataException("Fusion donor must match target equipment slot");
-            byte storedGroup = recipe.Group is 5 or 6 or 8 or 15 or 16 or 18 ? recipe.Group : (byte)0;
+            var material = donor;
             if (recipe.Group == 4)
             {
                 // Old films can predate both the selected byte and the option list
@@ -600,20 +602,24 @@ public static partial class LocalClient110GrowthRules
                     || prepared.Kind != LocalItemKind.Equipment || prepared.WornSlot != donor.Template.WornSlot
                     || !LocalOzmaFilmVariants.SupportsSlot(prepared.WornSlot) || prepared.MinimumLevel != donor.Template.MinimumLevel)
                     throw new InvalidDataException("The Ozma film does not match the registered equipment");
-                var material = LocalAmalgamationCore.PrepareOzmaDonor(donor, variants);
+                material = LocalAmalgamationCore.PrepareOzmaDonor(donor, variants);
+            }
+            if (recipe.Group is 2 or 4)
+            {
                 var fused = LocalAmalgamationCore.Apply(target, material);
                 raw = fused.Raw119.ToArray();
+                nextAttrs = fused.Attributes with { BanTransportStone = true };
             }
-            else if (storedGroup == 0)
-                donor.Raw119.AsSpan(FusionOptionOffset, 5).CopyTo(raw.AsSpan(FusionOptionOffset));
             else
-                raw.AsSpan(FusionOptionOffset, 5).Clear();
-
-            nextAttrs = target.Attributes with
             {
-                Amalgamation = new LocalAmalgamationState(donor.Template.TemplateId) { Group = storedGroup },
-                BanTransportStone = true
-            };
+                LocalAmalgamationCore.RequireEmptyAbilityTail(target, 0);
+                LocalAmalgamationCore.RequireEmptyAbilityTail(donor, 0);
+                nextAttrs = target.Attributes with
+                {
+                    Amalgamation = new LocalAmalgamationState(donor.Template.TemplateId) { Group = recipe.Group },
+                    BanTransportStone = true
+                };
+            }
         }
 
         RequireGold(before, recipe.GoldCost);
@@ -660,6 +666,10 @@ public static partial class LocalClient110GrowthRules
         var fusion = target.Attributes.Amalgamation
             ?? throw new InvalidDataException("Target equipment has no fusion to separate");
         LocalAmalgamationCore.RequireKnownScentLanes(target);
+        if (fusion.Group == 7)
+            LocalAmalgamationCore.RequireEmptyAbilityTail(target, 3);
+        else if (fusion.Group is 5 or 6 or 8 or 15 or 16 or 18)
+            LocalAmalgamationCore.RequireEmptyAbilityTail(target, 0);
 
         var recipe = catalog.FindFusionRecipe(fusion.SourceTemplateId);
         if (recipe is not null && (recipe.DonorTemplateId != fusion.SourceTemplateId
