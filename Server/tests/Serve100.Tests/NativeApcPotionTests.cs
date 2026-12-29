@@ -13,6 +13,9 @@ internal static partial class NativeApcPotionTests
         "[cooltime group]\n100\n").Replace("`[waste]` 4","`[waste]` 0").Replace("10000\n","900000\n");
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        if(Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is {Length:>0} pvf
+            &&Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is {Length:>0} profile)
+            yield return("110CN guild dolls validate the actor membership weekly shop data and personal shared refusal",()=>GuildResources(pvf,profile));
         yield return("Native APC potion complete No28 resource rejects mixed effects and unknown summon contracts",Resources);
         yield return("Crafted dolls preserve fixed-level APC data and require a resolvable native actor",CraftedResources);
         yield return("Crafted alchemy recovery and status items use existing self-effect grammar",AlchemyRecoveryResources);
@@ -20,6 +23,9 @@ internal static partial class NativeApcPotionTests
     }
     public static IEnumerable<(string,Func<Task>)> MySqlCases()
     {
+        if(Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is {Length:>0} pvf
+            &&Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is {Length:>0} profile)
+            yield return("110CN guild doll shop to C44 SQL rollback charge once cooldown replay and reconnect",()=>GuildStorage(pvf,profile));
         yield return("Native APC potion loaded dungeon SQL rollback debit cooldown replay and reconnect",()=>Storage(8008));
         yield return("Crafted doll solo SQL rollback debit cooldown replay reconnect and shared scene refusal",()=>Storage(2600029));
         yield return("Native APC summon committed source binds death attribution rollback expiry replay and room transitions",SummonCombat);
@@ -81,10 +87,14 @@ internal static partial class NativeApcPotionTests
         var granted=LocalAssetsRules.PlanGrant(f.Account,f.Assets,[new LocalAssetGrant(template,2,new(0,0))]);
         using(var write=await f.AssetsStore.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,granted,default))
         {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
+        var catalog=new LocalPvfPotionCatalog(actor=>actor is 5405 or 5409);Check.True(catalog.Prepare(template,item==8008?Text:CraftedText));
+        await UseStoredDoll(f,item,catalog,1_000_000);
+    }
+    private static async Task UseStoredDoll(QuestCinematicTests.Fixture f,uint item,ILocalPotionCatalog catalog,long now)
+    {
         var source=LocalItemRules.All(f.Assets).Single(i=>i.Template.TemplateId==item);
         var request=new LocalPotionUseCommand(500,source.Slot,0,1234,item);
-        var catalog=new LocalPvfPotionCatalog(actor=>actor is 5405 or 5409);Check.True(catalog.Prepare(template,item==8008?Text:CraftedText));
-        long now=1_000_000;var executor=new LocalPotionExecutor(f.AssetsStore,catalog,new FoundationExecutor(),()=>now,true);
+        var executor=new LocalPotionExecutor(f.AssetsStore,catalog,new FoundationExecutor(),()=>now,true);
         var room=new LocalDungeonRoom(0,0,91311,[]);
         var run=new LocalDungeonState(f.Account.OwnerGuid,f.Account.Epoch,f.Account.Selected!.Id,LocalDungeonPhase.Ready,11,[],new(31,1,0,0,0,room))
             {RunId=Guid.NewGuid(),Room=room,InitializedRooms=System.Collections.Immutable.ImmutableHashSet.Create(((byte)0,(byte)0))};
@@ -107,7 +117,9 @@ internal static partial class NativeApcPotionTests
         Check.Equal(LocalPotionStatus.Rejected,((LocalPotionOutcome)(await disabled.ExecuteAsync(request,Context(run),default)).Outcome!).Result);
         var definition=catalog.GetPotion(item)!;
         Check.Throws<InvalidDataException>(()=>LocalPotionRules.Plan(f.Account,f.Assets,request,
-            definition with {NativeApcSummon=definition.NativeApcSummon! with {NativeFlag=0}},now));
+            definition with {NativeApcSummon=definition.NativeApcSummon! with {NativeFlag=0}},now,run));
+        if(LocalGuildDollRule.Find(item) is not null)
+            CheckGuildUse(f.Account,f.Assets,request,definition,now,run);
         var discarded=await executor.ExecuteAsync(request,Context(run),default);Check.True(discarded.Prepared is not null);discarded.Prepared!.Dispose();
         Check.Equal(facts,await f.ReadFactsAsync());
         await f.ExecuteMySqlAsync("CREATE TRIGGER reject_apc BEFORE UPDATE ON local_entry_characters FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='apc rollback'");
@@ -123,7 +135,12 @@ internal static partial class NativeApcPotionTests
         using(var prepared=saved.Prepared!){Check.True(prepared is not null);used=(LocalPotionOutcome)(prepared!.Commit()??prepared.Success).Outcome!;}
         Check.Equal(LocalPotionStatus.Used,used.Result);f.Account=used.Account;f.Assets=used.Assets!;
         Check.Equal(1u,LocalItemRules.All(f.Assets).Single(i=>i.InstanceId==source.InstanceId).Count);
-        Check.Equal(1_900_000L,f.Account.Selected!.Gameplay.PotionCooldowns["group:100"]);
+        Check.Equal(now+900_000,f.Account.Selected!.Gameplay.PotionCooldowns["group:100"]);
+        Check.True(used.SummonRun?.NativeSummon is {Actor:0});
+        string key=used.SummonRun!.NativeSummon!.AuthorizationKey;
+        var proof=System.Text.Json.JsonSerializer.Deserialize<LocalDungeonSummonAuthorization>(f.Assets.Receipts[key].Input)!;
+        Check.Equal(item,proof.Template);Check.Equal(source.InstanceId,proof.SourceInstance);
+        Check.Equal(definition.NativeApcSummon!,proof.Definition);Check.Equal(now+900_000,proof.ExpiresAt);
         var replay=Context(run);replay=replay with {Snapshot=replay.Snapshot with {Modules=replay.Snapshot.Modules!.SetItem(typeof(LocalPotionReplay),used.Replay!)}};
         Check.Equal(LocalPotionStatus.Replay,((LocalPotionOutcome)(await executor.ExecuteAsync(request,replay,default)).Outcome!).Result);
         var blocked=await executor.ExecuteAsync(request with {Sequence=501},Context(run),default);
@@ -131,10 +148,12 @@ internal static partial class NativeApcPotionTests
         await f.Reconnect(Guid.NewGuid());
         run=run with {Owner=f.Account.OwnerGuid,Epoch=f.Account.Epoch,RunId=Guid.NewGuid()};
         Check.Equal(LocalPotionStatus.Rejected,((LocalPotionOutcome)(await executor.ExecuteAsync(request,Context(run),default)).Outcome!).Result);
-        now=1_900_000;
+        Check.Equal(proof,System.Text.Json.JsonSerializer.Deserialize<LocalDungeonSummonAuthorization>(f.Assets.Receipts[key].Input)!);
+        now+=900_000;
         var last=await executor.ExecuteAsync(request with {Sequence=502},Context(run),default);
         using(var prepared=last.Prepared!){Check.True(prepared is not null);used=(LocalPotionOutcome)(prepared!.Commit()??prepared.Success).Outcome!;}
         Check.True(!LocalItemRules.All(used.Assets!).Any(i=>i.InstanceId==source.InstanceId));
+        f.Account=used.Account;f.Assets=used.Assets!;
     }
     private static Task Actual()
     {

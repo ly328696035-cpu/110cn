@@ -22,17 +22,26 @@ public enum LocalPotionNativeAbnormalStatus : byte
 public sealed record LocalPotionSpecificStatusRecovery(LocalPotionNativeAbnormalStatus Status,uint MaximumLevel);
 // The two native level values coincide for the prepared fixed-level dolls.
 // Keep the four stored properties compatible with existing summon receipts.
+public sealed record LocalGuildDollRule(byte MinimumLevel,uint Coins,LocalPotionNativeApcSummon Summon)
+{
+    private static readonly LocalGuildDollRule No28=new(60,10,new(5409,70,LocalPotionNativeApcSummon.ActiveMilliseconds,1));
+    private static readonly LocalGuildDollRule Soldoros=new(80,20,new(1303,85,LocalPotionNativeApcSummon.ActiveMilliseconds,1));
+    public static LocalGuildDollRule? Find(uint id)=>id switch {490016162=>No28,490016163=>Soldoros,_=>null};
+}
+
 public sealed record LocalPotionNativeApcSummon(uint ActorCode,byte Level,uint DurationMilliseconds,int NativeFlag)
 {
     public const uint EventNo28=8008, SharedCooldownGroup=100, ActiveMilliseconds=900000;
     public static bool IsCraftedDoll(uint id)=>id is >=2600029 and <=2600053 or >=2600258 and <=2600265
         or >=2600578 and <=2600582 or 10015717 or 10015719 or 10015720 or 10015721;
+    public static bool IsCraftedOrGuildDoll(uint id)=>IsCraftedDoll(id)||LocalGuildDollRule.Find(id) is not null;
 
     public bool Supported=>ActorCode is >0 and <=int.MaxValue&&Level is >=1 and <=100
         &&DurationMilliseconds==ActiveMilliseconds&&NativeFlag==1;
 
     public bool SupportsItem(uint template)=>Supported&&(template==EventNo28
         ? ActorCode==5409&&Level==60
+        : LocalGuildDollRule.Find(template) is {} doll ? this==doll.Summon
         : IsCraftedDoll(template));
 }
 // These names identify verified PVF properties, not protocol enum values or
@@ -429,6 +438,14 @@ public static class LocalPotionRules
             ||!LocalItemRules.PermitsJob(definition.UsableJobs,character.Job)||!character.Gameplay.Initialized||character.Gameplay.Progression.Hp==0)
             throw new InvalidDataException("Potion identity, level, job or life state is not qualified");
         var source=LocalConsumableUse.Source(before,0,use.Slot,"Potion source slot is empty");
+        // Membership belongs to the current user, not the character who bought the doll.
+        if(LocalGuildDollRule.Find(definition.TemplateId) is {} doll
+            &&(character.Gameplay.Guild is not {Id:>0 and <uint.MaxValue,Grade:>=1 and <=5}
+                ||definition.NativeApcSummon!=doll.Summon||definition.MinimumLevel!=doll.MinimumLevel
+                ||!definition.Client110DungeonOnly||definition.PreserveStack||definition.Client110ClientEffect
+                ||definition.WeeklyDeletionDay!=4||definition.AcquisitionTemplate is not {} product
+                ||!LocalItemRules.SameBoxSourceTemplate(source.Template,product)))
+            throw new InvalidDataException("Guild doll requires current membership and its complete weekly source");
         if(LocalIlrustreaPotionRule.Applies(definition.TemplateId))
         {
             LocalIlrustreaPotionRule.RequireChannel(account,run,townScene,channel);

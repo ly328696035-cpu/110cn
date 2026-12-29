@@ -34,7 +34,7 @@ public sealed partial class LocalPvfPotionCatalog(Func<uint,bool>? hasApc=null) 
         if(template.Kind!=LocalItemKind.Stackable||template.FirstBagSlot!=65)return false;
         LocalPotionDefinition parsed;
         try{parsed=Parse(template,definition,isClient110);}catch(InvalidDataException){return false;}
-        if(parsed.NativeApcSummon is {} summon&&LocalPotionNativeApcSummon.IsCraftedDoll(template.TemplateId)
+        if(parsed.NativeApcSummon is {} summon&&LocalPotionNativeApcSummon.IsCraftedOrGuildDoll(template.TemplateId)
             &&hasApc?.Invoke(summon.ActorCode)!=true)return false;
         if(_definitions.TryGetValue(template.TemplateId,out var old)
             &&(!old.ExcludedDungeons.SetEquals(parsed.ExcludedDungeons)||old!=(parsed with {ExcludedDungeons=old.ExcludedDungeons})))
@@ -63,6 +63,12 @@ public sealed partial class LocalPvfPotionCatalog(Func<uint,bool>? hasApc=null) 
         if(!LocalItemRules.ValidTemplate(template)||template.Kind!=LocalItemKind.Stackable||template.FirstBagSlot!=65)
             throw new InvalidDataException("Potion requires a valid ordinary consumable template");
         var script=new GiftResourceScript(definition);
+        var guildDoll=LocalGuildDollRule.Find(template.TemplateId);
+        if(guildDoll is not null)
+        {
+            if(!isClient110)throw new InvalidDataException("Guild dolls require the 110CN resource");
+            RequireGuildDoll(script,template,guildDoll);
+        }
         if(isClient110&&script.Section("action type").Trim()=="`[outrage of storm add reward count]`"
             &&script.Section("stackable type").Trim() is ("`[waste]` 0" or "`[etc]` 0"))
         {
@@ -175,7 +181,7 @@ public sealed partial class LocalPvfPotionCatalog(Func<uint,bool>? hasApc=null) 
         bool siroco=isClient110&&template.TemplateId==LocalRaidPotionRule.SirocoRecovery;
         if(siroco&&(script.Fields.Count(f=>f.Name=="enchant")!=1||script.Section("enchant").Length!=0))
             throw new InvalidDataException("Siroco recovery requires its single empty enchant marker");
-        bool dungeonOnly=false;
+        bool dungeonOnly=guildDoll is not null;
         if(isClient110&&!oculus&&script.Fields.Any(f=>f.Name is "action usable place" or "/action usable place"))
         {
             RequireClosedBlock(script,"action usable place");
@@ -194,9 +200,9 @@ public sealed partial class LocalPvfPotionCatalog(Func<uint,bool>? hasApc=null) 
         }
         bool materialExchange=isClient110&&!oculus&&!nativePercent&&template.TemplateId!=8
             &&script.Fields.Any(f=>f.Name is "need material" or "/need material");
-        if(materialExchange)
+        if(materialExchange&&guildDoll is null)
         {
-            // 兑换材料仅供商店计价。使用时仍须识别整件药剂，不能丢弃场景、职业或其他动作。
+            // 兑换材料仅供商店计价。人偶另需完整的公会条件和召唤资源。
             RequireExchange(script,template.TemplateId);
             if(script.Fields.Any(f=>f.Name is "summon apc" or "expert type" or "quick slot auto use item"
                 or "effect maintenance" or "/effect maintenance"))
@@ -228,6 +234,7 @@ public sealed partial class LocalPvfPotionCatalog(Func<uint,bool>? hasApc=null) 
         }
         if(script.Fields.Any(f=>!Allowed.Contains(f.Name)&&!(isClient110&&Client110ExtraAllowed.Contains(f.Name))&&!(finishPrice&&f.Name=="finish point price")&&!(oculus&&OculusPermissions.Contains(f.Name))
             &&!(materialExchange&&f.Name is "need material" or "/need material")
+            &&!(guildDoll is not null&&f.Name is "purchase limit" or "/purchase limit" or "action usable condition")
             &&!(siroco&&f.Name=="enchant")
             &&!(ilrustrea&&f.Name is "usable channel kind name" or "/usable channel kind name")
             &&!(maps is not null&&f.Name is "action usable dungeon" or "/action usable dungeon")
@@ -367,7 +374,8 @@ public sealed partial class LocalPvfPotionCatalog(Func<uint,bool>? hasApc=null) 
                 ||script.Section("stackable type")!="`[waste]` 0"
                 ||script.Section("expert type")!="`[doll_controller]`"||script.Section("sub type")!="2"
                 ||script.Section("usable expired item").Length!=0
-                ||template.ResourceExpiration is not null||template.RelativeLifetimeSeconds!=0||template.DailyDeletion||template.WeeklyDeletionDay is not null
+                ||template.ResourceExpiration is not null||template.RelativeLifetimeSeconds!=0||template.DailyDeletion
+                ||guildDoll is null&&template.WeeklyDeletionDay is not null
                 ||Number("cool time",0,int.MaxValue)!=LocalPotionNativeApcSummon.ActiveMilliseconds
                 ||Number("cooltime group",uint.MaxValue)!=LocalPotionNativeApcSummon.SharedCooldownGroup)
                 throw new InvalidDataException("APC summon requires its fixed-level, fifteen-minute resource contract");
@@ -493,7 +501,7 @@ public sealed partial class LocalPvfPotionCatalog(Func<uint,bool>? hasApc=null) 
         var potion=new LocalPotionDefinition(template.TemplateId,template.ResourceHash,minimum,maximum,template.UsableJobs,hp,mp,
             Number("cool time",0,int.MaxValue),script.Fields.Any(f=>f.Name=="cooltime group")?Number("cooltime group",0):null)
         {ExcludedDungeons=excluded,Dungeons=dungeons,Client110DungeonOnly=dungeonOnly,
-            WeeklyDeletionDay=oculus?(byte)4:raid is not null?template.WeeklyDeletionDay:null,
+            WeeklyDeletionDay=oculus?(byte)4:raid is not null||guildDoll is not null?template.WeeklyDeletionDay:null,
             NativeSelfStats=oculusStats,AcquisitionTemplate=template,NativeAnyStatusRecoveryLevel=statusRecovery,
             NativeSelfStatusRecovery=specificRecovery,NativeSelfStatChanges=nativeStats,NativeApcSummon=summon,
             KeepCooldownOnRevival=keepOnRevival,KeepCooldownOnDungeonReturn=keepOnDungeonReturn};
@@ -510,10 +518,31 @@ public sealed partial class LocalPvfPotionCatalog(Func<uint,bool>? hasApc=null) 
             throw new InvalidDataException("Potion differs from the resource-authorized map list");
     }
 
-    private static void RequireExchange(GiftResourceScript script,uint id)
+    private static void RequireGuildDoll(GiftResourceScript script,LocalItemTemplate template,LocalGuildDollRule doll)
+    {
+        RequireClosedBlock(script,"usable job");
+        RequireClosedBlock(script,"purchase limit");
+        if(script.Fields.GroupBy(f=>f.Name).Any(g=>g.Count()!=1)
+            ||script.Fields.Any(f=>f.Name is not ("name" or "explain" or "flavor text" or "grade" or "rarity"
+                or "usable job" or "/usable job" or "attach type" or "minimum level" or "weight" or "cool time"
+                or "icon" or "field image" or "stackable type" or "move wav" or "stack limit" or "expert type"
+                or "sub type" or "cooltime group" or "summon apc" or "weekly delete item" or "need material"
+                or "/need material" or "purchase limit" or "/purchase limit" or "action usable condition"))
+            ||script.Section("action usable condition")!="`[guildmember]`"
+            ||script.Section("purchase limit")!="`character` `weekly` 50"
+            ||RequireExchange(script,template.TemplateId) is not [490011648,var count]||count!=doll.Coins
+            ||script.Section("summon apc").Length==0
+            ||script.Section("stackable type")!="`[waste]` 0"||script.Section("attach type")!="`[trade]`"
+            ||script.Section("usable job")!="`[all]`"||script.Section("weekly delete item")!="4"
+            ||script.Section("stack limit")!="1000"||template.StackLimit!=1000||template.WeeklyDeletionDay!=4
+            ||template.MinimumLevel!=doll.MinimumLevel||template.UsableJobs!=ushort.MaxValue)
+            throw new InvalidDataException("Guild doll requires its weekly shop source and membership condition");
+    }
+
+    private static uint[] RequireExchange(GiftResourceScript script,uint id)
     {
         RequireClosedBlock(script,"need material");
-        _=script.NpcMaterialPairs(id);
+        return script.NpcMaterialPairs(id);
     }
 
     private static string PotionCategory(GiftResourceScript script,bool isClient110)

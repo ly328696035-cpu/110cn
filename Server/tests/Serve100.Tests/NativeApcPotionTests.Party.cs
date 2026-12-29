@@ -13,10 +13,17 @@ internal static partial class NativeApcPotionTests
         var template=PotionTests.Template(doll);
         var catalog=new LocalPvfPotionCatalog(actor=>actor==5405);
         Check.True(catalog.Prepare(template,CraftedText));
+        await SharedDollRefusal(template,catalog,1_000_000);
+    }
+    private static async Task SharedDollRefusal(LocalItemTemplate template,ILocalPotionCatalog catalog,long now)
+    {
+        uint doll=template.TemplateId;
         await using var f=await LocalPartyDungeonCoordinatorTests.Fixture.Create(2,decorate:(store,inner)=>
-            new LocalPartyDungeonGuardExecutor(new LocalPotionExecutor(store,catalog,inner,()=>1_000_000,true)));
+            new LocalPartyDungeonGuardExecutor(new LocalPotionExecutor(store,catalog,inner,()=>now,true)));
         var player=f.Players[1];var account=player.Account;
-        var stock=LocalAssetsRules.PlanGrant(account,f.Store.Accounts[account.Account].Assets,[new LocalAssetGrant(template,2,new(0,0))]);
+        var grant=template.PvfGiftItem?LocalGiftBoxRules.Grant(template,2,DateTimeOffset.FromUnixTimeMilliseconds(now))
+            :new LocalAssetGrant(template,2,new(0,0));
+        var stock=LocalAssetsRules.PlanGrant(account,f.Store.Accounts[account.Account].Assets,[grant]);
         stock=LocalItemRules.WithItems(stock,LocalItemRules.All(stock).Select(item=>item with {InstanceId=Guid.NewGuid()}));
         f.Store.Accounts[account.Account]=new(account,stock);await player.Publish(stock);
         Check.True((await f.Enter()).Accepted);await f.Load();
@@ -47,7 +54,7 @@ internal static partial class NativeApcPotionTests
         Check.True(player.Account.Selected!.Gameplay.PotionCooldowns.IsEmpty);Check.Equal(0,peers.Count);
         Check.Bytes(LocalPotionPackets.Rejected(use),frames[0].Body);Check.Equal((ushort)500,frames[0].Sequence);
         Check.True(frames.Select(frame=>(frame.Class,frame.Opcode)).SequenceEqual(new (byte,ushort)[]{(1,44),(0,488)}),
-            "A supported crafted doll needs its exact personal refusal after the native failed callback");
+            "A supported doll needs its exact personal refusal after the native failed callback");
         Check.Bytes(LocalServerNoticePackets.Announcement("组队副本暂不支持使用该人偶，道具未消耗。"),frames[1].Body);
         frames.Clear();
         await handler.HandleAsync(packet,context with {NativeRequestIsNew=false},default);

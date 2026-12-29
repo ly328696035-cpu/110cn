@@ -37,7 +37,7 @@ public static class LocalPotionModule
             else if(outcome.Result==LocalPotionStatus.Rejected&&outcome.Reason is LocalPotionRules.ReturningToTown or LocalPotionRules.DungeonSettling)
                 bodies.Add((0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(outcome.Reason)));
             else if(outcome.Result==LocalPotionStatus.Rejected&&outcome.Reason==LocalPotionRules.SharedDungeonSummonsUnavailable
-                &&LocalPotionNativeApcSummon.IsCraftedDoll(use.TemplateId))
+                &&LocalPotionNativeApcSummon.IsCraftedOrGuildDoll(use.TemplateId))
                 bodies.Add((0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement("组队副本暂不支持使用该人偶，道具未消耗。")));
             else if(LocalPrionPotionRules.IsItem(use.TemplateId)&&outcome.Result==LocalPotionStatus.Rejected)
                 bodies.Add((0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(PrionFailure(outcome.Reason))));
