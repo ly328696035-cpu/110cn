@@ -190,6 +190,13 @@ public static partial class LocalAssetsRules
         var increased=new List<LocalItemAsset>();
         foreach(var row in future)
         {
+            // A proven in-place socket edit can make two existing items look identical.
+            // Their IDs, counts and slots stay distinct. New rows must still pass the quantity check.
+            if(row.Template.Kind==LocalItemKind.Equipment&&row.Count==1&&row.Location is 0 or 3
+                &&row.InstanceId!=Guid.Empty&&socketedItems?.Contains(row.InstanceId)==true
+                &&oldReservedIds?.Contains(row.InstanceId)!=true&&original.TryGetValue(row.InstanceId,out var gear)
+                &&LocalEmblemRules.SameExceptEquipmentSockets(gear,row))
+                continue;
             if(row.InstanceId==Guid.Empty
                 ||!original.TryGetValue(row.InstanceId,out var prev)
                 ||(!ReferenceEquals(prev,row)&&(!Frozen(prev,row)||row.Count>prev.Count)))

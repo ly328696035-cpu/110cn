@@ -10,7 +10,7 @@ public interface ILocalEmblemUpgradeCatalog
     ImmutableArray<ushort> EquipmentSocketTypes(ushort wornSlot);
     bool IsTicket(uint template);
 }
-public sealed record LocalEmblemUpgradeCommand(ushort Sequence,int TargetSlot,int Socket,int MaterialSlot,int TicketSlot):SessionCommand;
+public sealed record LocalEmblemUpgradeCommand(ushort Sequence,int TargetSlot,int Socket,int MaterialSlot,int TicketSlot):LocalOrderedItemCommand(Sequence);
 public enum LocalEmblemUpgradeStatus {Used,Rejected,LeaseLost,PersistenceFailure}
 public sealed record LocalEmblemUpgradePlan(LocalEmblemUpgradeCommand Request,long UsedAt,LocalCharacter Character,
     LocalAssetsSnapshot Assets,ILocalEmblemUpgradeCatalog Catalog,uint OldEmblem,uint NewEmblem,LocalChannelTownScene? TownScene=null);
@@ -103,6 +103,7 @@ public sealed class LocalEmblemUpgradeExecutor(ILocalAssetsStore store,ILocalEmb
         try
         {
             assets=await store.ReadAssetsAsync(account,token);token.ThrowIfCancellationRequested();LocalAssetsRules.Validate(assets,account);
+            use.RequireNewRequest();
             var plan=LocalEmblemUpgradeRules.Plan(account,assets,use,catalog,
                 (clock??(()=>DateTimeOffset.UtcNow.ToUnixTimeSeconds()))(),townScene);
             var write=await store.PrepareEmblemUpgradeAsync(account,assets,plan,token);

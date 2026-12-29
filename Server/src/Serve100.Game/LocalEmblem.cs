@@ -15,19 +15,24 @@ public interface ILocalEmblemCatalog
 public sealed record LocalEmblemSlot(ushort Slot,uint Reference,byte Socket);
 public sealed record LocalEmblemRemaining(ushort Slot,uint Count);
 public sealed record LocalEmblemCommand(ushort Sequence,byte Space,ushort TargetSlot,uint TargetReference,
-    ImmutableArray<LocalEmblemSlot> Rows):SessionCommand
+    ImmutableArray<LocalEmblemSlot> Rows):LocalOrderedItemCommand(Sequence)
 {
-    internal bool SameRequest(LocalEmblemCommand other)=>Sequence==other.Sequence&&Space==other.Space
+    internal bool SameRequest(LocalEmblemCommand other)=>SamePosition(other)&&Space==other.Space
         &&TargetSlot==other.TargetSlot&&TargetReference==other.TargetReference&&Rows.SequenceEqual(other.Rows);
 }
 public sealed record LocalEquipmentEmblemCommand(ushort Sequence,ushort TargetSlot,uint TargetReference,
-    ImmutableArray<LocalEmblemSlot> Rows):SessionCommand
+    ImmutableArray<LocalEmblemSlot> Rows):LocalOrderedItemCommand(Sequence)
 {
     public byte? TargetLocation {get;init;}
-    internal bool SameRequest(LocalEquipmentEmblemCommand other)=>Sequence==other.Sequence&&TargetSlot==other.TargetSlot
+    internal bool SameRequest(LocalEquipmentEmblemCommand other)=>SamePosition(other)&&TargetSlot==other.TargetSlot
         &&TargetReference==other.TargetReference&&TargetLocation==other.TargetLocation&&Rows.SequenceEqual(other.Rows);
 }
-public sealed record LocalEquipmentSocketCommand(ushort Sequence,ushort TargetSlot,uint TargetReference,ushort MaterialSlot):SessionCommand;
+public sealed record LocalEquipmentSocketCommand(ushort Sequence,ushort TargetSlot,uint TargetReference,ushort MaterialSlot)
+    :LocalOrderedItemCommand(Sequence)
+{
+    internal bool SameRequest(LocalEquipmentSocketCommand other)=>SamePosition(other)&&TargetSlot==other.TargetSlot
+        &&TargetReference==other.TargetReference&&MaterialSlot==other.MaterialSlot;
+}
 public enum LocalEmblemStatus { Used,Replay,Rejected,LeaseLost,PersistenceFailure }
 
 public sealed record LocalEmblemPlan(LocalEmblemCommand Request,long UsedAt,LocalCharacter Character,LocalAssetsSnapshot Assets,
@@ -328,6 +333,7 @@ public sealed class LocalEmblemExecutor(ILocalAssetsStore store,ILocalEmblemCata
             if(context.Snapshot.Get<LocalEmblemReplay>() is {} replay&&replay.Owner==account.OwnerGuid&&replay.Epoch==account.Epoch
                 &&replay.CharacterId==account.Selected!.Id&&replay.Request.SameRequest(use)&&replay.Revision==assets.Revision&&replay.AccountRevision==assets.AccountRevision)
                 return Reject(LocalEmblemStatus.Replay,"Emblem already applied");
+            use.RequireNewRequest();
             var plan=LocalEmblemRules.Plan(account,assets,use,catalog,(clock??(()=>DateTimeOffset.UtcNow.ToUnixTimeSeconds()))(),townScene);
             var write=await store.PrepareAvatarEmblemAsync(account,assets,plan,token);
             try
@@ -366,6 +372,7 @@ public sealed class LocalEquipmentEmblemExecutor(ILocalAssetsStore store,ILocalE
             if(context.Snapshot.Get<LocalEquipmentEmblemReplay>() is {} replay&&replay.Owner==account.OwnerGuid&&replay.Epoch==account.Epoch
                 &&replay.CharacterId==account.Selected!.Id&&replay.Request.SameRequest(use)&&replay.Revision==assets.Revision&&replay.AccountRevision==assets.AccountRevision)
                 return Reject(LocalEmblemStatus.Replay,"Equipment emblem already applied");
+            use.RequireNewRequest();
             var plan=LocalEquipmentEmblemRules.Plan(account,assets,use,catalog,(clock??(()=>DateTimeOffset.UtcNow.ToUnixTimeSeconds()))(),townScene);
             var write=await store.PrepareEquipmentEmblemAsync(account,assets,plan,token);
             try
@@ -403,8 +410,9 @@ public sealed class LocalEquipmentSocketExecutor(ILocalAssetsStore store,ILocalE
         {
             assets=await store.ReadAssetsAsync(account,token);token.ThrowIfCancellationRequested();LocalAssetsRules.Validate(assets,account);
             if(context.Snapshot.Get<LocalEquipmentSocketReplay>() is {} replay&&replay.Owner==account.OwnerGuid&&replay.Epoch==account.Epoch
-                &&replay.CharacterId==account.Selected!.Id&&replay.Request==use&&replay.Revision==assets.Revision&&replay.AccountRevision==assets.AccountRevision)
+                &&replay.CharacterId==account.Selected!.Id&&replay.Request.SameRequest(use)&&replay.Revision==assets.Revision&&replay.AccountRevision==assets.AccountRevision)
                 return Reject(LocalEmblemStatus.Replay,"Equipment socket already opened");
+            use.RequireNewRequest();
             var plan=LocalEquipmentSocketRules.Plan(account,assets,use,catalog,(clock??(()=>DateTimeOffset.UtcNow.ToUnixTimeSeconds()))(),townScene);
             var write=await store.PrepareEquipmentSocketAsync(account,assets,plan,token);
             try

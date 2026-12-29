@@ -4,7 +4,7 @@ using MySqlConnector;
 using Serve100.Game;
 using Serve100.Protocol;
 namespace Serve100.Tests;
-internal static class AvatarEmblemTests
+internal static partial class AvatarEmblemTests
 {
     private const string Hash="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
     private sealed class Catalog:ILocalEmblemCatalog
@@ -43,6 +43,18 @@ internal static class AvatarEmblemTests
     }
     public static IEnumerable<(string,Func<Task>)> MySqlCases()
     {
+        yield return ("110CN C201 a late avatar emblem request preserves the replacement and spare emblem", () => NativeSocketOrder(201));
+        yield return ("110CN C907 a late equipment emblem request keeps the latest carried socket", () => NativeSocketOrder(907));
+        yield return ("110CN C908 a late socket device request preserves a replacement in the same slot", () => NativeSocketOrder(908));
+        yield return ("110CN C908 two original identical equipment instances can each receive their own sockets", () => NativeSocketOrder(908, true));
+        if (Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is { Length: > 0 } archive
+            && Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is { Length: > 0 } profile)
+        {
+            yield return ("110CN C256 a late compound cannot consume two further emblems",
+                () => Client110ExpiryTestScope.Run(true, () => NativeEmblemCraft(archive, profile, false)));
+            yield return ("110CN C1788 old upgrade leaves the newly embedded emblem and second ticket alone",
+                () => Client110ExpiryTestScope.Run(true, () => NativeEmblemCraft(archive, profile, true)));
+        }
         yield return("Emblem 201/908/907 plans persist their socket blocks and roll back atomically",Storage);
     }
     private static LocalItemTemplate Equipment()=>new(700001,LocalItemKind.Equipment,9,64,14,1,45,1,ushort.MaxValue,Hash){WornSlotIsNative=true};

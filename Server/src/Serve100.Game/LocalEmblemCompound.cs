@@ -12,7 +12,7 @@ public interface ILocalEmblemCompoundCatalog
     LocalEmblemCompoundSource? Source(uint id);
     LocalEmblemCompoundDefinition? Recipe(int grade,int count);
 }
-public sealed record LocalEmblemCompoundCommand(ushort Sequence,ImmutableArray<LocalEmblemCompoundInput> Rows):SessionCommand;
+public sealed record LocalEmblemCompoundCommand(ushort Sequence,ImmutableArray<LocalEmblemCompoundInput> Rows):LocalOrderedItemCommand(Sequence);
 public sealed record LocalEmblemCompoundPlan(LocalEmblemCompoundCommand Request,long Time,int Seed,LocalCharacter Character,
     LocalAssetsSnapshot Assets,ILocalEmblemCompoundCatalog Catalog,ImmutableArray<LocalEmblemCompoundReward> Rewards,
     LocalChannelTownScene? TownScene=null);
@@ -25,7 +25,7 @@ public sealed record LocalEmblemCompoundOutcome(LocalAvatarCompoundStatus Result
 }
 public static class LocalEmblemCompoundRules
 {
-    public static bool SameRequest(LocalEmblemCompoundCommand a,LocalEmblemCompoundCommand b)=>a.Sequence==b.Sequence&&a.Rows.SequenceEqual(b.Rows);
+    public static bool SameRequest(LocalEmblemCompoundCommand a,LocalEmblemCompoundCommand b)=>a.SamePosition(b)&&a.Rows.SequenceEqual(b.Rows);
     public static LocalEmblemCompoundPlan Plan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalEmblemCompoundCommand request,
         ILocalEmblemCompoundCatalog catalog,long time,int seed,LocalChannelTownScene? townScene=null)
     {
@@ -106,6 +106,7 @@ public sealed class LocalEmblemCompoundExecutor(ILocalAssetsStore store,ILocalEm
             if(context.Snapshot.Get<LocalEmblemCompoundReplay>() is {} replay&&replay.Owner==account.OwnerGuid&&replay.Epoch==account.Epoch
                 &&replay.Character==account.Selected!.Id&&LocalEmblemCompoundRules.SameRequest(replay.Request,request)&&replay.Revision==assets.Revision&&replay.AccountRevision==assets.AccountRevision)
                 return Reject(LocalAvatarCompoundStatus.Replay);
+            request.RequireNewRequest();
             var plan=LocalEmblemCompoundRules.Plan(account,assets,request,catalog,DateTimeOffset.UtcNow.ToUnixTimeSeconds(),RandomNumberGenerator.GetInt32(int.MaxValue),townScene);
             var write=await store.PrepareEmblemCompoundAsync(account,assets,plan,token);
             try

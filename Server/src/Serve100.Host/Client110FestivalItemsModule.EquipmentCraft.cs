@@ -670,7 +670,11 @@ public static partial class Client110FestivalItemsModule
 
             var slots = req.Rows.Select(row => new LocalEmblemSlot(row.Slot, row.Reference, row.Socket)).ToImmutableArray();
             var effect = await context.Session.SubmitAsync(
-                new LocalEmblemCommand(packet.Sequence, req.Space, req.Target, req.Reference, slots), token);
+                new LocalEmblemCommand(packet.Sequence, req.Space, req.Target, req.Reference, slots)
+                {
+                    NativeRequestPosition = context.NativeRequestPosition,
+                    NativeRequestIsNew = context.NativeRequestIsNew
+                }, token);
             var outcome = effect.Outcome as LocalEmblemOutcome
                 ?? throw new ProtocolException("Avatar emblem owner omitted its result");
             if (outcome.Result == LocalEmblemStatus.LeaseLost)
@@ -725,6 +729,8 @@ public static partial class Client110FestivalItemsModule
 
             var slots = req.Rows.Select(row => new LocalEmblemSlot(row.Slot, row.Reference, row.Socket)).ToImmutableArray();
             var command = new LocalEquipmentEmblemCommand(packet.Sequence, req.Target, req.Reference, slots) {
+                NativeRequestPosition = context.NativeRequestPosition,
+                NativeRequestIsNew = context.NativeRequestIsNew,
                 TargetLocation = req.TargetLocation
             };
             var effect = await context.Session.SubmitAsync(command, token);
@@ -779,7 +785,11 @@ public static partial class Client110FestivalItemsModule
             }
 
             var effect = await context.Session.SubmitAsync(
-                new LocalEquipmentSocketCommand(packet.Sequence, req.Target, req.Reference, req.Material), token);
+                new LocalEquipmentSocketCommand(packet.Sequence, req.Target, req.Reference, req.Material)
+                {
+                    NativeRequestPosition = context.NativeRequestPosition,
+                    NativeRequestIsNew = context.NativeRequestIsNew
+                }, token);
             var outcome = effect.Outcome as LocalEquipmentSocketOutcome
                 ?? throw new ProtocolException("Equipment socket owner omitted its result");
             if (outcome.Result == LocalEmblemStatus.LeaseLost)

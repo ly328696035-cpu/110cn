@@ -675,7 +675,11 @@ public static class Client110ConsumablesModule
 
             var before = context.Session.Snapshot.Get<LocalAssetsSnapshot>();
             var effect = await context.Session.SubmitAsync(new LocalEmblemCompoundCommand(
-                packet.Sequence, rows.Select(r => new LocalEmblemCompoundInput(r.Slot, r.Template)).ToImmutableArray()), token);
+                packet.Sequence, rows.Select(r => new LocalEmblemCompoundInput(r.Slot, r.Template)).ToImmutableArray())
+            {
+                NativeRequestPosition = context.NativeRequestPosition,
+                NativeRequestIsNew = context.NativeRequestIsNew
+            }, token);
             var result = effect.Outcome as LocalEmblemCompoundOutcome
                 ?? throw new ProtocolException("Compound owner omitted its result");
             if (result.Result == LocalAvatarCompoundStatus.LeaseLost)
@@ -750,7 +754,11 @@ public static class Client110ConsumablesModule
             }
 
             var effect = await context.Session.SubmitAsync(new LocalEmblemUpgradeCommand(
-                packet.Sequence, request.TargetSlot, request.Socket, request.MaterialSlot, request.TicketSlot), token);
+                packet.Sequence, request.TargetSlot, request.Socket, request.MaterialSlot, request.TicketSlot)
+            {
+                NativeRequestPosition = context.NativeRequestPosition,
+                NativeRequestIsNew = context.NativeRequestIsNew
+            }, token);
             var outcome = effect.Outcome as LocalEmblemUpgradeOutcome
                 ?? throw new ProtocolException("Emblem upgrade owner omitted its result");
             if (outcome.Result == LocalEmblemUpgradeStatus.LeaseLost)
