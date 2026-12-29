@@ -283,6 +283,20 @@ internal static partial class NpcPurchaseTests
     }
     public static IEnumerable<(string,Func<Task>)> MySqlCases()
     {
+        if (Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is { Length: > 0 } draws
+            && Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is { Length: > 0 } drawProfile)
+        {
+            yield return ("110CN MySQL C27 sea jar stops a late use before drawing a second pet",
+                () => Client110ExpiryTestScope.Run(true, () => NativeDraw(draws, drawProfile, 27, 7254)));
+            yield return ("110CN MySQL C27 Elvenmere rune stone preserves the original draw on a late request",
+                () => Client110ExpiryTestScope.Run(true, () => NativeDraw(draws, drawProfile, 27, 10332867)));
+            yield return ("110CN MySQL C208 sealed relic keeps both item and scroll on a stale use",
+                () => Client110ExpiryTestScope.Run(true, () => NativeDraw(draws, drawProfile, 208, 490018195)));
+            yield return ("110CN MySQL C1122 bulk relic opening cannot repeat the box and key cost",
+                () => Client110ExpiryTestScope.Run(true, () => NativeDraw(draws, drawProfile, 1122, 490018195)));
+            yield return ("110CN MySQL C208 sewing thread and machine survive an old open packet",
+                () => Client110ExpiryTestScope.Run(true, () => NativeDraw(draws, drawProfile, 208, 490712829)));
+        }
         if (Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is { Length: > 0 } boxes
             && Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is { Length: > 0 } nativeProfile)
         {

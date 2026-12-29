@@ -29,12 +29,7 @@ public abstract record LocalSequencedCommerceCommand(ushort Sequence) : LocalCom
         ? FormattableString.Invariant($"{scene}:frame:{position}") : scene;
 
     // Call after checking the exact last committed request and before planning another debit.
-    internal void RequireNewRequest()
-    {
-        if(NativeRequestIsNew==false || NativeRequestPosition is {} position
-            && (position<0 || unchecked((ushort)position)!=Sequence))
-            throw new InvalidDataException("Stale commerce request");
-    }
+    internal void RequireNewRequest() => LocalRequestOrder.RequireNew(Sequence,NativeRequestPosition,NativeRequestIsNew);
 }
 public sealed record LocalNpcBuyCommand(ushort Seq,uint Template,uint Count,uint Npc,uint Shop) : LocalSequencedCommerceCommand(Seq)
 {

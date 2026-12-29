@@ -38,7 +38,7 @@ public sealed record LocalSewingMachineOpenCommand(
     ushort SourceSlot,
     uint SourceTemplateId,
     ushort KeySlot,
-    uint KeyTemplateId) : SessionCommand;
+    uint KeyTemplateId) : LocalBoxUseCommand(Sequence);
 
 public sealed record LocalSewingMachineReplay(
     Guid Owner,
@@ -272,12 +272,13 @@ public sealed class LocalSewingMachineExecutor(
                 && old.Owner == account.OwnerGuid
                 && old.Epoch == account.Epoch
                 && old.Character == account.Selected!.Id
-                && old.Request == request
+                && request.Matches(old.Request)
                 && old.Revision == assets.Revision
                 && old.AccountRevision == assets.AccountRevision)
             {
                 return Reject(LocalRandomBoxStatus.Replay);
             }
+            request.RequireNewRequest();
 
             var now = (clock ?? (() => DateTimeOffset.UtcNow))();
             var plan = LocalSewingMachineRules.Plan(account, assets, request, catalog, now, townScene);

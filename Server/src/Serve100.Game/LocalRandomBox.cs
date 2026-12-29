@@ -4,7 +4,7 @@ namespace Serve100.Game;
 
 public sealed record LocalRandomBoxDefinition(LocalItemTemplate Source,LocalItemTemplate Key,LocalItemTemplate Reward,ushort UsableEvent);
 public interface ILocalRandomBoxCatalog { LocalRandomBoxDefinition? FindRandomBox(uint template); }
-public sealed record LocalRandomBoxOpenCommand(ushort Sequence,ushort SourceSlot,uint SourceTemplateId,ushort KeySlot,uint KeyTemplateId,ushort Count):SessionCommand;
+public sealed record LocalRandomBoxOpenCommand(ushort Sequence,ushort SourceSlot,uint SourceTemplateId,ushort KeySlot,uint KeyTemplateId,ushort Count):LocalBoxUseCommand(Sequence);
 public enum LocalRandomBoxStatus { Opened,Replay,Rejected,LeaseLost,PersistenceFailure }
 public sealed record LocalRandomBoxReplay(Guid Owner,long Epoch,int Character,LocalRandomBoxOpenCommand Request,long Revision,long AccountRevision):IModuleState;
 public sealed record LocalRandomBoxOutcome(LocalRandomBoxStatus Result,LocalAccountSnapshot Account,LocalAssetsSnapshot? Assets,
@@ -72,8 +72,9 @@ public sealed class LocalRandomBoxExecutor(ILocalAssetsStore store,ILocalRandomB
         {
             assets=await store.ReadAssetsAsync(account,token);token.ThrowIfCancellationRequested();
             if(context.Snapshot.Get<LocalRandomBoxReplay>() is {} old&&old.Owner==account.OwnerGuid&&old.Epoch==account.Epoch
-                &&old.Character==account.Selected!.Id&&old.Request==request&&old.Revision==assets.Revision&&old.AccountRevision==assets.AccountRevision)
+                &&old.Character==account.Selected!.Id&&request.Matches(old.Request)&&old.Revision==assets.Revision&&old.AccountRevision==assets.AccountRevision)
                 return Reject(LocalRandomBoxStatus.Replay);
+            request.RequireNewRequest();
             var plan=LocalRandomBoxRules.Plan(account,assets,request,catalog,_activities,(clock??(()=>DateTimeOffset.UtcNow))(),townScene);
             var write=townScene is null
                 ?await store.PrepareGameplayChangeAsync(account,assets,plan.Character,plan.Assets,token)

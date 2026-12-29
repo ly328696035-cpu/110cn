@@ -247,7 +247,11 @@ public static partial class Client110MallGiftModule
 
             var beforeAssets = context.Session.Snapshot.Get<LocalAssetsSnapshot>();
             var result = await context.Session.SubmitAsync(
-                new LocalLotteryOpenCommand(packet.Sequence, request.SourceSlot, request.DoubleReward), token);
+                new LocalLotteryOpenCommand(packet.Sequence, request.SourceSlot, request.DoubleReward)
+                {
+                    NativeRequestPosition = context.NativeRequestPosition,
+                    NativeRequestIsNew = context.NativeRequestIsNew
+                }, token);
 
             // Rune / talisman random box branch returned as LocalCommerceOutcome.
             if (result.Outcome is LocalCommerceOutcome runeOutcome)
@@ -363,7 +367,11 @@ public static partial class Client110MallGiftModule
             var beforeAssets = context.Session.Snapshot.Get<LocalAssetsSnapshot>();
             var effect = await context.Session.SubmitAsync(
                 new LocalRandomBoxOpenCommand(packet.Sequence, request.SourceSlot, request.SourceTemplateId,
-                    request.KeySlot, request.KeyTemplateId, request.Count), token);
+                    request.KeySlot, request.KeyTemplateId, request.Count)
+                {
+                    NativeRequestPosition = context.NativeRequestPosition,
+                    NativeRequestIsNew = context.NativeRequestIsNew
+                }, token);
             var outcome = effect.Outcome as LocalRandomBoxOutcome
                 ?? throw new ProtocolException("Random-box owner omitted its outcome");
             if (outcome.Result == LocalRandomBoxStatus.LeaseLost)
@@ -425,7 +433,11 @@ public static partial class Client110MallGiftModule
             if (boxTemplateId == LocalSewingMachineConstants.SewingMachineTemplateId)
             {
                 var sewEffect = await context.Session.SubmitAsync(
-                    new LocalSewingMachineOpenCommand(packet.Sequence, request.BoxSlot, boxTemplateId, request.KeySlot, keyTemplateId), token);
+                    new LocalSewingMachineOpenCommand(packet.Sequence, request.BoxSlot, boxTemplateId, request.KeySlot, keyTemplateId)
+                    {
+                        NativeRequestPosition = context.NativeRequestPosition,
+                        NativeRequestIsNew = context.NativeRequestIsNew
+                    }, token);
                 var sewOutcome = sewEffect.Outcome as LocalSewingMachineOutcome
                     ?? throw new ProtocolException("Sewing machine owner omitted its outcome");
                 if (sewOutcome.Result == LocalRandomBoxStatus.LeaseLost)
@@ -466,7 +478,11 @@ public static partial class Client110MallGiftModule
             }
 
             var effect = await context.Session.SubmitAsync(
-                new LocalRandomBoxOpenCommand(packet.Sequence, request.BoxSlot, boxTemplateId, request.KeySlot, keyTemplateId, 1), token);
+                new LocalRandomBoxOpenCommand(packet.Sequence, request.BoxSlot, boxTemplateId, request.KeySlot, keyTemplateId, 1)
+                {
+                    NativeRequestPosition = context.NativeRequestPosition,
+                    NativeRequestIsNew = context.NativeRequestIsNew
+                }, token);
             var outcome = effect.Outcome as LocalRandomBoxOutcome
                 ?? throw new ProtocolException("Random-box single owner omitted its outcome");
             if (outcome.Result == LocalRandomBoxStatus.LeaseLost)

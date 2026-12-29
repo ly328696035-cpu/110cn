@@ -16,7 +16,11 @@ public sealed class LocalRuneGiftExecutor(ILocalAssetsStore store,ILocalCommerce
         var townScene=LocalChannelTownScene.CaptureTown(context,account);
         if(account.Selected is null||(!LocalAssetsRules.CanProject(account)&&townScene is null))
             return Reject(LocalCommerceStatus.Rejected,"Rune box requires a selected and initialized character");
-        var normalized=new LocalCashPackageOpenCommand(use.Sequence,use.SourceSlot){RequestOpcode=160,RandomRequest=true};
+        var normalized=new LocalCashPackageOpenCommand(use.Sequence,use.SourceSlot)
+        {
+            RequestOpcode=160,RandomRequest=true,
+            NativeRequestPosition=use.NativeRequestPosition,NativeRequestIsNew=use.NativeRequestIsNew
+        };
         try
         {
             assets=await store.ReadAssetsAsync(account,token);token.ThrowIfCancellationRequested();LocalAssetsRules.Validate(assets,account);
@@ -24,6 +28,7 @@ public sealed class LocalRuneGiftExecutor(ILocalAssetsStore store,ILocalCommerce
             string scene=$"town:{account.OwnerGuid:N}:{account.Epoch}:{account.Selected.Id}:{townCharacter.Town}:{townCharacter.Area}:{townScene?.TownIdentity}";
             // A completely consumed source is identified only by the still
             // valid committed receipt. Stale receipts never identify a new use.
+            scene=normalized.ReplayScene(scene);
             var replay=context.Snapshot.Get<LocalCommerceReplay>();
             bool runeReplay=replay is not null&&replay.Request==JsonSerializer.Serialize(normalized,normalized.GetType())
                 &&replay.Revision==assets.Revision&&replay.AccountRevision==assets.AccountRevision&&replay.Scene==scene

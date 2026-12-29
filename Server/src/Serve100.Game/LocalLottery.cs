@@ -4,7 +4,7 @@ namespace Serve100.Game;
 public sealed record LocalLotteryDefinition(LocalGiftBoxDefinition Gift,uint GoldCost=0)
 {public bool ForbidScene8 {get;init;}}
 public interface ILocalLotteryCatalog { LocalLotteryDefinition? FindLottery(uint template); }
-public sealed record LocalLotteryOpenCommand(ushort Sequence,ushort SourceSlot,bool DoubleReward=false):SessionCommand;
+public sealed record LocalLotteryOpenCommand(ushort Sequence,ushort SourceSlot,bool DoubleReward=false):LocalBoxUseCommand(Sequence);
 public enum LocalLotteryStatus { Opened,Replay,Rejected,LeaseLost,PersistenceFailure }
 public sealed record LocalLotteryReplay(Guid Owner,long Epoch,int Character,LocalLotteryOpenCommand Request,long Revision,long AccountRevision):IModuleState;
 public sealed record LocalLotteryOutcome(LocalLotteryStatus Result,LocalAccountSnapshot Account,LocalAssetsSnapshot? Assets,
@@ -82,8 +82,9 @@ public sealed class LocalLotteryExecutor(ILocalAssetsStore store,ILocalLotteryCa
             if(source is not null&&catalog.FindLottery(source.Template.TemplateId) is {ForbidScene8:true})
                 _=LocalNativeItemSceneRules.RequireOrdinaryTownOrClient110Lobby(context,account,towns);
             if(context.Snapshot.Get<LocalLotteryReplay>() is {} old&&old.Owner==account.OwnerGuid&&old.Epoch==account.Epoch
-                &&old.Character==account.Selected!.Id&&old.Request==request&&old.Revision==assets.Revision&&old.AccountRevision==assets.AccountRevision)
+                &&old.Character==account.Selected!.Id&&request.Matches(old.Request)&&old.Revision==assets.Revision&&old.AccountRevision==assets.AccountRevision)
                 return Reject(LocalLotteryStatus.Replay);
+            request.RequireNewRequest();
             var plan=LocalLotteryRules.Plan(account,assets,request,catalog,(clock??(()=>DateTimeOffset.UtcNow))(),random,growth110,townScene);
             // A material may merge into an existing stack. Locate the one-unit increase
             // after accounting for the source and material debits in this same plan.
