@@ -47,12 +47,8 @@ public static partial class Client110GrowthModule
                 return new("Client110SeonUpgradeRejected", ex.Message);
             }
 
-            var effect = await context.Session.SubmitAsync(
+            var outcome = await SubmitGrowthAsync(context,
                 new LocalClient110SeonUpgradeCommand(packet.Sequence, req.TargetList, req.TargetSlot), token);
-            var outcome = effect.Outcome as LocalClient110GrowthOutcome
-                ?? throw new ProtocolException("Seon upgrade owner omitted its result");
-            if (outcome.StatusKind == LocalClient110GrowthStatus.LeaseLost)
-                throw new ProtocolException("Seon upgrade account owner is retired");
 
             if (outcome.StatusKind != LocalClient110GrowthStatus.Succeeded
                 || outcome.Assets is not { } assets || outcome.BeforeAssets is not { } before || outcome.Applied is not { } applied)
@@ -85,13 +81,9 @@ public static partial class Client110GrowthModule
                 return new("Client110CarvingRejected", ex.Message);
             }
 
-            var effect = await context.Session.SubmitAsync(new LocalClient110CarvingOrFusionUpgradeCommand(
+            var outcome = await SubmitGrowthAsync(context, new LocalClient110CarvingOrFusionUpgradeCommand(
                 packet.Sequence, req.CarvingType, req.SourceSlot, req.SourceItemId, req.TargetSlot, req.TargetItemId,
                 req.KeepFlag0, req.KeepFlag1, req.KeepFlag2, req.CostType, req.SourceList, req.TargetList, req.PortableTemplateId), token);
-            var outcome = effect.Outcome as LocalClient110GrowthOutcome
-                ?? throw new ProtocolException("Carving/fusion-upgrade owner omitted its result");
-            if (outcome.StatusKind == LocalClient110GrowthStatus.LeaseLost)
-                throw new ProtocolException("Carving/fusion-upgrade account owner is retired");
 
             if (outcome.StatusKind != LocalClient110GrowthStatus.Succeeded
                 || outcome.Assets is not { } assets || outcome.BeforeAssets is not { } before || outcome.Applied is not { } applied)
@@ -134,13 +126,9 @@ public static partial class Client110GrowthModule
                 return new("Client110FusionRejected", ex.Message);
             }
 
-            var effect = await context.Session.SubmitAsync(new LocalClient110FusionCommand(
+            var outcome = await SubmitGrowthAsync(context, new LocalClient110FusionCommand(
                 packet.Sequence, req.TargetSlot, req.TargetItemId, req.TargetList,
                 req.MaterialSlot, req.MaterialItemId, req.MaterialList, req.ExtraParam, req.IsMistGearFlag), token);
-            var outcome = effect.Outcome as LocalClient110GrowthOutcome
-                ?? throw new ProtocolException("Fusion owner omitted its result");
-            if (outcome.StatusKind == LocalClient110GrowthStatus.LeaseLost)
-                throw new ProtocolException("Fusion account owner is retired");
 
             if (outcome.StatusKind != LocalClient110GrowthStatus.Succeeded
                 || outcome.Assets is not { } assets || outcome.BeforeAssets is not { } before || outcome.Applied is not { } applied)
@@ -180,12 +168,8 @@ public static partial class Client110GrowthModule
                 return new("Client110SeparationRejected", ex.Message);
             }
 
-            var effect = await context.Session.SubmitAsync(new LocalClient110SeparationCommand(
+            var outcome = await SubmitGrowthAsync(context, new LocalClient110SeparationCommand(
                 packet.Sequence, req.TargetSlot, req.TargetItemId, req.TargetList, req.IsMistGearFlag), token);
-            var outcome = effect.Outcome as LocalClient110GrowthOutcome
-                ?? throw new ProtocolException("Separation owner omitted its result");
-            if (outcome.StatusKind == LocalClient110GrowthStatus.LeaseLost)
-                throw new ProtocolException("Separation account owner is retired");
 
             if (outcome.StatusKind != LocalClient110GrowthStatus.Succeeded
                 || outcome.Assets is not { } assets || outcome.BeforeAssets is not { } before || outcome.Applied is not { } applied)
@@ -220,12 +204,8 @@ public static partial class Client110GrowthModule
                 return new("Client110FusionRerollRejected", ex.Message);
             }
 
-            var effect = await context.Session.SubmitAsync(new LocalClient110FusionRerollCommand(
+            var outcome = await SubmitGrowthAsync(context, new LocalClient110FusionRerollCommand(
                 packet.Sequence, req.TargetSlot, req.TargetList, req.Mode, req.MaterialSlot), token);
-            var outcome = effect.Outcome as LocalClient110GrowthOutcome
-                ?? throw new ProtocolException("Fusion reroll owner omitted its result");
-            if (outcome.StatusKind == LocalClient110GrowthStatus.LeaseLost)
-                throw new ProtocolException("Fusion reroll account owner is retired");
 
             if (outcome.StatusKind != LocalClient110GrowthStatus.Succeeded
                 || outcome.Assets is not { } assets || outcome.BeforeAssets is not { } before)
@@ -257,13 +237,9 @@ public static partial class Client110GrowthModule
                 return new("Client110BakalWeaponCraftRejected", ex.Message);
             }
 
-            var effect = await context.Session.SubmitAsync(new LocalClient110BakalWeaponCraftCommand(
+            var outcome = await SubmitGrowthAsync(context, new LocalClient110BakalWeaponCraftCommand(
                 packet.Sequence, req.WeaponSlot0, req.WeaponSlot1, req.WeaponSlot2,
                 req.MaterialSlot0, req.MaterialSlot1, req.MaterialSlot2, req.SelectedTargetIndex), token);
-            var outcome = effect.Outcome as LocalClient110GrowthOutcome
-                ?? throw new ProtocolException("Bakal weapon craft owner omitted its result");
-            if (outcome.StatusKind == LocalClient110GrowthStatus.LeaseLost)
-                throw new ProtocolException("Bakal weapon craft account owner is retired");
 
             if (outcome.StatusKind != LocalClient110GrowthStatus.Succeeded
                 || outcome.Assets is not { } assets || outcome.BeforeAssets is not { } before || outcome.Applied is not { } applied)
@@ -296,12 +272,8 @@ public static partial class Client110GrowthModule
                 return new("Client110BakalWeaponOptionChangeRejected", ex.Message);
             }
 
-            var effect = await context.Session.SubmitAsync(new LocalClient110BakalWeaponOptionChangeCommand(
+            var outcome = await SubmitGrowthAsync(context, new LocalClient110BakalWeaponOptionChangeCommand(
                 packet.Sequence, req.TargetSlot, req.TargetItemId, req.TargetList, req.OptionIndex, req.NewOptionId), token);
-            var outcome = effect.Outcome as LocalClient110GrowthOutcome
-                ?? throw new ProtocolException("Bakal option change owner omitted its result");
-            if (outcome.StatusKind == LocalClient110GrowthStatus.LeaseLost)
-                throw new ProtocolException("Bakal option change account owner is retired");
 
             if (outcome.StatusKind != LocalClient110GrowthStatus.Succeeded
                 || outcome.Assets is not { } assets || outcome.BeforeAssets is not { } before)
@@ -333,12 +305,8 @@ public static partial class Client110GrowthModule
                 return new("Client110BakalWeaponFlameRollRejected", ex.Message);
             }
 
-            var effect = await context.Session.SubmitAsync(new LocalClient110BakalWeaponFlameRollCommand(
+            var outcome = await SubmitGrowthAsync(context, new LocalClient110BakalWeaponFlameRollCommand(
                 packet.Sequence, req.TargetList, req.WeaponSlot, req.CubeSlot), token);
-            var outcome = effect.Outcome as LocalClient110GrowthOutcome
-                ?? throw new ProtocolException("Bakal flame roll owner omitted its result");
-            if (outcome.StatusKind == LocalClient110GrowthStatus.LeaseLost)
-                throw new ProtocolException("Bakal flame roll account owner is retired");
 
             if (outcome.StatusKind != LocalClient110GrowthStatus.Succeeded
                 || outcome.Assets is not { } assets || outcome.BeforeAssets is not { } before || outcome.Applied is not { } applied)
@@ -372,12 +340,8 @@ public static partial class Client110GrowthModule
                 return new("Client110BakalWeaponFlameApplyRejected", ex.Message);
             }
 
-            var effect = await context.Session.SubmitAsync(new LocalClient110BakalWeaponFlameApplyCommand(
+            var outcome = await SubmitGrowthAsync(context, new LocalClient110BakalWeaponFlameApplyCommand(
                 packet.Sequence, req.TargetSlot, req.TargetItemId, req.ApplyNewOption), token);
-            var outcome = effect.Outcome as LocalClient110GrowthOutcome
-                ?? throw new ProtocolException("Bakal flame apply owner omitted its result");
-            if (outcome.StatusKind == LocalClient110GrowthStatus.LeaseLost)
-                throw new ProtocolException("Bakal flame apply account owner is retired");
 
             if (outcome.StatusKind != LocalClient110GrowthStatus.Succeeded
                 || outcome.Assets is not { } assets || outcome.BeforeAssets is not { } before || outcome.Applied is not { } applied)
@@ -412,12 +376,8 @@ public static partial class Client110GrowthModule
                 return new("Client110BakalAutoRollRejected", ex.Message);
             }
 
-            var effect = await context.Session.SubmitAsync(new LocalClient110BakalWeaponAutoRollCommand(
+            var outcome = await SubmitGrowthAsync(context, new LocalClient110BakalWeaponAutoRollCommand(
                 packet.Sequence, req.SubType, req.Kind, req.WeaponSlot, req.WeaponList, req.CubeSlot, req.TargetOptionIds), token);
-            var outcome = effect.Outcome as LocalClient110GrowthOutcome
-                ?? throw new ProtocolException("Bakal auto-roll owner omitted its result");
-            if (outcome.StatusKind == LocalClient110GrowthStatus.LeaseLost)
-                throw new ProtocolException("Bakal auto-roll account owner is retired");
 
             if (outcome.StatusKind != LocalClient110GrowthStatus.Succeeded
                 || outcome.Assets is not { } assets || outcome.BeforeAssets is not { } before || outcome.Applied is not { } applied)

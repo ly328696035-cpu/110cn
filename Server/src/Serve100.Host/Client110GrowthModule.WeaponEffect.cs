@@ -18,12 +18,8 @@ public static partial class Client110GrowthModule
                 return new("Client110BakalWeaponEffectRejected", ex.Message);
             }
 
-            var effect = await context.Session.SubmitAsync(new LocalClient110BakalWeaponEffectCommand(
+            var outcome = await SubmitGrowthAsync(context, new LocalClient110BakalWeaponEffectCommand(
                 packet.Sequence, request.TargetList, request.TargetSlot, request.TicketSlot), token);
-            var outcome = effect.Outcome as LocalClient110GrowthOutcome
-                ?? throw new ProtocolException("Bakal weapon effect owner omitted its result");
-            if (outcome.StatusKind == LocalClient110GrowthStatus.LeaseLost)
-                throw new ProtocolException("Bakal weapon effect account owner is retired");
             if (outcome.StatusKind != LocalClient110GrowthStatus.Succeeded || outcome.Assets is not { } assets)
             {
                 await SendAckAsync(Client110GrowthPackets.Rejected3B(3));

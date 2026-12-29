@@ -20,6 +20,7 @@ public static partial class Client110EquipmentBookTests
             && Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is { Length: > 0 } profile)
             yield return ("110CN scent fusion and reroll follow weapon pools and selected payment stacks", () => ScentResources(pvf, profile));
         yield return ("110CN scent reroll guards the source and preserves unrecognized lanes", ScentGuard);
+        yield return ("110CN stale growth frames preserve the paid stack and pending dragon flame roll", GrowthReplay);
         foreach (var test in GrowthSafetyCases()) yield return test;
         yield return ("110CN B303 scent reroll protects unopened weapon row", () => ScentAccess(41, 121, 0, 1));
         yield return ("110CN B303 scent reroll cannot spend unopened material stack", () => ScentAccess(9, 153, 0, 1));

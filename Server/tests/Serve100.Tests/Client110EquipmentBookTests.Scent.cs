@@ -176,12 +176,13 @@ public static partial class Client110EquipmentBookTests
         var sent=new List<WirePacket>();
         var handlers=Client110GrowthModule.BuildCommandHandlers();
         ushort seq=0;
-        async Task Send(ushort op,byte[] body,bool accept,int length)
+        async Task Send(ushort op,byte[] body,bool accept,int length,bool fresh=true)
         {
             sent.Clear();
+            if(fresh)++seq;
             var result=await handlers[op].HandleAsync(
-                new(TransportKind.Game,PacketDirection.ClientToServer,1,op,++seq,false,body,body),
-                GrowthContext(session,sent) with {NativeRequestIsNew=true},default);
+                new(TransportKind.Game,PacketDirection.ClientToServer,1,op,seq,false,body,body),
+                GrowthContext(session,sent) with {NativeRequestIsNew=fresh},default);
             var ack=sent.Single(p=>p.Class==1&&p.Opcode==op);
             Check.Equal(seq,ack.Sequence);
             Check.True(ack.Body.Length==length&&ack.Body[0]==(accept?1:0),$"{op} {result.Outcome} {result.Detail}");
@@ -226,6 +227,11 @@ public static partial class Client110EquipmentBookTests
             await Send(1740,Roll(Row(id).Slot,1),true,1);
             Check.Equal(1u,Row(id).Count);
             Check.Equal(4u,Row(PetalId).Count);
+            string paid=await f.ReadFactsAsync();
+            int draws=draw;
+            await Send(1740,Roll(Row(id).Slot,1),false,3,fresh:false);
+            Check.Equal(draws,draw);
+            Check.Equal(paid,await f.ReadFactsAsync());
         }
         var rerolled=Row(WeaponId);
         Check.Equal(attached.Attributes,rerolled.Attributes);

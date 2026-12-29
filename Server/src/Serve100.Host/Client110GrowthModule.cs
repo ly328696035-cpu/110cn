@@ -15,6 +15,27 @@ namespace Serve100.Host;
 /// </summary>
 public static partial class Client110GrowthModule
 {
+    private static async ValueTask<LocalClient110GrowthOutcome> SubmitGrowthAsync(
+        RouteContext context, SessionCommand command, CancellationToken token)
+    {
+        // A second use of the same stack is legitimate only on a new request.
+        // TCP dispatch already tracks the counter across opcodes and U16 wrap.
+        if (context.NativeRequestIsNew == false)
+        {
+            var account = context.Session.Snapshot.Get<LocalAccountSnapshot>();
+            if (account is null || !LocalEntryRules.Owns(account, context.Session.Id))
+                throw new ProtocolException("Growth account owner is retired");
+            return new(LocalClient110GrowthStatus.Rejected, account, null, Reason: "Old equipment growth request");
+        }
+
+        var effect = await context.Session.SubmitAsync(command, token);
+        var outcome = effect.Outcome as LocalClient110GrowthOutcome
+            ?? throw new ProtocolException($"{command.GetType().Name} omitted its growth result");
+        if (outcome.StatusKind == LocalClient110GrowthStatus.LeaseLost)
+            throw new ProtocolException($"{command.GetType().Name} account owner is retired");
+        return outcome;
+    }
+
     public static Dictionary<ushort, IFrameHandler> BuildCommandHandlers(
         Func<LocalBattlePassDefinition?>? battlePass = null)
     {
@@ -145,11 +166,7 @@ public static partial class Client110GrowthModule
                 return new("Client110OptionCrystalRejected", $"Unsupported crystal C507 action {dto.Action}");
         }
 
-        var effect = await context.Session.SubmitAsync(command, token);
-        var outcome = effect.Outcome as LocalClient110GrowthOutcome
-            ?? throw new ProtocolException("110CN crystal lottery owner omitted its result");
-        if (outcome.StatusKind == LocalClient110GrowthStatus.LeaseLost)
-            throw new ProtocolException("110CN crystal lottery account owner is retired");
+        var outcome = await SubmitGrowthAsync(context, command, token);
 
         if (outcome.StatusKind != LocalClient110GrowthStatus.Succeeded || outcome.Assets is not { } assets || outcome.BeforeAssets is not { } before)
         {
@@ -191,13 +208,9 @@ public static partial class Client110GrowthModule
             }
 
             var beforeGameplay = context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected?.Gameplay;
-            var effect = await context.Session.SubmitAsync(new LocalClient110OptionGrowthCommand(
+            var outcome = await SubmitGrowthAsync(context, new LocalClient110OptionGrowthCommand(
                 packet.Sequence, req.TargetList, req.TargetSlot, req.TargetItemId,
                 req.MaterialSlot, req.MaterialItemId, req.GrowType, req.TicketSlot, req.IsPerfectOrTransfer), token);
-            var outcome = effect.Outcome as LocalClient110GrowthOutcome
-                ?? throw new ProtocolException("Option growth owner omitted its result");
-            if (outcome.StatusKind == LocalClient110GrowthStatus.LeaseLost)
-                throw new ProtocolException("Option growth account owner is retired");
 
             if (outcome.StatusKind != LocalClient110GrowthStatus.Succeeded || outcome.Assets is not { } assets || outcome.BeforeAssets is not { } before)
             {
@@ -238,13 +251,9 @@ public static partial class Client110GrowthModule
             }
 
             var beforeGameplay = context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected?.Gameplay;
-            var effect = await context.Session.SubmitAsync(new LocalClient110OptionTransmitCommand(
+            var outcome = await SubmitGrowthAsync(context, new LocalClient110OptionTransmitCommand(
                 packet.Sequence, req.TargetList, req.TargetSlot, req.TargetItemId, req.TargetOptionSlot,
                 req.MaterialSlot, req.MaterialItemId, req.MaterialOptionSlot, req.TicketSlot, req.DictionaryOptionId), token);
-            var outcome = effect.Outcome as LocalClient110GrowthOutcome
-                ?? throw new ProtocolException("Option transmit owner omitted its result");
-            if (outcome.StatusKind == LocalClient110GrowthStatus.LeaseLost)
-                throw new ProtocolException("Option transmit account owner is retired");
 
             if (outcome.StatusKind != LocalClient110GrowthStatus.Succeeded || outcome.Assets is not { } assets || outcome.BeforeAssets is not { } before)
             {
@@ -283,16 +292,12 @@ public static partial class Client110GrowthModule
                 return new("Client110EquipChangeRejected", ex.Message);
             }
 
-            var effect = await context.Session.SubmitAsync(new LocalClient110EquipChangeCommand(
+            var outcome = await SubmitGrowthAsync(context, new LocalClient110EquipChangeCommand(
                 packet.Sequence,
                 req.NewEquipSlots.ToImmutableArray(),
                 req.NewEquipItemIds.ToImmutableArray(),
                 req.TicketList,
                 req.TicketSlot), token);
-            var outcome = effect.Outcome as LocalClient110GrowthOutcome
-                ?? throw new ProtocolException("Equip change owner omitted its result");
-            if (outcome.StatusKind == LocalClient110GrowthStatus.LeaseLost)
-                throw new ProtocolException("Equip change account owner is retired");
 
             if (outcome.StatusKind != LocalClient110GrowthStatus.Succeeded || outcome.Assets is not { } assets || outcome.Account.Selected is not { } character)
             {
@@ -337,12 +342,8 @@ public static partial class Client110GrowthModule
                 return new("Client110OptionLotteryRejected", ex.Message);
             }
 
-            var effect = await context.Session.SubmitAsync(new LocalClient110OptionLotteryCommand(
+            var outcome = await SubmitGrowthAsync(context, new LocalClient110OptionLotteryCommand(
                 packet.Sequence, req.TargetList, req.TargetSlot, req.TargetItemId, req.LockedOptionMask), token);
-            var outcome = effect.Outcome as LocalClient110GrowthOutcome
-                ?? throw new ProtocolException("Option lottery owner omitted its result");
-            if (outcome.StatusKind == LocalClient110GrowthStatus.LeaseLost)
-                throw new ProtocolException("Option lottery account owner is retired");
 
             if (outcome.StatusKind != LocalClient110GrowthStatus.Succeeded || outcome.Assets is not { } assets || outcome.BeforeAssets is not { } before)
             {
@@ -375,12 +376,8 @@ public static partial class Client110GrowthModule
                 return new("Client110OptionLevelLotteryRejected", ex.Message);
             }
 
-            var effect = await context.Session.SubmitAsync(new LocalClient110OptionLotteryCommand(
+            var outcome = await SubmitGrowthAsync(context, new LocalClient110OptionLotteryCommand(
                 packet.Sequence, req.TargetList, req.TargetSlot, req.TargetItemId, 0, IsLevelReroll: true), token);
-            var outcome = effect.Outcome as LocalClient110GrowthOutcome
-                ?? throw new ProtocolException("Option level lottery owner omitted its result");
-            if (outcome.StatusKind == LocalClient110GrowthStatus.LeaseLost)
-                throw new ProtocolException("Option level lottery account owner is retired");
 
             if (outcome.StatusKind != LocalClient110GrowthStatus.Succeeded || outcome.Assets is not { } assets || outcome.BeforeAssets is not { } before)
             {
@@ -422,14 +419,10 @@ public static partial class Client110GrowthModule
             }
 
             var beforeGameplay = context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected?.Gameplay;
-            var effect = await context.Session.SubmitAsync(new LocalClient110MistGearExchangeCommand(
+            var outcome = await SubmitGrowthAsync(context, new LocalClient110MistGearExchangeCommand(
                 packet.Sequence, req.SourceSlot, req.SourceItemId, req.SourceList, req.TargetItemId,
                 req.ExchangeType, (ushort)req.Option0, (ushort)req.Option1, (ushort)req.Option2, (ushort)req.Option3,
                 req.ExtraOptionFlag), token);
-            var outcome = effect.Outcome as LocalClient110GrowthOutcome
-                ?? throw new ProtocolException("MistGear exchange owner omitted its result");
-            if (outcome.StatusKind == LocalClient110GrowthStatus.LeaseLost)
-                throw new ProtocolException("MistGear exchange account owner is retired");
 
             if (outcome.StatusKind != LocalClient110GrowthStatus.Succeeded
                 || outcome.Assets is not { } assets
@@ -467,12 +460,8 @@ public static partial class Client110GrowthModule
                 return new("Client110CollectionExtractRejected", ex.Message);
             }
 
-            var effect = await context.Session.SubmitAsync(
+            var outcome = await SubmitGrowthAsync(context,
                 new LocalClient110CollectionExtractCommand(packet.Sequence, req.ItemId, req.Slot), token);
-            var outcome = effect.Outcome as LocalClient110GrowthOutcome
-                ?? throw new ProtocolException("Collection extract owner omitted its result");
-            if (outcome.StatusKind == LocalClient110GrowthStatus.LeaseLost)
-                throw new ProtocolException("Collection extract account owner is retired");
 
             if (outcome.StatusKind != LocalClient110GrowthStatus.Succeeded
                 || outcome.Assets is not { } assets
@@ -511,12 +500,8 @@ public static partial class Client110GrowthModule
                 return new("Client110CollectionCollectRejected", ex.Message);
             }
 
-            var effect = await context.Session.SubmitAsync(
+            var outcome = await SubmitGrowthAsync(context,
                 new LocalClient110CollectionExchangeCommand(packet.Sequence, req.GroupId, req.OptionId, req.ExchangeCount), token);
-            var outcome = effect.Outcome as LocalClient110GrowthOutcome
-                ?? throw new ProtocolException("Collection exchange owner omitted its result");
-            if (outcome.StatusKind == LocalClient110GrowthStatus.LeaseLost)
-                throw new ProtocolException("Collection exchange account owner is retired");
 
             if (outcome.StatusKind != LocalClient110GrowthStatus.Succeeded
                 || outcome.Assets is not { } assets
@@ -573,7 +558,7 @@ public static partial class Client110GrowthModule
                 return new(prefix + "Rejected", ex.Message);
             }
 
-            var effect = await context.Session.SubmitAsync(new LocalClient110WeaponCloneTransformCommand(
+            var outcome = await SubmitGrowthAsync(context, new LocalClient110WeaponCloneTransformCommand(
                 packet.Sequence,
                 req.TransformMode,
                 req.TicketSlot,
@@ -583,10 +568,6 @@ public static partial class Client110GrowthModule
                 req.AvatarSlot,
                 req.SourceAvatarTemplateId,
                 IsSkin: isSkin), token);
-            var outcome = effect.Outcome as LocalClient110GrowthOutcome
-                ?? throw new ProtocolException("Clone transform owner omitted its result");
-            if (outcome.StatusKind == LocalClient110GrowthStatus.LeaseLost)
-                throw new ProtocolException("Clone transform account owner is retired");
 
             if (outcome.StatusKind != LocalClient110GrowthStatus.Succeeded
                 || outcome.Assets is not { } assets
@@ -691,7 +672,7 @@ public static partial class Client110GrowthModule
                 return new("Client110EquipmentSpecificityRejected", ex.Message);
             }
 
-            var effect = await context.Session.SubmitAsync(
+            var outcome = await SubmitGrowthAsync(context,
                 new LocalClient110EquipmentSpecificitySaveCommand(
                     packet.Sequence,
                     req.Category,
@@ -703,10 +684,6 @@ public static partial class Client110GrowthModule
                     req.Slot4,
                     req.Slot5),
                 token);
-            var outcome = effect.Outcome as LocalClient110GrowthOutcome
-                ?? throw new ProtocolException("Equipment specificity owner omitted its result");
-            if (outcome.StatusKind == LocalClient110GrowthStatus.LeaseLost)
-                throw new ProtocolException("Equipment specificity account owner is retired");
 
             if (outcome.StatusKind != LocalClient110GrowthStatus.Succeeded
                 || outcome.Assets is not { } assets
