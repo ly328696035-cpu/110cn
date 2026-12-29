@@ -229,6 +229,54 @@ internal static class Client110ExchangePaymentItemTests
             f.Account,f.Assets,plan with {Assets=forged},SpringCatalog));
     }
 
+    internal static async Task PaymentTime(bool rewardExpiresFirst)
+    {
+        await using var f = await QuestCinematicTests.Fixture.CreateMySql();
+        var store = (MySqlStateStore)f.AssetsStore;
+        const long end = 1_712_181_600;
+        var source = StackTemplate(490714219u) with
+        {
+            PvfGiftItem = true, FirstBagSlot = 65, LastBagSlot = 120,
+            ResourceExpiration = rewardExpiresFirst ? end + 60 : end
+        };
+        var reward = SpringCatalog.RewardItem with
+        {
+            PvfGiftItem = true, ResourceExpiration = rewardExpiresFirst ? end : end + 60
+        };
+        var catalog = SpringCatalog with { RewardItem = reward };
+        store.SetClient110ExchangePaymentItemCatalog(catalog);
+        var start = DateTimeOffset.FromUnixTimeSeconds(end - 1);
+        var seeded = LocalAssetMutations.PlanGrant(f.Account, f.Assets,
+            LocalGiftBoxRules.Grant(source, 3, start), LocalGiftBoxRules.Grant(reward, 2, start));
+        using (var seed = await store.PrepareGameplayChangeAsync(f.Account, f.Assets, f.Account.Selected!, seeded, default))
+            seed.Commit();
+        await f.Reconnect(Guid.NewGuid());
+        var item = f.Assets.Items.Single(i => i.Template.TemplateId == source.TemplateId);
+        var prior = f.Assets.Items.Single(i => i.Location == 45 && i.Template.TemplateId == reward.TemplateId);
+        var request = new Client110ExchangePaymentItemCommand(7, [new(item.Slot, 2)]);
+        int reads = 0;
+        bool advance = true;
+        var executor = new Client110ExchangePaymentItemExecutor(store, catalog, new FoundationExecutor(),
+            () => advance && ++reads > 1 ? start.AddSeconds(1) : start);
+        string facts = await f.ReadFactsAsync();
+        var stale = (Client110ExchangePaymentItemOutcome)(await executor.ExecuteAsync(request, f.Context(), default)).Outcome!;
+        Check.True(reads >= 2 && !stale.Accepted && stale.TotalRewardCount == 0 && stale.StateChanges.IsEmpty);
+        Check.Equal(facts, await f.ReadFactsAsync());
+        var expired = (Client110ExchangePaymentItemOutcome)(await executor.ExecuteAsync(request, f.Context(), default)).Outcome!;
+        Check.True(!expired.Accepted && expired.StateChanges.IsEmpty);
+        Check.Equal(facts, await f.ReadFactsAsync());
+
+        advance = false;
+        var result = (Client110ExchangePaymentItemOutcome)(await executor.ExecuteAsync(request with { Sequence = 8 }, f.Context(), default)).Outcome!;
+        Check.True(result.Accepted, result.Reason ?? "Restored exchange failed");
+        Check.Equal(10u, result.TotalRewardCount);
+        f.Account = result.Account!;
+        f.Assets = result.Assets!;
+        await f.Reconnect(Guid.NewGuid());
+        Check.Equal(1u, f.Assets.Items.Single(i => i.InstanceId == item.InstanceId).Count);
+        Check.Equal(12u, f.Assets.Items.Single(i => i.Location == 45 && i.InstanceId == prior.InstanceId).Count);
+    }
+
     internal static async Task PaymentMySql()
     {
         await using var f=await QuestCinematicTests.Fixture.CreateMySql();

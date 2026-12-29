@@ -43,7 +43,7 @@ internal sealed class LocalNpcPurchaseExecutor(ILocalAssetsStore store,ILocalCom
             var success=new CommandEffect("LocalCommerce",result with {Replay=nextReplay});
             var failure=new CommandEffect("LocalCommerce",new LocalCommerceOutcome(LocalCommerceStatus.PersistenceFailure,account,before,Reason:"NPC purchase COMMIT failed or crossed its validity boundary")
                 {NpcPurchaseStage=LocalNpcPurchaseStage.Commit});
-            long? expiry=PurchaseDeadline(before,write.ProposedAssets,grants,plan.QuotaDeadline);
+            long? expiry=LocalAssetMutations.PurchaseDeadline(before,write.ProposedAssets,grants,plan.QuotaDeadline);
             return new("LocalCommerce",Prepared:new Prepared(write,success,failure,clock,plan.QuotaNotBefore,expiry));
         }
         catch{write.Dispose();throw;}
@@ -93,20 +93,6 @@ internal sealed class LocalNpcPurchaseExecutor(ILocalAssetsStore store,ILocalCom
                 (int)Math.Min(1u,LocalSeriaExchangeRules.Purchased(assets,now)))).OrderBy(r=>r.Product).ToImmutableArray();
         }
         return result;
-    }
-
-    // The plan uses the frozen request time, but the final write must still be valid.
-    // Only debited and credited rows participate, including existing stacks.
-    internal static long? PurchaseDeadline(LocalAssetsSnapshot before,LocalAssetsSnapshot proposed,
-        ImmutableArray<LocalAssetGrantResult> grants,long? quotaDeadline=null)
-    {
-        var rows=LocalItemRules.All(proposed);
-        var retained=rows.ToDictionary(r=>r.InstanceId);
-        var credited=grants.Select(g=>g.InstanceId).ToHashSet();
-        return LocalItemRules.All(before).Where(r=>!retained.TryGetValue(r.InstanceId,out var after)||after.Count<r.Count)
-            .Concat(rows.Where(r=>credited.Contains(r.InstanceId)))
-            .Select(LocalFixedExpirationPolicy.EffectiveDeadline)
-            .Append(quotaDeadline).Min();
     }
 
     private sealed class Prepared(IPreparedLocalAssetsWrite write,CommandEffect success,CommandEffect failure,

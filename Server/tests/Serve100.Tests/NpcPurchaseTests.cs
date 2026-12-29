@@ -290,6 +290,10 @@ internal static partial class NpcPurchaseTests
         yield return("110CN B33 shop MySQL partial repurchase retains the original bag sorting lock after reconnect",
             ()=>RepurchaseFlow(true,false,layout:SaleLayout.Partial,sortLock:true));
         yield return("110CN B17 shop MySQL C310 restores only the sold quantity and persists gold and fresh identity",()=>RepurchaseFlow(true,false));
+        yield return ("110CN MySQL C2100 rolls back at the package deadline and retries the restored payment",
+            () => Client110ExpiryTestScope.Run(false, () => Client110ExchangePaymentItemTests.PaymentTime(false)));
+        yield return ("110CN MySQL C2100 rolls back if the common stack expires during checkout",
+            () => Client110ExpiryTestScope.Run(false, () => Client110ExchangePaymentItemTests.PaymentTime(true)));
         yield return("110CN B12 trade MySQL spring exchange rechecks a cold character and replays only the exact last payment",
             Client110ExchangePaymentItemTests.PaymentMySql);
         yield return("110CN B12 trade MySQL repeated C2100 after quest acceptance preserves both the quest and the payment",

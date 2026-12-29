@@ -1270,7 +1270,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     ?LocalItemRules.GrantLocation(r.Template):LocalItemRules.BagLocation(r.Template))
                 &&r.Count>prior.GetValueOrDefault(r.InstanceId))
                 .Select(r=>new LocalAssetGrantResult(r.InstanceId,r.Template.TemplateId,r.Location,r.Slot,r.Count-prior.GetValueOrDefault(r.InstanceId))).OrderBy(r=>r.Slot).ToImmutableArray();
-            if(seria is not null)_itemDeadline=LocalNpcPurchaseExecutor.PurchaseDeadline(before,assets,grants,itemExpiry);
+            if(seria is not null)_itemDeadline=LocalAssetMutations.PurchaseDeadline(before,assets,grants,itemExpiry);
             if(returnedItem is not null)Client110RepurchaseLedger.ValidateReturn(before,assets,grants,returnedItem);
             var result=new LocalCommerceOutcome(status,account,assets,grants,claims,mailId,true)
                 {Repurchase=repurchase,MailClaimBeforeAssets=status==LocalCommerceStatus.MailClaimed?before:null,

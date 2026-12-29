@@ -725,6 +725,20 @@ public static class LocalAssetMutations
         =>PlanChange(account,before,[],grants.ToImmutableArray(),new());
     public static LocalAssetsSnapshot Consume(LocalAccountSnapshot account,LocalAssetsSnapshot before,params LocalAssetDebit[] debits)
         =>PlanChange(account,before,debits.ToImmutableArray(),[],new());
+    // The plan uses the frozen request time, but the final write must still be valid.
+    // Only debited and credited rows participate, including existing stacks.
+    internal static long? PurchaseDeadline(LocalAssetsSnapshot before,LocalAssetsSnapshot proposed,
+        ImmutableArray<LocalAssetGrantResult> grants,long? quotaDeadline=null)
+    {
+        var rows=LocalItemRules.All(proposed);
+        var retained=rows.ToDictionary(r=>r.InstanceId);
+        var credited=grants.Select(g=>g.InstanceId).ToHashSet();
+        return LocalItemRules.All(before).Where(r=>!retained.TryGetValue(r.InstanceId,out var after)||after.Count<r.Count)
+            .Concat(rows.Where(r=>credited.Contains(r.InstanceId)))
+            .Select(LocalFixedExpirationPolicy.EffectiveDeadline)
+            .Append(quotaDeadline).Min();
+    }
+
     public static ImmutableArray<LocalAssetGrantResult> Granted(LocalAssetsSnapshot before,LocalAssetsSnapshot after)
     {
         var previous=LocalItemRules.All(before).ToDictionary(x=>x.InstanceId);

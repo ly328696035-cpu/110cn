@@ -140,7 +140,8 @@ public static class Client110ExchangePaymentItemRules
             debits.ToImmutable(),
             grants.ToImmutable(),
             new(),
-            character);
+            character,
+            debitTime: now);
 
         return new Client110ExchangePaymentItemPlan(
             request,
@@ -253,6 +254,11 @@ public sealed class Client110ExchangePaymentItemExecutor(
                 character.Id, channel?.SelectionGeneration ?? 0, channel?.Kind ?? LocalChannelKind.Town,
                 channel?.SpecialChannelId ?? 0, character.Town, character.Area, committed.Revision,
                 committed.AccountRevision, request, plan.TotalRewardCount);
+            var grants = LocalAssetMutations.Granted(before, committed);
+            if (LocalAssetMutations.PurchaseDeadline(before, committed, grants) is { } deadline
+                && deadline <= _clock().ToUnixTimeSeconds())
+                return new("Client110ExchangePaymentItem", new Client110ExchangePaymentItemOutcome(
+                    false, 0, Client110ExchangePaymentItemRules.DefaultErrorCode, "Exchange expired before commit"));
             prepared.Commit();
             return new("Client110ExchangePaymentItem", new Client110ExchangePaymentItemOutcome(
                 true,
