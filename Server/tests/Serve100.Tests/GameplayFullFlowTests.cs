@@ -46,6 +46,7 @@ internal static partial class GameplayFullFlowTests
         yield return("Gameplay native483 reset then automatic29 preserves SP rollback order repeat and reconnect",SkillAutoResetTcp);
         yield return("Gameplay duel lobby automatic skills TCP loading guards rollback repeat and town reconnect",DuelSkillAutoTcp);
         yield return("Gameplay attack conversion native439 reselect reconnect ready376 and repeat",AttackTypePersistenceTcp);
+        yield return("110CN personal vault 2 MySQL preserves registered weapon through rollback and cold reads",BuffVaultMySql);
         yield return("BUFF registration real TCP bag move identical item reselect character isolation rollback and cold restore",BuffRegistrationTcp);
         yield return("Gameplay skill command lock native439 TCP normal duel isolation rollback unlock and reconnect376",SkillCommandLocksTcp);
         yield return("Gameplay skill command C331 save ack relogin N19 restore delete and empty projection",SkillCommandsTcp);

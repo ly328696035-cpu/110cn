@@ -9,12 +9,15 @@ public sealed partial record LocalGameplayProfile
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public LocalBuffRegistration? BuffRegistration {get;init;}
 }
-public sealed record LocalBuffRegistrationCommand(ushort Skill,byte Part,byte List,ushort Slot):SessionCommand;
+public sealed record LocalBuffRegistrationCommand(ushort Skill,byte Part,byte List,ushort Slot):SessionCommand
+{
+    public bool Client110 {get;init;}
+}
 public sealed record LocalBuffRegistrationSlot(byte Part,byte List,ushort Slot);
 
 public static class LocalBuffRegistrationRules
 {
-    public const byte PartCount=38,NoList=49;
+    public const byte PartCount=38,NoList=49,Client110NoList=50;
     public static void Validate(LocalBuffRegistration? state)
     {
         if(state is not null&&(state.Items is null||state.Items.Count>PartCount
@@ -36,17 +39,19 @@ public static class LocalBuffRegistrationRules
         if(command.Skill!=0&&(!character.Gameplay.Skills.Any(s=>s.Id==command.Skill&&s.Level>0)
             ||skills.Get(character.Job,command.Skill) is not {Active:true}))
             throw new InvalidDataException("Buff selection must reference a learned active skill");
-        bool selection=command.Part==PartCount&&command.List==NoList&&command.Slot==ushort.MaxValue;
+        // 110CN uses list 49 for real items in the second personal vault.
+        bool empty=command.List==(command.Client110?Client110NoList:NoList)&&command.Slot==ushort.MaxValue;
+        bool selection=command.Part==PartCount&&empty;
         if(!selection&&command.Part>=PartCount)throw new InvalidDataException("Unsupported buff registration part");
         if(!selection&&saved is not null&&command.Skill!=saved.Skill)
             throw new InvalidDataException("Buff selection changed; refresh the registered equipment");
         var items=saved?.Items??ImmutableDictionary<byte,Guid>.Empty;
         if(!selection)
         {
-            if(command.List==NoList&&command.Slot==ushort.MaxValue)items=items.Remove(command.Part);
+            if(empty)items=items.Remove(command.Part);
             else
             {
-                var source=Sources(character,assets,now).SingleOrDefault(s=>s.List==command.List&&s.Slot==command.Slot
+                var source=Sources(character,assets,now,command.Client110).SingleOrDefault(s=>s.List==command.List&&s.Slot==command.Slot
                     &&s.Part==command.Part)??throw new InvalidDataException("Registered equipment source is unavailable or has another part");
                 items=items.SetItem(command.Part,source.Id);
             }
@@ -57,20 +62,22 @@ public static class LocalBuffRegistrationRules
     }
     // Resolve the current location of the original complete instance. Slots and
     // template IDs are never durable identities; missing/expired items stay absent.
-    public static ImmutableArray<LocalBuffRegistrationSlot> Slots(LocalCharacter character,LocalAssetsSnapshot assets,long now)
+    public static ImmutableArray<LocalBuffRegistrationSlot> Slots(LocalCharacter character,LocalAssetsSnapshot assets,long now,bool client110=false)
     {
         var state=character.Gameplay.BuffRegistration;Validate(state);
         if(state is null)return [];
-        var sources=Sources(character,assets,now).ToDictionary(s=>s.Id);
+        var sources=Sources(character,assets,now,client110).ToDictionary(s=>s.Id);
         return state.Items.OrderBy(p=>p.Key).Where(p=>sources.TryGetValue(p.Value,out var source)&&source.Part==p.Key)
             .Select(p=>{var s=sources[p.Value];return new LocalBuffRegistrationSlot(p.Key,s.List,s.Slot);}).ToImmutableArray();
     }
     private sealed record Source(Guid Id,byte Part,byte List,ushort Slot);
-    private static IEnumerable<Source> Sources(LocalCharacter character,LocalAssetsSnapshot assets,long now)
+    private static IEnumerable<Source> Sources(LocalCharacter character,LocalAssetsSnapshot assets,long now,bool client110)
     {
         foreach(var row in LocalItemRules.All(assets))
-            if(row.Location is 0 or 2 or 3&&row.Template.Kind is LocalItemKind.Weapon or LocalItemKind.Equipment
-                &&(row.Location!=0||LocalItemQuickSlots.OpenInventory(row,assets))
+            if(row.Template.Kind is LocalItemKind.Weapon or LocalItemKind.Equipment
+                &&(row.Location is 2 or 3 || row.Location==0&&LocalItemQuickSlots.OpenInventory(row,assets)
+                    || client110&&row.Location==LocalItemRules.ExtendedPersonalCargoLocation
+                        &&row.Slot<assets.ExtendedPersonalCargoCapacity)
                 &&row.Template.WornSlot is >=12 and <PartCount
                 &&(row.Template.Kind==LocalItemKind.Weapon||row.Template.WornSlotIsNative)
                 &&!LocalFixedExpirationPolicy.IsExpired(row,now))

@@ -7,6 +7,51 @@ namespace Serve100.Tests;
 
 internal static partial class GameplayFullFlowTests
 {
+    private static async Task BuffVaultMySql()
+    {
+        await using var f=await LocalGmGameTests.NewMySql();
+        Check.Equal(LocalGmStatus.Granted,(await f.Gm(new LocalGmCommand("//item 120",Guid.NewGuid().ToString("N")))).Result);
+        var weapon=LocalItemRules.All(f.Assets).Single(i=>i.Template.TemplateId==120);
+        var actions=new LocalBuffRegistrationExecutor(f.AssetsStore,new LocalGameplayRulesTests.SkillsCatalog(),
+            new LocalAssetsExecutor(f.AssetsStore,new FoundationExecutor()));
+        async Task<LocalGameplayStatus> Register(byte list,ushort slot)
+        {
+            var request=new LocalBuffRegistrationCommand(12,12,list,slot){Client110=true};
+            var effect=f.Apply(await actions.ExecuteAsync(request,f.Context,default));
+            return ((LocalGameplayOutcome)effect.Outcome!).Result;
+        }
+        async Task ReadBack(bool registered)
+        {
+            var account=await LocalGmGameTests.ColdAccount(f);
+            var assets=await f.ReadColdAssets(account);
+            var moved=LocalItemRules.All(assets).Single(i=>i.InstanceId==weapon.InstanceId);
+            Check.Equal((byte)49,moved.Location);
+            Check.Equal((ushort)4,moved.Slot);
+            var saved=account.Selected!;
+            var slots=LocalBuffRegistrationRules.Slots(saved,assets,DateTimeOffset.UtcNow.ToUnixTimeSeconds(),client110:true);
+            if(registered)
+            {
+                Check.Equal(weapon.InstanceId,saved.Gameplay.BuffRegistration!.Items[12]);
+                Check.Equal(new LocalBuffRegistrationSlot(12,49,4),slots.Single());
+            }
+            else Check.True(slots.IsEmpty&&saved.Gameplay.BuffRegistration!.Items.IsEmpty);
+        }
+        Check.Equal(LocalGameplayStatus.Accepted,await Register(0,weapon.Slot));
+        var move=new LocalAssetMove(1,0,weapon.Slot,120,1,49,4,0,0,uint.MaxValue,0,0);
+        var moved=f.Apply(await actions.ExecuteAsync(new LocalAssetsMoveCommand(move),f.Context,default));
+        Check.Equal(LocalAssetsStatus.Moved,((LocalAssetsOutcome)moved.Outcome!).Result);
+        await ReadBack(true);
+        Check.Equal(LocalGameplayStatus.Unchanged,await Register(49,4));
+        await LocalGmGameTests.ExecuteMySql(f,"CREATE TRIGGER buff_vault_fail BEFORE UPDATE ON local_entry_characters FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='buff vault rollback'");
+        try { Check.Equal(LocalGameplayStatus.PersistenceFailure,await Register(50,ushort.MaxValue)); }
+        finally { await LocalGmGameTests.ExecuteMySql(f,"DROP TRIGGER buff_vault_fail"); }
+        await ReadBack(true);
+        Check.Equal(LocalGameplayStatus.Accepted,await Register(50,ushort.MaxValue));
+        await ReadBack(false);
+        Check.Equal(LocalGameplayStatus.Accepted,await Register(49,4));
+        await ReadBack(true);
+    }
+
     private static async Task BuffRegistrationTcp()
     {
         await using var seed=await LocalGmGameTests.NewMySql();
