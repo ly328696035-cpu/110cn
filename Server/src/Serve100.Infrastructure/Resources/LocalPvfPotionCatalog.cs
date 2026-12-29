@@ -203,7 +203,8 @@ public sealed partial class LocalPvfPotionCatalog(Func<uint,bool>? hasApc=null) 
             dungeonOnly=true;
         }
         var excluded=ImmutableHashSet<uint>.Empty;
-        if(isClient110&&!oculus&&script.Section("item category")=="`disible limit dungeon`")
+        string category=oculus?"":PotionCategory(script,isClient110);
+        if(isClient110&&!oculus&&category=="`disible limit dungeon`")
         {
             if(script.Fields.Count(f=>f.Name=="limit dungeon")!=1||script.Fields.Count(f=>f.Name=="/limit dungeon")!=1
                 ||script.Section("/limit dungeon").Length!=0)
@@ -260,7 +261,7 @@ public sealed partial class LocalPvfPotionCatalog(Func<uint,bool>? hasApc=null) 
         }
         else
         {
-        foreach(string field in new[]{"impossible contents","item category","stat change"})
+        foreach(string field in new[]{"impossible contents","stat change"})
         {
             int opens=script.Fields.Count(f=>f.Name==field),closes=script.Fields.Count(f=>f.Name=="/"+field);
             if(opens!=closes||opens>1||script.Section("/"+field).Length!=0)
@@ -270,7 +271,7 @@ public sealed partial class LocalPvfPotionCatalog(Func<uint,bool>? hasApc=null) 
         // Content restrictions that name dungeons, channels or other unknown uses
         // must not be discarded merely because an item also restores HP/MP.
         if(script.Section("impossible contents") is not ("" or "`gift`" or "`ban redeemitem`")
-            ||excluded.IsEmpty&&(isClient110?script.Section("item category") is not ("" or "`event`"):script.Section("item category").Length!=0))
+            ||excluded.IsEmpty&&(isClient110?category is not ("" or "`event`"):category.Length!=0))
             throw new InvalidDataException("Potion has unsupported content or category restrictions");
         if(script.Fields.Any(f=>f.Name is "expiration date" or "usable period" or "daily delete item" or "weekly delete item"))
         {
@@ -488,6 +489,27 @@ public sealed partial class LocalPvfPotionCatalog(Func<uint,bool>? hasApc=null) 
     {
         RequireClosedBlock(script,"need material");
         _=script.NpcMaterialPairs(id);
+    }
+
+    private static string PotionCategory(GiftResourceScript script,bool isClient110)
+    {
+        // 490017171 repeats the complete event marker. Do not merge different categories or partial blocks.
+        var fields=script.Fields;
+        string? category=null;
+        int count=0;
+        for(int i=0;i<fields.Count;i++)
+        {
+            if(fields[i].Name is not ("item category" or "/item category"))continue;
+            if(fields[i].Name!="item category"||i+1>=fields.Count
+                ||fields[i+1] is not {Name:"/item category",Value:""})
+                throw new InvalidDataException("Potion category is not a closed block");
+            string value=fields[i].Value;
+            if(++count>1&&(!isClient110||count!=2||category!="`event`"||value!=category))
+                throw new InvalidDataException("Ambiguous potion category");
+            category=value;
+            i++;
+        }
+        return category??"";
     }
 
     private static void RequireClosedBlock(GiftResourceScript script,string name)

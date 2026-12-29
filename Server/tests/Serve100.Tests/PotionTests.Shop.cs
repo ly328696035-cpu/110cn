@@ -28,6 +28,39 @@ internal static partial class PotionTests
         return Task.CompletedTask;
     }
 
+    private static Task EventRecovery(string pvf,string profile)
+    {
+        const string marker="[item category]\n`event`\n[/item category]\n";
+        const string restricted="[item category]\n`disible limit dungeon`\n[/item category]\n";
+        var sample=Template(910026);
+        var single=LocalPvfPotionCatalog.Parse(sample,Text()+marker,true);
+        Check.Equal(single,LocalPvfPotionCatalog.Parse(sample,Text()+marker+marker,true));
+        Check.Throws<InvalidDataException>(()=>LocalPvfPotionCatalog.Parse(sample,Text()+marker+marker));
+        foreach(var bad in new[]{marker+restricted,restricted+marker,marker+marker+marker,marker+"[/item category]\n",
+            marker+"[item category]\n`event`\n",marker+marker+"1\n",marker+marker.Replace("`event`","`gift`"),
+            marker.Replace("`event`","`event`\n[price]\n1"),marker+marker+"[limit dungeon]\n4000\n[/limit dungeon]\n"})
+            Check.Throws<InvalidDataException>(()=>LocalPvfPotionCatalog.Parse(sample,Text()+bad,true));
+
+        using var provider=new PvfResourceProvider(pvf,profile,budgetPolicy:ResourceBudgetPolicy.Client110);
+        var items=new LocalPvfItemTemplates(provider);
+        const uint id=490017171;
+        var template=items.Get(id)!;
+        var potion=items.GetPotion(id)!;
+        Check.Equal(999U,potion.NativeAnyStatusRecoveryLevel!.Value);
+        Check.Equal(new LocalPotionRecovery(true,30,500),potion.Hp);
+        Check.Equal(potion.Hp,potion.Mp);
+        var (account,assets,expiry)=TimedConsumable(template,template.ResourceExpiration!.Value-86400);
+        var use=new LocalPotionUseCommand(1,65,0,1,id);
+        Check.Throws<InvalidDataException>(()=>LocalPotionRules.Plan(account,assets,use,potion,expiry));
+        var result=LocalPotionRules.Plan(account,assets,use,potion,expiry-1);
+        Check.Equal(1900U,result.Character.Gameplay.Progression.Hp);
+        Check.Equal(1100U,result.Character.Gameplay.Progression.Mp);
+        Check.Equal(expiry-1+10000,result.Character.Gameplay.PotionCooldowns["group:2"]);
+        Check.Equal(1U,result.Assets.Items.Single().Count);
+        Check.Equal(assets.Items.Single().Attributes.ExpiresAt,result.Assets.Items.Single().Attributes.ExpiresAt);
+        return Task.CompletedTask;
+    }
+
     private static Task ShopPotions(string pvf,string profile)
     {
         using var provider=new PvfResourceProvider(pvf,profile,budgetPolicy:ResourceBudgetPolicy.Client110);

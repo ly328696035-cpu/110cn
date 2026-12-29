@@ -83,6 +83,7 @@ internal static partial class PotionTests
             yield return("110CN raid supplies purchased from real shops work only in their complete resource map lists",()=>RaidSupplyResources(pvf,profile));
             yield return("110CN Lost Land and Anton merchant potions enforce level and exact map lists after purchase",()=>DungeonShopPotions(pvf,profile));
             yield return("110CN shop potions keep real NPC payments distinct from stack use and cooldowns",()=>ShopPotions(pvf,profile));
+            yield return("110CN repeated event marker keeps real recovery, deadline and exchange metadata",()=>EventRecovery(pvf,profile));
             yield return("110CN food from real growth gifts and pots uses the granted stack and exact cooldown",()=>FoodRewards(pvf,profile));
         }
         yield return("Potion actual PVF 1107 1113 percent1119 and ordinary resource registration",ActualResources);
@@ -251,10 +252,10 @@ internal static partial class PotionTests
             Check.Equal(character.Gameplay.Progression,persisted.Gameplay.Progression);
         }
     }
-    internal static (LocalAccountSnapshot Account,LocalAssetsSnapshot Assets,long Expiry) TimedConsumable(LocalItemTemplate template)
+    internal static (LocalAccountSnapshot Account,LocalAssetsSnapshot Assets,long Expiry) TimedConsumable(LocalItemTemplate template,long grantedAt=1_700_000_000)
     {
         // A fixed historical service clock exposes an accidental second read of wall time.
-        var grant=LocalGiftBoxRules.Grant(template,2,DateTimeOffset.FromUnixTimeSeconds(1_700_000_000));
+        var grant=LocalGiftBoxRules.Grant(template,2,DateTimeOffset.FromUnixTimeSeconds(grantedAt));
         var source=new LocalItemAsset(Guid.NewGuid(),template,2,0,65,grant.Attributes,grant.Raw119,[]);
         var stats=new LocalCharacterStats(ImmutableDictionary<string,long>.Empty.Add("hp_max",3000).Add("mp_max",2000));
         var buyer=new LocalCharacter(1,0,"Timed",0,47,0,1,stats,38,1,0,0,0,0,Hash)
