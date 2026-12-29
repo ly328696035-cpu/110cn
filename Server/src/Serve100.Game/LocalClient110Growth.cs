@@ -528,6 +528,14 @@ public static partial class LocalClient110GrowthRules
         LocalAssetsRules.Validate(next, account with { Selected = synced });
     }
 
+    // Planning and storage replay both use the timestamp captured by the growth executor.
+    private static LocalAssetsSnapshot ApplyGrowthCosts(
+        LocalAccountSnapshot account, LocalAssetsSnapshot before, long now,
+        ImmutableArray<LocalAssetDebit> debits, ImmutableArray<LocalAssetGrant> grants,
+        LocalWalletChange wallet, LocalCharacter? nextCharacter = null)
+        => LocalAssetMutations.PlanChange(account, before, debits, grants, wallet,
+            nextCharacter: nextCharacter, debitTime: DateTimeOffset.FromUnixTimeSeconds(now));
+
     private static LocalClient110GrowthPlan PlanOptionGrowth(
         LocalAccountSnapshot account,
         LocalAssetsSnapshot before,
@@ -694,8 +702,7 @@ public static partial class LocalClient110GrowthRules
 
         var nextCharacter = ReferenceEquals(nextGameplay, character.Gameplay) ? character : character with { Gameplay = nextGameplay };
 
-        var next = LocalAssetMutations.PlanChange(account, before, debits.ToImmutable(), [], new(Gold: -goldCost),
-            nextCharacter: nextCharacter, debitTime: DateTimeOffset.FromUnixTimeSeconds(now));
+        var next = ApplyGrowthCosts(account, before, now, debits.ToImmutable(), [], new(Gold: -goldCost), nextCharacter: nextCharacter);
         next = LocalItemRules.WithItems(next, LocalItemRules.All(next).Select(r =>
             r.InstanceId == target.InstanceId ? updatedTarget
             : updatedMaterial is not null && r.InstanceId == updatedMaterial.InstanceId ? updatedMaterial
@@ -795,7 +802,7 @@ public static partial class LocalClient110GrowthRules
         var updatedTarget = target with { Attributes = target.Attributes with { Epic110Options = nextOpt } };
         var nextCharacter = ReferenceEquals(nextGameplay, character.Gameplay) ? character : character with { Gameplay = nextGameplay };
 
-        var next = LocalAssetMutations.PlanChange(account, before, debits.ToImmutable(), [], new(Gold: -goldCost), nextCharacter: nextCharacter);
+        var next = ApplyGrowthCosts(account, before, now, debits.ToImmutable(), [], new(Gold: -goldCost), nextCharacter: nextCharacter);
         next = LocalItemRules.WithItems(next, LocalItemRules.All(next).Select(r => r.InstanceId == target.InstanceId ? updatedTarget : r));
         ValidatePlannedAssets(account, nextCharacter, next);
         return new LocalClient110GrowthPlan(cmd, now, seed, nextCharacter, next, new LocalClient110GrowthResult(), catalog);
@@ -823,7 +830,7 @@ public static partial class LocalClient110GrowthRules
             throw new InvalidDataException("Slot item is not a valid equip change ticket");
 
         var debits = ImmutableArray.Create(new LocalAssetDebit(ticket.InstanceId, 1, ticket));
-        var next = LocalAssetMutations.PlanChange(account, before, debits, [], new());
+        var next = ApplyGrowthCosts(account, before, now, debits, [], new());
         var mutable = LocalItemRules.All(next).ToList();
         var usedNewIds = new HashSet<Guid>();
         int changedParts = 0;
@@ -1276,7 +1283,7 @@ public static partial class LocalClient110GrowthRules
         }
 
         var debits = ImmutableArray.Create(new LocalAssetDebit(crystal.InstanceId, 1, crystal));
-        var next = LocalAssetMutations.PlanChange(account, before, debits, [], new());
+        var next = ApplyGrowthCosts(account, before, now, debits, [], new());
         next = LocalItemRules.WithItems(next, LocalItemRules.All(next).Select(r => r.InstanceId == target.InstanceId ? updatedTarget : r));
         ValidatePlannedAssets(account, character, next);
         return new LocalClient110GrowthPlan(cmd, now, seed, character, next,
@@ -1401,7 +1408,7 @@ public static partial class LocalClient110GrowthRules
 
             var grant = new LocalAssetGrant(targetTemplate, 1, attrs, raw.ToImmutableArray());
             var debits = ImmutableArray.Create(new LocalAssetDebit(source.InstanceId, 1, source));
-            var next = LocalAssetMutations.PlanChange(account, before, debits, [grant], new(), nextCharacter: nextCharacter);
+            var next = ApplyGrowthCosts(account, before, now, debits, [grant], new(), nextCharacter: nextCharacter);
             var grantedRow = LocalItemRules.All(next).Single(r =>
                 r.Template.TemplateId == targetTemplate.TemplateId
                 && r.Attributes.Epic110Options == mistOptions
@@ -1541,7 +1548,7 @@ public static partial class LocalClient110GrowthRules
         };
 
         var debits = ImmutableArray.Create(new LocalAssetDebit(ticket.InstanceId, 1, ticket));
-        var next = LocalAssetsRules.PlanChange(account, before, debits, [], new(), nextCharacter: nextCharacter);
+        var next = ApplyGrowthCosts(account, before, now, debits, [], new(), nextCharacter: nextCharacter);
         ValidatePlannedAssets(account, nextCharacter, next);
 
         return new LocalClient110GrowthPlan(cmd, now, seed, nextCharacter, next,
@@ -1602,7 +1609,7 @@ public static partial class LocalClient110GrowthRules
         var nextCharacter = character with { Gameplay = nextGameplay };
         var debits = ImmutableArray.Create(new LocalAssetDebit(source.InstanceId, 1, source));
         var grants = ImmutableArray.Create(new LocalAssetGrant(resonanceTpl, 1, resAttrs, raw.ToImmutableArray()));
-        var next = LocalAssetMutations.PlanChange(account, before, debits, grants, new(), nextCharacter: nextCharacter);
+        var next = ApplyGrowthCosts(account, before, now, debits, grants, new(), nextCharacter: nextCharacter);
         var grantedRow = LocalItemRules.All(next).Single(r =>
             r.Template.TemplateId == resonanceTpl.TemplateId
             && !rows.Any(old => old.InstanceId == r.InstanceId));

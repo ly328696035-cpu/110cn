@@ -1515,7 +1515,7 @@ public static partial class Client110EquipmentBookTests
 
     private static Task FusionDeadline(bool targetExpired, bool donorExpired)
     {
-        const long now = 2_100_000_000;
+        const long now = 1_700_000_000;
         const uint scent = LocalAmalgamationCore.ScentTemplateId;
         var target = MakeEquip(101001101, 0, 9, LocalItemKind.Weapon, 12, 100);
         target = target with { Attributes = target.Attributes with { ExpiresAt = targetExpired ? now : now + 1 } };

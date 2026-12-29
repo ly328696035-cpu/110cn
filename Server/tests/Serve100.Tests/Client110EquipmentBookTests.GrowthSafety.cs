@@ -11,6 +11,7 @@ public static partial class Client110EquipmentBookTests
     {
         yield return ("110CN B701 Seon fees skip a stack carrying an unsupported core", () => SeonMaterial(true));
         yield return ("110CN B701 Seon fees consume the first ordinary material stack", () => SeonMaterial(false));
+        yield return ("110CN Seon costs skip expired inputs and debit the last valid second on replay", SeonMaterialDeadline);
         yield return ("110CN B702 carving rejects an ineligible donor rarity", () => CarveRarity(true));
         yield return ("110CN B702 carving accepts asymmetric source and target rarity lists", () => CarveRarity(false));
         yield return ("110CN B702 carving rejects an ineligible target rarity", () => CarveRarity(false, true));
@@ -72,6 +73,26 @@ public static partial class Client110EquipmentBookTests
     private static LocalClient110GrowthPlan BookPlan(LocalAccountSnapshot account, LocalAssetsSnapshot before,
         SessionCommand command, ILocalClient110GrowthCatalog catalog)
         => LocalClient110GrowthRules.Plan(account, before, command, catalog, 1_700_000_000, 7);
+
+    private static Task SeonMaterialDeadline()
+    {
+        const long now = 1_700_000_000;
+        var account = ReadyAccount();
+        var item = MakeEquip(100051198, 0, 9, LocalItemKind.Equipment, 14, 105, epic110: new(2_808_799));
+        var expired = MakeStack(10327283, 121, 2, fixedExpiry: now);
+        var valid = MakeStack(10327283, 122, 3, fixedExpiry: now + 1);
+        var before = MakeAssets(account, 20, item, expired, valid);
+        var catalog = new FakeGrowthCatalog();
+        catalog.SeonUpgrades[100051198] = new(100051198, 100051204, 2_808_798, 20, [new(10327283, 2)]);
+        catalog.Templates[100051204] = EquipTemplate(100051204, LocalItemKind.Equipment, 14, 110);
+        var plan = BookPlan(account, before, new LocalClient110SeonUpgradeCommand(1, 0, 9), catalog);
+        LocalClient110GrowthRules.ValidatePlan(account, before, plan);
+        Check.Equal(0L, plan.Assets.Gold);
+        Check.Equal(2u, plan.Assets.Items.Single(r => r.InstanceId == expired.InstanceId).Count);
+        Check.Equal(1u, plan.Assets.Items.Single(r => r.InstanceId == valid.InstanceId).Count);
+        Check.Throws<InvalidDataException>(() => LocalClient110GrowthRules.ValidatePlan(account, before, plan with { UsedAt = now + 1 }));
+        return Task.CompletedTask;
+    }
 
     private static Task SeonMaterial(bool opaque)
     {

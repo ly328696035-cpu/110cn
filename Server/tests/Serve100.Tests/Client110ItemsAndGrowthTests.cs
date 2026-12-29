@@ -97,7 +97,10 @@ public static partial class Client110ItemsAndGrowthTests
         yield return ("110CN growth tickets distinguish explicit material limits from unbounded modes", GrowthTicketMetadata);
         if (Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is { Length: > 0 } pvf
             && Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is { Length: > 0 } profile)
+        {
             yield return ("110CN C2012 validates all 27 ticket caps on feed epics and preserves target levels", () => GrowthTicketResources(pvf, profile));
+            yield return ("110CN timed feed crystal and change inputs share one clock through validation", () => TimedGrowthInputs(pvf, profile));
+        }
         yield return ("110CN B109 crystal selection skips unusable stacks and never substitutes an explicit slot", CrystalStack);
         yield return ("110CN B110 flame roll cannot be applied to an identical second weapon", () => ConfirmFlame(FlameCase.Other));
         yield return ("110CN B110 flame roll keep cannot cancel another weapon's candidate", () => ConfirmFlame(FlameCase.OtherKeep));

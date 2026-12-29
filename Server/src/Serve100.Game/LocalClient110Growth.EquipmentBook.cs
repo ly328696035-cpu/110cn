@@ -188,7 +188,7 @@ public static partial class LocalClient110GrowthRules
             targetTemplate,
             source.Attributes with { Epic110Options = nextOpt });
 
-        var next = LocalAssetMutations.PlanChange(account, before, debits.ToImmutable(), [], new(Gold: -rule.GoldCost));
+        var next = ApplyGrowthCosts(account, before, now, debits.ToImmutable(), [], new(Gold: -rule.GoldCost));
         next = LocalItemRules.WithItems(next, LocalItemRules.All(next).Select(r => r.InstanceId == source.InstanceId ? upgraded : r));
         ValidatePlannedAssets(account, character, next);
         return new LocalClient110GrowthPlan(
@@ -266,7 +266,7 @@ public static partial class LocalClient110GrowthRules
             updated = ReplaceTemplatePreservingAll(source, nextTemplate);
         }
 
-        var next = LocalAssetMutations.PlanChange(account, before, debits.ToImmutable(), [], new(Gold: -rule.GoldCost));
+        var next = ApplyGrowthCosts(account, before, now, debits.ToImmutable(), [], new(Gold: -rule.GoldCost));
         next = LocalItemRules.WithItems(next, LocalItemRules.All(next).Select(r => r.InstanceId == source.InstanceId ? updated : r));
         ValidatePlannedAssets(account, character, next);
         return new LocalClient110GrowthPlan(
@@ -384,7 +384,7 @@ public static partial class LocalClient110GrowthRules
         var carvedTarget = SyncCraftCore(target, nextTargetAttr);
         (clearedDonor, carvedTarget) = LocalEquipmentSocketRules.MoveForInheritance(clearedDonor, carvedTarget);
 
-        var next = LocalAssetMutations.PlanChange(account, before, debits.ToImmutable(), [], new(Gold: -goldCost));
+        var next = ApplyGrowthCosts(account, before, now, debits.ToImmutable(), [], new(Gold: -goldCost));
         next = LocalItemRules.WithItems(next, LocalItemRules.All(next).Select(r =>
             r.InstanceId == donor.InstanceId ? clearedDonor :
             r.InstanceId == target.InstanceId ? carvedTarget : r));
@@ -460,7 +460,7 @@ public static partial class LocalClient110GrowthRules
             source.Attributes with { BanTransportStone = source.Attributes.BanTransportStone || rule.BanTransportStone },
             raw);
 
-        var next = LocalAssetMutations.PlanChange(account, before, debits.ToImmutable(), [], new(Gold: -rule.GoldCost));
+        var next = ApplyGrowthCosts(account, before, now, debits.ToImmutable(), [], new(Gold: -rule.GoldCost));
         next = LocalItemRules.WithItems(next, LocalItemRules.All(next).Select(r => r.InstanceId == source.InstanceId ? updated : r));
         ValidatePlannedAssets(account, character, next);
         return new LocalClient110GrowthPlan(
@@ -613,7 +613,7 @@ public static partial class LocalClient110GrowthRules
         var updatedTarget = target with { Attributes = nextAttrs, Raw119 = raw.ToImmutableArray() };
         LocalAmalgamationCore.Validate(updatedTarget);
 
-        var next = LocalAssetMutations.PlanChange(account, before, debits.ToImmutable(), [], new(Gold: -recipe.GoldCost));
+        var next = ApplyGrowthCosts(account, before, now, debits.ToImmutable(), [], new(Gold: -recipe.GoldCost));
         next = LocalItemRules.WithItems(next, LocalItemRules.All(next).Select(r => r.InstanceId == target.InstanceId ? updatedTarget : r));
         ValidatePlannedAssets(account, character, next);
         return new LocalClient110GrowthPlan(
@@ -704,7 +704,7 @@ public static partial class LocalClient110GrowthRules
             nextAttrs = nextAttrs with { Epic110Options = opt with { IsMistGear = false } };
         var updatedTarget = target with { Attributes = nextAttrs, Raw119 = clearedRaw.ToImmutableArray() };
 
-        var next = LocalAssetMutations.PlanChange(account, before, debits.ToImmutable(), [returnGrant], new(Gold: -sepGold));
+        var next = ApplyGrowthCosts(account, before, now, debits.ToImmutable(), [returnGrant], new(Gold: -sepGold));
         var afterRows = LocalItemRules.All(next);
         var returnedRow = afterRows.FirstOrDefault(r =>
             r.Location == 0
@@ -770,7 +770,7 @@ public static partial class LocalClient110GrowthRules
         raw[FusionOptionOffset + 1] = (byte)(1 + ((s / 19) % 18));
         var updated = target with { Raw119 = raw.ToImmutableArray() };
 
-        var next = LocalAssetMutations.PlanChange(account, before, [new LocalAssetDebit(mat.InstanceId, 1, mat)], [], new());
+        var next = ApplyGrowthCosts(account, before, now, [new LocalAssetDebit(mat.InstanceId, 1, mat)], [], new());
         next = LocalItemRules.WithItems(next, LocalItemRules.All(next).Select(r => r.InstanceId == target.InstanceId ? updated : r));
         ValidatePlannedAssets(account, character, next);
         return new LocalClient110GrowthPlan(cmd, now, seed, character, next, new LocalClient110GrowthResult(), catalog);
@@ -907,7 +907,7 @@ public static partial class LocalClient110GrowthRules
             new LocalItemAttributes(qualitySeed, outputTemplate.MaximumDurability),
             raw.ToImmutableArray());
 
-        var next = LocalAssetMutations.PlanChange(account, before, debits.ToImmutable(), [grant], new());
+        var next = ApplyGrowthCosts(account, before, now, debits.ToImmutable(), [grant], new());
         var afterCraftRows = LocalItemRules.All(next);
         var grantedRow = afterCraftRows.Single(r =>
             r.Location == 0 && r.Template.TemplateId == outputId && !rows.Any(old => old.InstanceId == r.InstanceId));
@@ -965,7 +965,7 @@ public static partial class LocalClient110GrowthRules
         raw[FusionOptionOffset + 2] = opt2;
         var updated = target with { Raw119 = raw.ToImmutableArray() };
 
-        var next = LocalAssetMutations.PlanChange(account, before, debits.ToImmutable(), [], new());
+        var next = ApplyGrowthCosts(account, before, now, debits.ToImmutable(), [], new());
         next = LocalItemRules.WithItems(next, LocalItemRules.All(next).Select(r => r.InstanceId == target.InstanceId ? updated : r));
         ValidatePlannedAssets(account, character, next);
         return new LocalClient110GrowthPlan(
@@ -1012,7 +1012,7 @@ public static partial class LocalClient110GrowthRules
         byte rolledOpt2 = RollBakalFlameOption(rules, opt0, opt1, opt2, (uint)Math.Abs(seed));
 
         var debits = ImmutableArray.Create(new LocalAssetDebit(cube.InstanceId, 1, cube));
-        var next = LocalAssetMutations.PlanChange(account, before, debits, [], new());
+        var next = ApplyGrowthCosts(account, before, now, debits, [], new());
 
         // 爆龙王冶炼台(OpenCube)：直接解锁写入第 3 词条（同时仍将 3 词条作为候选回包兼容客户端弹窗）
         if (isOpenCube)
@@ -1139,7 +1139,7 @@ public static partial class LocalClient110GrowthRules
         byte candidateOpt2 = RollBakalFlameOption(rules, opt0, opt1, opt2, rng, excluded);
 
         var debits = ImmutableArray.Create(new LocalAssetDebit(cube.InstanceId, 1u, cube));
-        var next = LocalAssetMutations.PlanChange(account, before, debits, [], new());
+        var next = ApplyGrowthCosts(account, before, now, debits, [], new());
         ValidatePlannedAssets(account, character, next);
         return new LocalClient110GrowthPlan(
             cmd, now, seed, character, next,

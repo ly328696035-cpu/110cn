@@ -18,6 +18,7 @@ internal static partial class MySqlLocalAssetsTests
             Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is {Length:>0} profile)
         {
             yield return ("MySQL C2012 ticket material limit rejection rollback retry and cold read", () => Client110ItemsAndGrowthTests.GrowthTicketMySql(pvf, profile));
+            yield return ("MySQL C2053 weekly crystal rollback at expiry replay and cold read", () => Client110ItemsAndGrowthTests.TimedCrystalMySql(pvf, profile));
             yield return ("110CN weekly Storm MySQL rollback and cold claim protect both materials and gold",async ()=>
             {
                 await using var db=await MySqlTestDatabase.CreateAsync();
