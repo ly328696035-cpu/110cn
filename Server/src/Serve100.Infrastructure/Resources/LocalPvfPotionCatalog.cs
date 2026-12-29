@@ -161,6 +161,15 @@ public sealed partial class LocalPvfPotionCatalog(Func<uint,bool>? hasApc=null) 
         var oculusStats=LocalPotionRules.OculusStats(template.TemplateId);
         bool oculus=IsOculusPotion(template.TemplateId),oculusStat=oculusStats is not null;
         var raid=isClient110?LocalRaidPotionRule.Find(template.TemplateId):null;
+        bool ilrustrea=isClient110&&LocalIlrustreaPotionRule.Applies(template.TemplateId);
+        if(ilrustrea)
+        {
+            RequireClosedBlock(script,"usable channel kind name");
+            if(script.Section("usable channel kind name")!="`[ilrustrea]`"||script.Section("attach type")!="`[account]`"
+                ||script.Section("item group name")!="`potion`"||script.Section("usable job")!="`[all]`"
+                ||script.Section("stackable type")!=(template.TemplateId==490019769?"`[waste]` 4":"`[waste]` 0"))
+                throw new InvalidDataException("Ilrustrea supply requires its complete channel and item type");
+        }
         var maps=raid?.Dungeons??(isClient110?LocalPotionRules.ShopPotionMaps(template.TemplateId):null);
         if(maps is not null)RequireDungeonList(script,raid?.DeclaredDungeons??maps);
         bool siroco=isClient110&&template.TemplateId==LocalRaidPotionRule.SirocoRecovery;
@@ -220,6 +229,7 @@ public sealed partial class LocalPvfPotionCatalog(Func<uint,bool>? hasApc=null) 
         if(script.Fields.Any(f=>!Allowed.Contains(f.Name)&&!(isClient110&&Client110ExtraAllowed.Contains(f.Name))&&!(finishPrice&&f.Name=="finish point price")&&!(oculus&&OculusPermissions.Contains(f.Name))
             &&!(materialExchange&&f.Name is "need material" or "/need material")
             &&!(siroco&&f.Name=="enchant")
+            &&!(ilrustrea&&f.Name is "usable channel kind name" or "/usable channel kind name")
             &&!(maps is not null&&f.Name is "action usable dungeon" or "/action usable dungeon")
             &&!(!excluded.IsEmpty&&f.Name is "limit dungeon" or "/limit dungeon")
             &&!(oculusStat&&f.Name is "stat change" or "/stat change" or "stat change duration")))
@@ -476,7 +486,7 @@ public sealed partial class LocalPvfPotionCatalog(Func<uint,bool>? hasApc=null) 
             NativeSelfStats=oculusStats,AcquisitionTemplate=template,NativeAnyStatusRecoveryLevel=statusRecovery,
             NativeSelfStatusRecovery=specificRecovery,NativeSelfStatChanges=nativeStats,NativeApcSummon=summon,
             KeepCooldownOnRevival=keepOnRevival,KeepCooldownOnDungeonReturn=keepOnDungeonReturn};
-        if(!LocalPotionRules.ValidNativeSelfStats(potion))
+        if(!LocalPotionRules.ValidNativeSelfStats(potion)||ilrustrea&&!LocalIlrustreaPotionRule.Matches(potion))
             throw new InvalidDataException("Potion has incomplete or incompatible native self effects");
         return potion;
     }

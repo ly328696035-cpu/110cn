@@ -291,7 +291,8 @@ public static class LocalPotionRules
     public static string Scene(LocalAccountSnapshot account,LocalDungeonState? run)
         =>$"{account.OwnerGuid:N}:{account.Epoch}:{account.Selected!.Id}:{account.Selected.Town}:{account.Selected.Area}:{run?.RunId:N}:{run?.Room?.X}:{run?.Room?.Y}:{run?.Definition?.Id}:{run?.Definition?.ResourceHash}";
     public static LocalPotionPlan Plan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalPotionUseCommand use,
-        LocalPotionDefinition definition,long now,LocalDungeonState? run=null,LocalChannelTownScene? townScene=null,ILocalTownRoutes? towns=null)
+        LocalPotionDefinition definition,long now,LocalDungeonState? run=null,LocalChannelTownScene? townScene=null,ILocalTownRoutes? towns=null,
+        LocalChannelState? channel=null)
     {
         var character=account.Selected??throw new InvalidDataException("Potion requires a selected character");
         if(!definition.ExcludedDungeons.IsEmpty&&run is {Phase:not LocalDungeonPhase.Idle}
@@ -428,6 +429,13 @@ public static class LocalPotionRules
             ||!LocalItemRules.PermitsJob(definition.UsableJobs,character.Job)||!character.Gameplay.Initialized||character.Gameplay.Progression.Hp==0)
             throw new InvalidDataException("Potion identity, level, job or life state is not qualified");
         var source=LocalConsumableUse.Source(before,0,use.Slot,"Potion source slot is empty");
+        if(LocalIlrustreaPotionRule.Applies(definition.TemplateId))
+        {
+            LocalIlrustreaPotionRule.RequireChannel(account,run,townScene,channel);
+            if(!LocalIlrustreaPotionRule.Matches(definition)
+                ||!LocalItemRules.SameBoxSourceTemplate(source.Template,definition.AcquisitionTemplate!))
+                throw new InvalidDataException("Ilrustrea potion differs from its channel supply");
+        }
         if(definition.WeeklyDeletionDay is {} day&&(day>6||!source.Template.PvfGiftItem
             ||source.Template.WeeklyDeletionDay!=day||source.Attributes.ExpiresAt is null))
             throw new InvalidDataException("Potion source has no frozen resource deletion deadline");
@@ -687,7 +695,7 @@ public sealed class LocalPotionExecutor(ILocalAssetsStore store,ILocalPotionCata
                 ||!LocalRevivalRules.Active(account,run)||run.InCinematicLayer))
                 return Reject(LocalPotionStatus.Rejected,"APC summon requires a loaded combat dungeon with local delegated combat enabled");
             long now=(clock??(()=>DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()))();
-            var plan=LocalPotionRules.Plan(account,assets,use,definition,now,run,townScene,towns);
+            var plan=LocalPotionRules.Plan(account,assets,use,definition,now,run,townScene,towns,context.Snapshot.Get<LocalChannelState>());
             LocalDungeonState? summonRun=null;
             LocalDungeonOwlSummonState? owlSummon=null;
             if(definition.NativeApcSummon is not null)

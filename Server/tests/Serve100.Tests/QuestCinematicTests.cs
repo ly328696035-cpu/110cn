@@ -338,11 +338,12 @@ internal static class QuestCinematicTests
             using var write=await EntryStore.PrepareSaveAsync(Account,Account with {Selected=character,Characters=[character]},false,default);
             write.Commit();Account=write.Proposed;Assets=await AssetsStore.ReadAssetsAsync(Account,default);
         }
-        public async Task Reconnect(Guid owner)
+        public async Task Reconnect(Guid owner,bool specialLobby=false)
         {
             await EntryStore.ReleaseOwnerAsync(Account.OwnerGuid,default);
             using(var login=await EntryStore.PrepareLoginAsync(owner,default)){login.Commit();Account=login.Proposed;}
-            using(var select=await EntryStore.PrepareSaveAsync(Account,Account with {Phase=LocalEntryPhase.TownReady,Selected=Account.Characters.Single()},false,default))
+            var phase=specialLobby?LocalEntryPhase.Selected:LocalEntryPhase.TownReady;
+            using(var select=await EntryStore.PrepareSaveAsync(Account,Account with {Phase=phase,Selected=Account.Characters.Single()},false,default))
             {select.Commit();Account=select.Proposed;}
             Assets=await AssetsStore.ReadAssetsAsync(Account,default);
         }

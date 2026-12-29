@@ -50,6 +50,7 @@ internal static partial class PotionTests
             yield return("110CN raid supplies reject other maps and preserve shared cooldowns rollback and MySQL reconnect",()=>RaidSupplyUsage(pvf,profile));
             yield return("110CN exchange boosters use existing stacks without payment and persist once across MySQL reconnect",()=>ExchangeBoosterUse(pvf,profile));
             yield return("110CN healing food persists separate and shared timers and counts across MySQL reconnect",()=>FoodUse(pvf,profile));
+            yield return("110CN Ilrustrea channel C44 requires placement and preserves cooldown through MySQL reconnect",()=>IlrustreaUse(pvf,profile));
         }
         yield return(PotionTcpCase,CommerceIntegrationTests.PotionTcp);
     }
@@ -85,6 +86,7 @@ internal static partial class PotionTests
             yield return("110CN shop potions keep real NPC payments distinct from stack use and cooldowns",()=>ShopPotions(pvf,profile));
             yield return("110CN repeated event marker keeps real recovery, deadline and exchange metadata",()=>EventRecovery(pvf,profile));
             yield return("110CN food from real growth gifts and pots uses the granted stack and exact cooldown",()=>FoodRewards(pvf,profile));
+            yield return("110CN Ilrustrea supply purchases preserve the named channel and reject stale scenes",()=>IlrustreaSupplies(pvf,profile));
         }
         yield return("Potion actual PVF 1107 1113 percent1119 and ordinary resource registration",ActualResources);
         yield return("Potion family actual PVF transfer metadata timed and daily deletion registration",ActualFamilyResources);
@@ -334,6 +336,7 @@ internal static partial class PotionTests
         public long Now=1_000_000;
         public LocalPotionReplay? Replay;
         public LocalDungeonState? Run;
+        public LocalChannelState? Channel;
         public LocalTownRecovery? Recovery {get;set;}
         public LocalDungeonSettlementState? Settlement {get;set;}
         public ILocalPotionCatalog PotionCatalog {get;set;}=new Catalog();
@@ -344,6 +347,7 @@ internal static partial class PotionTests
             var context=F.Context(account);var modules=context.Snapshot.Modules!;
             if(Replay is not null)modules=modules.SetItem(typeof(LocalPotionReplay),Replay);
             if(Run is not null)modules=modules.SetItem(typeof(LocalDungeonState),Run);
+            if(Channel is not null)modules=modules.SetItem(typeof(LocalChannelState),Channel);
             if(Recovery is not null)modules=modules.SetItem(typeof(LocalTownRecovery),Recovery);
             if(Settlement is not null)modules=modules.SetItem(typeof(LocalDungeonSettlementState),Settlement);
             return context with {Snapshot=context.Snapshot with {Modules=modules}};

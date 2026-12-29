@@ -32,6 +32,10 @@ public static class Client110HostM7Tests
                     (1002, 100003312), (1003, 100003312), (2680503, 100003312), (2680541, 100003312),
                     (10088632, 100003312), (10312384, 5350), (10308799, 4988), (10316274, 100000231), (490021208, 100000592),
                     (10336075, 100003149), (10336076, 100003165), (10146787, 9595), (10092955, 4000)]));
+            yield return ("110CN C44 Ilrustrea channel supplies preserve packet alignment through rollback and replay",
+                () => PotionReplies(pvf, profile, [(490019768, 0), (490019769, 0), (490019772, 0)],
+                    new LocalChannelState(LocalChannelKind.SpecialLobby, true, new(47, 1, 500, 330, 5))
+                        { SpecialChannelId = 75, RelaxedClient110Admission = true, SelectionGeneration = 1 }));
         }
         yield return ("110CN N528 last bottle replay and unrelated unlimited use stay distinct", MixedFatigueUsage);
         yield return ("110CN N528 C507 action 358 reports use only after bag refresh", SingleBoxUsage);
@@ -741,6 +745,12 @@ public static class Client110HostM7Tests
         public LocalAssetsSnapshot CurrentAssets => _inner.CurrentAssets;
 
         public void Seed(LocalAccountSnapshot account, LocalAssetsSnapshot assets) => _inner.Seed(account, assets);
+        public ValueTask<IPreparedLocalAssetsWrite> PrepareTownSceneGameplayChangeAsync(LocalAccountSnapshot account,
+            LocalAssetsSnapshot before, LocalCharacter character, LocalAssetsSnapshot next, LocalChannelTownScene scene, CancellationToken token)
+        {
+            scene.RequireTown(account);
+            return PrepareGameplayChangeAsync(account, before, character, next, token);
+        }
         public Task<LocalAssetsSnapshot> ReadAssetsAsync(LocalAccountSnapshot account, CancellationToken token)
             => _inner.ReadAssetsAsync(account, token);
         public ValueTask<IPreparedLocalAssetsWrite> PrepareAssetsAsync(LocalAccountSnapshot account,
@@ -774,7 +784,7 @@ public static class Client110HostM7Tests
         }
     }
 
-    private static async Task PotionReplies(string pvf, string profile, (uint Item, uint Dungeon)[] cases)
+    private static async Task PotionReplies(string pvf, string profile, (uint Item, uint Dungeon)[] cases, LocalChannelState? lobby = null)
     {
         using var provider = new PvfResourceProvider(pvf, profile, budgetPolicy: ResourceBudgetPolicy.Client110);
         var catalog = new LocalPvfItemTemplates(provider);
@@ -787,7 +797,7 @@ public static class Client110HostM7Tests
             var potion = catalog.GetPotion(id)!;
             string key = potion.CooldownGroup is { } group ? "group:" + group : "item:" + id;
             var body = new PacketWriter(15).U16(slot).U8(0).U32(123).U32(id).U32(0).Bytes();
-            if (!potion.Dungeons.IsEmpty)
+            if (!potion.Dungeons.IsEmpty || lobby is not null)
             {
                 var rejected = new ArbitratorPotionStore();
                 await using var other = await Harness.CreateAsync(initialItems: [item], potionCatalog: catalog, potionStore: rejected, inDungeon: true);
@@ -797,7 +807,8 @@ public static class Client110HostM7Tests
                 Check.True(!rejected.Account.Selected!.Gameplay.PotionCooldowns.ContainsKey(key));
             }
             var store = new ArbitratorPotionStore { FailCommitOnce = true };
-            await using var h = await Harness.CreateAsync(initialItems: [item], potionCatalog: catalog, potionStore: store, inDungeon: true, dungeonId: dungeon);
+            await using var h = await Harness.CreateAsync(initialItems: [item], potionCatalog: catalog, potionStore: store,
+                inDungeon: lobby is null, dungeonId: dungeon, lobby: lobby);
             var failed = await h.DispatchAsync(44, body, seq: 39);
             Check.Equal("Client110PotionPersistenceFailure", failed.Outcome);
             Check.Equal((byte)0, h.Sent.Single().Body[0]);
@@ -1393,7 +1404,8 @@ public static class Client110HostM7Tests
             bool inDungeon = false,
             Func<DateTimeOffset>? clock = null,
             ILocalFatigueItemCatalog? fatigueCatalog = null,
-            uint dungeonId = 100003312)
+            uint dungeonId = 100003312,
+            LocalChannelState? lobby = null)
         {
             var executor = new SyntheticExecutor();
             ICommandExecutor chain = potionCatalog is null ? executor
@@ -1485,7 +1497,7 @@ public static class Client110HostM7Tests
                 LocalAccountSnapshot.LocalAccount,
                 session.Id,
                 Epoch: 1,
-                LocalEntryPhase.TownReady,
+                lobby is null ? LocalEntryPhase.TownReady : LocalEntryPhase.Selected,
                 [character],
                 character,
                 Cera: 50000)
@@ -1517,7 +1529,7 @@ public static class Client110HostM7Tests
                 run = new LocalDungeonState(account.OwnerGuid, account.Epoch, character.Id, LocalDungeonPhase.Ready, 356, [dungeon.Id], dungeon, 1)
                     { RunId = Guid.NewGuid(), Room = room, InitializedRooms = [(0, 0)] };
             }
-            await session.SubmitAsync(new SeedCommand(account, assets, run));
+            await session.SubmitAsync(new SeedCommand(account, assets, run, lobby));
             return new Harness(session, routes, executor);
         }
 
@@ -2323,12 +2335,11 @@ public static class Client110HostM7Tests
         public void RequireNpc(LocalCharacter character, uint npc) { }
     }
 
-    private sealed record SeedCommand(LocalAccountSnapshot Account, LocalAssetsSnapshot Assets, LocalDungeonState? Run) : SessionCommand;
+    private sealed record SeedCommand(LocalAccountSnapshot Account, LocalAssetsSnapshot Assets, LocalDungeonState? Run, LocalChannelState? Lobby) : SessionCommand;
 
-    private sealed record SeedOutcome(LocalAccountSnapshot Account, LocalAssetsSnapshot Assets, LocalDungeonState? Run) : IModuleOutcome
+    private sealed record SeedOutcome(ImmutableArray<IModuleState> StateChanges) : IModuleOutcome
     {
         public string Status => "Seeded";
-        public ImmutableArray<IModuleState> StateChanges => Run is null ? [Account, Assets] : [Account, Assets, Run];
     }
 
     private sealed class SyntheticExecutor : ICommandExecutor
@@ -2338,7 +2349,12 @@ public static class Client110HostM7Tests
         public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command, CommandContext context, CancellationToken cancellationToken)
         {
             if (command is SeedCommand seed)
-                return ValueTask.FromResult(new CommandEffect("Seed", new SeedOutcome(seed.Account, seed.Assets, seed.Run)));
+            {
+                ImmutableArray<IModuleState> states = [seed.Account, seed.Assets];
+                if (seed.Run is not null) states = states.Add(seed.Run);
+                if (seed.Lobby is not null) states = states.Add(seed.Lobby);
+                return ValueTask.FromResult(new CommandEffect("Seed", new SeedOutcome(states)));
+            }
 
             LastCommand = command;
             var account = context.Snapshot.Get<LocalAccountSnapshot>()!;
