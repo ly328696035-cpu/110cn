@@ -27,7 +27,9 @@ public sealed partial class LocalWeiyangOddPlanner
     public LocalWeiyangOddDisjointPlan Disjoint(LocalWeiyangOddInput input)
     {
         var context=new Context();var template=Input(input,context);var resource=catalog.GetDisjointResources();context.Add(resource.Source);
-        var reward=resource.Rewards.SingleOrDefault(r=>r.OddType==Kind(template)&&r.Rarity==Rarity(template.Rarity))??throw Bad("Odd disjoint reward is missing");
+        // The fourth column identifies the source template, including after an unseal.
+        var reward=resource.Rewards.SingleOrDefault(r=>r.OddType==Kind(template)&&r.Rarity==Rarity(template.Rarity)
+            &&(r.AttachType is null||r.AttachType==template.AttachType))??throw Bad("Odd disjoint reward is missing");
         return new(input,Sum([reward.Reward]),LocalWeiyangSampling.Policy,context.Sources);
     }
     public void RevalidateDisjoint(LocalWeiyangOddDisjointPlan plan)

@@ -49,9 +49,9 @@ internal static partial class ExpertJobHostTests
     }
     private static Task ShopFlow()=>RunShopFlow(false);
     private static Task ShopProjectionOrder()=>RunShopFlow(true);
-    private static async Task RunShopFlow(bool projectionOrder)
+    private static async Task RunShopFlow(bool projectionOrder,bool jade=false)
     {
-        foreach(byte job in projectionOrder?new byte[]{3}:new byte[]{3,1})await One(job);
+        foreach(byte job in projectionOrder||jade?new byte[]{3}:new byte[]{3,1})await One(job);
         async Task One(byte job)
         {
             using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(90));var token=deadline.Token;
@@ -75,15 +75,39 @@ internal static partial class ExpertJobHostTests
             }
             customerOwner.Participant=await Create(buyerSession,"cloud:1","ShopBuyer",false);
             keeperOwner.Participant=await Create(sellerSession,"cloud:2","ShopKeeper",true);
+            var equipmentRow=customerOwner.Participant.Assets!.Items.First(row=>row.Template.TemplateId==EquipmentCraftTests.Armor);
+            var odd=jade?new WeiyangDisjointTests.Fixture():null;
+            LocalWeiyangDisassembly? weiyang=odd is null?null:new LocalWeiyangDisassembly(odd.Planner,odd.Catalog);
+            if(odd is not null)
+            {
+                catalog.Base.Definition=catalog.Base.Definition with {Disassembly=new(1,1,1,1,1,1,0,0,0,[],[],[])};
+                customerOwner.Participant=await SeedJade(database,store,customerOwner.Participant,odd,equipmentRow.Slot,token);
+                keeperOwner.Participant=await SeedJade(database,store,keeperOwner.Participant,odd,equipmentRow.Slot,token);
+                keeperOwner.Inner=new LocalExpertJobExecutor(store,catalog,odd.Catalog,ExpertJobOperationTests.Equipment,commerce,
+                    keeperOwner.Inner!,()=>DateTimeOffset.FromUnixTimeSeconds(ExpertJobOperationTests.Now),weiyang:weiyang);
+            }
             await buyerSession.SubmitAsync(new ObserveFrameCommand("Boot"),token);await sellerSession.SubmitAsync(new ObserveFrameCommand("Boot"),token);
             var buyerFrames=new List<WirePacket>();var sellerFrames=new List<WirePacket>();RouteContext[] peers=[];
-            var buyer=new RouteContext(buyerSession,(raw,_)=>{buyerFrames.Add(Decode(raw));return ValueTask.CompletedTask;},(_,_)=>ValueTask.CompletedTask){OnlinePeers=()=>peers};
-            var seller=new RouteContext(sellerSession,(raw,_)=>{sellerFrames.Add(Decode(raw));return ValueTask.CompletedTask;},(_,_)=>ValueTask.CompletedTask){OnlinePeers=()=>peers};peers=[buyer,seller];
-            var module=new LocalExpertJobShopModule(store,catalog,templates,ExpertJobOperationTests.Equipment,commerce,new ShopClock()){Towns=towns};
+            var buyer=new RouteContext(buyerSession,(raw,_)=>{buyerFrames.Add(Decode(raw));return ValueTask.CompletedTask;},(_,_)=>ValueTask.CompletedTask){OnlinePeers=()=>peers,Client110Bridge=jade};
+            var seller=new RouteContext(sellerSession,(raw,_)=>{sellerFrames.Add(Decode(raw));return ValueTask.CompletedTask;},(_,_)=>ValueTask.CompletedTask){OnlinePeers=()=>peers,Client110Bridge=jade};peers=[buyer,seller];
+            var module=new LocalExpertJobShopModule(store,catalog,odd is null?templates:odd.Catalog,ExpertJobOperationTests.Equipment,commerce,new ShopClock()){Towns=towns,Weiyang=weiyang};
             var routes=module.Routes(LocalExpertJobModule.Routes(entry.Routes().Where(route=>route.Key.Opcode==623),catalog)).ToDictionary(pair=>pair.Key.Opcode,pair=>pair.Value);
-            var keeperId=keeperOwner.Participant.Account.Selected!.Id;var equipmentRow=customerOwner.Participant.Assets!.Items.First(row=>row.Template.TemplateId==EquipmentCraftTests.Armor);
+            var keeperId=keeperOwner.Participant.Account.Selected!.Id;
             var body=job==3?DisassemblyBody(keeperId,[equipmentRow.Slot]):EnchantBody();
-            await LocalExpertJobModule.ProjectAsync(seller,1,keeperOwner.Participant.Account.Selected!,token,catalog);
+            if(jade)
+            {
+                body=JadeRequest(keeperId,equipmentRow.Slot);
+                var first=await Facts();
+                await Send(seller,235,7,JadeRequest(keeperId,equipmentRow.Slot,199));
+                Check.Equal((byte)0,sellerFrames.Single().Body[0]);Check.Equal(first,await Facts());
+                await Send(seller,235,8,body);
+                AssertJadeBatch(sellerFrames,keeperId,equipmentRow.Slot,keeperOwner.Participant.Assets!,sellerSession,100000,298);
+                var personal=await Facts();
+                await Send(seller,235,8,body);
+                Check.Equal((byte)0,sellerFrames[0].Body[0]);Check.Equal(personal,await Facts());
+                sellerFrames.Clear();
+            }
+            await LocalExpertJobModule.ProjectAsync(seller,1,sellerSession.Snapshot.Get<LocalAccountSnapshot>()!.Selected!,token,catalog);
             var initialInfo=sellerFrames.Single(frame=>frame.Opcode==205).Body;
             Check.Equal(job==3?1:2,System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(initialInfo.AsSpan(initialInfo.Length-8)));
             // An arbitrary owner ID cannot debit either participant without entering its quoted stall.
@@ -143,6 +167,23 @@ internal static partial class ExpertJobHostTests
             finally {await Sql("DROP TRIGGER fail_expert_shop");}
             await Send(buyer,job==3?(ushort)235:(ushort)593,14,body);
             Check.Equal((byte)1,buyerFrames[0].Body[0]);Check.Equal(job==3?(ushort)235:(ushort)593,buyerFrames[0].Opcode);
+            if(jade)
+            {
+                AssertJadeBatch(buyerFrames,keeperId,equipmentRow.Slot,customerOwner.Participant.Assets!,buyerSession,99800,296);
+                Check.True(sellerFrames.Any(frame=>frame.Opcode==203));
+                var coldStore=new MySqlStateStore(lease);
+                var saved=await coldStore.ReadSocialParticipantAsync(buyerSession.Snapshot.Get<LocalAccountSnapshot>()!,token);
+                var keeper=await coldStore.ReadSocialParticipantAsync(sellerSession.Snapshot.Get<LocalAccountSnapshot>()!,token);
+                Check.True(LocalItemRules.SameAssets(saved.Assets!,buyerSession.Snapshot.Get<LocalAssetsSnapshot>()!));
+                Check.True(LocalItemRules.SameAssets(keeper.Assets!,sellerSession.Snapshot.Get<LocalAssetsSnapshot>()!));
+                Check.Equal(100200L,keeper.Assets!.Gold);
+                Check.Equal((ushort)296,keeper.Account.Selected!.Gameplay.ExpertJob!.Durability);
+                Check.Equal(4u,keeper.Account.Selected.Gameplay.ExpertJob.Experience);
+                string completed=await Facts();
+                await Send(buyer,235,14,body);
+                Check.Equal((byte)0,buyerFrames.Single().Body[0]);Check.Equal(completed,await Facts());
+                return;
+            }
             Check.True(buyerFrames.FindIndex(frame=>frame.Opcode==(job==3?13:14))>0);
             if(job==1)
             {

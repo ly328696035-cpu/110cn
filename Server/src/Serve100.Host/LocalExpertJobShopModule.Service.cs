@@ -16,10 +16,7 @@ public sealed partial class LocalExpertJobShopModule
         if(packet.Opcode==235)
         {
             var dto=LocalExpertJobPackets.ReadDisassembly(packet.Body);
-            Require(dto.List==0,"Profession disassembly requires ordinary inventory");
-            request=new(packet.Sequence,LocalExpertJobOperation.Disassemble,Owner:owner){SourceSlots=dto.Slots.ToImmutableArray()};
-            if(context.Session.Snapshot.Get<LocalAssetsSnapshot>() is {} sources)
-                PrepareDisassembly?.Invoke(LocalItemRules.All(sources).Where(row=>row.Location==0&&dto.Slots.Contains(row.Slot)).Select(row=>row.Template.TemplateId));
+            request=LocalExpertJobModule.DisassemblyRequest(context,packet.Sequence,dto,PrepareDisassembly);
         }
         else
         {
@@ -46,7 +43,7 @@ public sealed partial class LocalExpertJobShopModule
             "Profession service requires the current quoted stall");
         Require(!LocalExpertJobShopRules.IsReplay(customer,request,context.NativeRequestPosition),"Profession service has already committed");
         var planned=LocalExpertJobShopRules.Plan(customer,keeper,request,shop!,catalog,templates,equipment,commerce,
-            Random.Shared.Next(),Now,context.NativeRequestPosition,Growth110);
+            Random.Shared.Next(),Now,context.NativeRequestPosition,Growth110,Weiyang);
         LocalSocialParticipant buyer,seller;byte[][] buyerFrames,sellerFrames;
         using(var prepared=await store.PrepareSocialTransferAsync(planned.Transfer,token))
         {
@@ -57,7 +54,7 @@ public sealed partial class LocalExpertJobShopModule
             var oldExpert=keeper.Account.Selected!.Gameplay.ExpertJob!;
             int rarity=expert.Level==oldExpert.Level?-1:Rarities(expert).Except(Rarities(oldExpert)).Select(n=>(int)n)
                 .DefaultIfEmpty(Rarities(expert).Select(n=>(int)n).DefaultIfEmpty(0).First()).First();
-            byte[] ack=packet.Opcode==235?LocalExpertJobPackets.Disassembled(0,owner,request.SourceSlots,
+            byte[] ack=packet.Opcode==235?LocalExpertJobPackets.Disassembled(request.TargetList,owner,request.SourceSlots,
                 grants.Select(row=>(row.Slot,row.TemplateId,row.Granted)).ToArray(),checked((uint)buyer.Assets!.Gold),expert.Durability)
                 :LocalEquipmentCraftPackets.ExpertEnchanted(planned.Result.Successes!=0,expert.Experience,0,expert.Durability,expert.Level,rarity);
             // Native callbacks retain old source-slot objects. Success must precede authoritative replacement.
@@ -117,6 +114,9 @@ public sealed partial class LocalExpertJobShopModule
         {
             foreach(var packet in Client110AssetsSkillsModule.BuildOrdinaryBagChangePackets110(before,participant.Assets!))
                 yield return Frame(packet.Opcode,packet.Body,sequence);
+            if(before is not null)
+                foreach(var packet in Client110AssetsSkillsModule.BuildWeiyangInventoryChangePackets110(before,participant.Assets!))
+                    yield return Frame(packet.Opcode,packet.Body,sequence);
         }
         else
         {

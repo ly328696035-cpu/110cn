@@ -11,6 +11,12 @@ public sealed record LocalExpertJobDisassemblyRules(uint BaseConstant,uint Addit
     ImmutableArray<LocalExpertJobDisassemblyPool> BigWin)
 {
     public ImmutableDictionary<byte,byte> SelfMachineBigWinRates {get;init;}=ImmutableDictionary<byte,byte>.Empty;
+    public (ushort Loss,uint Experience) MachineUse(Random random)
+    {
+        ushort loss=checked((ushort)(MinimumDurabilityLoss+random.Next(MaximumDurabilityLoss-MinimumDurabilityLoss+1)));
+        uint exp=checked(MinimumExperience+(uint)random.Next(checked((int)(MaximumExperience-MinimumExperience+1))));
+        return (loss,exp);
+    }
 }
 public sealed record LocalExpertJobDisassemblyEquipment(uint TemplateId,byte Rarity,byte Grade,bool WarriorsDungeon)
 {

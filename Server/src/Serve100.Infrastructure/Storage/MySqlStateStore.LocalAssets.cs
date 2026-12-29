@@ -465,7 +465,7 @@ internal sealed partial class MySqlStateStore : ILocalAssetsStore, ILocalMedalGe
         if(equipmentSocket is not null)socketedItems=(socketedItems??ImmutableHashSet<Guid>.Empty).Union(LocalEquipmentSocketRules.SocketedItems(equipmentSocket));
         if(emblemUpgrade is not null)socketedItems=(socketedItems??ImmutableHashSet<Guid>.Empty).Union(LocalEmblemUpgradeRules.SocketedItems(emblemUpgrade));
         if(medalGem is not null)socketedItems=(socketedItems??ImmutableHashSet<Guid>.Empty).Add(medalGem.MedalInstanceId);
-        if(expertJob is not null)verifiedAssets=LocalExpertJobOperations.RestoreEnchant(before,expertJob);
+        if(expertJob is not null)verifiedAssets=LocalExpertJobOperations.RestoreValidatedTargets(before,expertJob);
         if(cardUpgrade is not null)verifiedAssets=cardUpgrade.Debited;
         // The frozen offline GM proof recomputes and compares the complete plan above and under the
         // transaction lock. Normalize only its dedicated changes for ordinary gameplay validation.

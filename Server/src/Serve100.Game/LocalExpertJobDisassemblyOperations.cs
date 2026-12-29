@@ -3,6 +3,46 @@ namespace Serve100.Game;
 public sealed record LocalExpertJobDisassemblyOperation(LocalAssetDebit Debit,ImmutableArray<LocalExpertJobMaterial> Products,ushort DurabilityLoss,uint Experience);
 public static class LocalExpertJobDisassemblyOperations
 {
+    internal static (ImmutableArray<LocalAssetDebit> Debits,LocalExpertJobState State,uint Experience,LocalGameplayProfile Profile)
+        Batch(LocalAssetsSnapshot before,LocalExpertJobState state,LocalExpertJobCommand request,ILocalExpertJobCatalog expert,
+            ILocalCommerceCatalog commerce,Random random,long now,bool selfService,LocalGameplayProfile profile,
+            ILocalClient110GrowthCatalog? growth110,LocalWeiyangDisassembly? weiyang,Dictionary<uint,uint> products)
+    {
+        bool jade=request.TargetList==LocalWeiyangAssetRules.OddInventory;
+        if(request.Count!=1||state.Job!=3||state.MachineLevel==0||state.MachineLevel>state.Level||now<0
+            ||request.SourceSlots.IsDefaultOrEmpty||request.SourceSlots.Length>56
+            ||request.SourceSlots.Distinct().Count()!=request.SourceSlots.Length
+            ||request.TargetList!=0&&!jade||request.SourceSlots.Any(slot=>jade?slot>LocalWeiyangAssetRules.VirtualBagLast:slot is <9 or >64))
+            throw new InvalidDataException("Invalid disassembly machine or inventory selection");
+        var debits=ImmutableArray.CreateBuilder<LocalAssetDebit>(request.SourceSlots.Length);
+        uint gained=0;
+        foreach(ushort slot in request.SourceSlots)
+        {
+            LocalExpertJobDisassemblyOperation operation;
+            if(jade)
+            {
+                if(weiyang is null||expert.FindJob(state.Job)?.Disassembly is not {} rules)
+                    throw new InvalidDataException("Jade disassembly requires prepared profession and Weiyang rules");
+                var (source,recipe)=weiyang.Select(before,slot);
+                var (loss,experience)=rules.MachineUse(random);
+                if(loss==0||loss>state.Durability)throw new InvalidDataException("Insufficient machine durability");
+                operation=new(new(source.InstanceId,1,source),
+                    recipe.Rewards.Select(m=>new LocalExpertJobMaterial(m.TemplateId,m.Count)).ToImmutableArray(),loss,experience);
+            }
+            else
+            {
+                operation=Plan(before,state,(short)slot,expert,commerce,random,now,selfService);
+                if(operation.Debit.Expected is {} item)
+                    profile=LocalCustomOptionCollectionRules.CollectFromCustomEquipment(profile,item,growth110);
+            }
+            debits.Add(operation.Debit);
+            foreach(var item in operation.Products)products[item.ItemId]=checked(products.GetValueOrDefault(item.ItemId)+item.Count);
+            state=state with {Durability=checked((ushort)(state.Durability-operation.DurabilityLoss))};
+            gained=checked(gained+operation.Experience);
+        }
+        return (debits.MoveToImmutable(),state,gained,profile);
+    }
+
     /// <summary>Pure planning: the caller commits the exact debit, rewards and expert state together.</summary>
     public static LocalExpertJobDisassemblyOperation Plan(LocalAssetsSnapshot before,LocalExpertJobState state,short sourceSlot,
         ILocalExpertJobCatalog expert,ILocalCommerceCatalog commerce,Random random,long now,bool selfService=true)

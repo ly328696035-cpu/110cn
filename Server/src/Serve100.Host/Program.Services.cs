@@ -313,6 +313,7 @@ public static partial class Program
             builder.Services.AddSingleton<LocalWeiyangRuntimeCatalog>();
             builder.Services.AddSingleton<ILocalWeiyangRuntimeCatalog>(sp=>sp.GetRequiredService<LocalWeiyangRuntimeCatalog>());
             builder.Services.AddSingleton<LocalWeiyangOddPlanner>();
+            builder.Services.AddSingleton<LocalWeiyangDisassembly>();
             builder.Services.AddSingleton(sp=>
             {
                 sp.GetRequiredService<LocalWeiyangAssetCatalog>().Prepare();
@@ -341,7 +342,8 @@ public static partial class Program
                     var prepared=ids.ToArray();sp.GetRequiredService<LocalExpertJobCatalog>().PrepareDisassembly(prepared);
                     sp.GetRequiredService<LocalCommerceCatalog>().PreheatItems(prepared);
                 },
-                Growth110=sp.GetRequiredService<ILocalClient110GrowthCatalog>()
+                Growth110=sp.GetRequiredService<ILocalClient110GrowthCatalog>(),
+                Weiyang=sp.GetRequiredService<LocalWeiyangDisassembly>()
             });
             builder.Services.AddSingleton<LocalAuctionCatalog>();
             builder.Services.AddSingleton<ILocalAuctionCatalog>(sp=>sp.GetRequiredService<LocalAuctionCatalog>());

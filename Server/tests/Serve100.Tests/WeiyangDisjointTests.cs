@@ -10,12 +10,13 @@ internal static class WeiyangDisjointTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN jade machine rejects locked, worn, short durability and forged batch proofs",Machine);
         yield return ("Weiyang jade disjoint freezes complete mixed sources and exact PVF materials without wallet changes",Plan);
         yield return ("Weiyang jade disjoint rejects worn locked stale NPC forged wire and unsupported reward proofs",Reject);
         yield return ("Weiyang jade disjoint commits shared prepared proof and replays without duplicated material grants",Executor);
         yield return ("Weiyang jade disjoint uses the confirmed channel NPC and preserves the saved town",Channel);
     }
-    private sealed class Catalog:ILocalWeiyangOddCatalog,ILocalWeiyangAssetCatalog,ILocalItemTemplates,ILocalCommerceCatalog
+    internal sealed class Catalog:ILocalWeiyangOddCatalog,ILocalWeiyangAssetCatalog,ILocalItemTemplates,ILocalCommerceCatalog
     {
         public bool DenyNpc,MissingMaterial;public (ushort Town,ushort Area) Placement=(125,0);private readonly LocalWeiyangOddSource _source=new("synthetic",new('A',64));
         public LocalItemTemplate? Get(uint id)=>id switch
@@ -37,7 +38,7 @@ internal static class WeiyangDisjointTests
         public LocalNpcOffer ResolveNpc(LocalCharacter c,uint n,uint s,uint t)=>throw new NotSupportedException();public LocalCashOffer ResolveCash(LocalCharacter c,uint id)=>throw new NotSupportedException();
         public uint SalePrice(uint template)=>throw new NotSupportedException();public IReadOnlyDictionary<uint,uint> DisassemblyRewards(uint template,Random? random=null)=>throw new InvalidDataException("Ordinary disassembly must not resolve jade");
     }
-    private sealed class Fixture
+    internal sealed class Fixture
     {
         public readonly Catalog Catalog=new();public LocalAccountSnapshot Account;public LocalAssetsSnapshot Assets;public readonly LocalWeiyangOddPlanner Planner;
         public Fixture()
@@ -55,6 +56,32 @@ internal static class WeiyangDisjointTests
             return new(1,47,ushort.MaxValue,7,slots.ToImmutableArray()){Body=body.ToImmutableArray()};
         }
         public LocalWeiyangDisjointPlan Plan()=>LocalWeiyangDisjointRules.Plan(Account,Assets,Command(),Planner,Catalog,Catalog,Catalog);
+    }
+    private static Task Machine()
+    {
+        var f=new Fixture();
+        var (a,b,catalog)=ExpertJobOperationTests.Fixture(3);
+        catalog.Definition=catalog.Definition with {Disassembly=new(1,1,1,1,1,1,0,0,0,[],[],[])};
+        b=b with {Items=[..b.Items,..f.Assets.Items]};
+        var command=new LocalExpertJobCommand(1,LocalExpertJobOperation.Disassemble,TargetList:47,Owner:1){SourceSlots=[0,100]};
+        LocalExpertJobPlan Prepare(LocalAccountSnapshot owner,LocalAssetsSnapshot assets,LocalExpertJobCommand cmd)=>
+            LocalExpertJobOperations.Plan(owner,assets,cmd,catalog,f.Catalog,ExpertJobOperationTests.Equipment,f.Catalog,
+                7,ExpertJobOperationTests.Now,weiyang:new(f.Planner,f.Catalog));
+        var valid=Prepare(a,b,command);
+        LocalExpertJobOperations.ValidatePlan(a,b,valid);
+        Check.Equal(b.Gold,valid.Assets.Gold);
+        Check.Equal((ushort)298,valid.Character.Gameplay.ExpertJob!.Durability);
+        Check.Throws<InvalidDataException>(()=>LocalExpertJobOperations.ValidatePlan(a,b,valid with {Assets=b}));
+        var locked=b with {Items=b.Items.SetItem(b.Items.Length-1,b.Items[^1] with {Attributes=b.Items[^1].Attributes with {Locked=true}})};
+        Check.Throws<InvalidDataException>(()=>Prepare(a,locked,command));
+        var character=a.Selected!;
+        var low=character with {Gameplay=character.Gameplay with {ExpertJob=character.Gameplay.ExpertJob! with {Durability=1}}};
+        Check.Throws<InvalidDataException>(()=>Prepare(a with {Selected=low,Characters=[low]},b,command));
+        Check.Throws<InvalidDataException>(()=>Prepare(a,b,command with {SourceSlots=[0,0]}));
+        Check.Throws<InvalidDataException>(()=>Prepare(a,b,command with {SourceSlots=[200]}));
+        Check.Throws<InvalidDataException>(()=>Prepare(a,b,command with {TargetList=48}));
+        Check.Throws<InvalidDataException>(()=>Prepare(a,b,command with {Owner=2}));
+        return Task.CompletedTask;
     }
     private static Task Plan()
     {

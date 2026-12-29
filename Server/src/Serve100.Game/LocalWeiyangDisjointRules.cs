@@ -12,6 +12,37 @@ public sealed record LocalWeiyangDisjointPlan(LocalDisassembleCommand Command,Im
     public LocalChannelTownScene? Scene {get;init;}
 }
 
+// NPC and player machines use the same item identities and the same prepared disjoint table.
+public sealed record LocalWeiyangDisassembly(LocalWeiyangOddPlanner Planner,ILocalWeiyangAssetCatalog Assets)
+{
+    internal (LocalItemAsset Source,LocalWeiyangOddDisjointPlan Recipe) Select(LocalAssetsSnapshot before,ushort slot)
+    {
+        var row=before.Items.SingleOrDefault(r=>r.Location==LocalWeiyangAssetRules.OddInventory&&r.Slot==slot)
+            ??throw Bad("Jade disjoint source slot is empty");
+        if(row.Template.Kind!=LocalItemKind.WeiyangOdd||row.InstanceId==Guid.Empty||row.Count!=1||row.Attributes.Locked
+            ||LocalFixedExpirationPolicy.EffectiveExpiry(row) is not null||row.Attributes.DisjointRestricted
+            ||row.Slot<LocalWeiyangAssetRules.FirstBagSlot(row.Template)||row.Slot>LocalWeiyangAssetRules.LastBagSlot(row.Template)
+            ||!LocalWeiyangAssetRules.SupportedNew(row)||Assets.Get(row.Template.TemplateId)!=row.Template)
+            throw Bad("Jade disjoint source is worn locked expired restricted or differs from complete creation facts");
+        var input=new LocalWeiyangOddInput(row.Template.TemplateId,row.Attributes.WeiyangOdd!,
+            row.Template.Weiyang!.AttachType=="[trade]"?"trade":row.Attributes.Binding==1?"seal":"unseal");
+        var recipe=Planner.Disjoint(input);Planner.RevalidateDisjoint(recipe);
+        return (row,recipe);
+    }
+
+    internal static LocalAssetGrant Grant(ILocalItemTemplates materials,uint id,uint count)
+    {
+        var template=materials.Get(id)??throw Bad("Jade disjoint material template is not prepared");
+        if(template.TemplateId!=id||template.Kind!=LocalItemKind.Stackable||!LocalItemRules.ValidTemplate(template)||template.AccountCommonInventory
+            ||template.ResourceExpiration is not null||template.RelativeLifetimeSeconds!=0||template.DailyDeletion
+            ||template.WeeklyDeletionDay is not null||template.FatigueTimeMonthlyDeletion)
+            throw Bad("Jade disjoint reward requires its ordinary permanent material owner");
+        return new(template,count,new(0,0),ImmutableArray.Create(new byte[119]),[]);
+    }
+
+    private static InvalidDataException Bad(string message)=>new(message);
+}
+
 public static class LocalWeiyangDisjointRules
 {
     public static LocalWeiyangDisjointPlan Plan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalDisassembleCommand command,
@@ -21,20 +52,12 @@ public static class LocalWeiyangDisjointRules
         LocalAssetsRules.Validate(before,account);RequireRequest(command);
         RequireNpc(account,command.Npc,commerce,scene);
         var character=account.Selected!;
+        var disassembly=new LocalWeiyangDisassembly(planner,assets);
         var sources=ImmutableArray.CreateBuilder<LocalItemAsset>();var recipes=ImmutableArray.CreateBuilder<LocalWeiyangOddDisjointPlan>();
         var debits=ImmutableArray.CreateBuilder<LocalAssetDebit>();var rewards=new SortedDictionary<uint,uint>();
         foreach(ushort slot in command.Slots)
         {
-            var row=before.Items.SingleOrDefault(r=>r.Location==LocalWeiyangAssetRules.OddInventory&&r.Slot==slot)
-                ??throw Bad("Jade disjoint source slot is empty");
-            if(row.Template.Kind!=LocalItemKind.WeiyangOdd||row.InstanceId==Guid.Empty||row.Count!=1||row.Attributes.Locked
-                ||LocalFixedExpirationPolicy.EffectiveExpiry(row) is not null||row.Attributes.DisjointRestricted
-                ||row.Slot<LocalWeiyangAssetRules.FirstBagSlot(row.Template)||row.Slot>LocalWeiyangAssetRules.LastBagSlot(row.Template)
-                ||!LocalWeiyangAssetRules.SupportedNew(row)||assets.Get(row.Template.TemplateId)!=row.Template)
-                throw Bad("Jade disjoint source is worn locked expired restricted or differs from complete creation facts");
-            var input=new LocalWeiyangOddInput(row.Template.TemplateId,row.Attributes.WeiyangOdd!,
-                row.Template.Weiyang!.AttachType=="[trade]"?"trade":row.Attributes.Binding==1?"seal":"unseal");
-            var recipe=planner.Disjoint(input);planner.RevalidateDisjoint(recipe);
+            var (row,recipe)=disassembly.Select(before,slot);
             foreach(var reward in recipe.Rewards)
             {
                 if(reward.TemplateId is 0 or uint.MaxValue||reward.Count==0)throw Bad("Jade disjoint material reward is incomplete");
@@ -45,15 +68,7 @@ public static class LocalWeiyangDisjointRules
         if(sources.Select(r=>r.InstanceId).Distinct().Count()!=sources.Count||rewards.Count is <1 or >255)
             throw Bad("Jade disjoint sources or complete rewards are invalid");
         var grants=ImmutableArray.CreateBuilder<LocalAssetGrant>();
-        foreach(var reward in rewards)
-        {
-            var template=materials.Get(reward.Key)??throw Bad("Jade disjoint material template is not prepared");
-            if(template.Kind!=LocalItemKind.Stackable||!LocalItemRules.ValidTemplate(template)||template.AccountCommonInventory
-                ||template.ResourceExpiration is not null||template.RelativeLifetimeSeconds!=0||template.DailyDeletion
-                ||template.WeeklyDeletionDay is not null||template.FatigueTimeMonthlyDeletion)
-                throw Bad("Jade disjoint reward requires its ordinary permanent material owner");
-            grants.Add(new(template,reward.Value,new(0,0),ImmutableArray.Create(new byte[119]),[]));
-        }
+        foreach(var reward in rewards)grants.Add(LocalWeiyangDisassembly.Grant(materials,reward.Key,reward.Value));
         var wallet=new LocalWalletChange();var next=LocalAssetMutations.PlanChange(account,before,debits.ToImmutable(),grants.ToImmutable(),wallet,preferQuickSlots:false);
         string key=$"weiyang-disjoint:v1:{before.CharacterId}:{checked(before.Revision+1)}";
         byte[] frozen=Frozen(sources.ToImmutable(),recipes.ToImmutable(),debits.ToImmutable(),wallet);

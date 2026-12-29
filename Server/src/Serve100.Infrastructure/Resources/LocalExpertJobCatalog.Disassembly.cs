@@ -145,8 +145,7 @@ public sealed partial class LocalExpertJobCatalog
             Require(chosen is not null,"disassembly selection");Add(chosen!.ItemId,Count(equipment.Grade/chosen.Divisor));
         }
         if(selfService&&equipment.Rarity>1&&random.Next(100)<rules.SelfServicePercent)Add(rules.SelfServiceItem,rules.SelfServiceCount);
-        ushort loss=checked((ushort)(rules.MinimumDurabilityLoss+random.Next(rules.MaximumDurabilityLoss-rules.MinimumDurabilityLoss+1)));
-        uint exp=checked(rules.MinimumExperience+(uint)random.Next(checked((int)(rules.MaximumExperience-rules.MinimumExperience+1))));
+        var (loss,exp)=rules.MachineUse(random);
         return new(materials.Select(p=>new LocalExpertJobMaterial(p.Key,p.Value)).ToImmutableArray(),loss,exp);
     }
 }

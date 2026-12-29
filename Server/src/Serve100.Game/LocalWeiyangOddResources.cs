@@ -35,7 +35,7 @@ public sealed record LocalWeiyangOddSealException(string OddType,uint Material,I
 public sealed record LocalWeiyangOddSealGrades(string OddType,uint Material,ImmutableDictionary<int,uint> Costs);
 public sealed record LocalWeiyangOddSealResources(ImmutableArray<LocalWeiyangOddSealException> Exceptions,
     ImmutableArray<LocalWeiyangOddSealGrades> Grades,LocalWeiyangOddSource Source);
-public sealed record LocalWeiyangOddDisjointReward(string OddType,string Rarity,LocalWeiyangOddMaterial Reward);
+public sealed record LocalWeiyangOddDisjointReward(string OddType,string Rarity,LocalWeiyangOddMaterial Reward,string? AttachType=null);
 public sealed record LocalWeiyangOddDisjointResources(ImmutableArray<LocalWeiyangOddDisjointReward> Rewards,LocalWeiyangOddSource Source);
 
 /// <summary>Prepared immutable resource facts only; native column meanings and random algorithms remain separate.</summary>

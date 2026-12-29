@@ -19,7 +19,7 @@ public sealed record LocalExpertJobOutcome(LocalAccountSnapshot Account,LocalAss
 }
 public sealed class LocalExpertJobExecutor(ILocalAssetsStore store,ILocalExpertJobCatalog catalog,ILocalItemTemplates templates,
     ILocalEquipmentCraftCatalog equipment,ILocalCommerceCatalog commerce,ICommandExecutor inner,Func<DateTimeOffset>? clock=null,
-    ILocalClient110GrowthCatalog? growth110=null):ICommandExecutor
+    ILocalClient110GrowthCatalog? growth110=null,LocalWeiyangDisassembly? weiyang=null):ICommandExecutor
 {
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
@@ -42,7 +42,7 @@ public sealed class LocalExpertJobExecutor(ILocalAssetsStore store,ILocalExpertJ
                 &&replay.Revision==before.Revision&&replay.AccountRevision==before.AccountRevision)
                 return new("LocalExpertJob",replay.Outcome with {Account=account,Assets=before,Apply=false,Replayed=true});
             long now=(clock?.Invoke()??DateTimeOffset.UtcNow).ToUnixTimeSeconds();
-            var plan=LocalExpertJobOperations.Plan(account,before,request,catalog,templates,equipment,commerce,RandomNumberGenerator.GetInt32(int.MaxValue),now,growth110);
+            var plan=LocalExpertJobOperations.Plan(account,before,request,catalog,templates,equipment,commerce,RandomNumberGenerator.GetInt32(int.MaxValue),now,growth110,weiyang);
             var write=await store.PrepareExpertJobAsync(account,before,plan,token);
             try
             {

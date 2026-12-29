@@ -27,6 +27,10 @@ public static class Client110HostWeiyangTests
 
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        if (Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is { Length: > 0 } pvf
+            && Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is { Length: > 0 } profile)
+            yield return ("110CN Weiyang Yunke exchanges all eight jade fragments, opens soul boxes and compounds real jades",
+                () => YunkeFragments(pvf, profile));
         yield return ("110CN B357 party funding duplicate amount still permits the same price notice", () => FundingRegistration(false, projection: "repeat"));
         yield return ("110CN B357 party funding withdrawn amount invalidates its queued price", () => FundingRegistration(false, projection: "replace"));
         yield return ("110CN B356 party funding queued price survives an unrelated title update", () => FundingRegistration(false, projection: "rename"));
@@ -830,7 +834,7 @@ public static class Client110HostWeiyangTests
         return body;
     }
 
-    private static byte[] BuildOddCompoundBody()
+    private static byte[] BuildOddCompoundBody(int materialSlot = 65)
     {
         byte[] body = new byte[34];
         body.AsSpan(0, 13).Fill(0xB6);
@@ -839,7 +843,7 @@ public static class Client110HostWeiyangTests
         BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(18), OddTemplateId);
         BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(22), 1);
         BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(26), OddTemplateId);
-        BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(30), 65);
+        BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(30), materialSlot);
         return body;
     }
 
@@ -1428,6 +1432,111 @@ public static class Client110HostWeiyangTests
     // -------------------------------------------------------------------------
     // Case 9: 真实 110CN Script.pvf 未央目录实证（碎片稀有度 / 司南礼盒 / npc=30 分解）
     // -------------------------------------------------------------------------
+
+    private static Task YunkeFragments(string pvf, string profile)
+    {
+        using var provider = new PvfResourceProvider(pvf, profile, budgetPolicy: ResourceBudgetPolicy.Client110);
+        var odd = new LocalWeiyangOddCatalog(provider);
+        var jades = new LocalWeiyangAssetCatalog(provider, odd, new LocalWeiyangDungeonCatalog(provider));
+        jades.Prepare();
+        var planner = new LocalWeiyangOddPlanner(odd);
+        var commerce = new LocalCommerceCatalog(provider);
+        commerce.Prepare();
+        var materials = new LocalPvfItemTemplates(provider);
+        materials.RegisterGiftTemplates(jades.RequiredOrdinaryTemplates);
+        var character = new LocalCharacter(1, 0, "云珂兑换", 0, 110, 0, 0,
+            new(ImmutableDictionary<string, long>.Empty), 125, 1, 500, 330, 0, 0, HashA)
+        {
+            Gameplay = LocalGameplayProfile.Empty with { Initialized = true, Progression = LocalProgressionState.Empty with { Hp = 100 } }
+        };
+        var owner = Guid.NewGuid();
+        var account = new LocalAccountSnapshot("local", owner, 1, LocalEntryPhase.TownReady, [character], character);
+        var now = DateTimeOffset.FromUnixTimeSeconds(1798761600);
+        LocalItemAsset Source(uint id, ushort slot)
+        {
+            var generated = planner.Generate(id, 18, _ => 0);
+            var jade = LocalWeiyangAssetRules.OddGrant(jades.Get(id)!, generated.State, generated.TradeState);
+            return new(Guid.NewGuid(), jade.Template, 1, 47, slot, jade.Attributes, jade.Raw119, []);
+        }
+        // Carry new items into the next planning step as distinct instances, without persisting a fixture.
+        static LocalAssetsSnapshot WithIdentity(LocalAssetsSnapshot assets) => assets with
+        {
+            Items = [.. assets.Items.Select(item => item.InstanceId == Guid.Empty ? item with { InstanceId = Guid.NewGuid() } : item)]
+        };
+        var disassemble = new LocalDisassembleCommand(1, 47, ushort.MaxValue, 30, [0])
+        {
+            Body = [47, 255, 255, 30, 0, 0, 0, 1, 0, 0]
+        };
+        foreach (var (rarity, amount) in new[] { (2, 3u), (3, 6u) })
+        {
+            uint id = odd.GetCompoundResources().VirtualOutputs.Select(r => r.TemplateId)
+                .First(n => odd.GetTemplate(n)?.Rarity == rarity);
+            var input = new LocalAssetsSnapshot(owner, 1, 1, 0, []) { Items = [Source(id, 100)] };
+            var request = disassemble with { Slots = [100], Body = disassemble.Body.SetItem(8, 100) };
+            var essence = LocalWeiyangDisjointRules.Plan(account, input, request, planner, jades, materials, commerce).Assets.Items.Single();
+            Check.Equal(490015886u, essence.Template.TemplateId);
+            Check.Equal(amount, essence.Count);
+        }
+        // Same grade, distinct fragment and box IDs for sealing and freely tradable templates.
+        (uint Jade, uint Fragment, uint Box, uint Souls)[] exchanges =
+        [
+            (400410174, 490031390, 490031398, 12), (400410173, 490031391, 490031399, 9),
+            (400410172, 490031392, 490031400, 6),  (400410171, 490031393, 490031401, 3),
+            (400410181, 490031394, 490031402, 12), (400410180, 490031395, 490031403, 9),
+            (400410179, 490031396, 490031404, 6),  (400410178, 490031397, 490031405, 3)
+        ];
+        foreach (var (jadeId, fragmentId, boxId, expectedCount) in exchanges)
+        {
+            if (fragmentId < 490031394)
+            {
+                var unsealed = new LocalWeiyangOddInput(jadeId, Source(jadeId, 0).Attributes.WeiyangOdd!, "unseal");
+                Check.Equal(new LocalWeiyangOddMaterial(fragmentId, 1), planner.Disjoint(unsealed).Rewards.Single());
+            }
+            var proof = new LocalNpcPurchaseProof(new(1, boxId, 1, 400001122, 400000109), now, 0);
+            var offer = LocalNpcPurchaseRules.Resolve(account, proof, commerce);
+            Check.Equal(0u, offer.UnitPrice);
+            var payment = offer.Purchase!.Payments.Single();
+            Check.Equal(fragmentId, payment.Template.TemplateId);
+            Check.Equal(1u, payment.Count);
+            var inputsToBreak = new LocalAssetsSnapshot(owner, 1, 1, 0, []) { Items = [Source(jadeId, 0)], Gold = 10000 };
+            var broken = LocalWeiyangDisjointRules.Plan(account, inputsToBreak, disassemble, planner, jades, materials, commerce);
+            LocalWeiyangDisjointRules.Validate(account, inputsToBreak, broken, planner, jades, materials, commerce);
+            var before = WithIdentity(broken.Assets);
+            var fragment = before.Items.Single();
+            Check.Equal(fragmentId, fragment.Template.TemplateId);
+            Check.Equal(1u, fragment.Count);
+            Check.Equal((ushort)233, fragment.Slot);
+            var other = proof with { Request = proof.Request with { Template = boxId < 490031402 ? boxId + 4 : boxId - 4 } };
+            Check.Throws<InvalidDataException>(() => LocalNpcPurchaseRules.Plan(account, before, other, commerce));
+            var purchase = LocalNpcPurchaseRules.Plan(account, before, proof, commerce);
+            var bought = WithIdentity(purchase.Assets);
+            var box = bought.Items.Single();
+            Check.Equal(boxId, box.Template.TemplateId);
+            Check.Equal(1u, box.Count);
+            Check.Equal(before.Gold, bought.Gold);
+            Check.Throws<InvalidDataException>(() => LocalNpcPurchaseRules.Plan(account, bought, proof, commerce));
+            var definition = commerce.EnsureGiftBox(boxId)!;
+            Check.True(definition.Materials.IsEmpty);
+            var opened = WithIdentity(LocalGiftBoxRules.Plan(account, bought, box.Slot, [], definition, now, random: _ => 0).Assets);
+            var souls = opened.Items.Single();
+            Check.Equal(490015887u, souls.Template.TemplateId);
+            Check.Equal((ushort)121, souls.Slot);
+            Check.Equal(expectedCount, souls.Count);
+            Check.Equal(before.Gold, opened.Gold);
+
+            // Two rare jades in material + gold mode use two souls and 10,000 gold.
+            var inputs = opened with { Items = [souls, Source(OddTemplateId, 0), Source(OddTemplateId, 1)] };
+            var command = new LocalWeiyangOddCraftCommand(2, LocalWeiyangOddOperation.Compound, 1, 0, OddTemplateId,
+                1, OddTemplateId, souls.Slot, BuildOddCompoundBody(souls.Slot).ToImmutableArray());
+            var recipe = LocalWeiyangOddMutationRules.CreateRecipe(account, inputs, command, planner, _ => 0);
+            var plan = LocalWeiyangOddMutationRules.Plan(account, inputs, command, recipe, planner, jades, materials);
+            LocalWeiyangOddMutationRules.Validate(account, inputs, plan, planner, jades, materials);
+            Check.Equal(0L, plan.Assets.Gold);
+            Check.Equal(expectedCount - 2, plan.Assets.Items.Single(r => r.InstanceId == souls.InstanceId).Count);
+            Check.Equal(1, plan.Assets.Items.Count(r => r.Location == 47 && r.InstanceId == Guid.Empty));
+        }
+        return Task.CompletedTask;
+    }
 
     private static Task RealClient110PvfWeiyangCatalogsWorkEndToEnd()
     {

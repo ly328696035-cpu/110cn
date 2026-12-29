@@ -20,13 +20,14 @@ public sealed record LocalExpertJobResult(ushort Successes,ushort Failures,Immut
 }
 public sealed record LocalExpertJobPlan(LocalExpertJobCommand Request,int Seed,long At,LocalCharacter Character,
     LocalAssetsSnapshot Assets,LocalExpertJobResult Result,ILocalExpertJobCatalog Catalog,ILocalItemTemplates Templates,
-    ILocalEquipmentCraftCatalog Equipment,ILocalCommerceCatalog Commerce,ILocalClient110GrowthCatalog? Growth110=null);
+    ILocalEquipmentCraftCatalog Equipment,ILocalCommerceCatalog Commerce,ILocalClient110GrowthCatalog? Growth110=null,
+    LocalWeiyangDisassembly? Weiyang=null);
 
 public static class LocalExpertJobOperations
 {
     public static LocalExpertJobPlan Plan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalExpertJobCommand request,
         ILocalExpertJobCatalog catalog,ILocalItemTemplates templates,ILocalEquipmentCraftCatalog equipment,ILocalCommerceCatalog commerce,
-        int seed,long now,ILocalClient110GrowthCatalog? growth110=null)
+        int seed,long now,ILocalClient110GrowthCatalog? growth110=null,LocalWeiyangDisassembly? weiyang=null)
     {
         LocalEquipmentCraftRules.RequireTown(account);LocalAssetsRules.Validate(before,account);
         var character=account.Selected!;var state=character.Gameplay.ExpertJob??throw new InvalidDataException("Character has no expert job");
@@ -138,19 +139,11 @@ public static class LocalExpertJobOperations
             }
             case LocalExpertJobOperation.Disassemble:
             {
-                if(request.Count!=1||request.TargetList!=0||request.SourceSlots.IsDefaultOrEmpty||request.SourceSlots.Length>56
-                    ||request.SourceSlots.Distinct().Count()!=request.SourceSlots.Length||request.Owner!=character.Id)
-                    throw new InvalidDataException("Invalid personal disassembly sources or owner");
-                foreach(ushort slot in request.SourceSlots)
-                {
-                    var operation=LocalExpertJobDisassemblyOperations.Plan(before,nextState,checked((short)slot),catalog,commerce,random,now);
-                    direct.Add(operation.Debit);
-                    if(operation.Debit.Expected is {} sourceItem)
-                        profile=LocalCustomOptionCollectionRules.CollectFromCustomEquipment(profile,sourceItem,growth110);
-                    foreach(var product in operation.Products)Add(products,product.ItemId,product.Count);
-                    nextState=nextState with {Durability=checked((ushort)(nextState.Durability-operation.DurabilityLoss))};
-                    gained=checked(gained+operation.Experience);successes++;
-                }
+                if(request.Owner!=character.Id)throw new InvalidDataException("Invalid personal disassembly owner");
+                var batch=LocalExpertJobDisassemblyOperations.Batch(before,state,request,catalog,commerce,random,now,true,
+                    profile,growth110,weiyang,products);
+                direct.AddRange(batch.Debits);nextState=batch.State;profile=batch.Profile;gained=batch.Experience;
+                successes=checked((ushort)batch.Debits.Length);
                 break;
             }
             case LocalExpertJobOperation.GiveUp:
@@ -185,6 +178,8 @@ public static class LocalExpertJobOperations
         var debits=Debits(before,payments,direct,now);
         var grants=products.OrderBy(pair=>pair.Key).Select(pair=>
         {
+            if(request.Operation==LocalExpertJobOperation.Disassemble&&request.TargetList==LocalWeiyangAssetRules.OddInventory)
+                return LocalWeiyangDisassembly.Grant(templates,pair.Key,pair.Value);
             var grant=LocalGiftBoxRules.Grant(
                 templates.Get(pair.Key) ?? growth110?.PrepareStackableTemplate(pair.Key) ?? throw new InvalidDataException("Expert product template is unavailable"),
                 pair.Value,DateTimeOffset.FromUnixTimeSeconds(now));
@@ -198,11 +193,11 @@ public static class LocalExpertJobOperations
         var next=LocalAssetMutations.PlanChange(account,before,debits,grants,new(Gold:gold),receipt,afterCharacter,
             debitTime:DateTimeOffset.FromUnixTimeSeconds(now),expertJobBeads:beadProduct==0?null:ImmutableHashSet.Create(beadProduct));
         if(changed is not null)next=LocalItemRules.WithItems(next,LocalItemRules.All(next).Select(item=>item.InstanceId==target!.InstanceId?changed:item));
-        return new(request,seed,now,afterCharacter,next,result,catalog,templates,equipment,commerce,growth110);
+        return new(request,seed,now,afterCharacter,next,result,catalog,templates,equipment,commerce,growth110,weiyang);
     }
     public static void ValidatePlan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalExpertJobPlan plan)
     {
-        var expected=Plan(account,before,plan.Request,plan.Catalog,plan.Templates,plan.Equipment,plan.Commerce,plan.Seed,plan.At,plan.Growth110);
+        var expected=Plan(account,before,plan.Request,plan.Catalog,plan.Templates,plan.Equipment,plan.Commerce,plan.Seed,plan.At,plan.Growth110,plan.Weiyang);
         if(!LocalAssetsRules.SameAccountFacts(account with {Selected=expected.Character},account with {Selected=plan.Character})
             ||plan.Assets.Owner!=expected.Assets.Owner||plan.Assets.Epoch!=expected.Assets.Epoch
             ||plan.Assets.CharacterId!=expected.Assets.CharacterId||plan.Assets.Revision!=expected.Assets.Revision
@@ -217,8 +212,10 @@ public static class LocalExpertJobOperations
         var card=source is null?null:plan.Catalog.FindCard(source.Template.TemplateId);
         return card is null?ImmutableHashSet<uint>.Empty:ImmutableHashSet.Create(card.BeadId);
     }
-    public static LocalAssetsSnapshot RestoreEnchant(LocalAssetsSnapshot before,LocalExpertJobPlan plan)
+    public static LocalAssetsSnapshot RestoreValidatedTargets(LocalAssetsSnapshot before,LocalExpertJobPlan plan)
     {
+        if(plan.Request is {Operation:LocalExpertJobOperation.Disassemble,TargetList:LocalWeiyangAssetRules.OddInventory})
+            return LocalWeiyangAssetRules.Restore(before,plan.Assets);
         if(plan.Request.Operation!=LocalExpertJobOperation.Enchant)return plan.Assets;
         var target=LocalItemRules.All(before).Single(item=>item.Location==plan.Request.TargetList&&item.Slot==plan.Request.TargetSlot);
         return LocalItemRules.WithItems(plan.Assets,LocalItemRules.All(plan.Assets).Select(item=>item.InstanceId==target.InstanceId?target:item));

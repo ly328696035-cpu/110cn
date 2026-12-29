@@ -54,7 +54,7 @@ public static class LocalExpertJobShopRules
 
     public static LocalExpertJobShopPlan Plan(LocalSocialParticipant customer,LocalSocialParticipant keeper,LocalExpertJobCommand request,
         LocalExpertJobShopState shop,ILocalExpertJobCatalog catalog,ILocalItemTemplates templates,ILocalEquipmentCraftCatalog equipment,
-        ILocalCommerceCatalog commerce,int seed,long now,long? nativeRequestPosition=null,ILocalClient110GrowthCatalog? growth110=null)
+        ILocalCommerceCatalog commerce,int seed,long now,long? nativeRequestPosition=null,ILocalClient110GrowthCatalog? growth110=null,LocalWeiyangDisassembly? weiyang=null)
     {
         LocalEquipmentCraftRules.RequireTown(customer.Account);
         var (state,definition)=RequireShop(keeper.Account,shop,catalog);
@@ -83,22 +83,12 @@ public static class LocalExpertJobShopRules
         long fee;
         if(request.Operation==LocalExpertJobOperation.Disassemble&&shop.Job==3)
         {
-            if(request.TargetList!=0||request.SourceSlots.IsDefaultOrEmpty||request.SourceSlots.Length>56
-                ||request.SourceSlots.Any(slot=>slot is <9 or >64)||request.SourceSlots.Distinct().Count()!=request.SourceSlots.Length)
-                throw new InvalidDataException("Expert shop requires distinct equipment slots in ordinary inventory");
-            fee=checked((long)shop.Fee*request.SourceSlots.Length);
+            var batch=LocalExpertJobDisassemblyOperations.Batch(before,state,request,catalog,commerce,random,now,false,
+                buyerProfile,growth110,weiyang,products);
+            fee=checked((long)shop.Fee*batch.Debits.Length);
             if(fee>int.MaxValue)throw new InvalidDataException("Expert shop batch fee exceeds its signed native range");
-            foreach(ushort slot in request.SourceSlots)
-            {
-                var source=LocalExpertJobDisassemblyOperations.Plan(before,state,(short)slot,catalog,commerce,random,now,selfService:false);
-                debits.Add(source.Debit);
-                if(source.Debit.Expected is {} sourceItem)
-                    buyerProfile=LocalCustomOptionCollectionRules.CollectFromCustomEquipment(buyerProfile,sourceItem,growth110);
-                foreach(var item in source.Products)products[item.ItemId]=checked(products.GetValueOrDefault(item.ItemId)+item.Count);
-                state=state with {Durability=checked((ushort)(state.Durability-source.DurabilityLoss))};
-                experience=checked(experience+source.Experience);
-                successes++;
-            }
+            debits.AddRange(batch.Debits);state=batch.State;buyerProfile=batch.Profile;experience=batch.Experience;
+            successes=checked((ushort)batch.Debits.Length);
         }
         else if(request.Operation==LocalExpertJobOperation.Enchant&&shop.Job==1)
         {
@@ -118,6 +108,8 @@ public static class LocalExpertJobShopRules
         var output=products.OrderBy(pair=>pair.Key).Select(pair=>new LocalExpertJobMaterial(pair.Key,pair.Value)).ToImmutableArray();
         var grants=output.Select(product=>
         {
+            if(request.Operation==LocalExpertJobOperation.Disassemble&&request.TargetList==LocalWeiyangAssetRules.OddInventory)
+                return LocalWeiyangDisassembly.Grant(templates,product.ItemId,product.Count);
             var template=templates.Get(product.ItemId) ?? growth110?.PrepareStackableTemplate(product.ItemId)
                 ?? throw new InvalidDataException("Expert shop output template is unavailable");
             if(template.TemplateId!=product.ItemId||template.AccountCommonInventory||LocalItemRules.BagLocation(template)!=0)
@@ -141,7 +133,7 @@ public static class LocalExpertJobShopRules
             LocalItemRules.All(customerNext).Select(item=>item.InstanceId==changed.InstanceId?changed:item));
         LocalRewardReceipt? teaching=result.Tutorial is null?null:new(teachingKey,JsonSerializer.Serialize(input),JsonSerializer.Serialize(result));
         var keeperNextAssets=LocalAssetMutations.PlanChange(keeper.Account,keeperAssets,[],[],new(Gold:fee),teaching,keeperNext);
-        var proof=new LocalExpertJobShopProof(shop,request,nativeRequestPosition,catalog,templates,equipment,commerce,seed,now,sourceRows,teaching?.Key,growth110);
+        var proof=new LocalExpertJobShopProof(shop,request,nativeRequestPosition,catalog,templates,equipment,commerce,seed,now,sourceRows,teaching?.Key,growth110,weiyang);
         return new(new(customer,keeper,new(buyerNext,customerNext),new(keeperNext,keeperNextAssets),proof),result,state,fee);
     }
 

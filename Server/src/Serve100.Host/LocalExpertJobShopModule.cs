@@ -14,6 +14,7 @@ public sealed partial class LocalExpertJobShopModule(ILocalSocialTransferStore s
     public ILocalQuestCatalog? Quests {get;init;}
     public Action<IEnumerable<uint>>? PrepareDisassembly {get;init;}
     public ILocalClient110GrowthCatalog? Growth110 {get;init;}
+    public LocalWeiyangDisassembly? Weiyang {get;init;}
     private long Now=>_clock.GetUtcNow().ToUnixTimeSeconds();
     private sealed class Rejected(string reason):Exception(reason);
     public IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner)

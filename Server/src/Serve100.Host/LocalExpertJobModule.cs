@@ -96,9 +96,9 @@ public static class LocalExpertJobModule
                 else if(opcode==235)
                 {
                     var dto=LocalExpertJobPackets.ReadDisassembly(packet.Body);
-                    if(dto.List!=0||dto.Owner!=context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected?.Id)throw new ProtocolException("Personal disassembly requires this character and inventory");
-                    request=new(packet.Sequence,LocalExpertJobOperation.Disassemble,Owner:dto.Owner){SourceSlots=dto.Slots.ToImmutableArray()};
-                    if(context.Session.Snapshot.Get<LocalAssetsSnapshot>() is {} assets)prepareDisassembly?.Invoke(LocalItemRules.All(assets).Where(row=>row.Location==0&&dto.Slots.Contains(row.Slot)).Select(row=>row.Template.TemplateId));
+                    if(dto.Owner!=context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected?.Id)
+                        throw new ProtocolException("Personal disassembly requires this character");
+                    request=DisassemblyRequest(context,packet.Sequence,dto,prepareDisassembly);
                 }
                 else if(opcode==238)
                 {
@@ -197,7 +197,7 @@ public static class LocalExpertJobModule
             }
             if(opcode==235)
             {
-                await Send(outcome.Replayed?LocalExpertJobPackets.Rejected():LocalExpertJobPackets.Disassembled(0,request.Owner,request.SourceSlots,
+                await Send(outcome.Replayed?LocalExpertJobPackets.Rejected():LocalExpertJobPackets.Disassembled(request.TargetList,request.Owner,request.SourceSlots,
                     outcome.Grants.Select(row=>(row.Slot,row.TemplateId,row.Granted)).ToArray(),checked((uint)next.Gold),outcome.Account.Selected!.Gameplay.ExpertJob!.Durability));
                 await Publish(context,packet.Sequence,outcome,token,catalog,original);
                 if(context.Client110Bridge&&!outcome.Replayed
@@ -270,11 +270,28 @@ public static class LocalExpertJobModule
             yield return (2,LocalActorProjection.Mode1(context,LocalEntryModule.View(account.Selected!),true));
     }
 
+    internal static LocalExpertJobCommand DisassemblyRequest(RouteContext context,ushort sequence,LocalExpertDisassemblyRequest dto,
+        Action<IEnumerable<uint>>? prepare)
+    {
+        if(dto.List==0)
+        {
+            if(context.Session.Snapshot.Get<LocalAssetsSnapshot>() is {} assets)
+                prepare?.Invoke(LocalItemRules.All(assets).Where(row=>row.Location==0&&dto.Slots.Contains(row.Slot)).Select(row=>row.Template.TemplateId));
+        }
+        else if(!context.Client110Bridge||dto.List!=LocalWeiyangAssetRules.OddInventory)
+            throw new ProtocolException("Unsupported profession disassembly inventory");
+        return new(sequence,LocalExpertJobOperation.Disassemble,TargetList:dto.List,Owner:dto.Owner){SourceSlots=dto.Slots.ToImmutableArray()};
+    }
+
     internal static async ValueTask Publish(RouteContext context,ushort sequence,LocalExpertJobOutcome outcome,CancellationToken token,ILocalExpertJobCatalog catalog,LocalAssetsSnapshot? before=null)
     {
         var character=outcome.Account.Selected!;var assets=outcome.Assets!;
         if(context.Client110Bridge)
+        {
             await Client110AssetsSkillsModule.ProjectOrdinaryBagChange110Async(context,sequence,before,assets,token);
+            if(before is not null)
+                await Client110AssetsSkillsModule.ProjectWeiyangInventoryChanges110Async(context,sequence,before,assets,token);
+        }
         else
             await LocalAssetsModule.ProjectGameplayAsync(context,sequence,outcome.Account,assets,token);
         if(context.Session.Snapshot.Get<LocalDungeonState>()?.Current(outcome.Account)!=true)

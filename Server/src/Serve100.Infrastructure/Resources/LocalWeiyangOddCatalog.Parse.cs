@@ -130,21 +130,13 @@ public sealed partial class LocalWeiyangOddCatalog
             if(hasTradeAxis)
             {
                 var tradeKeys=new HashSet<(string,string)>();
-                var byRarity=new Dictionary<string,LocalWeiyangOddDisjointReward>(StringComparer.Ordinal);
                 for(int n=0;n<values.Length;n+=4)
                 {
                     string rarity=String(values[n]);uint template=UInt(values[n+1]),count=UInt(values[n+2]);string tradeFlag=String(values[n+3]);
                     if(!Rarity(rarity)||template is 0 or uint.MaxValue||count==0
                         ||tradeFlag is not ("sealing" or "trade")||!tradeKeys.Add((rarity,tradeFlag)))
                         throw new InvalidDataException("Weiyang disjoint result is invalid");
-                    // Keep one canonical reward per (oddType, rarity) so LocalWeiyangOddPlanner.Disjoint's SingleOrDefault remains unique.
-                    if(!byRarity.ContainsKey(rarity)||tradeFlag=="trade")
-                        byRarity[rarity]=new(type,rarity,new(template,count));
-                }
-                foreach(var entry in byRarity.Values)
-                {
-                    if(!keys.Add((type,entry.Rarity)))throw new InvalidDataException("Weiyang disjoint result is invalid");
-                    rows.Add(entry);
+                    rows.Add(new(type,rarity,new(template,count),$"[{tradeFlag}]"));
                 }
                 continue;
             }

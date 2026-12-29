@@ -16,6 +16,7 @@ internal static partial class ExpertJobHostTests
         yield return("Expert Host shop income follows an earlier weapon-rental charge in the seller wallet projection",ShopProjectionOrder);
         yield return("Expert Host native44 learn and238 craft order committed MySQL state before callbacks and restore205 after reconnect",Flow);
         yield return("Expert Host235 batch disassembly atomically preserves capacity souls durability experience scene and replay",Disassembly);
+        yield return("110CN Expert Host235 jade personal and shop preserve list47 identities fees rollback and replay",()=>RunShopFlow(false,jade:true));
         yield return("Expert Host239 writes the native ACK and authoritative no-profession and quest projections",GiveUpProjection);
         yield return("Expert Host34 enrollment sends both independently saved skill pages in native page order",EnrollmentPages);
         yield return("Expert Host408 extracts for all three eligible jobs preserves tool and commits products experience once",Extraction);

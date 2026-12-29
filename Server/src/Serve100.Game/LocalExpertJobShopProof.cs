@@ -6,11 +6,11 @@ public sealed record LocalExpertJobShopProof : LocalSocialTransferProof
 {
     internal LocalExpertJobShopProof(LocalExpertJobShopState shop,LocalExpertJobCommand request,long? nativeRequestPosition,
         ILocalExpertJobCatalog catalog,ILocalItemTemplates templates,ILocalEquipmentCraftCatalog equipment,ILocalCommerceCatalog commerce,
-        int seed,long at,ImmutableArray<LocalItemAsset> inputs,string? keeperTutorialReceipt=null,ILocalClient110GrowthCatalog? growth110=null)
+        int seed,long at,ImmutableArray<LocalItemAsset> inputs,string? keeperTutorialReceipt=null,ILocalClient110GrowthCatalog? growth110=null,LocalWeiyangDisassembly? weiyang=null)
     {
         Shop=shop;Request=request;NativeRequestPosition=nativeRequestPosition;
         Catalog=catalog;Templates=templates;Equipment=equipment;Commerce=commerce;
-        Seed=seed;At=at;Inputs=inputs;KeeperTutorialReceipt=keeperTutorialReceipt;Growth110=growth110;
+        Seed=seed;At=at;Inputs=inputs;KeeperTutorialReceipt=keeperTutorialReceipt;Growth110=growth110;Weiyang=weiyang;
     }
 
     public LocalExpertJobShopState Shop {get;}
@@ -22,6 +22,7 @@ public sealed record LocalExpertJobShopProof : LocalSocialTransferProof
     private ILocalEquipmentCraftCatalog Equipment {get;}
     private ILocalCommerceCatalog Commerce {get;}
     private ILocalClient110GrowthCatalog? Growth110 {get;}
+    private LocalWeiyangDisassembly? Weiyang {get;}
     private int Seed {get;}
     private long At {get;}
     private ImmutableArray<LocalItemAsset> Inputs {get;}
@@ -34,7 +35,7 @@ public sealed record LocalExpertJobShopProof : LocalSocialTransferProof
 
     public override void Validate(LocalSocialTransferPlan plan,ILocalPlayerMailPolicy policy)
     {
-        var replayed=LocalExpertJobShopRules.Plan(plan.Sender,plan.Recipient,Request,Shop,Catalog,Templates,Equipment,Commerce,Seed,At,NativeRequestPosition,Growth110).Transfer;
+        var replayed=LocalExpertJobShopRules.Plan(plan.Sender,plan.Recipient,Request,Shop,Catalog,Templates,Equipment,Commerce,Seed,At,NativeRequestPosition,Growth110,Weiyang).Transfer;
         var other=(LocalExpertJobShopProof)replayed.Proof;
         if(!ReferenceEquals(plan.Proof,this)||KeeperTutorialReceipt!=other.KeeperTutorialReceipt||!SameChange(replayed.SenderNext,plan.SenderNext)
             ||!SameChange(replayed.RecipientNext,plan.RecipientNext)
