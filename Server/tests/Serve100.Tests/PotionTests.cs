@@ -50,6 +50,7 @@ internal static class PotionTests
         yield return("Potion and teleport notices distinguish resources eligibility storage and unknown reasons",Feedback);
         yield return("Potion PVF flat percent mixed duration group0 and unsupported effect grammar",Resources);
         yield return("Potion family acquisition lifetimes and transfer metadata preserve expiry and reject hidden use restrictions",Metadata);
+        yield return("110CN consumable clock keeps potion recovery and debit at the last valid millisecond",PotionDeadline);
         yield return("Potion independent command44 success and failure vectors and malformed inputs",Protocol);
         yield return("Potion SQLite recovery debit shared cooldown exact deadline replay reconnect and restart",Lifecycle);
         yield return("Potion committed revival resets ordinary cooldown preserves maintained groups and fences duplicate revival",RevivalCooldown);
@@ -229,6 +230,39 @@ internal static class PotionTests
             Check.True(character.Stats.Values.OrderBy(p=>p.Key).SequenceEqual(persisted.Stats.Values.OrderBy(p=>p.Key)));
             Check.Equal(character.Gameplay.Progression,persisted.Gameplay.Progression);
         }
+    }
+    internal static (LocalAccountSnapshot Account,LocalAssetsSnapshot Assets,long Expiry) TimedConsumable(LocalItemTemplate template)
+    {
+        // A fixed historical service clock exposes an accidental second read of wall time.
+        var grant=LocalGiftBoxRules.Grant(template,2,DateTimeOffset.FromUnixTimeSeconds(1_700_000_000));
+        var source=new LocalItemAsset(Guid.NewGuid(),template,2,0,65,grant.Attributes,grant.Raw119,[]);
+        var stats=new LocalCharacterStats(ImmutableDictionary<string,long>.Empty.Add("hp_max",3000).Add("mp_max",2000));
+        var buyer=new LocalCharacter(1,0,"Timed",0,47,0,1,stats,38,1,0,0,0,0,Hash)
+        {
+            Gameplay=LocalGameplayProfile.Empty with
+            {
+                Initialized=true,
+                Progression=LocalProgressionState.Empty with {Experience=4_699_999_999UL,Hp=1000,Mp=500}
+            }
+        };
+        var account=new LocalAccountSnapshot("local",Guid.NewGuid(),1,LocalEntryPhase.TownReady,[buyer],buyer);
+        var assets=new LocalAssetsSnapshot(account.OwnerGuid,account.Epoch,buyer.Id,buyer.Revision,[]){Items=[source]};
+        return (account,assets,checked(grant.Attributes.ExpiresAt!.Value*1000));
+    }
+    private static Task PotionDeadline()
+    {
+        var template=Template(10) with {PvfGiftItem=true,RelativeLifetimeSeconds=60};
+        var definition=new Catalog().GetPotion(10)! with {AcquisitionTemplate=template};
+        var (account,assets,expiry)=TimedConsumable(template);
+        var use=new LocalPotionUseCommand(1,65,0,1,10);
+        Check.Throws<InvalidDataException>(()=>LocalPotionRules.Plan(account,assets,use,definition,expiry));
+        var plan=LocalPotionRules.Plan(account,assets,use,definition,expiry-1);
+        Check.Equal(2800u,plan.Character.Gameplay.Progression.Hp);
+        Check.Equal(expiry-1+10000,plan.Character.Gameplay.PotionCooldowns["group:0"]);
+        Check.Equal(1u,plan.Assets.Items.Single().Count);
+        Check.Equal(assets.Items.Single().InstanceId,plan.Assets.Items.Single().InstanceId);
+        Check.Equal(2u,assets.Items.Single().Count);
+        return Task.CompletedTask;
     }
     private static Task Metadata()
     {

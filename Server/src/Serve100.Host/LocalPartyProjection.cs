@@ -137,6 +137,12 @@ public sealed partial class LocalPartyModule
         return Client110PartyPackets.MembersUpdate110(detail,members,leader.Slot,LegionRows110(roster,channel),MemberFatigues110(roster));
     }
 
+    internal static Client110PartyFatigueRow FatigueRow110(byte slot,LocalCharacter character,DateTimeOffset now)
+    {
+        var refreshed=LocalProgressionRules.RefreshFatigue(character.Gameplay.Progression,now);
+        return new(slot,checked((ushort)(refreshed.FatigueLimit-refreshed.Fatigue)),refreshed.FatigueLimit);
+    }
+
     private static Client110PartyFatigueRow[]? MemberFatigues110(LocalPartyRoster roster)
     {
         var rows=new Client110PartyFatigueRow[roster.Members.Length];
@@ -147,11 +153,7 @@ public sealed partial class LocalPartyModule
             var character=member.Identity.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected;
             if(character is null||character.Id!=member.Identity.Character)
                 return null;
-            var refreshed=LocalProgressionRules.RefreshFatigue(character.Gameplay.Progression,now);
-            ushort limit=refreshed.FatigueLimit;
-            ushort remaining=Math.Min(refreshed.Fatigue,limit);
-            ushort used=(ushort)(limit-remaining);
-            rows[index++]=new(member.Slot,used,limit);
+            rows[index++]=FatigueRow110(member.Slot,character,now);
         }
         return rows;
     }

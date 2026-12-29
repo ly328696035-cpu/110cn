@@ -1434,6 +1434,20 @@ public static class Client110AllQuestsAndMazesGateTests
         Check.Equal(0u, LocalQuestsRules.Remaining(synced, wornWithFusion, q22484, catalog));
         Check.Equal(1u, LocalQuestsRules.Remaining(synced, emptyAssets, q22484, catalog));
 
+        // Every full refresh must retain the entry groups, even with all 20 ordinary slots occupied.
+        foreach (var assets in new[] { emptyAssets, wornWithFusion })
+        {
+            var rows = withOrd.Gameplay.Quests.Active.Keys.Select(id =>
+                (QuestId: id, Remaining: LocalQuestsRules.Remaining(withOrd, assets, catalog.Get(id)!, catalog))).ToArray();
+            byte[] expected = Client110QuestPackets.ActiveQuests(
+                rows.Where(row => row.QuestId < 2000).ToArray(), [], rows.Where(row => row.QuestId >= 2000).ToArray());
+            Check.Bytes(expected, Client110DungeonModule.BuildActiveQuestsN561(withOrd, assets, catalog, inDungeon: true));
+            Check.Bytes(expected, Client110DungeonModule.BuildActiveQuestsN561(withOrd, assets, catalog, inDungeon: false));
+            var bodies = new List<(byte Class, ushort Opcode, byte[] Body)>();
+            Client110QuestsCommerceModule.AddQuests110(bodies, withOrd, assets, catalog);
+            Check.Bytes(expected, bodies.Last(p => p.Opcode == Client110QuestPackets.ActiveQuestsOpcode).Body);
+        }
+
         // 7. 完整 Host 闭环：老角色进城自动补齐 -> N561 Group3 + N2437 -> C33(仅ACK33) -> C34领奖入包
         await using var fixture = await QuestCinematicTests.Fixture.Create("110cn-growth-guide-claim");
         var baseChar = fixture.Account.Selected! with

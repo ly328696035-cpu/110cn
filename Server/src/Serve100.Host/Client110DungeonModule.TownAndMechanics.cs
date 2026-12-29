@@ -63,10 +63,10 @@ public static partial class Client110DungeonModule
             if(Client110WorldMapProjection.ResetRequired(context, character)
                 || !LocalQuestNpcProjection.SuppressedQuests(character).IsEmpty)
                 notices.Add((Client110QuestPackets.ActiveQuestsOpcode,Client110QuestPackets.ActiveQuests([])));
-            notices.Add((Client110QuestPackets.ActiveQuestsOpcode, BuildActiveQuestsN561(character, assets, quests, inDungeon: false)));
+            notices.Add((Client110QuestPackets.ActiveQuestsOpcode, BuildActiveQuestsN561(character, assets, quests, inDungeon: false, account: outcome.Account)));
             if (character.Level > 0 && character.Gameplay.Initialized)
             {
-                var available = Client110QuestsCommerceModule.BuildAvailableQuestIds(character, quests, assets, context.PreparedQuestTicket);
+                var available = Client110QuestsCommerceModule.BuildAvailableQuestIds(character, quests, assets, context.PreparedQuestTicket, outcome.Account);
                 notices.Add((Client110QuestPackets.AvailableQuestsOpcode, Client110QuestPackets.AvailableQuests(character.Level, available)));
             }
             notices.Add((Client110QuestPackets.ClearedQuestsOpcode, BuildClearedQuestsN342(character, unlockSpecialChannelQuests, quests, context)));

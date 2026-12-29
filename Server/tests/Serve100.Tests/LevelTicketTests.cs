@@ -25,6 +25,7 @@ internal static class LevelTicketTests
         yield return("Level ticket native410 independent3B request12B success3B failure and resource-driven identity",ResourcesAndWire);
         yield return("Level ticket SQLite Lv47 to48 source cooldown side quests replay reconnect and last unit",Lifecycle);
         yield return("110 level ticket uses the last resource threshold and rejects reuse at Lv110",Client110LastLevel);
+        yield return("110CN consumable clock keeps level ticket growth and debit at the last valid millisecond",TicketDeadline);
         yield return("Level ticket invalid source level scene expiry cancellation rollback and old owner preserve facts",Guards);
         yield return("Level ticket uncertain commit preserves exception retires owner and reconnects actual facts",UnknownCommit);
         yield return("Level ticket Host send failure cannot undo committed growth or repeat native consumption",SendFailure);
@@ -128,6 +129,33 @@ internal static class LevelTicketTests
         public long ThresholdForNext(byte level)=>level*100_000_000L;
         public ushort SkillPointsAtLevel(byte level)=>2;
         public LocalCharacterStats Growth(byte job,byte level,byte growType,LocalCharacterStats saved)=>saved;
+    }
+    private static async Task TicketDeadline()
+    {
+        var template=Template with {PvfGiftItem=true,RelativeLifetimeSeconds=60};
+        var (account,assets,expiry)=PotionTests.TimedConsumable(template);
+        var catalog=new Catalog{Definition=new(template,109,1000)};
+        var store=new Client110BakalRaidTests.InMemoryBakalMailStore();
+        store.Seed(account,assets);
+        var modules=ImmutableDictionary<Type,IModuleState>.Empty.Add(typeof(LocalAccountSnapshot),account).Add(typeof(LocalAssetsSnapshot),assets);
+        var context=new CommandContext(account.OwnerGuid,new(true,0,null,modules));
+        long now=expiry;
+        int reads=0;
+        var executor=new LocalLevelTicketExecutor(store,catalog,catalog,new Client110Progression(),
+            new ExperienceItemProtocolTests.Skills(),new ExperienceItemProtocolTests.Towns(),new FoundationExecutor(),()=>{reads++;return now;});
+        var expired=await executor.ExecuteAsync(new LocalLevelTicketCommand(1,65,0),context,default);
+        Check.True(expired.Prepared is null&&expired.Outcome is LocalLevelTicketOutcome {Result:LocalExperienceItemStatus.Rejected});
+        Check.Equal(2u,store.CurrentAssets.Items.Single().Count);
+        Check.Equal((byte)47,store.Account.Selected!.Level);
+        now=expiry-1;
+        var effect=await executor.ExecuteAsync(new LocalLevelTicketCommand(2,65,0),context,default);
+        using var write=effect.Prepared;
+        Check.True(write is not null,(effect.Outcome as LocalLevelTicketOutcome)?.Reason??"Expected a prepared level ticket");
+        Check.True(write!.Commit() is null);
+        Check.Equal(2,reads);
+        Check.Equal((byte)48,store.Account.Selected!.Level);
+        Check.Equal(4_700_000_000UL,store.Account.Selected!.Gameplay.Progression.Experience);
+        Check.Equal(1u,store.CurrentAssets.Items.Single().Count);
     }
     private static async Task Client110LastLevel()
     {

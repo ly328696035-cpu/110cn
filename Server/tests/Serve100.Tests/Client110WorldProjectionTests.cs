@@ -72,7 +72,7 @@ internal static class Client110WorldProjectionTests
             Check.Bytes(Client110QuestPackets.ClearedQuests(ids), sent[^1].Body);
             Check.Bytes(sent[^1].Body, Client110DungeonModule.BuildClearedQuestsN342(actor, true, quests, context));
             var frames = new List<(byte Class, ushort Opcode, byte[] Body)>();
-            Client110FestivalItemsModule.AddQuests110(frames, actor, assets, quests, true, context: context);
+            Client110QuestsCommerceModule.AddQuests110(frames, actor, assets, quests, true, context: context);
             Check.Bytes(sent[^1].Body, frames.Single(f => f.Opcode == 342).Body);
             await Client110WorldMapProjection.RefreshChangeAsync(session.Snapshot, context, 2, quests, true, default);
             Check.Equal(4, sent.Count);

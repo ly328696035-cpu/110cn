@@ -312,7 +312,9 @@ public static class Client110QuestsCommerceModule
         LocalAssetsSnapshot? assets,
         CancellationToken token)
     {
-        var (primaryRows, growthGuideRows) = BuildActiveQuestGroups(context, character, quests, assets);
+        var snapshot = context.Session.Snapshot;
+        var (primaryRows, growthGuideRows) = BuildActiveQuestGroups(character, quests,
+            assets ?? snapshot.Get<LocalAssetsSnapshot>(), snapshot.Get<LocalAccountSnapshot>(), InDungeon(snapshot));
         byte[] body = Client110QuestPackets.ActiveQuests(primaryRows, [], growthGuideRows);
         await SendNoticeAsync(context, Client110QuestPackets.ActiveQuestsOpcode, sequence, body, token);
         return growthGuideRows;
@@ -332,37 +334,67 @@ public static class Client110QuestsCommerceModule
         return SendNoticeAsync(context, Client110QuestPackets.ClearedQuestsOpcode, sequence, body, token);
     }
 
-    private static ((ushort QuestId, uint Remaining)[] Primary, (ushort QuestId, uint Remaining)[] GrowthGuide) BuildActiveQuestGroups(
-        RouteContext context,
+    internal static void AddQuests110(
+        List<(byte Class, ushort Opcode, byte[] Body)> bodies,
+        LocalCharacter character,
+        LocalAssetsSnapshot? assets = null,
+        ILocalQuestCatalog? quests = null,
+        bool unlockSpecialChannelQuests = false,
+        Func<uint,LocalQuestTicketDefinition?>? findPreparedTicket = null,
+        RouteContext? context = null,
+        LocalAccountSnapshot? account = null)
+    {
+        var snapshot = context?.Session.Snapshot;
+        account ??= snapshot?.Get<LocalAccountSnapshot>();
+        assets ??= snapshot?.Get<LocalAssetsSnapshot>();
+        var (primary, guides) = BuildActiveQuestGroups(character, quests, assets, account, InDungeon(snapshot));
+        if (Client110WorldMapProjection.ResetRequired(context, character) || !LocalQuestNpcProjection.SuppressedQuests(character).IsEmpty)
+            bodies.Add((0, Client110QuestPackets.ActiveQuestsOpcode, Client110QuestPackets.ActiveQuests([])));
+        bodies.Add((0, Client110QuestPackets.ActiveQuestsOpcode, Client110QuestPackets.ActiveQuests(primary, [], guides)));
+
+        if (quests is not null && character.Level > 0 && character.Gameplay.Initialized)
+        {
+            var available = BuildAvailableQuestIds(character, quests, assets, findPreparedTicket, account);
+            bodies.Add((0, Client110QuestPackets.AvailableQuestsOpcode, Client110QuestPackets.AvailableQuests(character.Level, available)));
+        }
+
+        var cleared = BuildClearedQuestIds(character, unlockSpecialChannelQuests, quests,
+            account, context);
+        bodies.Add((0, Client110QuestPackets.ClearedQuestsOpcode, Client110QuestPackets.ClearedQuests(cleared)));
+    }
+
+    private static bool InDungeon(SessionSnapshot? snapshot)
+        => snapshot?.Get<LocalDungeonState>() is { Phase: LocalDungeonPhase.Loading or LocalDungeonPhase.Ready };
+
+    internal static ((ushort QuestId, uint Remaining)[] Primary, (ushort QuestId, uint Remaining)[] GrowthGuide) BuildActiveQuestGroups(
         LocalCharacter character,
         ILocalQuestCatalog? quests,
-        LocalAssetsSnapshot? assets)
+        LocalAssetsSnapshot? assets,
+        LocalAccountSnapshot? account,
+        bool inDungeon,
+        bool knownOnly = false)
     {
         var active = character.Gameplay.Quests.Active;
         if (active.IsEmpty)
             return ([], []);
 
-        assets ??= context.Session.Snapshot.Get<LocalAssetsSnapshot>();
-        var account = context.Session.Snapshot.Get<LocalAccountSnapshot>();
-        var accountCleared = account is null
-            ? ImmutableSortedSet<ushort>.Empty
-            : LocalAccountQuestRules.CollectClearedIds(account, quests);
-        bool inDungeon = context.Session.Snapshot.Get<LocalDungeonState>() is
-        {
-            Phase: LocalDungeonPhase.Loading or LocalDungeonPhase.Ready
-        };
-
+        var suppressed = LocalQuestNpcProjection.SuppressedQuests(character);
         var primary = new List<(ushort QuestId, uint Remaining)>();
         var growthGuide = new List<(ushort QuestId, uint Remaining)>();
         foreach (var entry in active.OrderBy(kvp => kvp.Key))
         {
-            if(accountCleared.Contains(entry.Key))continue;
-            if(LocalQuestNpcProjection.SuppressedQuests(character).Contains(entry.Key))continue;
-            if (entry.Key == 0 || entry.Key >= Client110QuestPackets.MaxClearedQuestId)
+            if (entry.Key == 0 || entry.Key >= Client110QuestPackets.MaxClearedQuestId || suppressed.Contains(entry.Key))
                 continue;
 
             uint remaining = entry.Value.Remaining.IsDefaultOrEmpty ? 0u : entry.Value.Remaining[0];
             LocalQuestDefinition? definition = quests?.Get(entry.Key);
+            if (knownOnly && definition is null)
+                continue;
+            // Inspect only the active IDs. Dungeon updates must not scan every character's entire quest history.
+            if (account is not null && (definition?.AccountShared == true
+                ? LocalAccountQuestRules.IsClearedByAccount(account, entry.Key)
+                : account.Adventure.AccountClearedQuests.Contains(entry.Key)))
+                continue;
             if (definition is not null && assets is not null)
             {
                 try

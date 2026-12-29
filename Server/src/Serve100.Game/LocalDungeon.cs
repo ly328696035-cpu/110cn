@@ -358,8 +358,7 @@ public sealed record LocalDungeonState(Guid Owner, long Epoch, ushort CharacterI
     public bool DisableCheckpoint { get; init; }
     public byte TransitionMode { get; init; }
     public ushort? LastLayerSequence { get; init; }
-    // One native layer request deferred until its Wisdom or Storm Lane base
-    // battle has committed all blocking deaths.
+    // Keep the first layer request until the current base battle commits its blocking deaths.
     public LocalDungeonMoveCommand? PendingWisdomLayer { get; init; }
     public ImmutableHashSet<(byte X,byte Y)> InitializedLayers { get; init; }=ImmutableHashSet<(byte,byte)>.Empty;
     public LocalDungeonRoom? Scene
@@ -681,6 +680,19 @@ public static class LocalGaeBolgFloorTransition
 }
 public static class LocalDungeonNavigation
 {
+    // Q7904's NPC scene shares the cleared boss cell. It has no independent combat actors.
+    public static bool PromisedLandRoom(LocalDungeonState run)
+        =>run is {Gate:39,Death:null,
+            Definition:{Id:9611,MazeIndex:1,Client110RelaxedStory:true,BossX:2,BossY:0} definition,
+            Room:{X:2,Y:0,MapId:655571,Monsters:[{Code:107012136,Type:3,Dummy:true,BlocksRoom:true}],
+                CinematicInterlude:null,ExtraCinematicLayers.IsDefaultOrEmpty:true,
+                CinematicLayer:{X:2,Y:0,MapId:655572,Monsters.IsEmpty:true} layer}}
+            &&definition.QuestConnections.SetEquals([7904])&&layer.NpcTemplates.Contains(441)
+            &&run.InitializedRooms.Contains((2,0));
+
+    public static bool PromisedLandEnding(LocalDungeonState run)
+        =>run.DungeonCleared&&run.ClearedRooms.Contains((2,0))&&PromisedLandRoom(run);
+
     internal sealed record RoomLayout(ImmutableArray<LocalDungeonRoom> Rooms, int ActorCount);
     // A new instance (including a prepared variant with the same dungeon ID) must validate its own rooms.
     private static readonly ConditionalWeakTable<LocalDungeonDefinition, RoomLayout> Layouts = new();
@@ -1168,7 +1180,8 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 ||run.Phase!=LocalDungeonPhase.Ready||run.Room is not {} source
                 ||(Client110AccelerationAwakening.MemoryLayer(run.Definition,source)?run.InCinematicLayer
                     :LocalAventusStory.Layer(run.Definition,source)?!LocalAventusStory.BattleEnded(run)
-                    :run.InCinematicLayer||!(LocalWisdomStory.Layer(run.Definition,source)||LocalStormLaneStory.Layer(run.Definition,source)||LocalSkyTowerOpeningStory.Layer(run.Definition,source))
+                    :run.InCinematicLayer||!(LocalWisdomStory.Layer(run.Definition,source)||LocalStormLaneStory.Layer(run.Definition,source)
+                        ||LocalSkyTowerOpeningStory.Layer(run.Definition,source)||LocalDungeonNavigation.PromisedLandEnding(run))
                         ||!run.ClearedRooms.Contains((source.X,source.Y))))
                 return Result(LocalDungeonStatus.LayerSkipped,run);
             command=pending;
@@ -1191,7 +1204,27 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 &&(control.Kind is 0 or 1 or 3||control.Kind==2&&run.Definition is {Client110RelaxedStory:true}))
                 return new("LocalDungeon",new LocalDungeonOutcome(LocalDungeonStatus.SceneControl,account,run,false,
                     "Scene control after settlement"){SceneControlState=control.State,SceneControlKind=control.Kind});
-            return Result(LocalDungeonStatus.Rejected,run,reason:"The run is already in settlement");
+            // The scripted boss confirmation may already be committed when the client requests Ian's
+            // ending layer. Keep the frozen settlement and use the normal same-cell move/load checks.
+            bool ending=!settlement.ResultSent&&settlement.ExitOption is null&&LocalDungeonNavigation.PromisedLandEnding(run)
+                &&(!run.InCinematicLayer&&run.Phase==LocalDungeonPhase.Ready&&!run.InitializedLayers.Contains((2,0))
+                    &&command is LocalDungeonMoveCommand {Layer:true,X:2,Y:0}
+                    ||run.InCinematicLayer&&run.TransitionMode==1&&command is LocalDungeonLoadedCommand);
+            if(!ending)return Result(LocalDungeonStatus.Rejected,run,reason:"The run is already in settlement");
+            if(!run.InCinematicLayer)
+            {
+                if(assetsStore is null||quests?.Get(7904) is not {Kind:LocalQuestKind.ClearMap,Data:[655572]} quest
+                    ||!character.Gameplay.Quests.Active.ContainsKey(7904))
+                    return Result(LocalDungeonStatus.Rejected,run,reason:"The ending requires the active Promised Land objective");
+                try
+                {
+                    var stock=await ReadAssets();
+                    if(LocalDungeonSettlementRules.ReadEntry(account,stock,run).BossActor!=settlement.BossActor)
+                        return Result(LocalDungeonStatus.Rejected,run,reason:"The ending belongs to a different settlement");
+                    LocalQuestsRules.RequireCompletedDungeonObjective(character,stock,quest,quests,run,account);
+                }
+                catch(InvalidDataException error){return Result(LocalDungeonStatus.Rejected,run,reason:error.Message);}
+            }
         }
         if(loading && command is LocalTownSyncCommand)return Result(LocalDungeonStatus.Sync,run);
         if(loading && command is LocalPositionCommand or LocalMotionCommand)
@@ -1753,6 +1786,13 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                         ||!run.InCinematicLayer&&run.InitializedLayers.Contains((room.X,room.Y))
                             &&(run.Definition is {Id:100000197}||run.Definition is not {Client110RelaxedStory:true}&&run.Definition is not {Id:100000006 or >=100000326 or >=291100428 and <=291100460}))
                         return Result(LocalDungeonStatus.Rejected,run,reason:"No new qualified cinematic layer transition");
+                    // C117 names the live boss but cannot establish death. Entering the non-combat
+                    // layer now would discard the matching C39 as a cinematic cleanup packet.
+                    if(!run.InCinematicLayer&&!run.DungeonCleared&&LocalDungeonNavigation.PromisedLandRoom(run)
+                        &&character.Gameplay.Quests.Active.ContainsKey(7904)
+                        &&context.Snapshot.Get<LocalDungeonPendingConfirmationState>()?.Current(account,run)==true)
+                        return Result(LocalDungeonStatus.LayerDeferred,run with {PendingWisdomLayer=run.PendingWisdomLayer??move},
+                            run.PendingWisdomLayer is null,reason:"Waiting for the confirmed Promised Land boss death");
                     if(LocalWisdomStory.LotusMirrorSequence(run.Definition,room)||LocalWisdomStory.SolidarisBirdieSequence(run.Definition,room))
                     {
                         // 消灭长脚罗特斯 (Quest 3215, 53543) 与神界蓝调 (Quest 21234, 100009837) 三段式双层切换：

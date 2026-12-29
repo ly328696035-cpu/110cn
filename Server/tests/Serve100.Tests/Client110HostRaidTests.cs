@@ -21,7 +21,7 @@ namespace Serve100.Tests;
 ///    -> 70B C39(9B N38) -> 39B C117(N115 + 0B N31) -> C72(16B N23 + 19B N24) -> N587(+21B/card) -> 188B reward claim;
 /// 4) Multiplayer recruiting lobbies (Siroco 67 &amp; Ozma 76) under Client110Bridge=true and false:
 ///    C656(+1B) -> N577(+1B) &amp; 110CN N2 -> C825 -> N743(+1B) -> C10(kind=10) -> 19B/22B N7(kind=10)
-///    -> C11(kind=10) -> N578(+2B) -> C661 + C12(110CN sentinel) + C658 -> 110CN N9 (+13+2B, group=1)
+///    -> C11(kind=10) -> N578(+2B) -> C661 + C12(110CN sentinel) + C658 -> 110CN N9 (+13+2B + 8B fatigue, group=1)
 ///    -> waiting-area kick/leave -> 16B N23 + 19B N24 + 8B N578 Removed + 12B N9 Remove (group=1);
 /// 5) Offline guide settlement replay isolation on Client110Bridge flag.
 /// </summary>
@@ -49,6 +49,8 @@ public static class Client110HostRaidTests
             SoloGuideRaidSiroco68AndOzma78UnderClient110Bridge);
         yield return ("110CN Multiplayer recruit lobby Siroco(67) and Ozma(76) search/apply/approve/subparty/kick and 100-cap guard",
             MultiplayerRecruitLobbySiroco67AndOzma76Client110AndLegacy100);
+        yield return ("110CN raid N9 fatigue follows the bound selection across retirement and reconnect",
+            RaidPartyFatigueFollowsSelection);
         yield return ("110CN B05 raid rejoin Siroco uses the exact N823 identifier after team recruitment",
             () => RunMultiplayerRecruitCaseAsync(LocalChannelKind.Siroco, 6, true, RejoinFromNotice));
         yield return ("110CN B05 raid rejoin Ozma uses the exact N823 identifier after team recruitment",
@@ -643,6 +645,39 @@ public static class Client110HostRaidTests
         await RunMultiplayerRecruitCaseAsync(LocalChannelKind.Ozma, raidType: 7, client110Bridge: false);
     }
 
+    private static async Task RaidPartyFatigueFollowsSelection()
+    {
+        await using var f = new RaidHostFixture(LocalChannelKind.Siroco, 6, true);
+        var leader = await f.AddPlayerAsync(1, false, 1, 1);
+        var member = await f.AddPlayerAsync(2, false, 1, 1);
+        var party = new LocalSharedRaidParty(Guid.NewGuid(), 2, Guid.NewGuid(), f.ChannelId, 1,
+            leader.Identity, [new(member.Identity, 3), new(leader.Identity, 0)], [65], 1, 0, HashA, 1);
+        var context = leader.Context with { OnlinePeers = () => [member.Context, leader.Context] };
+        byte[] Rows(LocalSharedRaidParty roster) => LocalRaidSharedProjection.Party(roster, context);
+        void Empty(LocalSharedRaidParty roster) =>
+            Check.Equal(0u, BinaryPrimitives.ReadUInt32LittleEndian(Rows(roster).AsSpan(^5)));
+        LocalSharedRaidParty WithMember(LocalPlayerIdentity id) =>
+            party with { Members = [new(id, 3), new(leader.Identity, 0)] };
+        var full = Rows(party);
+        Check.Equal(2u, BinaryPrimitives.ReadUInt32LittleEndian(full.AsSpan(^13)));
+        await f.Delivery.ClosedAsync(TransportKind.Game, member.Session);
+        await f.Players.RetireAsync(member.Session);
+        Empty(party);
+        var returning = await f.ReconnectSamePlayerAsync(member, true);
+        var account = returning.Session.Snapshot.Get<LocalAccountSnapshot>()!;
+        var actor = account.Selected!;
+        var changed = actor with { Gameplay = actor.Gameplay with
+            { Progression = actor.Gameplay.Progression with { Fatigue = 110, FatigueLimit = 188, FatigueDay = 0 } } };
+        await returning.Session.SubmitAsync(new SeedCommand([account with { Selected = changed, Characters = [changed] }]));
+        context = context with { OnlinePeers = () => [member.Context, returning.Context, leader.Context] };
+        Empty(party);
+        Empty(WithMember(returning.Identity with { SelectionGeneration = returning.Identity.SelectionGeneration + 1 }));
+        Empty(WithMember(returning.Identity with { BindingGeneration = returning.Identity.BindingGeneration + 1 }));
+        byte[] recovered = Rows(WithMember(returning.Identity));
+        Check.Bytes(new PacketWriter().U32(2).U16(0).U16(156).U16(78).U16(188).Bytes(), recovered[^13..^1]);
+        Check.Equal((ushort)110, returning.Session.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay.Progression.Fatigue);
+    }
+
     private static async Task RejoinFromNotice(RaidHostFixture f, TestPlayer leader, TestPlayer member)
     {
         var active = f.Raids.Snapshot.Runtimes.Values.Single();
@@ -882,8 +917,10 @@ public static class Client110HostRaidTests
         var applicantN9 = applicant.Push.Last(9);
         if (client110Bridge)
         {
-            Check.Equal(legacyParty2.Length + 13 + 2, leaderN9.Body.Length);
-            Check.Equal(legacyParty2.Length + 13 + 2, applicantN9.Body.Length);
+            Check.Equal(legacyParty2.Length + 13 + 2 + 8, leaderN9.Body.Length);
+            Check.Equal(legacyParty2.Length + 13 + 2 + 8, applicantN9.Body.Length);
+            Check.Equal(2u, BinaryPrimitives.ReadUInt32LittleEndian(leaderN9.Body.AsSpan(^13)));
+            Check.Bytes(leaderN9.Body[^13..], applicantN9.Body[^13..]);
             Check.Equal((byte)Client110ChannelDirectoryPackets.DefaultServerGroup, leaderN9.Body[6]);
             Check.Equal((byte)Client110ChannelDirectoryPackets.DefaultServerGroup, applicantN9.Body[6]);
             foreach (byte chatKind in new byte[] { 9, 2, 3 })

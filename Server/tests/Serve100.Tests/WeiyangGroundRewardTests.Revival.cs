@@ -40,10 +40,19 @@ internal static partial class WeiyangGroundRewardTests
         Check.Equal(LocalRevivalStatus.Rejected,(await Send(new LocalCoinRevivalCommand(checked((ushort)(revive.Target+1))))).Result);
         await using(var db=await fixture.Factory.OpenAsync(default,dedicated:true))
         {using var sql=db.CreateCommand();sql.CommandText="CREATE TRIGGER reject_revive BEFORE UPDATE ON local_entry_characters FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='revive rollback'";await sql.ExecuteNonQueryAsync();}
-        await Check.ThrowsAsync<LocalEntryPersistenceException>(async()=>await Send(revive));
-        Check.Equal(8L,assets.Coin);Check.Equal(0,LocalWeiyangRevivalRules.Used(account,assets,run));
-        await using(var db=await fixture.Factory.OpenAsync(default,dedicated:true))
-        {using var sql=db.CreateCommand();sql.CommandText="DROP TRIGGER reject_revive";await sql.ExecuteNonQueryAsync();}
+        try
+        {
+            var rejected=await Send(revive);
+            Check.True(rejected is {Result:LocalRevivalStatus.Rejected,Apply:false,Reason:"Revival preparation rolled back"});
+            Check.Equal(8L,assets.Coin);Check.Equal(0,LocalWeiyangRevivalRules.Used(account,assets,run));
+            var durable=await store.ReadAssetsAsync(account,default);
+            Check.Equal(8L,durable.Coin);Check.Equal(0,LocalWeiyangRevivalRules.Used(account,durable,run));
+        }
+        finally
+        {
+            await using var db=await fixture.Factory.OpenAsync(default,dedicated:true);
+            using var sql=db.CreateCommand();sql.CommandText="DROP TRIGGER reject_revive";await sql.ExecuteNonQueryAsync();
+        }
         Check.Equal(LocalRevivalStatus.Revived,(await Send(revive)).Result);Check.Equal(7L,assets.Coin);
         Check.Equal(LocalRevivalStatus.Replay,(await Send(revive)).Result);Check.Equal(7L,assets.Coin);
         Check.Equal(LocalRevivalStatus.Dead,(await Send(death)).Result);

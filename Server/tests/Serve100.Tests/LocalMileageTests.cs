@@ -11,6 +11,7 @@ internal static partial class LocalMileageTests
     {
         yield return ("110CN mileage catalog rejects overlapping periodic keys in either declaration order",MileageOverlappingKeys);
         yield return ("110CN mileage catalog rejects invalid duplicate offers on either page",MileageInvalidDuplicates);
+        yield return ("110CN mileage malformed price cannot hide later offers or reuse an earlier quote",MileageMalformedRows);
         yield return ("110CN B439 mileage checkout refuses a lifetime counter that belongs to another offer",()=>MileageCounterBinding(true));
         yield return ("110CN B439 mileage checkout charges the original lifetime counter only",()=>MileageCounterBinding(false));
         yield return ("110CN B436 mileage item honors an explicit archer grant outside the legacy mask",()=>ArcherBox(true));
@@ -286,6 +287,29 @@ internal static partial class LocalMileageTests
                 Check.Equal(10u,shop.Offers.Single().MileagePrice);
             }
         }
+        return Task.CompletedTask;
+    }
+    private static Task MileageMalformedRows()
+    {
+        const string valid="8101 820302 1 0 80 0 `` 101 0 8102 820302 1 0 10 0 `` 0 0";
+        foreach(string invalid in new[]{
+            "8101 -1 1 0 80 0 `` 101 0",
+            "8101 820302 -1 0 80 0 `` 101 0",
+            "8101 820302 1 0 -1 0 `` 101 0",
+            "8101 820302 1 0 80 -1 `` 101 0"})
+        {
+            string other=invalid+" 8102 820302 1 0 90 0 `` 0 0 8103 820302 1 0 30 0 `single item` 0 0";
+            foreach(var (first,second) in new[]{(valid,other),(other,valid)})
+            {
+                var shop=MileageShop(first,second:second);
+                Check.Equal(1,shop.Offers.Length);
+                Check.Equal(8103u,shop.Offers.Single().Commodity);
+                Check.Equal(30u,shop.Offers.Single().MileagePrice);
+            }
+        }
+        // Missing columns have no reliable boundary in a flat block.
+        Check.Throws<InvalidDataException>(()=>MileageShop(valid+" 8101 820302 1 0 9"));
+        Check.Throws<InvalidDataException>(()=>MileageShop(valid,second:valid+"x"));
         return Task.CompletedTask;
     }
     private static Task MileagePages(bool changed)

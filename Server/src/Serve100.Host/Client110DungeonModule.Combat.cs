@@ -250,7 +250,7 @@ public static partial class Client110DungeonModule
         else if (outcome.Result == LocalDungeonCombatStatus.Replay && quests is not null && outcome.Assets is { } replayAssets)
         {
             notices.Add((Client110QuestPackets.ActiveQuestsOpcode,
-                BuildActiveQuestsN561(outcome.Account.Selected!, replayAssets, quests, inDungeon: true)));
+                BuildActiveQuestsN561(outcome.Account.Selected!, replayAssets, quests, inDungeon: true, account: outcome.Account)));
         }
 
         if (LocalOculusModule.NamedDeathRooms(outcome, context.Session.Snapshot.Get<LocalOculusState>()) is { } namedRooms)
@@ -272,7 +272,7 @@ public static partial class Client110DungeonModule
 
             if (!suppressQuestNotice && outcome.QuestChanged && quests is not null && outcome.Assets is { } questAssets)
                 notices.Add((Client110QuestPackets.ActiveQuestsOpcode,
-                    BuildActiveQuestsN561(character, questAssets, quests, inDungeon: true)));
+                    BuildActiveQuestsN561(character, questAssets, quests, inDungeon: true, account: outcome.Account)));
 
             if (outcome.Run.DungeonCleared && outcome.Run.Definition?.Tournament is { } tournament)
                 notices.Add((374, LocalTournamentPackets.ClearReward(tournament.RewardItem)));
@@ -307,7 +307,7 @@ public static partial class Client110DungeonModule
             notices.Add((13, BuildBagN13(itemAssets)));
             if (outcome.Result == LocalDungeonCombatStatus.Replay && quests is not null)
                 notices.Add((Client110QuestPackets.ActiveQuestsOpcode,
-                    BuildActiveQuestsN561(outcome.Account.Selected!, itemAssets, quests, inDungeon: true)));
+                    BuildActiveQuestsN561(outcome.Account.Selected!, itemAssets, quests, inDungeon: true, account: outcome.Account)));
         }
 
         var frames = notices
@@ -400,16 +400,25 @@ public static partial class Client110DungeonModule
             }
         }
 
-        if (drainPending && context.Session.Snapshot.Get<LocalDungeonState>() is { PendingWisdomLayer: { } pendingLayer } layerRun
-            && layerRun.RunId == outcome.Run.RunId)
+        async ValueTask DrainLayerAsync(LocalDungeonMoveCommand pendingLayer)
         {
             var drained = await context.Session.SubmitAsync(
-                new LocalDungeonDrainWisdomLayerCommand(layerRun.RunId, pendingLayer.Sequence), token);
+                new LocalDungeonDrainWisdomLayerCommand(outcome.Run.RunId, pendingLayer.Sequence), token);
             var layer = drained.Outcome as LocalDungeonOutcome
                 ?? throw new ProtocolException("Unexpected 110CN deferred layer result");
             if (layer.Result == LocalDungeonStatus.RoomStarted)
                 await SendRoomAsync(layer, context, pendingLayer.Sequence, token,
                     roomExtension: pendingLayer.MemoryRoomExtension.AsMemory());
+        }
+
+        // The Promised Land confirmation belongs to the loaded base room. Resolve it
+        // before moving to the NPC layer, otherwise the pending actor cannot be confirmed.
+        LocalDungeonMoveCommand? endingMove = null;
+        if (drainPending && context.Session.Snapshot.Get<LocalDungeonState>() is { PendingWisdomLayer: { } pendingLayer } layerRun
+            && layerRun.RunId == outcome.Run.RunId)
+        {
+            if (LocalDungeonNavigation.PromisedLandRoom(layerRun)) endingMove = pendingLayer;
+            else await DrainLayerAsync(pendingLayer);
         }
 
         if (outcome.Run.DungeonCleared && LocalDungeonSettlementRules.CinematicClearSupported(outcome.Run))
@@ -478,7 +487,13 @@ public static partial class Client110DungeonModule
                 await ProjectConfirmationAsync(settlement, context, sequence, token, emitClearNotice: !clearNoticeSent);
             }
         }
+        if (endingMove is not null && context.Session.Snapshot.Get<LocalDungeonSettlementState>()?.Current(outcome.Account, outcome.Run) == true)
+            await DrainLayerAsync(endingMove);
     }
+
+    private static bool PromisedLandAlreadyConfirmed(SessionSnapshot snapshot, LocalAccountSnapshot account, LocalDungeonState run)
+        => run.InCinematicLayer && LocalDungeonNavigation.PromisedLandEnding(run)
+            && snapshot.Get<LocalDungeonSettlementState>()?.Current(account, run) == true;
 
     private static async ValueTask TryScriptedSettlementAsync(
         RouteContext context,
@@ -493,6 +508,7 @@ public static partial class Client110DungeonModule
         var account = snapshot.Get<LocalAccountSnapshot>();
         if (run is null || room is null || account?.Selected is not { } character
             || snapshot.Get<LocalDungeonPendingConfirmationState>()?.Current(account, run) == true
+            || PromisedLandAlreadyConfirmed(snapshot, account, run)
             || quests is not null && LocalQuestsRules.HasPendingRoomObjective(character, quests, run, room)
             || LocalDungeonSettlementRules.ScriptedSettlementActor(run) is not { } target
             || LocalDungeonCombatRules.MixedStoryTerminalActor(run,room)==target
@@ -573,6 +589,7 @@ public static partial class Client110DungeonModule
             || room is null || room.CinematicLayer is null
             || room.X != definition.BossX || room.Y != definition.BossY
             || account?.Selected is not { } character
+            || PromisedLandAlreadyConfirmed(snapshot, account, run)
             || snapshot.Get<LocalAssetsSnapshot>() is null
             || snapshot.Get<LocalDungeonPendingConfirmationState>()?.Current(account, run) == true
             || LocalQuestsRules.HasPendingRoomObjective(character, quests, run, room))

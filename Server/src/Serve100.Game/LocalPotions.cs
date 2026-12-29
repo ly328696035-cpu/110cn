@@ -449,14 +449,14 @@ public static class LocalPotionRules
             throw new InvalidDataException("Prion potion source differs from its complete acquisition resource");
         if(wisdom&&!LocalItemRules.SameBoxSourceTemplate(source.Template,definition.AcquisitionTemplate!))
             throw new InvalidDataException("Wisdom buff source differs from its complete acquisition resource");
+        var debitTime=DateTimeOffset.FromUnixTimeMilliseconds(now);
         if(stormWrathReset)
         {
             var acquiredTicket=definition.AcquisitionTemplate!;
             if(!LocalItemRules.SameBoxSourceTemplate(source.Template,acquiredTicket))
                 throw new InvalidDataException("Storm's Wrath extra entry ticket differs from its frozen acquisition resource");
-            var nowOffset=DateTimeOffset.FromUnixTimeMilliseconds(now);
-            long week=LocalOculusEntryRules.Periods(nowOffset).Week;
-            var inventory=LocalConsumableUse.Plan(account,before,source,character,debitTime:nowOffset);
+            long week=LocalOculusEntryRules.Periods(debitTime).Week;
+            var inventory=LocalConsumableUse.Plan(account,before,source,character,debitTime);
             inventory=LocalStormWrathWeeklyRules.AttachReset(inventory,week,source.Template.TemplateId,source.InstanceId);
             return new(character,inventory);
         }
@@ -469,7 +469,7 @@ public static class LocalPotionRules
             int gauge=Math.Min(LocalArbitratorGaugeRules.Maximum,
                 LocalArbitratorGaugeRules.Read(character.Gameplay)+definition.ArbitratorGaugeAward);
             var charged=character with {Gameplay=character.Gameplay with {ArbitratorGauge=gauge}};
-            var inventory=LocalConsumableUse.Plan(account,before,source,charged,debitTime:DateTimeOffset.FromUnixTimeMilliseconds(now));
+            var inventory=LocalConsumableUse.Plan(account,before,source,charged,debitTime);
             return new(charged,inventory);
         }
         string key=definition.CooldownGroup is {} group?$"group:{group}":$"item:{definition.TemplateId}";
@@ -496,7 +496,7 @@ public static class LocalPotionRules
         // This is an inventory decrement, not a one-time reward. Quantity and
         // cooldown are the durable facts; do not grow a permanent reward ledger
         // on every potion use or pretend the native reference is a business ID.
-        var assets=LocalConsumableUse.Plan(account,before,source,next,preserveStack:definition.PreserveStack);
+        var assets=LocalConsumableUse.Plan(account,before,source,next,debitTime,preserveStack:definition.PreserveStack);
         return new(next,assets);
     }
     private static bool ValidNativeSelfStats(LocalPotionNativeSelfStatChanges effect)=>effect.DurationMilliseconds is >0 and <=int.MaxValue

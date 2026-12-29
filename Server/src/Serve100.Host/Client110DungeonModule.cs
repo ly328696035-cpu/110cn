@@ -311,29 +311,12 @@ public static partial class Client110DungeonModule
         LocalCharacter character,
         LocalAssetsSnapshot assets,
         ILocalQuestCatalog quests,
-        bool inDungeon)
+        bool inDungeon,
+        LocalAccountSnapshot? account = null)
     {
-        var active = character.Gameplay.Quests.Active.OrderBy(row => row.Key).ToArray();
-        var entries = new List<(ushort QuestId, uint Remaining)>(active.Length);
-        foreach (var row in active)
-        {
-            if(LocalQuestNpcProjection.SuppressedQuests(character).Contains(row.Key))continue;
-            if (row.Key == 0 || row.Key >= Client110QuestPackets.MaxClearedQuestId)
-                continue;
-            if (quests.Get(row.Key) is not { } definition)
-                continue;
-            uint remaining = row.Value.Remaining.IsDefaultOrEmpty ? 0u : row.Value.Remaining[0];
-            try
-            {
-                remaining = LocalQuestsRules.Remaining(character, assets, definition, quests, inDungeon);
-            }
-            catch (InvalidDataException)
-            {
-                // Cross-version PVF upgrade tolerance: fall back to persisted remaining counter.
-            }
-            entries.Add((row.Key, remaining));
-        }
-        return Client110QuestPackets.ActiveQuests(entries);
+        var (primary, guides) = Client110QuestsCommerceModule.BuildActiveQuestGroups(
+            character, quests, assets, account, inDungeon, knownOnly: true);
+        return Client110QuestPackets.ActiveQuests(primary, [], guides);
     }
 
     internal static byte[] BuildClearedQuestsN342(LocalCharacter character, bool unlockSpecialChannelQuests = false,

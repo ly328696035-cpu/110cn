@@ -135,7 +135,12 @@ public static class LocalMileageShopCatalog
         {
             string block=Block(name);
             if(string.IsNullOrWhiteSpace(block))continue;
-            var rows=Regex.Matches(block,@"\G\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+`[^`]*`\s+(\d+)\s+(\d+)",RegexOptions.CultureInvariant);
+            // PVF rows share one flat stream. Consume signed fields before unsigned
+            // validation so one negative amount cannot mask the following offers.
+            var rows=Regex.Matches(block,@"\G\s*(-?\d+)\s+(-?\d+)\s+(-?\d+)\s+(-?\d+)\s+(-?\d+)\s+(-?\d+)\s+`[^`]*`\s+(\d+)\s+(\d+)(?=\s|\z)",RegexOptions.CultureInvariant);
+            int consumed=rows.Count==0?0:rows[^1].Index+rows[^1].Length;
+            if(!string.IsNullOrWhiteSpace(block[consumed..]))
+                throw new InvalidDataException("Mileage shop product grammar is invalid: "+name);
             foreach(Match row in rows)
             {
                 if(!uint.TryParse(row.Groups[1].Value,NumberStyles.None,CultureInfo.InvariantCulture,out uint sku)

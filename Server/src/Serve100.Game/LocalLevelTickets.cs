@@ -49,8 +49,9 @@ public sealed class LocalLevelTicketExecutor(ILocalAssetsStore store,ILocalLevel
                 definition.MaximumLevel,definition.CooldownMilliseconds,null,["village","seria room"]);
             // Reuse the complete consumable source, lifetime, cooldown and growth
             // validation. The native reference is an internal adapter, not C410 data.
+            long now=clock?.Invoke()??DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             var plan=LocalExperienceItemRules.PlanGrowth(account,assets,new(use.Sequence,use.Slot,use.List,1,source.Template.TemplateId),
-                expDefinition,progression,skills,towns,(clock??(()=>DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()))(),token,run,recovery,settlement);
+                expDefinition,progression,skills,towns,now,token,run,recovery,settlement);
             if(plan.Character.Level!=character.Level+1||plan.Character.Gameplay.Progression.Experience!=(ulong)threshold)
                 throw new InvalidDataException("Level ticket must reach exactly the next level");
             // Select quests using the old level. New-level quests remain available;
@@ -62,7 +63,7 @@ public sealed class LocalLevelTicketExecutor(ILocalAssetsStore store,ILocalLevel
             var next=plan.Character with {Gameplay=profile};
             ushort sp=checked((ushort)(next.Gameplay.Progression.Sp-character.Gameplay.Progression.Sp));
             ushort tp=checked((ushort)(next.Gameplay.Progression.Tp-character.Gameplay.Progression.Tp));
-            var planned=LocalConsumableUse.Plan(account,assets,plan.Source,next);
+            var planned=LocalConsumableUse.Plan(account,assets,plan.Source,next,debitTime:DateTimeOffset.FromUnixTimeMilliseconds(now));
             var questReplay=LocalQuestAcceptReplay.For(account,context.Snapshot.Get<LocalQuestAcceptReplay>());
             foreach(ushort id in questPlan.Completed)questReplay=questReplay.Forget(id);
             return await LocalConsumableUse.PrepareAsync(store,account,assets,next,planned,null,

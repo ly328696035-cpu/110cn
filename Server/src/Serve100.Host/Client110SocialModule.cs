@@ -1316,7 +1316,7 @@ public static class Client110SocialModule
                 else if (outcome.Result is LocalGmStatus.QuestAccepted or LocalGmStatus.QuestCleared
                     && outcome.Account.Selected is { } updatedChar)
                 {
-                    await ProjectQuests110Async(context, packet.Sequence, updatedChar, bridge.Quests, outcome.Assets, token, bridge.UnlockSpecialChannelQuests);
+                    await ProjectQuests110Async(context, packet.Sequence, updatedChar, bridge.Quests, outcome.Assets, outcome.Account, token, bridge.UnlockSpecialChannelQuests);
                     string actionLabel = outcome.Result == LocalGmStatus.QuestAccepted ? "已接取任务" : "已完成任务";
                     await SendFeedbackAsync($"[GM] {actionLabel} {outcome.Id}");
                 }
@@ -1332,7 +1332,7 @@ public static class Client110SocialModule
                         await Client110AssetsSkillsModule.ProjectAllWorn188Async(context, packet.Sequence, leveledChar, leveledAssets, token);
                     }
                     await Client110AssetsSkillsModule.ProjectSkillsAsync(context, packet.Sequence, leveledChar, token);
-                    await ProjectQuests110Async(context, packet.Sequence, leveledChar, bridge.Quests, outcome.Assets, token, bridge.UnlockSpecialChannelQuests);
+                    await ProjectQuests110Async(context, packet.Sequence, leveledChar, bridge.Quests, outcome.Assets, outcome.Account, token, bridge.UnlockSpecialChannelQuests);
                     await SendFeedbackAsync($"[GM] 已将角色等级调整为 Lv.{leveledChar.Level}（可直接前往频道切换进入巴卡尔攻坚战）");
                 }
                 else if (outcome.Result == LocalGmStatus.Unchanged && outcome.Operation == LocalGmOperation.Level)
@@ -1361,69 +1361,15 @@ public static class Client110SocialModule
             LocalCharacter character,
             ILocalQuestCatalog? quests,
             LocalAssetsSnapshot? assets,
+            LocalAccountSnapshot account,
             CancellationToken token,
             bool unlockSpecialChannelQuests = false)
         {
-            if (Client110WorldMapProjection.ResetRequired(context, character))
-                await context.SendAsync(NoticeFrame(Client110QuestPackets.ActiveQuestsOpcode,
-                    Client110QuestPackets.ActiveQuests([]), sequence), token);
-            var activeRows = BuildActiveQuestRows(context, character, quests, assets);
-            await context.SendAsync(
-                NoticeFrame(Client110QuestPackets.ActiveQuestsOpcode, Client110QuestPackets.ActiveQuests(activeRows), sequence),
-                token);
-
-            if (quests is not null && character.Level > 0 && character.Gameplay.Initialized)
-            {
-                var available = Client110QuestsCommerceModule.BuildAvailableQuestIds(character, quests, assets, context.PreparedQuestTicket);
-                await context.SendAsync(
-                    NoticeFrame(Client110QuestPackets.AvailableQuestsOpcode, Client110QuestPackets.AvailableQuests(character.Level, available), sequence),
-                    token);
-            }
-
-            var cleared = Client110QuestsCommerceModule.BuildClearedQuestIds(character, unlockSpecialChannelQuests, quests,
-                context.Session.Snapshot.Get<LocalAccountSnapshot>(), context);
-            await context.SendAsync(
-                NoticeFrame(Client110QuestPackets.ClearedQuestsOpcode, Client110QuestPackets.ClearedQuests(cleared), sequence),
-                token);
-        }
-
-        private static (ushort QuestId, uint Remaining)[] BuildActiveQuestRows(
-            RouteContext context,
-            LocalCharacter character,
-            ILocalQuestCatalog? quests,
-            LocalAssetsSnapshot? assets)
-        {
-            var active = character.Gameplay.Quests.Active;
-            if (active.IsEmpty)
-                return [];
-
-            assets ??= context.Session.Snapshot.Get<LocalAssetsSnapshot>();
-            bool inDungeon = context.Session.Snapshot.Get<LocalDungeonState>() is
-            {
-                Phase: LocalDungeonPhase.Loading or LocalDungeonPhase.Ready
-            };
-
-            var rows = new List<(ushort QuestId, uint Remaining)>(active.Count);
-            foreach (var entry in active.OrderBy(kvp => kvp.Key))
-            {
-                if (entry.Key == 0 || entry.Key >= Client110QuestPackets.MaxClearedQuestId)
-                    continue;
-
-                uint remaining = entry.Value.Remaining.IsDefaultOrEmpty ? 0u : entry.Value.Remaining[0];
-                if (quests is not null && assets is not null && quests.Get(entry.Key) is { } definition)
-                {
-                    try
-                    {
-                        remaining = LocalQuestsRules.Remaining(character, assets, definition, quests, inDungeon);
-                    }
-                    catch (InvalidDataException)
-                    {
-                        // Fall back to persisted active counter when catalog/asset projection is partial.
-                    }
-                }
-                rows.Add((entry.Key, remaining));
-            }
-            return rows.ToArray();
+            var frames = new List<(byte Class, ushort Opcode, byte[] Body)>();
+            Client110QuestsCommerceModule.AddQuests110(frames, character, assets, quests,
+                unlockSpecialChannelQuests, context.PreparedQuestTicket, context, account);
+            foreach (var frame in frames)
+                await context.SendAsync(NoticeFrame(frame.Opcode, frame.Body, sequence), token);
         }
     }
 

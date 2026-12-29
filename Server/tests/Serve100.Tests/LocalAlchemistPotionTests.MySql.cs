@@ -71,7 +71,10 @@ internal static partial class LocalAlchemistPotionTests
         await fixture.ExecuteMySqlAsync("CREATE TRIGGER reject_blessing_revive AFTER UPDATE ON local_entry_characters FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='blessing rollback'");
         try
         {
-            await Check.ThrowsAsync<LocalEntryPersistenceException>(async()=>await revival.ExecuteAsync(command,Context(run),default));
+            var failed=await revival.ExecuteAsync(command,Context(run),default);
+            using var unexpected=failed.Prepared;
+            Check.True(unexpected is null&&failed.Outcome is LocalRevivalOutcome
+                {Result:LocalRevivalStatus.Rejected,Apply:false,Reason:"Revival preparation rolled back"});
             Check.Equal(activeFacts,await fixture.ReadFactsAsync());
             Check.True((await cold.ReadAssetsAsync(account,default)).Receipts.IsEmpty);
             Check.Equal(blessing,(await cold.ReadLocalEntryAsync(account.OwnerGuid,account.Epoch,default)).Characters.Single().Gameplay.AlchemistBlessing!);

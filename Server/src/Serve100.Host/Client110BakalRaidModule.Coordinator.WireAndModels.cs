@@ -1269,13 +1269,7 @@ public static partial class Client110BakalRaidModule
                 var now = DateTimeOffset.UtcNow;
                 fatigues = resolved
                     .OrderBy(r => r.Member.PartySlot)
-                    .Select(r =>
-                    {
-                        var refreshed = LocalProgressionRules.RefreshFatigue(r.Character.Gameplay.Progression, now);
-                        ushort limit = refreshed.FatigueLimit;
-                        ushort remaining = Math.Min(refreshed.Fatigue, limit);
-                        return new Client110PartyFatigueRow(r.Member.PartySlot, (ushort)(limit - remaining), limit);
-                    })
+                    .Select(r => LocalPartyModule.FatigueRow110(r.Member.PartySlot, r.Character, now))
                     .ToArray();
             }
 

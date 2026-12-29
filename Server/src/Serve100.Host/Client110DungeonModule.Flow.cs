@@ -102,7 +102,7 @@ public static partial class Client110DungeonModule
                     command = new LocalDungeonMoveCommand(move.X, move.Y)
                     {
                         Layer = move.Layer,
-                        MemoryRoomExtension = move.Layer && context.Session.Snapshot.Get<LocalDungeonState>()?.Definition?.Id == 100003275
+                        MemoryRoomExtension = move.Layer && context.Session.Snapshot.Get<LocalDungeonState>()?.Definition?.Id is 100003275 or 9611
                             ? move.RoomExtension : [],
                         Sequence = packet.Sequence,
                         VillageLandingSentAt = context.Session.Snapshot.Get<LocalDungeonState>() is { Scene.MapId: 16408 } village
@@ -357,7 +357,7 @@ public static partial class Client110DungeonModule
                     && context.Session.Snapshot.Get<LocalAssetsSnapshot>() is { } loadedAssets)
                 {
                     await SendNoticeAsync(context, Client110QuestPackets.ActiveQuestsOpcode, packet.Sequence,
-                        BuildActiveQuestsN561(selected, loadedAssets, quests, inDungeon: true), token);
+                        BuildActiveQuestsN561(selected, loadedAssets, quests, inDungeon: true, account: outcome.Account), token);
                 }
                 await TryWeiyangSettlementAfterLoadAsync(outcome, context, packet.Sequence, token);
                 await TryScriptedSettlementAsync(context, packet.Sequence, quests, token);

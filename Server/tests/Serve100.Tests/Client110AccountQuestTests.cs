@@ -166,6 +166,8 @@ internal static class Client110AccountQuestTests
         yield return ("110CN B295 different call sequence charges separately", () => CallAgain(false, 25000));
         yield return ("110CN account quest parser recognizes [account quest] and [synchronization account quest]", ParserAndRealPvf);
         yield return ("110CN Host projection merges account cleared quests and hides completed active/available quests", HostProjection);
+        yield return ("110CN account quest refresh isolates dungeon N561 groups by owner", () => AccountQuestRefresh(dungeon: true));
+        yield return ("110CN account quest refresh keeps N561 N21 and N342 consistent by owner", () => AccountQuestRefresh(dungeon: false));
         yield return ("110CN account quest rules collect legacy completions, clear active peers, and skip cleared growth guides", RulesAndGrowthGuide);
     }
 
@@ -269,6 +271,68 @@ internal static class Client110AccountQuestTests
             .Select(i => BinaryPrimitives.ReadUInt32LittleEndian(n342.Body.AsSpan(4 + i * 4)))
             .ToArray();
         Check.True(n342Ids.Contains(21650u) && n342Ids.Contains(26502u));
+    }
+
+    private static Task AccountQuestRefresh(bool dungeon)
+    {
+        var shared = LocalQuestCatalog.Parse(26502, SyncSideText, retainUnsupportedEligibility: true, isClient110: true);
+        var ordinary = shared with { Id = 26503, AccountShared = false };
+        var persisted = LocalQuestCatalog.Parse(21650, GuideShoesText, retainUnsupportedEligibility: true, isClient110: true);
+        var guide = LocalQuestCatalog.Parse(21325, GrowthGuideAccountText, retainUnsupportedEligibility: true, isClient110: true);
+        var pendingGuide = guide with { Id = 21326 };
+        var catalog = new Catalog([shared, ordinary, persisted, guide, pendingGuide]);
+        var stale = LocalQuestState.Empty with
+        {
+            Active = catalog.All.ToImmutableDictionary(q => q.Id, q => new LocalActiveQuest(q.Hash, [1u], []))
+        };
+
+        // The same character IDs exist on both accounts. A sibling's ordinary clear is never shared.
+        foreach (bool sharedDone in new[] { true, false })
+        {
+            var (seed, assets) = QuestOwner();
+            var hero = seed.Selected!;
+            hero = hero with { Gameplay = hero.Gameplay with { Quests = stale } };
+            var cleared = LocalQuestState.Empty.Cleared.Add(ordinary.Id, 1);
+            if (sharedDone)
+                cleared = cleared.Add(shared.Id, 1).Add(guide.Id, 1);
+            var sibling = hero with
+            {
+                Id = 2, StorageSlot = 1, Name = "RoleB",
+                Gameplay = hero.Gameplay with { Quests = LocalQuestState.Empty with { Cleared = cleared } }
+            };
+            var account = seed with
+            {
+                Account = sharedDone ? "cloud:9103" : "cloud:9104",
+                Characters = [hero, sibling], Selected = hero,
+                Adventure = sharedDone ? LocalAdventureState.Empty with { AccountClearedQuests = [persisted.Id] } : LocalAdventureState.Empty
+            };
+            ushort[] primary = sharedDone ? [ordinary.Id] : [persisted.Id, shared.Id, ordinary.Id];
+            ushort[] growth = sharedDone ? [pendingGuide.Id] : [guide.Id, pendingGuide.Id];
+            var expected = Client110QuestPackets.ActiveQuests(
+                primary.Select(id => (id, 1u)).ToArray(), [], growth.Select(id => (id, 1u)).ToArray());
+            if (dungeon)
+            {
+                Check.Bytes(expected, Client110DungeonModule.BuildActiveQuestsN561(hero, assets, catalog, inDungeon: true, account: account));
+                continue;
+            }
+
+            var frames = new List<(byte Class, ushort Opcode, byte[] Body)>();
+            Client110QuestsCommerceModule.AddQuests110(frames, hero, assets, catalog, account: account);
+            Check.True(frames.Select(f => f.Opcode).SequenceEqual(new ushort[] { 561, 21, 342 }));
+            Check.Bytes(expected, frames[0].Body);
+            Check.Bytes(Client110QuestPackets.AvailableQuests(hero.Level, primary), frames[1].Body);
+
+            // N342 may also contain unrelated compatibility flags for retired quests.
+            var body = frames[2].Body;
+            int count = checked((int)BinaryPrimitives.ReadUInt32LittleEndian(body));
+            Check.Equal(4 + count * 4, body.Length);
+            var ids = Enumerable.Range(0, count).Select(i => BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(4 + i * 4))).ToHashSet();
+            Check.Equal(sharedDone, ids.Contains(shared.Id));
+            Check.Equal(sharedDone, ids.Contains(guide.Id));
+            Check.Equal(sharedDone, ids.Contains(persisted.Id));
+            Check.True(!ids.Contains(ordinary.Id) && !ids.Contains(pendingGuide.Id));
+        }
+        return Task.CompletedTask;
     }
 
     private static Task RulesAndGrowthGuide()

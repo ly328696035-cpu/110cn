@@ -34,9 +34,9 @@ internal static class LocalConsumableUse
         && !item.Attributes.Locked && LocalItemRules.OrdinaryNew(item);
 
     internal static LocalAssetsSnapshot Plan(LocalAccountSnapshot account, LocalAssetsSnapshot before,
-        LocalItemAsset source, LocalCharacter character, bool preserveStack = false,
+        LocalItemAsset source, LocalCharacter character, DateTimeOffset debitTime, bool preserveStack = false,
         ImmutableArray<LocalAssetGrant> grants = default, LocalWalletChange? wallet = null,
-        LocalRewardReceipt? receipt = null, DateTimeOffset? debitTime = null) =>
+        LocalRewardReceipt? receipt = null) =>
         LocalAssetsRules.PlanChange(account, before, preserveStack ? [] : [new(source.InstanceId, 1, source)],
             grants.IsDefault ? [] : grants, wallet ?? new(), receipt, character, debitTime: debitTime);
 

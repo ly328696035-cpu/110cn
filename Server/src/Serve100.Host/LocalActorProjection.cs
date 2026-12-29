@@ -93,6 +93,18 @@ public static class LocalActorProjection
     }
     private static LocalCharacterView Bind(RouteContext context,LocalCharacterView character)
         =>character with {ServerGroup=context.Client110Bridge?(byte)Client110ChannelDirectoryPackets.DefaultServerGroup:(byte)0,Channel=context.NativeChannelInformation?Channel(context):(byte)0};
+    private static (uint Frame,uint Weapon) ActorSkins(Client110SkinStorageSnapshot? skins,LocalCharacterView actor)
+    {
+        if(skins is null||skins.CharacterId!=actor.Id)return (actor.PartyFrameId,actor.WeaponSkinId);
+        // The job was checked on load or selection. Recheck timed ownership as of this projection.
+        // N2 uses zero for the built-in frame, while the skin storage selection uses its catalog ID.
+        long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        uint frame=skins.Character.PartyFrame;
+        if(frame==Client110SkinStorageRules.DefaultPartyFrame
+            ||!Client110SkinStorageRules.OwnsSkin(skins,Client110SkinStorageRules.TypePartyFrame,frame,now))
+            frame=0;
+        return (frame,Client110SkinStorageRules.SelectedWeaponSkin(skins,actor.Job,now,catalog:null));
+    }
     public static byte[] Mode0(RouteContext context,LocalCharacterView character)
         =>Mode0(context,context.Session.Snapshot,character);
     public static byte[] Mode0(RouteContext recipient,SessionSnapshot subject,LocalCharacterView character)
@@ -102,10 +114,7 @@ public static class LocalActorProjection
         {
             var bonuses=account.MarriageBonuses;
             var skinSnap=recipient.Client110Bridge?subject.Get<Client110SkinStorageSnapshot>():null;
-            uint partyFrame=skinSnap is not null&&skinSnap.CharacterId==character.Id&&skinSnap.Character.PartyFrame!=Client110SkinStorageRules.DefaultPartyFrame
-                ?skinSnap.Character.PartyFrame:character.PartyFrameId;
-            uint weaponSkin=skinSnap is not null&&skinSnap.CharacterId==character.Id&&skinSnap.Character.WeaponSkin!=0
-                ?skinSnap.Character.WeaponSkin:character.WeaponSkinId;
+            var (partyFrame,weaponSkin)=ActorSkins(skinSnap,character);
             character=character with {AdventureName=account.Adventure.Name,
                 MarriageBonuses=bonuses==null?null:new(bonuses.RingLevel,bonuses.RoomScore),
                 Fame=recipient.Client110Bridge&&character.Fame==0
@@ -160,10 +169,7 @@ public static class LocalActorProjection
         {
             var bonuses=account.MarriageBonuses;
             var skinSnap=subject.Get<Client110SkinStorageSnapshot>();
-            uint partyFrame=skinSnap is not null&&skinSnap.CharacterId==character.Id&&skinSnap.Character.PartyFrame!=Client110SkinStorageRules.DefaultPartyFrame
-                ?skinSnap.Character.PartyFrame:character.PartyFrameId;
-            uint weaponSkin=skinSnap is not null&&skinSnap.CharacterId==character.Id&&skinSnap.Character.WeaponSkin!=0
-                ?skinSnap.Character.WeaponSkin:character.WeaponSkinId;
+            var (partyFrame,weaponSkin)=ActorSkins(skinSnap,character);
             character=character with
             {
                 AdventureName=account.Adventure.Name,

@@ -21,6 +21,8 @@ internal static class Client110SkinStorageTests
         yield return ("110CN skin storage restores an owned weapon from a cold equipment cache on real PVF", ColdWeaponSkinCatalog);
         yield return ("110CN skin storage reloads the same character on reselection without reloading every town sync", ReloadOnReselection);
         yield return ("110CN skin storage refreshes expired character and account skins before town projection", RefreshExpiredSkins);
+        yield return ("110CN weapon skin dungeon entry and peer actors honor live ownership and explicit removal", DungeonWeaponSkinProjection);
+        yield return ("110CN party frame actor updates honor live ownership and preserve default wire values", PartyFrameProjection);
     }
 
     public static IEnumerable<(string, Func<Task>)> MySqlCases()
@@ -220,6 +222,81 @@ internal static class Client110SkinStorageTests
         await Client110SkinStorageModule.ProjectTownEntryAsync(context, 1, default);
         Check.Equal(2, store.ReadCount);
         Check.Equal(0u, session.Snapshot.Get<Client110SkinStorageSnapshot>()!.Character.WeaponSkin);
+    }
+
+    private static async Task PartyFrameProjection()
+    {
+        const uint frame = 20027;
+        var (account, assets) = ActorSeed();
+        var actor = LocalEntryModule.View(account.Selected!) with { PartyFrameId = frame };
+        await using var session = new GameSession(8, new SeedExecutor(account, assets, new FoundationExecutor(), bindSessionOwner: true));
+        await session.SubmitAsync(new ObserveFrameCommand("Boot"));
+        var context = new RouteContext(session, (_, _) => ValueTask.CompletedTask, (_, _) => ValueTask.CompletedTask)
+            { Client110Bridge = true, ChannelId = 19 };
+        static uint Frame(byte[] body) => BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(5 + Client110EntryPackets.Mode0PartyFrameOffset));
+        async Task Project(Client110SkinStorageSnapshot skins, uint expected)
+        {
+            await session.SubmitAsync(new CacheSkins(skins));
+            Check.Equal(expected, Frame(LocalActorProjection.Mode0(context, actor)));
+            Check.Equal(expected, Frame(LocalActorProjection.Client110Mode0(context, session.Snapshot, actor)));
+            var active = Client110SkinStorageRules.SanitizeSelections(skins, actor.Job, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), null);
+            Check.Equal(expected == 0 ? Client110SkinStorageRules.DefaultPartyFrame : expected, active.PartyFrame);
+        }
+        var owned = new Client110SkinStorageSnapshot(actor.Id, new(), new() { PartyFrame = frame, Owned = [new(0, frame, 0)] });
+        await Project(owned, frame);
+        var expired = owned with { Character = owned.Character with { Owned = [new(0, frame, 1)] } };
+        await Project(expired, 0);
+        await Project(expired with { Account = new() { Owned = [new(0, frame, 0)] } }, frame);
+        await Project(owned with { Character = owned.Character with { PartyFrame = Client110SkinStorageRules.DefaultPartyFrame } }, 0);
+    }
+
+    private static async Task DungeonWeaponSkinProjection()
+    {
+        const uint weapon = 27098;
+        var (seed, assets) = ActorSeed();
+        ushort id = seed.Selected!.Id;
+        var store = new InMemorySkinStorageStore(Client110SkinStorageCatalog.Synthetic([], []));
+        store.SetWeapon(id, weapon);
+        var executor = new Client110SkinStorageExecutor(store, new FoundationExecutor());
+        await using var session = new GameSession(8, new SeedExecutor(seed, assets, executor, bindSessionOwner: true));
+        await session.SubmitAsync(new ObserveFrameCommand("Boot"));
+        var account = session.Snapshot.Get<LocalAccountSnapshot>()!;
+        var actor = LocalEntryModule.View(account.Selected!);
+        var sent = new List<WirePacket>();
+        var context = new RouteContext(session, (bytes, _) =>
+        {
+            sent.Add(PacketCodec.Decode(bytes, TransportKind.Game, PacketDirection.ServerToClient));
+            return ValueTask.CompletedTask;
+        }, (_, _) => ValueTask.CompletedTask) { Client110Bridge = true, ChannelId = 19 };
+        static uint Skin(byte[] body) => BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(5 + Client110EntryPackets.Mode0WeaponSkinOffset));
+        async Task Enter(uint expected)
+        {
+            sent.Clear();
+            var room = new LocalDungeonRoom(0, 0, 901, [new(11, 1, 0)]);
+            var definition = new LocalDungeonDefinition(3, 1, 0, 0, 0, room) { Rooms = [room] };
+            var run = new LocalDungeonState(session.Id, account.Epoch, id, LocalDungeonPhase.Loading, 2, [3], definition, 123)
+                { Room = room, RunId = Guid.NewGuid() };
+            await Client110DungeonModule.SendEntryAsync(new(LocalDungeonStatus.EntryStarted, account, run), context, 4, true, default);
+            var body = sent.Single(f => f is { Class: 0, Opcode: 2 } && f.Body[0] == 0).Body;
+            Check.Equal(expected, Skin(body));
+            Check.Equal(expected, Skin(LocalActorProjection.Client110Mode0(context, session.Snapshot, actor)));
+        }
+
+        await Client110SkinStorageModule.EnsurePreloadedAsync(context, default);
+        Check.Equal(weapon, Skin(LocalActorProjection.Mode0(context, actor)));
+        await Client110SkinStorageModule.ProjectTownEntryAsync(context, 1, default);
+        await Enter(weapon);
+        var snapshot = session.Snapshot.Get<Client110SkinStorageSnapshot>()!;
+        var expired = snapshot with { Character = snapshot.Character with { Owned = [new(4, weapon, 1)] } };
+        await session.SubmitAsync(new CacheSkins(expired));
+        await Enter(0);
+        await session.SubmitAsync(new CacheSkins(expired with { Account = new() { Owned = [new(4, weapon, 0)] } }));
+        await Enter(weapon);
+        await session.SubmitAsync(new CacheSkins(snapshot with { Character = snapshot.Character with { WeaponSkin = 0 } }));
+        var stale = actor with { WeaponSkinId = weapon };
+        Check.Equal(0u, Skin(LocalActorProjection.Mode0(context, stale)));
+        Check.Equal(0u, Skin(LocalActorProjection.Client110Mode0(context, session.Snapshot, stale)));
+        Check.Equal(1, store.ReadCount);
     }
 
     private static async Task ReloadOnReselection()
@@ -509,7 +586,7 @@ internal static class Client110SkinStorageTests
         public bool IsKnownEmotion(ushort emotionId, out bool requiresUnlock) => inner.IsKnownEmotion(emotionId, out requiresUnlock);
     }
 
-    private static async Task EndToEndModuleAndBroadcast()
+    private static (LocalAccountSnapshot, LocalAssetsSnapshot) ActorSeed()
     {
         var (account, assets, _) = LocalDamageFontTests.Seed();
         var fullStats = new LocalCharacterStats(new Dictionary<string, long>
@@ -523,6 +600,13 @@ internal static class Client110SkinStorageTests
         }.ToImmutableDictionary());
         var hydratedChar = account.Selected! with { Stats = fullStats };
         account = account with { Characters = [hydratedChar], Selected = hydratedChar };
+        return (account, assets);
+    }
+
+    private static async Task EndToEndModuleAndBroadcast()
+    {
+        var (account, assets) = ActorSeed();
+        var hydratedChar = account.Selected!;
         const uint frameVoucherId = 490990001;
         const uint villageVoucherId = 490714450;
         const uint emoPackVoucherId = 490990002;

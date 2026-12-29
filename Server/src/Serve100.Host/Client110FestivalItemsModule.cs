@@ -595,7 +595,7 @@ public static partial class Client110FestivalItemsModule
                         Phase: LocalDungeonPhase.Loading or LocalDungeonPhase.Ready
                     };
                     bodies.Add((0, Client110QuestPackets.ActiveQuestsOpcode,
-                        Client110DungeonModule.BuildActiveQuestsN561(character, assets, quests, inDungeon)));
+                        Client110DungeonModule.BuildActiveQuestsN561(character, assets, quests, inDungeon, account: outcome.Account)));
                 }
             }
 
@@ -654,7 +654,7 @@ public static partial class Client110FestivalItemsModule
                     foreach (var (wornOpcode, wornBody) in Client110AssetsSkillsModule.BuildWornRestoreAfterMode1(character, assets))
                         bodies.Add((0, wornOpcode, wornBody));
                     bodies.Add((0, 19, LocalSkillsModule.SkillsBody(character)));
-                    AddQuests110(bodies, character, assets, quests, unlockSpecialChannelQuests, context.PreparedQuestTicket, context);
+                    Client110QuestsCommerceModule.AddQuests110(bodies, character, assets, quests, unlockSpecialChannelQuests, context.PreparedQuestTicket, context, outcome.Account);
                 }
                 bodies.Add((0, 14, ConsumableSlotDelta188(assets, use.Slot)));
             }

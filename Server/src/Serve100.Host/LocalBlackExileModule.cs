@@ -534,7 +534,7 @@ public sealed class LocalBlackExileModule(LocalPartyWorld world,LocalExileCoordi
         else if(outcome.Result==LocalDungeonCombatStatus.Replay&&outcome.Assets is {} replayAssets)
         {
             notices.Add((Client110QuestPackets.ActiveQuestsOpcode,
-                Client110DungeonModule.BuildActiveQuestsN561(outcome.Account.Selected!,replayAssets,quests,inDungeon:true)));
+                Client110DungeonModule.BuildActiveQuestsN561(outcome.Account.Selected!,replayAssets,quests,inDungeon:true, account: outcome.Account)));
         }
         if(outcome.Result==LocalDungeonCombatStatus.Accepted)
         {
@@ -543,14 +543,14 @@ public sealed class LocalBlackExileModule(LocalPartyWorld world,LocalExileCoordi
                 notices.Add((37,LocalEntryModule.CharacterState(character)));
             if(outcome.QuestChanged&&outcome.Assets is {} questAssets)
                 notices.Add((Client110QuestPackets.ActiveQuestsOpcode,
-                    Client110DungeonModule.BuildActiveQuestsN561(character,questAssets,quests,inDungeon:true)));
+                    Client110DungeonModule.BuildActiveQuestsN561(character,questAssets,quests,inDungeon:true, account: outcome.Account)));
         }
         if(outcome.QuestItemsChanged&&outcome.Assets is {} itemAssets)
         {
             notices.Add((13,Client110DungeonModule.BuildBagN13(itemAssets)));
             if(outcome.Result==LocalDungeonCombatStatus.Replay)
                 notices.Add((Client110QuestPackets.ActiveQuestsOpcode,
-                    Client110DungeonModule.BuildActiveQuestsN561(outcome.Account.Selected!,itemAssets,quests,inDungeon:true)));
+                    Client110DungeonModule.BuildActiveQuestsN561(outcome.Account.Selected!,itemAssets,quests,inDungeon:true, account: outcome.Account)));
         }
         foreach(var notice in notices)
             await context.SendAsync(Frame(0,notice.Opcode,sequence,notice.Body),token);

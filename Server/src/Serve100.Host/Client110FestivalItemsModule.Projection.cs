@@ -175,35 +175,6 @@ public static partial class Client110FestivalItemsModule
     private static bool IsBeadActive(LocalItemAsset item, DateTimeOffset now)
         => !LocalFixedExpirationPolicy.IsExpired(item, now.ToUnixTimeSeconds());
 
-    internal static void AddQuests110(
-        List<(byte Class, ushort Opcode, byte[] Body)> bodies,
-        LocalCharacter character,
-        LocalAssetsSnapshot? assets = null,
-        ILocalQuestCatalog? quests = null,
-        bool unlockSpecialChannelQuests = false,
-        Func<uint,LocalQuestTicketDefinition?>? findPreparedTicket = null,
-        RouteContext? context = null)
-    {
-        var activeRows = character.Gameplay.Quests.Active
-            .Where(kvp => kvp.Key > 0 && kvp.Key < Client110QuestPackets.MaxClearedQuestId)
-            .OrderBy(kvp => kvp.Key)
-            .Select(kvp => (kvp.Key, kvp.Value.Remaining.IsDefaultOrEmpty ? 0u : kvp.Value.Remaining[0]))
-            .ToArray();
-        if (Client110WorldMapProjection.ResetRequired(context, character))
-            bodies.Add((0, Client110QuestPackets.ActiveQuestsOpcode, Client110QuestPackets.ActiveQuests([])));
-        bodies.Add((0, Client110QuestPackets.ActiveQuestsOpcode, Client110QuestPackets.ActiveQuests(activeRows)));
-
-        if (quests is not null && character.Level > 0 && character.Gameplay.Initialized)
-        {
-            var available = Client110QuestsCommerceModule.BuildAvailableQuestIds(character, quests, assets, findPreparedTicket);
-            bodies.Add((0, Client110QuestPackets.AvailableQuestsOpcode, Client110QuestPackets.AvailableQuests(character.Level, available)));
-        }
-
-        var cleared = Client110QuestsCommerceModule.BuildClearedQuestIds(character, unlockSpecialChannelQuests, quests,
-            context?.Session.Snapshot.Get<LocalAccountSnapshot>(), context);
-        bodies.Add((0, Client110QuestPackets.ClearedQuestsOpcode, Client110QuestPackets.ClearedQuests(cleared)));
-    }
-
     internal static LocalBagItemView[] BuildBagViews(LocalAssetsSnapshot assets, byte location)
         => LocalItemRules.All(assets)
             .Where(row => row.Location == location && (location != 0 || row.Slot is >= 3 and <= 374))
