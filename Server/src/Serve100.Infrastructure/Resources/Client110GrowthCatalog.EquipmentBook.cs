@@ -28,12 +28,14 @@ public sealed partial class Client110GrowthCatalog
         Client110BakalWeaponRules? BakalWeaponRules);
 
     private Lazy<EquipmentBookTables> _equipmentBook = null!;
+    private Lazy<LocalAmalgamationQuote?> _scentQuote = null!;
     private readonly ConcurrentDictionary<uint, (byte Option0, byte Option1)?> _bakalDefaultOptions = new();
     private readonly ConcurrentDictionary<uint, int?> _equipmentRarities = new();
 
     private void InitEquipmentBookTables()
     {
         _equipmentBook = new(LoadEquipmentBookTables);
+        _scentQuote = new(() => _legacyFusions?.ReadScentQuote());
     }
 
     public LocalItemTemplate? PrepareStackableTemplate(uint templateId)
@@ -65,6 +67,12 @@ public sealed partial class Client110GrowthCatalog
 
     public Client110FusionRecipe? FindFusionRecipe(uint donorTemplateId)
         => _equipmentBook.Value.FusionRecipes.GetValueOrDefault(donorTemplateId);
+
+    public LocalAmalgamationQuote? FindScentQuote(LocalItemTemplate weapon)
+        => _legacyFusions?.SupportsSirocoScent(weapon) == true ? _scentQuote.Value : null;
+
+    public bool IsAmalgamationRerollBox(uint templateId)
+        => _legacyFusions?.IsAmalgamationRerollBox(templateId) == true;
 
     public bool IsFusionSource(uint templateId)
         => _equipmentBook.Value.FusionSources.Contains(templateId);

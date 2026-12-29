@@ -96,7 +96,7 @@ public static partial class LocalEquipmentCraftRules
 
 
 
-    private static byte AmalgamationOption(ImmutableArray<LocalAmalgamationAffix> pool,int draw)
+    internal static byte AmalgamationOption(ImmutableArray<LocalAmalgamationAffix> pool,int draw)
     {
         if(pool.IsDefaultOrEmpty||draw<0||draw>=pool.Sum(option=>option.Weight))
             throw new InvalidDataException("Invalid amalgamation ability roll");

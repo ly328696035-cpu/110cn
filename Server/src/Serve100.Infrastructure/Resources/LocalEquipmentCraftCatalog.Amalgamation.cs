@@ -50,16 +50,29 @@ public sealed partial class LocalEquipmentCraftCatalog : ILocalAmalgamationCatal
         catch(InvalidDataException){return false;}
     }
 
+    // A weapon can support the two scent lists even when it has no separate reinforcement recipe.
+    internal bool SupportsSirocoScent(LocalItemTemplate weapon)
+        =>weapon.Kind==LocalItemKind.Weapon&&weapon.WornSlot==12
+            &&_resources.TryResolve("equipment",weapon.TemplateId) is {} path
+            &&_resources.Hash(path)==weapon.ResourceHash&&SupportsSirocoScent(_resources.Text(path));
+
+    internal LocalAmalgamationQuote ReadScentQuote()
+    {
+        var hashes=new List<string>{_resources.Hash(AmalgamationRulesPath)};
+        var (first,second)=ReadScentPools(hashes);
+        string hash=Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(string.Join('\n',hashes))));
+        var reroll=ReadScentRerollMaterial(hash);
+        return new(1,ImmutableDictionary<uint,uint>.Empty,first,second,hash)
+            {RerollMaterialId=reroll.Id,RerollMaterialCount=reroll.Count,RerollResourceHash=reroll.Hash};
+    }
+
     private void PrepareAmalgamationRules()
     {
         if(_amalgamationRecipes is not null)return;
         if(_resources.OptionalText(AmalgamationRulesPath) is not {} text)
         {_amalgamationRecipes=ImmutableDictionary<uint,AmalgamationRecipe>.Empty;return;}
         var script=CraftScript(text);
-        var hashes=new List<string>{_resources.Hash(AmalgamationRulesPath)};
-        var (first,second)=ReadScentPools(hashes);
-        string hash=Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(string.Join('\n',hashes))));
-        var reroll=ReadScentRerollMaterial(hash);
+        var scent=ReadScentQuote();
         var groups=new Dictionary<byte,AmalgamationRecipe>();
         foreach(var fields in SelectionContainers(script.Fields,"amalgamation group",false))
         {
@@ -84,9 +97,8 @@ public sealed partial class LocalEquipmentCraftCatalog : ILocalAmalgamationCatal
             int minimum=CraftInt(levels[0],100),maximum=CraftInt(levels[1],100);
             var rarities=CraftTokens(SelectionField(fields,"designate item rarity")).Select(n=>CraftInt(n,7)).ToImmutableHashSet();
             if(minimum==0||minimum>maximum||rarities.Count==0||!groups.TryAdd(group,
-                new(new(group,materials.ToImmutable(),group==1?first:[],group==1?second:[],hash)
-                    {RerollMaterialId=group==1?reroll.Id:0,RerollMaterialCount=group==1?reroll.Count:0,
-                        RerollResourceHash=group==1?reroll.Hash:null},
+                new(group==1?scent with {Materials=materials.ToImmutable()}
+                    :new LocalAmalgamationQuote(group,materials.ToImmutable(),[],[],scent.ResourceHash),
                     rarities,minimum,maximum)))
                 throw new InvalidDataException("Amalgamation group eligibility is invalid or duplicated");
         }

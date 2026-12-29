@@ -103,6 +103,8 @@ public interface ILocalClient110GrowthCatalog
     Client110FusionUpgradeRule? FindFusionUpgrade(uint sourceFusionId) => null;
     Client110FusionExchangeRule? FindFusionExchange(uint exchangeType) => null;
     Client110FusionRecipe? FindFusionRecipe(uint donorTemplateId) => null;
+    LocalAmalgamationQuote? FindScentQuote(LocalItemTemplate weapon) => null;
+    bool IsAmalgamationRerollBox(uint templateId) => false;
     bool IsFusionSource(uint templateId) => false;
     Client110CarvingRule? GetCarvingRule() => null;
     Client110BakalWeaponRules? GetBakalWeaponRules() => null;

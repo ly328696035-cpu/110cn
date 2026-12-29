@@ -16,11 +16,15 @@ public static partial class Client110EquipmentBookTests
 
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        if (Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is { Length: > 0 } pvf
+            && Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is { Length: > 0 } profile)
+            yield return ("110CN scent fusion and reroll follow weapon pools and selected payment stacks", () => ScentResources(pvf, profile));
+        yield return ("110CN scent reroll guards the source and preserves unrecognized lanes", ScentGuard);
         foreach (var test in GrowthSafetyCases()) yield return test;
         yield return ("110CN B303 scent reroll protects unopened weapon row", () => ScentAccess(41, 121, 0, 1));
         yield return ("110CN B303 scent reroll cannot spend unopened material stack", () => ScentAccess(9, 153, 0, 1));
         yield return ("110CN B303 scent reroll excludes expired weapons", () => ScentAccess(9, 121, 0, 0));
-        yield return ("110CN B303 scent reroll spends one material after expansion", () => ScentAccess(41, 153, 8, 1));
+        yield return ("110CN B303 scent reroll spends the recipe cost after expansion", () => ScentAccess(41, 153, 8, 1));
         yield return ("110CN B302 separating expired weapon cannot generate a new scent", () => SeparateDeadline(0));
         yield return ("110CN B302 separation returns one scent from an active weapon", () => SeparateDeadline(1));
         yield return ("110CN B301 fusion rejects expired receiver before charging", () => FusionDeadline(true, false));
@@ -173,6 +177,9 @@ public static partial class Client110EquipmentBookTests
         public Dictionary<uint, Client110FusionUpgradeRule> FusionUpgrades { get; } = [];
         public Dictionary<uint, Client110FusionExchangeRule> FusionExchanges { get; } = [];
         public Dictionary<uint, Client110FusionRecipe> FusionRecipes { get; } = [];
+        public LocalAmalgamationQuote? ScentQuote { get; set; }
+        public LocalAmalgamationQuote? FindScentQuote(LocalItemTemplate weapon) => ScentQuote;
+        public bool IsAmalgamationRerollBox(uint id) => id is 15 or 897;
         public HashSet<uint> FusionSources { get; } = [];
         public Dictionary<uint, int> Rarities { get; } = [];
         public int? InspectEquipmentRarity(uint id) => Rarities.TryGetValue(id, out int value) ? value : null;
@@ -722,9 +729,7 @@ public static partial class Client110EquipmentBookTests
         var target = MakeEquip(101001101, 0, 41, LocalItemKind.Weapon, 12, 100);
         var account = ReadyAccount();
         var before = MakeAssets(account, 0, target, MakeStack(scent, 121, 1)) with { BagExpansion = expansion };
-        var catalog = new FakeGrowthCatalog();
-        catalog.Templates[scent] = StackTemplate(scent);
-        catalog.FusionRecipes[scent] = new(1, scent, 100, 100, [4, 6], false, true, false, 0, [], 0, []);
+        var catalog = ScentCatalog();
         var fuse = new LocalClient110FusionCommand(1, 41, 101001101, 0, 121, scent, 0, -1, fusionFlag);
         LocalClient110GrowthPlan Fuse() => LocalClient110GrowthRules.Plan(account, before, fuse, catalog, 1_700_000_000, 1);
         if (fusionFlag != 0 || expansion == 0)
@@ -1434,12 +1439,12 @@ public static partial class Client110EquipmentBookTests
         var before = MakeAssets(account, 0, target, MakeStack(10316031, 121, 10));
         LocalAssetsRules.Validate(before, account);
         var cmd = new LocalClient110FusionRerollCommand(1, 9, 0, 0, 121);
-        LocalClient110GrowthPlan Plan() => LocalClient110GrowthRules.Plan(account, before, cmd, new FakeGrowthCatalog(), 1_700_000_000, 7);
+        LocalClient110GrowthPlan Plan() => LocalClient110GrowthRules.Plan(account, before, cmd, ScentCatalog(), 1_700_000_000, 7);
         if (!weapon) Check.Throws<InvalidDataException>(() => Plan());
         else
         {
             var rows = LocalItemRules.All(Plan().Assets);
-            Check.Equal(9u, rows.Single(row => row.Slot == 121).Count);
+            Check.Equal(2u, rows.Single(row => row.Slot == 121).Count);
             Check.Bytes([8, 1], rows.Single(row => row.InstanceId == target.InstanceId).Raw119.AsSpan(0x72, 2).ToArray());
         }
         return Task.CompletedTask;
@@ -1522,8 +1527,9 @@ public static partial class Client110EquipmentBookTests
         var account = ReadyAccount();
         var before = MakeAssets(account, 50, target, MakeStack(scent, 121, 2, fixedExpiry: donorExpired ? now : now + 1));
         LocalAssetsRules.Validate(before, account);
-        var catalog = new FakeGrowthCatalog();
-        catalog.FusionRecipes[scent] = new(1, scent, 100, 100, [4, 6], false, true, false, 50, [], 0, []);
+        var catalog = ScentCatalog();
+        catalog.Templates[scent] = before.Items.Single(r => r.Slot == 121).Template;
+        catalog.FusionRecipes[scent] = catalog.FusionRecipes[scent] with { GoldCost = 50 };
         var request = new LocalClient110FusionCommand(1, 9, 101001101, 0, 121, scent, 0, -1, 0);
         LocalClient110GrowthPlan Plan() => LocalClient110GrowthRules.Plan(account, before, request, catalog, now, 1);
         if (targetExpired || donorExpired) Check.Throws<InvalidDataException>(() => Plan());
@@ -1569,10 +1575,10 @@ public static partial class Client110EquipmentBookTests
             fusion: new LocalAmalgamationState(LocalAmalgamationCore.ScentTemplateId), bakalOpt0: 1, bakalOpt1: 2);
         target = target with { Attributes = target.Attributes with { ExpiresAt = now + secondsLeft } };
         var account = ReadyAccount();
-        var before = MakeAssets(account, 0, target, MakeStack(10316031, material, 2)) with { BagExpansion = expansion };
+        var before = MakeAssets(account, 0, target, MakeStack(10316031, material, 9)) with { BagExpansion = expansion };
         LocalAssetsRules.Validate(before, account);
         var cmd = new LocalClient110FusionRerollCommand(1, slot, 0, 0, material);
-        LocalClient110GrowthPlan Plan() => LocalClient110GrowthRules.Plan(account, before, cmd, new FakeGrowthCatalog(), now, 7);
+        LocalClient110GrowthPlan Plan() => LocalClient110GrowthRules.Plan(account, before, cmd, ScentCatalog(), now, 7);
         if (expansion == 0) Check.Throws<InvalidDataException>(() => Plan());
         else
         {

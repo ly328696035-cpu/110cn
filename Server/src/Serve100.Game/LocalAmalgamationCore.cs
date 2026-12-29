@@ -74,9 +74,18 @@ public static class LocalAmalgamationCore
         return grant with { Template = grant.Template with { OzmaFilmVariants = variants }, Raw119 = [..raw] };
     }
 
+    // Check at mutation time. An existing row with unfamiliar bytes must still load unchanged.
+    internal static void RequireKnownScentLanes(LocalItemAsset row)
+    {
+        if(row.Attributes.Amalgamation?.SourceTemplateId==ScentTemplateId
+            &&row.Raw119.AsSpan(AbilityOffset+2,AbilityLength-2).IndexOfAnyExcept((byte)0)>=0)
+            throw new InvalidDataException("Scent change cannot discard unrecognized ability bytes");
+    }
+
     public static LocalItemAsset RerollScent(LocalItemAsset weapon,byte first,byte second)
     {
         Validate(weapon);
+        RequireKnownScentLanes(weapon);
         if(weapon.Attributes.Amalgamation?.SourceTemplateId!=ScentTemplateId||first==0||second==0)
             throw new InvalidDataException("Only a scent-fused weapon can change its two abilities");
         var raw=weapon.Raw119.ToArray();

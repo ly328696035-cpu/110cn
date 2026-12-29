@@ -573,14 +573,15 @@ public static partial class LocalClient110GrowthRules
             }
             else
             {
-                // 100 级希洛克残香等老武器融合兼容
-                raw[FusionOptionOffset] = 1;
-                raw[FusionOptionOffset + 1] = 1;
-                nextAttrs = target.Attributes with
-                {
-                    Amalgamation = new LocalAmalgamationState(donor.Template.TemplateId) { Group = 0 },
-                    BanTransportStone = true
-                };
+                if (donor.Template.TemplateId != LocalAmalgamationCore.ScentTemplateId
+                    || catalog.PrepareStackableTemplate(donor.Template.TemplateId) is not { } scent
+                    || !LocalItemRules.SameBoxSourceTemplate(donor.Template, scent) || !LocalItemRules.OrdinaryUsable(donor))
+                    throw new InvalidDataException("Scent fusion requires its original usable material");
+                var quote = RequireScentQuote(target, recipe, catalog);
+                var (first, second) = RollScent(quote, seed);
+                var fused = LocalAmalgamationCore.Apply(target, donor, first, second);
+                raw = fused.Raw119.ToArray();
+                nextAttrs = fused.Attributes with { BanTransportStone = true };
             }
         }
         else
@@ -648,6 +649,7 @@ public static partial class LocalClient110GrowthRules
             throw new InvalidDataException("Separation target has expired");
         var fusion = target.Attributes.Amalgamation
             ?? throw new InvalidDataException("Target equipment has no fusion to separate");
+        LocalAmalgamationCore.RequireKnownScentLanes(target);
 
         var recipe = catalog.FindFusionRecipe(fusion.SourceTemplateId);
         if (recipe is not null && (recipe.DonorTemplateId != fusion.SourceTemplateId
@@ -696,13 +698,9 @@ public static partial class LocalClient110GrowthRules
                 retRaw.ToImmutableArray());
         }
 
-        // 清空主装备融合态与融合属性字节
-        byte[] clearedRaw = target.Raw119.ToArray();
-        clearedRaw.AsSpan(FusionOptionOffset, 5).Clear();
-        var nextAttrs = target.Attributes with { Amalgamation = null };
-        if (isMistGear && nextAttrs.Epic110Options is { } opt)
-            nextAttrs = nextAttrs with { Epic110Options = opt with { IsMistGear = false } };
-        var updatedTarget = target with { Attributes = nextAttrs, Raw119 = clearedRaw.ToImmutableArray() };
+        var updatedTarget = LocalAmalgamationCore.WithoutState(target);
+        if (isMistGear && updatedTarget.Attributes.Epic110Options is { } opt)
+            updatedTarget = updatedTarget with { Attributes = updatedTarget.Attributes with { Epic110Options = opt with { IsMistGear = false } } };
 
         var next = ApplyGrowthCosts(account, before, now, debits.ToImmutable(), [returnGrant], new(Gold: -sepGold));
         var afterRows = LocalItemRules.All(next);
@@ -735,6 +733,29 @@ public static partial class LocalClient110GrowthRules
             catalog);
     }
 
+    private static LocalAmalgamationQuote RequireScentQuote(
+        LocalItemAsset target, Client110FusionRecipe? recipe, ILocalClient110GrowthCatalog catalog)
+    {
+        var weapon = target.Template;
+        if (recipe is not { Group: 1, DonorTemplateId: LocalAmalgamationCore.ScentTemplateId, IsWeaponFusion: true }
+            || weapon.Kind != LocalItemKind.Weapon || weapon.WornSlot != 12 || weapon.RentalWeapon
+            || weapon.MinimumLevel < recipe.MinTargetLevel || weapon.MinimumLevel > recipe.MaxTargetLevel
+            || catalog.InspectEquipmentRarity(weapon.TemplateId) is not { } rarity || !recipe.TargetRarities.Contains(rarity)
+            || catalog.IsFusionSource(weapon.TemplateId)
+            || catalog.FindScentQuote(weapon) is not { Group: 1, First.IsDefaultOrEmpty: false, Second.IsDefaultOrEmpty: false } quote)
+            throw new InvalidDataException("Weapon does not declare the two supported Siroco scent lists");
+        return quote;
+    }
+
+    private static (byte First, byte Second) RollScent(LocalAmalgamationQuote quote, int seed)
+    {
+        // Storage replay supplies the same seed. Each list has its own PVF weights and option IDs.
+        var rng = new Random(seed);
+        byte Roll(ImmutableArray<LocalAmalgamationAffix> pool)
+            => LocalEquipmentCraftRules.AmalgamationOption(pool, rng.Next(pool.Sum(option => option.Weight)));
+        return (Roll(quote.First), Roll(quote.Second));
+    }
+
     private static LocalClient110GrowthPlan PlanFusionReroll(
         LocalAccountSnapshot account,
         LocalAssetsSnapshot before,
@@ -759,18 +780,14 @@ public static partial class LocalClient110GrowthRules
         if (target.Location == 0 && !LocalItemQuickSlots.OpenInventory(target, before)
             || LocalFixedExpirationPolicy.IsExpired(target, now))
             throw new InvalidDataException("Fusion reroll target is inaccessible or expired");
-        var mat = rows.SingleOrDefault(r => r.Location == 0 && r.Slot == cmd.MaterialSlot)
-            ?? throw new InvalidDataException("Fusion reroll material is absent");
-        if (!UsableTicket(mat, before, now))
-            throw new InvalidDataException("Fusion reroll material is unavailable");
-
-        byte[] raw = target.Raw119.ToArray();
-        uint s = (uint)Math.Abs(seed);
-        raw[FusionOptionOffset] = (byte)(1 + (s % 18));
-        raw[FusionOptionOffset + 1] = (byte)(1 + ((s / 19) % 18));
-        var updated = target with { Raw119 = raw.ToImmutableArray() };
-
-        var next = ApplyGrowthCosts(account, before, now, [new LocalAssetDebit(mat.InstanceId, 1, mat)], [], new());
+        if (target.Attributes.Binding != 0 || target.Attributes.HasUnidentifiedAmplification || target.Attributes.MagicSeal is not null)
+            throw new InvalidDataException("Scent reroll requires an identified unsealed weapon");
+        var quote = RequireScentQuote(target, catalog.FindFusionRecipe(LocalAmalgamationCore.ScentTemplateId), catalog);
+        var payment = LocalEquipmentCraftRules.ScentRerollCost(character, before, cmd.Mode, cmd.MaterialSlot, quote,
+            catalog.PrepareStackableTemplate, catalog.IsAmalgamationRerollBox, now);
+        var (first, second) = RollScent(quote, seed);
+        var updated = LocalAmalgamationCore.RerollScent(target, first, second);
+        var next = ApplyGrowthCosts(account, before, now, payment.Debits, [], new());
         next = LocalItemRules.WithItems(next, LocalItemRules.All(next).Select(r => r.InstanceId == target.InstanceId ? updated : r));
         ValidatePlannedAssets(account, character, next);
         return new LocalClient110GrowthPlan(cmd, now, seed, character, next, new LocalClient110GrowthResult(), catalog);

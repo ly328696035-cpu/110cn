@@ -19,6 +19,7 @@ internal static partial class MySqlLocalAssetsTests
         {
             yield return ("MySQL C2012 ticket material limit rejection rollback retry and cold read", () => Client110ItemsAndGrowthTests.GrowthTicketMySql(pvf, profile));
             yield return ("MySQL C2053 weekly crystal rollback at expiry replay and cold read", () => Client110ItemsAndGrowthTests.TimedCrystalMySql(pvf, profile));
+            yield return ("MySQL C1738 C1740 C1739 scent payment rollback reroll and separation", () => Client110EquipmentBookTests.ScentStorage(pvf, profile));
             yield return ("110CN weekly Storm MySQL rollback and cold claim protect both materials and gold",async ()=>
             {
                 await using var db=await MySqlTestDatabase.CreateAsync();

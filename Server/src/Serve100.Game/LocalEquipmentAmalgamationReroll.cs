@@ -25,23 +25,46 @@ public static partial class LocalEquipmentCraftRules
         catalog.RequireAccess(TownCharacter(account,townScene),command);
         var target=AmalgamationRerollTarget(before,command,catalog);
         var recipe=catalog.QuoteAmalgamation(LocalAmalgamationCore.ScentTemplateId,target.Template.TemplateId);
+        var now=DateTimeOffset.UtcNow;
+        var (source,cost,debits)=ScentRerollCost(account.Selected!,before,command.Mode,command.MaterialSlot,
+            recipe,templates.Get,catalog.IsAmalgamationRerollBox,now.ToUnixTimeSeconds());
+        uint materialId=source.Template.TemplateId;
+
+        var changed=LocalAmalgamationCore.RerollScent(target,AmalgamationOption(recipe.First,firstDraw),
+            AmalgamationOption(recipe.Second,secondDraw));
+        var next=LocalAssetMutations.PlanChange(account,before,debits,[],new(),debitTime:now);
+        next=LocalItemRules.WithItems(next,LocalItemRules.All(next).Select(row=>row.InstanceId==target.InstanceId?changed:row));
+        LocalAssetsRules.Validate(next,account);
+        var quote=new LocalEquipmentCraftQuote(0,materialId,cost,0,0,0,ImmutableDictionary<uint,uint>.Empty)
+            {ResourceHash=recipe.RerollResourceHash??recipe.ResourceHash};
+        var input=new LocalEquipmentCraftInput(command,target.InstanceId,firstDraw,quote,target.Template.ResourceHash,source.Template.ResourceHash)
+            {RewardSeed=secondDraw};
+        var result=new LocalEquipmentCraftResult(true,0,0,0,command.MaterialSlot,source.Count-debits[0].Count,materialId);
+        string key=Key(before);
+        return new(LocalReceiptChanges.Add(next,new(key,JsonSerializer.Serialize(input),JsonSerializer.Serialize(result))),result);
+    }
+
+    internal static (LocalItemAsset Source,uint Cost,ImmutableArray<LocalAssetDebit> Debits) ScentRerollCost(
+        LocalCharacter character,LocalAssetsSnapshot before,byte mode,int slot,LocalAmalgamationQuote recipe,
+        Func<uint,LocalItemTemplate?> template,Func<uint,bool> isBox,long now)
+    {
+        if(mode>1)throw new InvalidDataException("Unknown scent payment mode");
         if(recipe.Group!=1||recipe.ResourceHash.Length!=64||recipe.RerollMaterialId==0||recipe.RerollMaterialCount==0)
             throw new InvalidDataException("Incomplete scent attribute change recipe");
 
         var rows=LocalItemRules.All(before);
-        var source=rows.SingleOrDefault(row=>row.Location==0&&row.Slot==command.MaterialSlot);
-        if(source is null || (command.Mode==0 ? source.Template.TemplateId!=recipe.RerollMaterialId
-            : !catalog.IsAmalgamationRerollBox(source.Template.TemplateId)))
+        var source=rows.SingleOrDefault(row=>row.Location==0&&row.Slot==slot);
+        if(source is null || (mode==0 ? source.Template.TemplateId!=recipe.RerollMaterialId
+            : !isBox(source.Template.TemplateId)))
             throw CraftError(22,"The selected attribute change material is missing or ineligible");
         uint materialId=source.Template.TemplateId;
-        var material=templates.Get(materialId);
-        var now=DateTimeOffset.UtcNow;
+        var material=template(materialId);
         bool Usable(LocalItemAsset row)=>material is {Kind:LocalItemKind.Stackable}&&row.Template.TemplateId==materialId
             &&row.Location==0&&(LocalItemQuickSlots.OpenInventory(row,before)||LocalSharedMaterialRules.IsShared(row))
             &&LocalItemRules.SameBoxSourceTemplate(row.Template,material)&&LocalItemRules.OrdinaryUsable(row)
-            &&(row.Attributes.ExpiresAt is null||row.Attributes.ExpiresAt>now.ToUnixTimeSeconds());
-        if(!Usable(source)||command.Mode==1&&!CanUseCraftItem(account.Selected!,material!))throw CraftError(22,"The selected attribute change material cannot be consumed");
-        uint cost=command.Mode==0?recipe.RerollMaterialCount:1u;
+            &&!LocalFixedExpirationPolicy.IsExpired(row,now);
+        if(!Usable(source)||mode==1&&!CanUseCraftItem(character,material!))throw CraftError(22,"The selected attribute change material cannot be consumed");
+        uint cost=mode==0?recipe.RerollMaterialCount:1u;
         uint left=cost;
         var debits=ImmutableArray.CreateBuilder<LocalAssetDebit>();
         foreach(var row in rows.Where(Usable).OrderBy(row=>row.InstanceId!=source.InstanceId).ThenBy(row=>row.Slot))
@@ -52,18 +75,6 @@ public static partial class LocalEquipmentCraftRules
             if(left==0)break;
         }
         if(left!=0)throw CraftError(22,"Insufficient attribute change materials");
-
-        var changed=LocalAmalgamationCore.RerollScent(target,AmalgamationOption(recipe.First,firstDraw),
-            AmalgamationOption(recipe.Second,secondDraw));
-        var next=LocalAssetMutations.PlanChange(account,before,debits.ToImmutable(),[],new(),debitTime:now);
-        next=LocalItemRules.WithItems(next,LocalItemRules.All(next).Select(row=>row.InstanceId==target.InstanceId?changed:row));
-        LocalAssetsRules.Validate(next,account);
-        var quote=new LocalEquipmentCraftQuote(0,materialId,cost,0,0,0,ImmutableDictionary<uint,uint>.Empty)
-            {ResourceHash=recipe.RerollResourceHash??recipe.ResourceHash};
-        var input=new LocalEquipmentCraftInput(command,target.InstanceId,firstDraw,quote,target.Template.ResourceHash,source.Template.ResourceHash)
-            {RewardSeed=secondDraw};
-        var result=new LocalEquipmentCraftResult(true,0,0,0,command.MaterialSlot,source.Count-debits[0].Count,materialId);
-        string key=Key(before);
-        return new(LocalReceiptChanges.Add(next,new(key,JsonSerializer.Serialize(input),JsonSerializer.Serialize(result))),result);
+        return(source,cost,debits.ToImmutable());
     }
 }

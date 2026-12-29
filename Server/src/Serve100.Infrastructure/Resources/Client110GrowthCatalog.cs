@@ -81,7 +81,7 @@ public sealed partial class Client110GrowthCatalog : ILocalClient110GrowthCatalo
 
     private readonly CommerceResourceTexts? _resources;
     private readonly LocalPvfItemTemplates? _templates;
-    private readonly LocalEquipmentCraftCatalog? _ozmaFilms;
+    private readonly LocalEquipmentCraftCatalog? _legacyFusions;
     public ILocalItemTemplates? WearTemplates => _templates;
     private readonly Lazy<OptionTables> _levelTables;
     private readonly Lazy<CollectionTables> _collections;
@@ -156,7 +156,7 @@ public sealed partial class Client110GrowthCatalog : ILocalClient110GrowthCatalo
     {
         _resources = resources is { BudgetPolicy.IsClient110: true } ? new CommerceResourceTexts(resources) : null;
         _templates = templates;
-        _ozmaFilms = _resources is null ? null : new LocalEquipmentCraftCatalog(_resources);
+        _legacyFusions = _resources is null ? null : new LocalEquipmentCraftCatalog(_resources);
         _levelTables = new(LoadLevelTables);
         _collections = new(LoadCollections);
         _weaponClones = new(LoadWeaponClones);
@@ -260,9 +260,9 @@ public sealed partial class Client110GrowthCatalog : ILocalClient110GrowthCatalo
                 template = _templates.Get(templateId);
             }
             // C1739 restores the donor by ID, with no original item left in the bag.
-            if (template is { Kind: LocalItemKind.Equipment, MinimumLevel: 100 } && _ozmaFilms is not null
+            if (template is { Kind: LocalItemKind.Equipment, MinimumLevel: 100 } && _legacyFusions is not null
                 && LocalOzmaFilmVariants.SupportsSlot(template.WornSlot) && FindFusionRecipe(templateId) is { Group: 4 })
-                return _ozmaFilms.RegisteredOzmaFilm(template);
+                return _legacyFusions.RegisteredOzmaFilm(template);
             return template;
         }
         catch (Exception ex) when (ex is InvalidDataException or IOException)
