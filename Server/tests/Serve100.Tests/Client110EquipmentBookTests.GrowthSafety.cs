@@ -481,6 +481,7 @@ public static partial class Client110EquipmentBookTests
         var before = MakeAssets(account, 20, target, donor);
         LocalAssetsRules.Validate(before, account);
         var catalog = new FakeGrowthCatalog();
+        catalog.Templates[100230903] = donor.Template;
         catalog.FusionRecipes[100230903] = new(6, 100230903, 105, 110, [4], true, false, false, 20, [], 0, []);
         var cmd = new LocalClient110FusionCommand(1, 9, 100051198, 0, 10, 100230903, 0, -1, 0);
         if (sealedItem || unidentified) Check.Throws<InvalidDataException>(() => BookPlan(account, before, cmd, catalog));

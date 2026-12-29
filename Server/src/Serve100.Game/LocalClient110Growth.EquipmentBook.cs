@@ -475,6 +475,22 @@ public static partial class LocalClient110GrowthRules
 
     // ======================== 4. C1738/C1739/C1740: 110CN 融合 / 分离 / 星辰赋予提炼 ========================
 
+    // The saved fusion has no copy of the source equipment. Attachment and
+    // separation must agree on what the current catalog can actually return.
+    private static LocalItemTemplate RegisteredFilm(
+        LocalItemAsset target, Client110FusionRecipe recipe, ILocalClient110GrowthCatalog catalog)
+    {
+        var source = catalog.PrepareEquipmentTemplate(recipe.DonorTemplateId)
+            ?? throw new InvalidDataException("The registered film is unavailable");
+        if (source.TemplateId != recipe.DonorTemplateId || source.TemplateId == target.Template.TemplateId
+            || source.Kind is not (LocalItemKind.Equipment or LocalItemKind.Weapon)
+            || source.Kind != target.Template.Kind || source.WornSlot != target.Template.WornSlot
+            || recipe.IsWeaponFusion != (source.Kind == LocalItemKind.Weapon)
+            || recipe.IsWeaponFusion != (recipe.Group == 7) || recipe.IsMistGearPart)
+            throw new InvalidDataException("The film does not match the equipment type and slot");
+        return source;
+    }
+
     private static LocalClient110GrowthPlan PlanFusion(
         LocalAccountSnapshot account,
         LocalAssetsSnapshot before,
@@ -516,6 +532,8 @@ public static partial class LocalClient110GrowthRules
 
         var recipe = catalog.FindFusionRecipe(donor.Template.TemplateId)
             ?? throw new InvalidDataException("Material item is not a supported fusion source");
+        if (recipe.DonorTemplateId != donor.Template.TemplateId)
+            throw new InvalidDataException("The fusion recipe names a different material");
         if (target.Template.MinimumLevel < recipe.MinTargetLevel || target.Template.MinimumLevel > recipe.MaxTargetLevel)
             throw new InvalidDataException($"Target level {target.Template.MinimumLevel} is outside fusion range {recipe.MinTargetLevel}..{recipe.MaxTargetLevel}");
         if (catalog.InspectEquipmentRarity(target.Template.TemplateId) is { } rarity && !recipe.TargetRarities.Contains(rarity))
@@ -524,8 +542,15 @@ public static partial class LocalClient110GrowthRules
         bool isMistGear = recipe.IsMistGearPart;
         if (cmd.IsMistGearFlag > 1 || cmd.IsMistGearFlag != 0 && !isMistGear)
             throw new InvalidDataException("The selected fusion recipe cannot grant MistGear status");
+        LocalItemTemplate? film = null;
         if (donor.Template.Kind is LocalItemKind.Equipment or LocalItemKind.Weapon)
+        {
             LocalAmalgamationCore.RequireRecoverableFilm(donor);
+            film = RegisteredFilm(target, recipe, catalog);
+            if (film.ResourceHash != donor.Template.ResourceHash || film.Kind != donor.Template.Kind
+                || film.WornSlot != donor.Template.WornSlot || film.MinimumLevel != donor.Template.MinimumLevel)
+                throw new InvalidDataException("The film has changed since the material was saved");
+        }
         byte[] raw = target.Raw119.ToArray();
         LocalItemAttributes nextAttrs;
 
@@ -597,10 +622,7 @@ public static partial class LocalClient110GrowthRules
             {
                 // Old films can predate both the selected byte and the option list
                 // in the stored template. Only the current registered source may supply them.
-                if (catalog.PrepareEquipmentTemplate(donor.Template.TemplateId) is not { OzmaFilmVariants: { } variants } prepared
-                    || prepared.TemplateId != donor.Template.TemplateId || prepared.ResourceHash != donor.Template.ResourceHash
-                    || prepared.Kind != LocalItemKind.Equipment || prepared.WornSlot != donor.Template.WornSlot
-                    || !LocalOzmaFilmVariants.SupportsSlot(prepared.WornSlot) || prepared.MinimumLevel != donor.Template.MinimumLevel)
+                if (film?.OzmaFilmVariants is not { } variants || !LocalOzmaFilmVariants.SupportsSlot(film.WornSlot))
                     throw new InvalidDataException("The Ozma film does not match the registered equipment");
                 material = LocalAmalgamationCore.PrepareOzmaDonor(donor, variants);
             }
@@ -666,57 +688,56 @@ public static partial class LocalClient110GrowthRules
         var fusion = target.Attributes.Amalgamation
             ?? throw new InvalidDataException("Target equipment has no fusion to separate");
         LocalAmalgamationCore.RequireKnownScentLanes(target);
-        if (fusion.Group == 7)
-            LocalAmalgamationCore.RequireEmptyAbilityTail(target, 3);
-        else if (fusion.Group is 5 or 6 or 8 or 15 or 16 or 18)
-            LocalAmalgamationCore.RequireEmptyAbilityTail(target, 0);
 
-        var recipe = catalog.FindFusionRecipe(fusion.SourceTemplateId);
-        if (recipe is not null && (recipe.DonorTemplateId != fusion.SourceTemplateId
+        var recipe = catalog.FindFusionRecipe(fusion.SourceTemplateId)
+            ?? throw new InvalidDataException("The saved fusion source is no longer registered");
+        bool scent = fusion.SourceTemplateId == LocalAmalgamationCore.ScentTemplateId;
+        if (recipe.DonorTemplateId != fusion.SourceTemplateId
             || fusion.Group != 0 && recipe.Group != fusion.Group
-            || recipe.IsMistGearPart != LocalMistGearRules.IsHazyMistGearFusion(target)))
+            || recipe.IsMistGearPart != LocalMistGearRules.IsHazyMistGearFusion(target)
+            || recipe.IsMistGearPart != (recipe.Group == 19)
+            || scent != (recipe.Group == 1) || scent && !recipe.IsWeaponFusion)
             throw new InvalidDataException("The separation recipe disagrees with the saved fusion");
-        bool isMistGear = LocalMistGearRules.IsHazyMistGearFusion(target) || recipe is { IsMistGearPart: true };
+        bool isMistGear = recipe.IsMistGearPart;
         if (cmd.IsMistGearFlag > 1 || cmd.IsMistGearFlag != 0 && !isMistGear)
             throw new InvalidDataException("The attached fusion is not a MistGear part");
-        long sepGold = recipe?.SeparateGoldCost ?? (isMistGear ? 250_000L : 0L);
-        var sepMats = recipe?.SeparateMaterials ?? ImmutableArray<Client110MaterialRequirement>.Empty;
-
-        RequireGold(before, sepGold);
-        var debits = ImmutableArray.CreateBuilder<LocalAssetDebit>();
-        DebitMaterials(before, rows, debits, sepMats, now);
-
-        uint returnId = isMistGear && recipe is { SeparateReturnItemId: > 0 }
+        uint returnId = isMistGear && recipe.SeparateReturnItemId > 0
             ? recipe.SeparateReturnItemId
             : fusion.SourceTemplateId;
 
         LocalAssetGrant returnGrant;
         byte[]? returnedFusionLanes = null;
-        if (isMistGear || returnId == LocalAmalgamationCore.ScentTemplateId)
+        if (isMistGear || scent)
         {
             var stackTpl = catalog.PrepareStackableTemplate(returnId)
                 ?? throw new InvalidDataException($"Separation return stackable template {returnId} is unavailable");
+            if (stackTpl.TemplateId != returnId || stackTpl.Kind != LocalItemKind.Stackable)
+                throw new InvalidDataException("The separation material no longer matches the registered item");
             returnGrant = new LocalAssetGrant(stackTpl, 1, new LocalItemAttributes(0, 0));
         }
         else
         {
-            var equipTpl = catalog.PrepareEquipmentTemplate(returnId)
-                ?? throw new InvalidDataException($"Separation return equipment template {returnId} is unavailable");
+            var equipTpl = RegisteredFilm(target, recipe, catalog);
             uint qualitySeed = (uint)((Math.Abs(seed) % 999_999_997) + 1);
             var retRaw = new byte[119];
             BinaryPrimitives.WriteUInt32LittleEndian(retRaw.AsSpan(2), equipTpl.TemplateId);
             BinaryPrimitives.WriteUInt32LittleEndian(retRaw.AsSpan(6), qualitySeed);
             BinaryPrimitives.WriteUInt16LittleEndian(retRaw.AsSpan(11), equipTpl.MaximumDurability);
             // 先以干净的 Raw119[114..118]=0 通过 PlanChange 新物品校验，分配槽位后再回写巴卡尔/老融合词条！
-            if (fusion.Group == 7 || target.Template.Kind == LocalItemKind.Weapon)
+            if (recipe.Group == 7)
+            {
+                LocalAmalgamationCore.RequireEmptyAbilityTail(target, 3);
                 returnedFusionLanes = target.Raw119.AsSpan(FusionOptionOffset, 3).ToArray();
-            else if (fusion.Group == 0 && recipe?.Group != 4)
+            }
+            else if (recipe.Group == 2)
                 returnedFusionLanes = target.Raw119.AsSpan(FusionOptionOffset, 5).ToArray();
+            else if (recipe.Group != 4)
+                LocalAmalgamationCore.RequireEmptyAbilityTail(target, 0);
             returnGrant = new LocalAssetGrant(
                 equipTpl, 1,
                 new LocalItemAttributes(qualitySeed, equipTpl.MaximumDurability),
                 retRaw.ToImmutableArray());
-            if (recipe?.Group == 4)
+            if (recipe.Group == 4)
             {
                 var variants = equipTpl.OzmaFilmVariants
                     ?? throw new InvalidDataException("The returned Ozma film lacks a registered option list");
@@ -728,7 +749,10 @@ public static partial class LocalClient110GrowthRules
         if (isMistGear && updatedTarget.Attributes.Epic110Options is { } opt)
             updatedTarget = updatedTarget with { Attributes = updatedTarget.Attributes with { Epic110Options = opt with { IsMistGear = false } } };
 
-        var next = ApplyGrowthCosts(account, before, now, debits.ToImmutable(), [returnGrant], new(Gold: -sepGold));
+        RequireGold(before, recipe.SeparateGoldCost);
+        var debits = ImmutableArray.CreateBuilder<LocalAssetDebit>();
+        DebitMaterials(before, rows, debits, recipe.SeparateMaterials, now);
+        var next = ApplyGrowthCosts(account, before, now, debits.ToImmutable(), [returnGrant], new(Gold: -recipe.SeparateGoldCost));
         var afterRows = LocalItemRules.All(next);
         var returnedRow = afterRows.FirstOrDefault(r =>
             r.Location == 0

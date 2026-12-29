@@ -140,6 +140,13 @@ public static partial class Client110EquipmentBookTests
 
         var detach = new LocalClient110SeparationCommand(2, target.Slot, OzmaReceiver, 0, 0);
         string fused = await f.ReadFactsAsync();
+        var unregistered = new FakeGrowthCatalog();
+        unregistered.Templates[OzmaShoulder] = catalog.PrepareEquipmentTemplate(OzmaShoulder)!;
+        var unavailable = new LocalClient110GrowthExecutor(f.AssetsStore, unregistered, new SeedOnlyExecutor(),
+            () => OzmaGrantTime.ToUnixTimeSeconds(), () => 2);
+        var rejected = await unavailable.ExecuteAsync(detach, f.Context(), default);
+        Check.True(rejected.Prepared is null && rejected.Outcome is LocalClient110GrowthOutcome { StatusKind: LocalClient110GrowthStatus.Rejected });
+        Check.Equal(fused, await f.ReadFactsAsync());
         await Execute(detach, cancel: true);
         Check.Equal(fused, await f.ReadFactsAsync());
         await Execute(detach);

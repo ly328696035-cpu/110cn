@@ -28,6 +28,8 @@ public static partial class Client110EquipmentBookTests
         yield return ("110CN Siroco film keeps five options without sacrificing independent donor data", () => FilmData(2));
         yield return ("110CN armor film protects crafted inputs and occupied ability bytes", () => FilmData(6));
         yield return ("110CN Bakal film protects crafted inputs and preserves three options", () => FilmData(7));
+        yield return ("110CN fusion rechecks the registered source type slot and return template", () => SeparationSource(false));
+        yield return ("110CN ungrouped saved film separates only when its source is still verifiable", () => SeparationSource(true));
         foreach (var test in GrowthSafetyCases()) yield return test;
         yield return ("110CN B303 scent reroll protects unopened weapon row", () => ScentAccess(41, 121, 0, 1));
         yield return ("110CN B303 scent reroll cannot spend unopened material stack", () => ScentAccess(9, 153, 0, 1));
@@ -1423,6 +1425,7 @@ public static partial class Client110EquipmentBookTests
         LocalAssetsRules.Validate(before, account);
         var catalog = new FakeGrowthCatalog();
         catalog.FusionSources.Add(101001067);
+        catalog.Templates[101001067] = donor.Template;
         catalog.FusionRecipes[101001067] = new(7, 101001067, 105, 110, [4, 6], false, true, false, 0, [], 0, []);
         var request = new LocalClient110FusionCommand(1, 10, 101001101, 0, 9, 101001067, 0, -1, 0);
         LocalClient110GrowthPlan Plan() => LocalClient110GrowthRules.Plan(account, before, request, catalog, 1_700_000_000, 1);
