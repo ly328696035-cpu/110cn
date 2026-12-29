@@ -47,29 +47,40 @@ internal static partial class PotionTests
         {
             Items=plan.Items.Select(row=>row.InstanceId==Guid.Empty?row with {InstanceId=Guid.NewGuid()}:row).ToImmutableArray()
         };
-        void BuyAndUse(uint npc,uint shop,uint id,uint material,uint count,uint hp,uint mp,string key,int changes=0)
+        void BuyAndUse(uint npc,uint shop,uint id,uint material,uint count,uint hp,uint mp,string key,int changes=0,uint duration=30000)
         {
             var offer=catalog.ResolveNpc(buyer,npc,shop,id);
             var rule=offer.Purchase!;
             var proof=new LocalNpcPurchaseProof(new(1,id,2,npc,shop),time,0);
             Check.Throws<InvalidDataException>(()=>LocalNpcPurchaseRules.Plan(account,empty,proof,catalog));
-            var payment=rule.Payments.Single();
-            Check.Equal(material,payment.Template.TemplateId);
-            Check.Equal(count,payment.Count);
-            Check.Equal(0U,offer.UnitPrice);
-            var ready=Stored(LocalAssetMutations.PlanGrant(account,empty,[LocalGiftBoxRules.Grant(payment.Template,count*3,time)]));
+            var ready=empty;
+            if(material==0)
+            {
+                Check.True(rule.Payments.IsEmpty);
+                Check.Equal(count,offer.UnitPrice);
+                ready=empty with {Gold=count*3};
+            }
+            else
+            {
+                var payment=rule.Payments.Single();
+                Check.Equal(material,payment.Template.TemplateId);
+                Check.Equal(count,payment.Count);
+                Check.Equal(0U,offer.UnitPrice);
+                ready=Stored(LocalAssetMutations.PlanGrant(account,empty,[LocalGiftBoxRules.Grant(payment.Template,count*3,time)]));
+            }
             var purchase=LocalNpcPurchaseRules.Plan(account,ready,proof,catalog);
             LocalNpcPurchaseRules.Validate(account,ready,purchase.Character,purchase.Assets,proof,catalog);
             var bag=Stored(purchase.Assets);
             var slot=bag.Items.Single(item=>item.Template.TemplateId==id);
-            var left=bag.Items.Single(item=>item.Template.TemplateId==material);
-            Check.Equal(count,left.Count);
+            var left=bag.Items.SingleOrDefault(item=>item.Template.TemplateId==material);
+            if(material!=0)Check.Equal(count,left!.Count);
+            Check.Equal(ready.Gold-2L*offer.UnitPrice,bag.Gold);
             Check.Equal(2U,slot.Count);
             var def=items.GetPotion(id);
             Check.True(def is not null,$"Missing 110CN potion {id} sold in shop {shop}");
             Check.Equal(slot.Template.ResourceHash,def!.ResourceHash);
             Check.Equal(changes,def.NativeSelfStatChanges?.Changes.Length??0);
-            if(changes!=0)Check.Equal(30000U,def.NativeSelfStatChanges!.DurationMilliseconds);
+            if(changes!=0)Check.Equal(duration,def.NativeSelfStatChanges!.DurationMilliseconds);
             var request=new LocalPotionUseCommand(10,slot.Slot,0,123,id);
             var used=LocalPotionRules.Plan(account,bag,request,def,now);
             Check.Equal(hp,used.Character.Gameplay.Progression.Hp);
@@ -77,13 +88,14 @@ internal static partial class PotionTests
             Check.Equal(buyer.Stats,used.Character.Stats);
             Check.Equal(now+10000,used.Character.Gameplay.PotionCooldowns[key]);
             Check.Equal(1U,used.Assets.Items.Single(item=>item.InstanceId==slot.InstanceId).Count);
-            Check.Equal(left,used.Assets.Items.Single(item=>item.InstanceId==left.InstanceId));
-            Check.Equal(ready.Gold,used.Assets.Gold);
+            if(left is not null)Check.Equal(left,used.Assets.Items.Single(item=>item.InstanceId==left.InstanceId));
+            Check.Equal(bag.Gold,used.Assets.Gold);
             var updated=account with {Characters=[used.Character],Selected=used.Character};
             Check.Throws<InvalidDataException>(()=>LocalPotionRules.Plan(updated,used.Assets,request,def,now+9999));
             var last=LocalPotionRules.Plan(updated,used.Assets,request,def,now+10000);
             Check.True(!last.Assets.Items.Any(item=>item.InstanceId==slot.InstanceId));
-            Check.Equal(left,last.Assets.Items.Single(item=>item.InstanceId==left.InstanceId));
+            if(left is not null)Check.Equal(left,last.Assets.Items.Single(item=>item.InstanceId==left.InstanceId));
+            Check.Equal(bag.Gold,last.Assets.Gold);
         }
         BuyAndUse(56,29,1234,3269,12,1000,30000,"item:1234");
         BuyAndUse(56,29,1235,3269,12,30500,500,"item:1235");
@@ -94,7 +106,22 @@ internal static partial class PotionTests
         {
             BuyAndUse(npc,shop,10000048,10163959,2,31000,500,"group:10",4);
             BuyAndUse(npc,shop,10000049,10163959,2,1000,30500,"group:10",3);
+            BuyAndUse(npc,shop,10088632,10163959,2,1000,500,"group:10",3);
+            BuyAndUse(npc,shop,10088636,10163959,2,1000,500,"group:10",2);
         }
+        BuyAndUse(301,82,10088632,10163959,2,1000,500,"group:10",3);
+        foreach(uint id in new uint[]{1026,1029})
+        {
+            BuyAndUse(144,94,id,0,2000,1000,500,"group:10",1,600000);
+            BuyAndUse(100001878,100000803,id,0,2000,1000,500,"group:10",1,600000);
+        }
+        foreach(uint id in new uint[]{1020,1021,1022,1023})
+            BuyAndUse(3,84,id,0,2000,1000,500,"group:10",1,60000);
+        foreach(uint id in new uint[]{1024,10333273})
+            Check.Equal(new LocalPotionNativeStatChange(LocalPotionNativeStat.AllElementalResistance,id==1024?15:30),
+                items.GetPotion(id)!.NativeSelfStatChanges!.Changes.Single());
+        foreach(uint id in new uint[]{1027,1028,1030,10088630,10088635,10088699})
+            Check.True(items.GetPotion(id) is null);
         return Task.CompletedTask;
     }
 

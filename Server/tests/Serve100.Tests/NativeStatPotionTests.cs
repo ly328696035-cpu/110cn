@@ -12,6 +12,7 @@ internal static class NativeStatPotionTests
             "[cooltime group]\n62\n").Replace("`[waste]` 4","`[waste]` 0",StringComparison.Ordinal);
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("110CN subtype four accepts additive self effects and keeps elemental charms exact",AdditiveSelfEffects);
         yield return("110CN shining globe requires both self effects and rejects incompatible definitions",ShiningGlobeEffects);
         yield return("110CN combined food and speed consumables debit once and respect dungeon exclusions",CombinedFood);
         yield return("Native self-stat potion complete resource family retains raw values and rejects partial effects or unknown restrictions",Resources);
@@ -29,6 +30,44 @@ internal static class NativeStatPotionTests
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {
         yield return("Native self-stat potion matching PVF93 family sources and three mall potions complete acquisition and use registration",ActualResources);
+    }
+    private static Task AdditiveSelfEffects()
+    {
+        string Effect(string rows,string target="myself",string extra="")=>
+            Text(rows,$"60000 `{target}`",extra).Replace("`[waste]` 0","`[waste]` 4").Replace("[cooltime group]\n62","[cooltime group]\n10");
+        string Charm(string rows)=>Effect(rows).Replace("`potion`","`element stuff`");
+        var template=PotionTests.Template(910042);
+        var attack=Effect("`+` 23 `physical attack`");
+        Check.Equal(new LocalPotionNativeStatChange(LocalPotionNativeStat.PhysicalAttack,23),
+            LocalPvfPotionCatalog.Parse(template,attack,true).NativeSelfStatChanges!.Changes.Single());
+        Check.Throws<InvalidDataException>(()=>LocalPvfPotionCatalog.Parse(template,attack));
+        foreach(string bad in new[]{Effect("`+` 23 `physical attack`","party"),Effect("`+` 0 `attack speed`"),
+            Effect("`%` 10 `physical attack`",extra:"[hp recovery]\n`%` 10 100 `myself`\n"),
+            Effect("`+` 30 `fire resistance`"),Effect("`+` 30 `equipment physical attack`"),
+            attack.Replace("`[waste]` 4","`[waste]` 5"),Charm("`+` 30 `fire resistance`")})
+            Check.Throws<InvalidDataException>(()=>LocalPvfPotionCatalog.Parse(template,bad,true));
+        foreach(var (id,label,stat,amount) in new (uint,string,LocalPotionNativeStat,int)[]
+        {
+            (1020,"fire",LocalPotionNativeStat.FireResistance,30),(1021,"water",LocalPotionNativeStat.WaterResistance,30),
+            (1022,"dark",LocalPotionNativeStat.DarkResistance,30),(1023,"light",LocalPotionNativeStat.LightResistance,30),
+            (1024,"all elemental",LocalPotionNativeStat.AllElementalResistance,15),
+            (10333273,"all elemental",LocalPotionNativeStat.AllElementalResistance,30)
+        })
+        {
+            var item=PotionTests.Template(id);
+            var rows=$"`+` {amount} `{label} resistance`";
+            var raw=Charm(rows);
+            var parsed=LocalPvfPotionCatalog.Parse(item,raw,true);
+            Check.Equal(new LocalPotionNativeStatChange(stat,amount),parsed.NativeSelfStatChanges!.Changes.Single());
+            Check.Throws<InvalidDataException>(()=>LocalPvfPotionCatalog.Parse(item,raw));
+            foreach(string bad in new[]{Effect(rows),Charm(rows.Replace("`+`","`%`")),Charm(rows.Replace($" {amount} "," 31 ")),
+                Charm(rows+" `+` 1 `move speed`"),raw.Replace("60000 `myself`","60001 `myself`"),
+                raw.Replace("[cooltime group]\n10","[cooltime group]\n11"),raw+"[mp recovery]\n`+` 1 0 `myself`\n"})
+                Check.Throws<InvalidDataException>(()=>LocalPvfPotionCatalog.Parse(item,bad,true));
+            Check.True(!LocalPotionRules.ValidNativeSelfStats(parsed with {TemplateId=910042}));
+            Check.True(!LocalPotionRules.ValidNativeSelfStats(parsed with {NativeSelfStatChanges=null}));
+        }
+        return Task.CompletedTask;
     }
     private static Task ShiningGlobeEffects()
     {

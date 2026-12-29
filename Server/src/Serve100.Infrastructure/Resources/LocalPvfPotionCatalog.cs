@@ -257,9 +257,11 @@ public sealed partial class LocalPvfPotionCatalog(Func<uint,bool>? hasApc=null) 
                 throw new InvalidDataException("Potion lifetime differs from its complete acquisition template");
         }
         }
-        if(!Regex.IsMatch(script.Section("stackable type"),isClient110?@"^`\[waste\]`\s+[0145]$":@"^`\[waste\]`\s+[014]$")
-            ||script.Section("item group name") is not ("" or "`potion`" or "`plant stuff`")
-            ||!isClient110&&script.Section("item group name")=="`plant stuff`")
+        string stackType=script.Section("stackable type"),itemGroup=script.Section("item group name");
+        bool additive4=isClient110&&Regex.IsMatch(stackType,@"^`\[waste\]`\s+4$");
+        bool element=additive4&&LocalPotionRules.ElementalResistance(template.TemplateId) is not null;
+        if(!Regex.IsMatch(stackType,isClient110?@"^`\[waste\]`\s+[0145]$":@"^`\[waste\]`\s+[014]$")
+            ||(element?itemGroup!="`element stuff`":itemGroup is not ("" or "`potion`")&&!(isClient110&&itemGroup=="`plant stuff`")))
             throw new InvalidDataException("Potion is not a supported consumable");
         uint Number(string name,uint fallback,uint maximum=uint.MaxValue)
         {
@@ -323,8 +325,8 @@ public sealed partial class LocalPvfPotionCatalog(Func<uint,bool>? hasApc=null) 
             var duration=Regex.Match(script.Section("stat change duration"),@"^(\d+)\s+`myself`$");
             string rows=script.Section("stat change");
             const string row=@"`[+%]`\s+\d+\s+`[^`]+`";
-            // 自身增益兼容 110CN 的消耗子类型 1，仍逐项校验效果。
-            if(!Regex.IsMatch(script.Section("stackable type"),isClient110?@"^`\[waste\]`\s+[01]$":@"^`\[waste\]`\s+0$")
+            // 110CN 子类型 4 只接入定值自身增益，保留原生数值和每项属性。
+            if(!additive4&&!Regex.IsMatch(stackType,isClient110?@"^`\[waste\]`\s+[01]$":@"^`\[waste\]`\s+0$")
                 ||script.Fields.Count(f=>f.Name=="stat change")!=1
                 ||!Regex.IsMatch(rows,@"^"+row+@"(?:\s+"+row+@")*$")
                 ||!duration.Success||!uint.TryParse(duration.Groups[1].Value,NumberStyles.None,CultureInfo.InvariantCulture,out uint milliseconds)
@@ -339,6 +341,11 @@ public sealed partial class LocalPvfPotionCatalog(Func<uint,bool>? hasApc=null) 
                 {
                     "all activestatus resistance"=>LocalPotionNativeStat.AllActiveStatusResistance,
                     "immune all" when isClient110&&LocalPotionRules.IsShiningGlobe(template.TemplateId)=>LocalPotionNativeStat.ImmuneAll,
+                    "fire resistance" when element=>LocalPotionNativeStat.FireResistance,
+                    "water resistance" when element=>LocalPotionNativeStat.WaterResistance,
+                    "dark resistance" when element=>LocalPotionNativeStat.DarkResistance,
+                    "light resistance" when element=>LocalPotionNativeStat.LightResistance,
+                    "all elemental resistance" when element=>LocalPotionNativeStat.AllElementalResistance,
                     "physical attack"=>LocalPotionNativeStat.PhysicalAttack,"magical attack"=>LocalPotionNativeStat.MagicalAttack,
                     "hp max"=>LocalPotionNativeStat.HpMaximum,"mp max"=>LocalPotionNativeStat.MpMaximum,
                     "move speed"=>LocalPotionNativeStat.MoveSpeed,"cast speed"=>LocalPotionNativeStat.CastSpeed,
@@ -353,7 +360,7 @@ public sealed partial class LocalPvfPotionCatalog(Func<uint,bool>? hasApc=null) 
                 };
                 if(changes.Any(c=>c.Stat==stat))throw new InvalidDataException("Potion repeats a native stat property");
                 bool percent=match.Value[1]=='%';
-                if(percent&&(!isClient110||hp is not {Percent:true}||stat is not (LocalPotionNativeStat.PhysicalAttack or LocalPotionNativeStat.MagicalAttack
+                if(percent&&(additive4||!isClient110||hp is not {Percent:true}||stat is not (LocalPotionNativeStat.PhysicalAttack or LocalPotionNativeStat.MagicalAttack
                     or LocalPotionNativeStat.PhysicalDefense or LocalPotionNativeStat.MagicalDefense)))
                     throw new InvalidDataException("Unsupported percentage stat");
                 changes.Add(new(stat,amount,percent));

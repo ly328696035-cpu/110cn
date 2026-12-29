@@ -190,6 +190,10 @@ C1B772 匹配快照确认 `052ED3C9..052ED425` 解析五个 I32 到资源 `+C64.
 
 ## 自身临时属性药剂
 
+110CN 的 `[waste] 4` 支持定值自身属性增益，如食人魔药剂、魔力之语药剂、敏捷水晶和远古遗留秘典（疯狂）。保留原表的属性、持续时间和冷却。百分比、队伍目标和未识别属性不套用这条规则。
+
+属性抗性单独核对。火、冰、暗、光符咒（1020～1023）各增加对应抗性 30，天空之海符咒（1024）和水果酒（10333273）各增加所有属性抗性 15 和 30。仅接受对应编号、`element stuff` 分组、单项定值、自身 60000 毫秒与第 10 组 10000 毫秒冷却的完整组合。服务端不改写角色基础抗性，也不把抗性当作武器属性攻击。
+
 普通定值增益要求完整`stat change`块以及正I32毫秒`stat change duration`/myself。当前已证属性为all activestatus resistance、physical attack、magical attack、hp max、mp max、move speed、cast speed、attack speed、physical defense、magical defense、physical critical hit、magical critical hit；后两项同时接受原生critical rate别名并归一到同一属性。均保留正I32原始值及`+`模式，不自行将速度100改写成百分比或将HP1500写进角色基础Stats。重复属性、不闭合块、未知标签、party目标、未知次数/场景/材料规则或其他效果整体拒绝。可以与既有HP/MP及自身异常解除组成完整同次使用，不部分接入。
 
 `cool time`与`cooltime group`按原生标量赋值采用最后一次出现的值，所有出现值仍逐项校验范围，其他重复字段不因此放宽。原生052F161C写resource+134、052F15C9写resource+758，随后返回同一字段读取循环；实例03B08435及03B089B3复制其最终值。匹配PVF共321个waste0临时属性来源中，93个通过完整取得及使用资格；其余包含额外效果、场景或材料等未实现合同，继续整体拒绝。这不是321个道具全部已实现。

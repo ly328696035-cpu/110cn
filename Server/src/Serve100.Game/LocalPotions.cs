@@ -39,7 +39,8 @@ public sealed record LocalPotionNativeApcSummon(uint ActorCode,byte Level,uint D
 // server stat units. The native effect63 keeps the raw signed amount itself.
 public enum LocalPotionNativeStat : byte
 {AllActiveStatusResistance=1,PhysicalAttack,MagicalAttack,HpMaximum,MpMaximum,MoveSpeed,CastSpeed,AttackSpeed,
-    PhysicalDefense,MagicalDefense,PhysicalCriticalHit,MagicalCriticalHit,ImmuneAll}
+    PhysicalDefense,MagicalDefense,PhysicalCriticalHit,MagicalCriticalHit,ImmuneAll,
+    FireResistance,WaterResistance,DarkResistance,LightResistance,AllElementalResistance}
 public readonly record struct LocalPotionNativeStatChange(LocalPotionNativeStat Stat,int Amount,bool Percent=false);
 public sealed record LocalPotionNativeSelfStatChanges(uint DurationMilliseconds,ImmutableArray<LocalPotionNativeStatChange> Changes)
 {
@@ -500,8 +501,23 @@ public static class LocalPotionRules
         return new(next,assets);
     }
     public static bool IsShiningGlobe(uint id)=>id is 2660672 or 2682612;
+    public static LocalPotionNativeStatChange? ElementalResistance(uint id)=>id switch
+    {
+        1020=>new(LocalPotionNativeStat.FireResistance,30),
+        1021=>new(LocalPotionNativeStat.WaterResistance,30),
+        1022=>new(LocalPotionNativeStat.DarkResistance,30),
+        1023=>new(LocalPotionNativeStat.LightResistance,30),
+        1024=>new(LocalPotionNativeStat.AllElementalResistance,15),
+        10333273=>new(LocalPotionNativeStat.AllElementalResistance,30),
+        _=>null
+    };
     public static bool ValidNativeSelfStats(LocalPotionDefinition potion)
     {
+        if(ElementalResistance(potion.TemplateId) is {} resistance)
+            return potion is {Hp:null,Mp:null,NativeAnyStatusRecoveryLevel:null,NativeSelfStatusRecovery:null,
+                    CooldownMilliseconds:10000,CooldownGroup:10,PreserveStack:false,Client110ClientEffect:false,
+                    NativeSelfStatChanges:{DurationMilliseconds:60000,Changes.IsDefaultOrEmpty:false} effect4}
+                &&effect4.Changes is [var single]&&single==resistance;
         // Both binding variants combine a self cleanse and a timed native effect.
         // Keep the 110CN label distinct from the older resistance label.
         if(IsShiningGlobe(potion.TemplateId))
