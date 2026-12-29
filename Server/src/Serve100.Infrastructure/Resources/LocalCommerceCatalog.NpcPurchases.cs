@@ -148,20 +148,12 @@ public sealed partial class LocalCommerceCatalog
                 // shop still grants the intact source and later use keeps its own owner.
                 &&!Regex.IsMatch(field.Name,@"(?i)^set .+ instance type$"))
                 throw new InvalidDataException("NPC product requires unsupported acquisition rule: "+field.Name);
-        string materialText=script.Section("need material");
-        if(materialText.Length==0&&script.Fields.Any(field=>field.Name=="need material"))
-            throw new InvalidDataException("NPC material-cost definition is empty");
-        var materialIds=GiftResourceScript.Integers(materialText,allowEmpty:true);
-        // The matched BUY21 client evaluates at most two fixed material pairs.
-        if(materialIds.Length is not (0 or 2 or 4)||materialIds.Any(value=>value==0))
-            throw new InvalidDataException("NPC product needs one or two positive static material/count pairs");
+        var materialIds=script.NpcMaterialPairs(item);
         var payments=ImmutableArray.CreateBuilder<LocalNpcPayment>();
         for(int index=0;index<materialIds.Length;index+=2)
         {
             uint id=materialIds[index];
-            if(id==item||payments.Any(payment=>payment.Template.TemplateId==id))
-                throw new InvalidDataException("NPC product contains repeated or self-referencing material costs");
-            if(id is 1 or 2 or 10002606 || _resources.TryResolve("equipment",id) is not null)
+            if(_resources.TryResolve("equipment",id) is not null)
                 throw new InvalidDataException("NPC material requires a separate wallet or equipment consumption owner");
             var template=ReadTemplate(id);
             if(template.Kind!=LocalItemKind.Stackable)throw new InvalidDataException("NPC payment template is not stackable");

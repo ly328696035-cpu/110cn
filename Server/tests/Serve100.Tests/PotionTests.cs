@@ -8,7 +8,7 @@ using Serve100.Protocol;
 
 namespace Serve100.Tests;
 
-internal static class PotionTests
+internal static partial class PotionTests
 {
     internal const string PotionTcpCase="Potion native44 TCP success old source ordering replay refusal rollback and reconnect";
     internal static readonly string Hash=new('A',64);
@@ -43,10 +43,14 @@ internal static class PotionTests
     }
     public static IEnumerable<(string,Func<Task>)> MySqlCases()
     {
+        if(Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is {Length:>0} pvf
+            &&Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is {Length:>0} profile)
+            yield return("110CN exchange boosters use existing stacks without payment and persist once across MySQL reconnect",()=>ExchangeBoosterUse(pvf,profile));
         yield return(PotionTcpCase,CommerceIntegrationTests.PotionTcp);
     }
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("110CN exchange potions validate closed BUY21 material pairs and complete effects",ExchangeMetadata);
         yield return("Potion and teleport notices distinguish resources eligibility storage and unknown reasons",Feedback);
         yield return("Potion PVF flat percent mixed duration group0 and unsupported effect grammar",Resources);
         yield return("Potion family acquisition lifetimes and transfer metadata preserve expiry and reject hidden use restrictions",Metadata);
@@ -65,6 +69,9 @@ internal static class PotionTests
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {
+        if(Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is {Length:>0} pvf
+            &&Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is {Length:>0} profile)
+            yield return("110CN shop potions keep real NPC payments distinct from stack use and cooldowns",()=>ShopPotions(pvf,profile));
         yield return("Potion actual PVF 1107 1113 percent1119 and ordinary resource registration",ActualResources);
         yield return("Potion family actual PVF transfer metadata timed and daily deletion registration",ActualFamilyResources);
     }

@@ -499,6 +499,23 @@ internal sealed class GiftResourceScript
         }
         return value??"";
     }
+    // BUY21 accepts up to two fixed material/count pairs. Only the shop resolves
+    // the payment templates and debits them, even if the product is also usable.
+    internal uint[] NpcMaterialPairs(uint product)
+    {
+        if(!Fields.Any(field=>field.Name=="need material"))return [];
+        var pairs=Integers(Section("need material"));
+        if(pairs.Length is not (2 or 4)||pairs.Any(value=>value==0))
+            throw new InvalidDataException("NPC product needs one or two positive static material/count pairs");
+        for(int i=0;i<pairs.Length;i+=2)
+        {
+            if(pairs[i]==product||i>0&&pairs[i]==pairs[0])
+                throw new InvalidDataException("NPC product contains repeated or self-referencing material costs");
+            if(pairs[i] is 1 or 2 or 10002606)
+                throw new InvalidDataException("NPC material requires a separate wallet or equipment consumption owner");
+        }
+        return pairs;
+    }
     internal static uint[] Integers(string value,bool allowEmpty=false)
     {
         if(value.Length==0)return allowEmpty?[]:throw new InvalidDataException("Gift integer list is empty");

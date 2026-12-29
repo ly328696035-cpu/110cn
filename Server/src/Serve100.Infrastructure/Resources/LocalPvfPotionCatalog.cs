@@ -160,6 +160,17 @@ public sealed partial class LocalPvfPotionCatalog(Func<uint,bool>? hasApc=null) 
             &&script.Section("finish point price")==(template.TemplateId==6500?"30":"20");
         var oculusStats=LocalPotionRules.OculusStats(template.TemplateId);
         bool oculus=IsOculusPotion(template.TemplateId),oculusStat=oculusStats is not null;
+        bool materialExchange=isClient110&&!oculus&&!nativePercent&&template.TemplateId!=8
+            &&script.Fields.Any(f=>f.Name is "need material" or "/need material");
+        if(materialExchange)
+        {
+            // 兑换材料仅供商店计价。使用时仍须识别整件药剂，不能丢弃场景、职业或其他动作。
+            RequireClosedBlock(script,"need material");
+            _=script.NpcMaterialPairs(template.TemplateId);
+            if(script.Fields.Any(f=>f.Name is "summon apc" or "expert type" or "action usable place"
+                or "/action usable place" or "quick slot auto use item" or "effect maintenance" or "/effect maintenance"))
+                throw new InvalidDataException("Exchange potion requires ordinary self-use effects");
+        }
         var excluded=ImmutableHashSet<uint>.Empty;
         if(isClient110&&!oculus&&script.Section("item category")=="`disible limit dungeon`")
         {
@@ -172,6 +183,7 @@ public sealed partial class LocalPvfPotionCatalog(Func<uint,bool>? hasApc=null) 
                 throw new InvalidDataException("Invalid potion dungeon exclusions");
         }
         if(script.Fields.Any(f=>!Allowed.Contains(f.Name)&&!(isClient110&&Client110ExtraAllowed.Contains(f.Name))&&!(finishPrice&&f.Name=="finish point price")&&!(oculus&&OculusPermissions.Contains(f.Name))
+            &&!(materialExchange&&f.Name is "need material" or "/need material")
             &&!(!excluded.IsEmpty&&f.Name is "limit dungeon" or "/limit dungeon")
             &&!(oculusStat&&f.Name is "stat change" or "/stat change" or "stat change duration")))
             throw new InvalidDataException("Potion has unsupported extra effects or use permissions");
@@ -198,10 +210,7 @@ public sealed partial class LocalPvfPotionCatalog(Func<uint,bool>? hasApc=null) 
                 foreach(string name in new[]{"usable job","stat change","action usable place","action usable dungeon","impossible contents"})
                 {
                     if(name=="impossible contents"&&!banRedeem)continue;
-                    var fields=script.Fields;int at=fields.ToList().FindIndex(f=>f.Name==name);
-                    if(at<0||fields.Count(f=>f.Name==name)!=1||fields.Count(f=>f.Name=="/"+name)!=1
-                        ||at+1>=fields.Count||fields[at+1].Name!="/"+name||fields[at+1].Value.Length!=0)
-                        throw new InvalidDataException("Native stat potion has an open or ambiguous block: "+name);
+                    RequireClosedBlock(script,name);
                 }
                 string effect=template.TemplateId switch
                 {
@@ -408,6 +417,15 @@ public sealed partial class LocalPvfPotionCatalog(Func<uint,bool>? hasApc=null) 
         if(!LocalPotionRules.ValidNativeSelfStats(potion))
             throw new InvalidDataException("Potion has incomplete or incompatible native self effects");
         return potion;
+    }
+
+    private static void RequireClosedBlock(GiftResourceScript script,string name)
+    {
+        var fields=script.Fields;
+        int at=fields.ToList().FindIndex(f=>f.Name==name);
+        if(at<0||fields.Count(f=>f.Name==name)!=1||fields.Count(f=>f.Name=="/"+name)!=1
+            ||at+1>=fields.Count||fields[at+1].Name!="/"+name||fields[at+1].Value.Length!=0)
+            throw new InvalidDataException("Potion has an open or ambiguous block: "+name);
     }
 
     private static LocalPotionDefinition? TryParseOwlPotion(LocalItemTemplate template,string definition,GiftResourceScript script,bool isClient110)
