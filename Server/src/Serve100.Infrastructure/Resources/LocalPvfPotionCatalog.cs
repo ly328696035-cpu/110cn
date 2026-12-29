@@ -162,7 +162,10 @@ public sealed partial class LocalPvfPotionCatalog(Func<uint,bool>? hasApc=null) 
         bool oculus=IsOculusPotion(template.TemplateId),oculusStat=oculusStats is not null;
         var raid=isClient110?LocalRaidPotionRule.Find(template.TemplateId):null;
         var maps=raid?.Dungeons??(isClient110?LocalPotionRules.ShopPotionMaps(template.TemplateId):null);
-        if(maps is not null)RequireDungeonList(script,maps);
+        if(maps is not null)RequireDungeonList(script,raid?.DeclaredDungeons??maps);
+        bool siroco=isClient110&&template.TemplateId==LocalRaidPotionRule.SirocoRecovery;
+        if(siroco&&(script.Fields.Count(f=>f.Name=="enchant")!=1||script.Section("enchant").Length!=0))
+            throw new InvalidDataException("Siroco recovery requires its single empty enchant marker");
         bool dungeonOnly=false;
         if(isClient110&&!oculus&&script.Fields.Any(f=>f.Name is "action usable place" or "/action usable place"))
         {
@@ -216,6 +219,7 @@ public sealed partial class LocalPvfPotionCatalog(Func<uint,bool>? hasApc=null) 
         }
         if(script.Fields.Any(f=>!Allowed.Contains(f.Name)&&!(isClient110&&Client110ExtraAllowed.Contains(f.Name))&&!(finishPrice&&f.Name=="finish point price")&&!(oculus&&OculusPermissions.Contains(f.Name))
             &&!(materialExchange&&f.Name is "need material" or "/need material")
+            &&!(siroco&&f.Name=="enchant")
             &&!(maps is not null&&f.Name is "action usable dungeon" or "/action usable dungeon")
             &&!(!excluded.IsEmpty&&f.Name is "limit dungeon" or "/limit dungeon")
             &&!(oculusStat&&f.Name is "stat change" or "/stat change" or "stat change duration")))

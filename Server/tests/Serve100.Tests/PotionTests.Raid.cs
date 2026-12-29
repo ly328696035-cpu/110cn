@@ -7,7 +7,7 @@ namespace Serve100.Tests;
 
 internal static partial class PotionTests
 {
-    private static readonly uint[] RaidSupplies=[10312384,10312387,10312388,10308799,10312390,490021208,10336075,10336076];
+    private static readonly uint[] RaidSupplies=[10312384,10312387,10312388,10308799,10312390,10316274,490021208,10336075,10336076];
 
     private static Task RaidSupplyResources(string pvf,string profile)
     {
@@ -20,7 +20,8 @@ internal static partial class PotionTests
         long now=time.ToUnixTimeMilliseconds();
         var stats=new LocalCharacterStats(ImmutableDictionary<string,long>.Empty.Add("hp_max",10000).Add("mp_max",8000));
         var actor=new LocalCharacter(1,0,"Raider",0,110,0,1,stats,38,0,200,200,1,0,Hash)
-            {Gameplay=LocalGameplayProfile.Empty with {Initialized=true,Progression=LocalProgressionState.Empty with {Hp=1000,Mp=500}}};
+            {Gameplay=LocalGameplayProfile.Empty with {Initialized=true,Progression=LocalProgressionState.Empty with {Hp=1000,Mp=500},
+                Quests=LocalQuestState.Empty with {Cleared=ImmutableDictionary<ushort,byte>.Empty.Add(12312,2)}}};
         var account=new LocalAccountSnapshot("local",Guid.NewGuid(),1,LocalEntryPhase.TownReady,[actor],actor);
         var before=new LocalAssetsSnapshot(account.OwnerGuid,account.Epoch,actor.Id,actor.Revision,[]){Gold=100000};
         var prepared=new LocalPvfPotionCatalog();
@@ -33,17 +34,35 @@ internal static partial class PotionTests
             Check.True(prepared.Prepare(template,raw,true)&&prepared.Prepare(template,raw,true));
             Check.Equal((byte)6,def!.WeeklyDeletionDay!.Value);
             var script=new GiftResourceScript(raw);
-            uint[] allowed=GiftResourceScript.Integers(script.Section("action usable dungeon"));
-            Check.Equal(id switch {10312384 or 10312387=>35,490021208=>31,10336075 or 10336076=>17,_=>30},allowed.Length);
-            Check.True(allowed.All(map=>dungeons.ContainsKey((int)map))&&def.Dungeons.SetEquals(allowed));
+            uint[] declared=GiftResourceScript.Integers(script.Section("action usable dungeon"));
+            Check.Equal(id switch {10312384 or 10312387=>35,10316274=>124,490021208=>31,10336075 or 10336076=>17,_=>30},declared.Length);
+            var allowed=declared.Where(map=>dungeons.ContainsKey((int)map)).ToArray();
+            Check.Equal(id==10316274?123:declared.Length,allowed.Length);
+            Check.True(def.Dungeons.SetEquals(allowed));
+            if(id==10316274)
+            {
+                Check.Equal(100000275U,declared.Except(allowed).Single());
+                foreach(string marker in new[]{"","[enchant]\n1","[enchant]\n[enchant]","[enchant]\n[/enchant]"})
+                    Check.Throws<InvalidDataException>(()=>LocalPvfPotionCatalog.Parse(template,raw.Replace("[enchant]",marker),true));
+                Check.Throws<InvalidDataException>(()=>LocalPvfPotionCatalog.Parse(template,raw.Replace("100000275",""),true));
+            }
+            else Check.Throws<InvalidDataException>(()=>LocalPvfPotionCatalog.Parse(template,raw+"\n[enchant]\n",true));
             (uint npc,uint shop)=id switch
             {
                 10312384 or 10312387=>(626U,305U),10308799=>(20480U,400000054U),
                 10312388 or 10312390=>(100000095U,100000035U),490021208=>(100000768U,400000183U),
+                10316274=>(100000557U,100000332U),
                 _=>(100001789U,100000684U)
             };
             uint price=id switch {10308799 or 10312387 or 10312390=>1000U,10336075=>8000U,_=>5000U};
             var proof=new LocalNpcPurchaseProof(new(1,id,2,npc,shop),time,0);
+            if(id==10316274)
+            {
+                var lobby=LocalSpecialChannelRules.Find(67)!;
+                var scene=new LocalChannelTownScene(account.OwnerGuid,account.Epoch,actor.Id,new(lobby.Town,2,500,330,5))
+                    {Kind=LocalChannelKind.Siroco,ChannelId=67,SelectionGeneration=1};
+                proof=proof with {TownScene=scene};
+            }
             var sale=LocalNpcPurchaseRules.Plan(account,before,proof,commerce);
             LocalNpcPurchaseRules.Validate(account,before,sale.Character,sale.Assets,proof,commerce);
             Check.Equal(before.Gold-price*2,sale.Assets.Gold);
@@ -53,7 +72,8 @@ internal static partial class PotionTests
             var use=new LocalPotionUseCommand(10,slot.Slot,0,123,id);
             var run=PotionRoom(account,allowed[0]);
             foreach(var scene in new LocalDungeonState?[]{null,PotionRoom(account,1),PotionRoom(account,5000),
-                PotionRoom(account,291100383),run with {InitializedRooms=[]},run with {DungeonCleared=true}})
+                PotionRoom(account,291100383),PotionRoom(account,100000275),PotionRoom(account,100000373),
+                run with {InitializedRooms=[]},run with {DungeonCleared=true}})
                 Check.Throws<InvalidDataException>(()=>LocalPotionRules.Plan(account,bag,use,def,now,scene));
             foreach(uint map in allowed)
             {
@@ -61,7 +81,7 @@ internal static partial class PotionTests
                 Check.Equal(1U,result.Assets.Items.Single().Count);
                 Check.Equal(bag.Gold,result.Assets.Gold);
                 Check.Equal(slot.Attributes.ExpiresAt!.Value,result.Assets.Items.Single().Attributes.ExpiresAt!.Value);
-                bool heal=id is 10312384 or 10312388 or 490021208 or 10336076;
+                bool heal=id is 10312384 or 10312388 or 10316274 or 490021208 or 10336076;
                 Check.Equal(heal?4000U:1000U,result.Character.Gameplay.Progression.Hp);
                 Check.Equal(heal?2900U:500U,result.Character.Gameplay.Progression.Mp);
                 Check.Equal(stats,result.Character.Stats);
@@ -89,7 +109,7 @@ internal static partial class PotionTests
         var c=f.F.Account.Selected!;
         // Start at 08:00 server time so the 10 s boundary cannot straddle the weekly reset.
         f.Now=new DateTimeOffset(DateTime.UtcNow.Date.AddDays(1)).ToUnixTimeMilliseconds();
-        var grants=new uint[]{10308799,10312390,10336076}.Select(id=>
+        var grants=new uint[]{10308799,10312390,10336076,10316274,10312388}.Select(id=>
             LocalGiftBoxRules.Grant(items.Get(id)!,2,DateTimeOffset.FromUnixTimeMilliseconds(f.Now))).ToArray();
         var bag=LocalAssetsRules.PlanGrant(f.F.Account,f.F.Assets,grants);
         using(var write=await f.F.AssetsStore.PrepareGameplayChangeAsync(f.F.Account,f.F.Assets,c,bag,default))
@@ -127,5 +147,25 @@ internal static partial class PotionTests
         Check.Equal(4000U,result.Progression.Hp);Check.Equal(2900U,result.Progression.Mp);
         Check.Equal(f.Now+10000,result.PotionCooldowns["group:2"]);
         Check.Equal(f.Now+10000,result.PotionCooldowns["group:103"]);
+        f.Replay=null;
+        f.Run=PotionRoom(f.F.Account,100000275);
+        await f.Apply(LocalPotionStatus.Rejected,f.Request(10316274,325));
+        Check.Equal(2U,f.Count(10316274));
+        f.Run=PotionRoom(f.F.Account,100000231);
+        var phantom=f.Request(10316274,326);
+        await f.Apply(LocalPotionStatus.Used,phantom);
+        await f.Apply(LocalPotionStatus.Replay,phantom);
+        await f.F.Reconnect(Guid.NewGuid());f.Replay=null;
+        Check.Equal(1U,f.Count(10316274));
+        var saved=f.F.Account.Selected!.Gameplay;
+        Check.Equal(7000U,saved.Progression.Hp);Check.Equal(5300U,saved.Progression.Mp);
+        Check.Equal(f.Now+10000,saved.PotionCooldowns["group:102"]);
+        f.Run=PotionRoom(f.F.Account,4988);
+        f.Now+=9999;
+        await f.Apply(LocalPotionStatus.Rejected,f.Request(10312388,327));
+        Check.Equal(2U,f.Count(10312388));
+        f.Now++;
+        await f.Apply(LocalPotionStatus.Used,f.Request(10312388,328));
+        Check.Equal(1U,f.Count(10312388));
     }
 }

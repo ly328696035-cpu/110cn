@@ -2,15 +2,20 @@ using System.Collections.Immutable;
 
 namespace Serve100.Game;
 
-// Keep the four resource lists separate, including the holes between adjacent raid maps.
+// Keep resource lists separate, including the holes between adjacent raid maps.
 public sealed record LocalRaidPotionRule(ImmutableHashSet<uint> Dungeons,uint StackLimit,uint Group,
     bool Recovery,bool Cleanse,LocalPotionNativeSelfStatChanges? Stats)
 {
+    public const uint SirocoRecovery=10316274;
+    public ImmutableHashSet<uint> DeclaredDungeons {get;private init;}=Dungeons;
+
     private static ImmutableHashSet<uint> Maps(params (int First,int Last)[] ranges)
         =>ranges.SelectMany(r=>Enumerable.Range(r.First,r.Last-r.First+1)).Select(x=>(uint)x).ToImmutableHashSet();
 
     private static readonly ImmutableHashSet<uint> FiendWar=Maps((5350,5358),(291100339,291100364));
     private static readonly ImmutableHashSet<uint> Prey=Maps((4988,4999),(5001,5003),(291100382,291100382),(291100384,291100397));
+    private static readonly ImmutableHashSet<uint> Siroco=Maps((100000231,100000246),(100000261,100000275),
+        (100000343,100000372),(100000374,100000374),(100000387,100000416),(100000447,100000476),(100000549,100000550));
     private static readonly ImmutableHashSet<uint> Ozma=Maps((100000592,100000612),(400001551,400001560));
     private static readonly ImmutableHashSet<uint> Bakal=Maps((100003149,100003165));
     private static readonly LocalPotionRecovery Heal=new(true,30,500);
@@ -23,6 +28,8 @@ public sealed record LocalRaidPotionRule(ImmutableHashSet<uint> Dungeons,uint St
         [10312388]=new(Prey,5,102,true,false,null),
         [10308799]=new(Prey,5,103,false,true,Resistance),
         [10312390]=new(Prey,5,103,false,true,Resistance),
+        // The item lists 100000275, but this 110CN dungeon index has no such resource.
+        [SirocoRecovery]=new(Siroco.Remove(100000275),5,102,true,false,null){DeclaredDungeons=Siroco},
         [490021208]=new(Ozma,5,102,true,true,null),
         [10336076]=new(Bakal,5,2,true,true,null),
         [10336075]=new(Bakal,5,10,false,false,Mobility)
