@@ -16,8 +16,20 @@ internal static partial class RuneGiftTests
         foreach(var test in ResourceCases())yield return test;
         foreach(var test in CoreCases())yield return test;
         foreach(var test in NativeUseCases())yield return test;
+        yield return("110CN rune boxes require complete display blocks and retain acquisition guards",RuneMarkedSource);
     }
-    internal static IEnumerable<(string,Func<Task>)> FullCases()=>FullResourceCases().Concat(ActualCases()).Concat(PersistenceCases()).Concat(NativeUseMySqlCases());
+    internal static IEnumerable<(string,Func<Task>)> FullCases()
+    {
+        foreach(var test in FullResourceCases().Concat(ActualCases()).Concat(PersistenceCases()).Concat(NativeUseMySqlCases()))
+            yield return test;
+        if(Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is {Length:>0} pvf
+            &&Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is {Length:>0} profile)
+        {
+            yield return("110CN Elvenmere rune stone spends materials once and draws from the original three grades",()=>ElvenmereStone(pvf,profile));
+            yield return("110CN marked rune and talisman rewards retain their parent quantities and expiration",()=>MarkedRuneGifts(pvf,profile));
+            yield return("110CN Elvenmere native27 MySQL rollback replay and reconnect preserve one stone",()=>ElvenmereNativeUse(pvf,profile));
+        }
+    }
     private static Task TalismanOwner()
     {
         var product=LocalPvfGiftSpecialResources.Parse(100400002,RuneText,RuneHash);

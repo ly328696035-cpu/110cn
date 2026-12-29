@@ -44,6 +44,9 @@ public static class LocalPvfGiftItemTemplates
     internal static LocalItemTemplate ParseLotteryUseSource(uint id,string definition,string hash,bool isClient110=false)
         =>Parse(id,false,definition,hash,null,false,false,false,lotteryUseSource:true,giftBoxSource:false,isClient110:isClient110);
 
+    internal static LocalItemTemplate ParseRuneSource(uint id,string definition,string hash,bool isClient110)
+        =>Parse(id,false,definition,hash,null,false,false,false,lotteryUseSource:false,giftBoxSource:false,isClient110:isClient110);
+
     private static LocalItemTemplate Parse(uint id,bool equipment,string definition,string hash,IReadOnlyList<LocalItemRequirementToken>? tokens,
         bool battlePassSource,bool monsterTemplateSource,bool shopProductSource,bool lotteryUseSource,bool giftBoxSource,bool isClient110=false)
     {
@@ -74,7 +77,7 @@ public static class LocalPvfGiftItemTemplates
         bool experienceBook=!equipment&&(LocalExperienceBookResources.RequireMetadata(id,script)
             ||isClient110&&LocalExperienceBookResources.RequireSkillBookMetadata(id,script));
         bool questRuneSource=!equipment&&LocalQuestRewardItems.RuneBoxSource(id,script);
-        bool runeGiftSource=!equipment&&LocalRuneGiftCatalog.RequireSourceMetadata(script,id);
+        bool runeGiftSource=!equipment&&LocalRuneGiftCatalog.RequireSourceMetadata(script,id,isClient110);
         bool monsterSource=!equipment&&monsterTemplateSource&&LocalPvfMonsterSourceAcquisition.Matches(script);
         bool avatarSource=!equipment&&LocalPvfAvatarSourceAcquisition.RequireMetadata(script);
         bool actionSource=!equipment&&LocalPvfActionSourceAcquisition.RequireMetadata(script,id,isClient110);

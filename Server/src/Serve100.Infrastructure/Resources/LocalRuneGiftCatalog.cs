@@ -80,7 +80,7 @@ public sealed class LocalRuneGiftCatalog
                         if(products.Count>=MaximumProducts)throw new InvalidDataException("Rune product preparation exceeds its template budget");
                         products[id]=LocalRuneStoneResources.ParseProduct(id,sourceText,_resources.Hash(path));continue;
                     }
-                    if(!RequireSourceMetadata(script,id))continue;
+                    if(!RequireSourceMetadata(script,id,_resources.BudgetPolicy.IsClient110))continue;
                     uint[] action=Action(script);byte group=checked((byte)action[0]);uint index=action[1];
                     _rules??=ParseRules(_resources.Text("etc/runesystem.etc"),_resources.BudgetPolicy.IsClient110);
                     if(!_rules.TryGetValue((group,index),out var rule))throw new InvalidDataException("Rune random box has no complete native probability rule");
@@ -88,7 +88,7 @@ public sealed class LocalRuneGiftCatalog
                     var candidates=(group==0?_stoneCandidates:_candidates).Where(candidate=>candidate.Group==group).ToImmutableArray();
                     if(candidates.IsEmpty||rule.Rarities.Any(r=>!candidates.Any(c=>c.Rarity==r.Rarity)))
                         throw new InvalidDataException("Rune random box has an incomplete rarity candidate pool");
-                    var source=LocalPvfGiftItemTemplates.Parse(id,false,sourceText,_resources.Hash(path));
+                    var source=LocalPvfGiftItemTemplates.ParseRuneSource(id,sourceText,_resources.Hash(path),_resources.BudgetPolicy.IsClient110);
                     boxes[id]=new(source,group,index,rule.OwnClassChance,rule.Rarities,candidates);
                 }
                 catch(InvalidDataException error){unavailable[id]=error.Message;}
@@ -234,15 +234,29 @@ public sealed class LocalRuneGiftCatalog
         return new(template,ImmutableDictionary<byte,ushort>.Empty,0,0,1);
     }
 
-    internal static bool RequireSourceMetadata(GiftResourceScript script,uint sourceId=0)
+    internal static bool RequireSourceMetadata(GiftResourceScript script,uint sourceId,bool isClient110)
     {
         if(!script.Fields.Any(field=>field.Name=="action type"&&field.Value.StartsWith("`[rune random box]`",StringComparison.Ordinal)))return false;
         if(script.Section("stackable type")!="`[legacy]` 0")return false;
         _=Action(script);
-        if(script.Fields.FirstOrDefault(field=>!SourceFields.Contains(field.Name)) is {} unknown)
+        if(script.Fields.FirstOrDefault(field=>!SourceFields.Contains(field.Name)
+            &&!(isClient110&&field.Name is "icon marks" or "/icon marks")) is {} unknown)
             throw new InvalidDataException("Rune random source has unsupported acquisition metadata: "+unknown.Name);
         foreach(var group in script.Fields.GroupBy(field=>field.Name,StringComparer.Ordinal))
             if(group.Count()!=1)throw new InvalidDataException("Rune random source has duplicated metadata: "+group.Key);
+        string jobs=LocalEvildomWarGiftCompatibility.Jobs(sourceId,script);
+        if(isClient110&&script.Fields.Any(field=>field.Name is "icon marks" or "/icon marks"))
+        {
+            RequireBlock(script,"icon marks",true);
+            var mark=Regex.Match(script.Section("icon marks"),@"^`[Ii]tem/IconMark(?:_cn)?\.img`\s+([0-9]+)$",RegexOptions.CultureInvariant);
+            if(!mark.Success)throw new InvalidDataException("Rune random source icon marks are malformed");
+            _=Unsigned(mark.Groups[1].Value);
+            // Validate before parent boxes can grant the fallback acquisition template.
+            if(jobs=="`[account]`")throw new InvalidDataException("Rune source has no verified job restriction");
+            // The shipped descriptions disagree with the action on choice, quality or profession.
+            if(sourceId is 490016607 or 490020208 or 490018709 or 490019063 or 490022987 or 490024986 or 490025329)
+                throw new InvalidDataException("Rune source requires verified choice, quality and class rules");
+        }
         foreach(string block in new[]{"action type","usable job"})RequireBlock(script,block,true);
         foreach(string block in new[]{"action usable place","item category","need material","purchase limit"})RequireBlock(script,block,false);
         foreach(string field in new[]{"grade","rarity","minimum level","cool time","cooltime group","weight","price","value","stack limit"})
@@ -250,7 +264,7 @@ public sealed class LocalRuneGiftCatalog
         if(script.Section("minimum level") is "" or "0"||script.Section("attach type") is not ("`[trade]`" or "`[account]`"))
             throw new InvalidDataException("Rune random source has unsupported level or attachment metadata");
         // Reuse the ordinary job grammar; this does not create an instance or execute a draw.
-        _=LocalPvfItemTemplates.Parse(100,false,"[stackable type]\n`[material]` 0\n[usable job]\n"+LocalEvildomWarGiftCompatibility.Jobs(sourceId,script)+"\n[/usable job]\n",new string('A',64));
+        _=LocalPvfItemTemplates.Parse(100,false,"[stackable type]\n`[material]` 0\n[usable job]\n"+jobs+"\n[/usable job]\n",new string('A',64));
         string places=script.Section("action usable place");
         if(places.Length!=0&&!Regex.IsMatch(places,
             @"^(?:`\[village\]`(?:\s+`\[seria room\]`)?|`\[seria room\]`\s+`\[village\]`)$",RegexOptions.CultureInvariant))

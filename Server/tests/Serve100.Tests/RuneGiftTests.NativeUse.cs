@@ -165,9 +165,10 @@ internal static partial class RuneGiftTests
             Check.Equal(expected,inner.Calls.Single());
         }
     }
-    private static async Task RuneNativeTransaction()
+    private static Task RuneNativeTransaction()=>CheckNativeTransaction(RuneNativeDefinition(),LocalSpecialItemKind.RuneTotem);
+    private static async Task CheckNativeTransaction(LocalGiftBoxDefinition box,LocalSpecialItemKind rewardKind)
     {
-        await using var f=await QuestCinematicTests.Fixture.CreateMySql();var box=RuneNativeDefinition();
+        await using var f=await QuestCinematicTests.Fixture.CreateMySql();
         var next=LocalAssetMutations.PlanChange(f.Account,f.Assets,[],[LocalGiftBoxRules.Grant(box.Template,1,RuneNow)],new());
         using(var write=await f.AssetsStore.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,next,default))
         {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
@@ -180,11 +181,23 @@ internal static partial class RuneGiftTests
         ICommandExecutor executor=new LocalRuneGiftExecutor(f.AssetsStore,catalog,new LocalCommerceExecutor(f.AssetsStore,catalog,items,
             new LocalLotteryExecutor(f.AssetsStore,catalog,new FoundationExecutor()),clock:()=>RuneNow));
         var use=new LocalLotteryOpenCommand(401,slot);
+        string before=await f.ReadFactsAsync();
+        var rollback=await executor.ExecuteAsync(use,RuneNativeContext(f.Account,f.Assets),default);
+        Check.True(rollback.Prepared is not null);
+        rollback.Prepared!.Dispose();
+        Check.Equal(before,await f.ReadFactsAsync());
+        var doubled=await executor.ExecuteAsync(use with {DoubleReward=true},RuneNativeContext(f.Account,f.Assets),default);
+        Check.True(doubled.Prepared is null);
+        Check.Equal(LocalCommerceStatus.Rejected,((LocalCommerceOutcome)doubled.Outcome!).Result);
+        Check.Equal(before,await f.ReadFactsAsync());
         var effect=await executor.ExecuteAsync(use,RuneNativeContext(f.Account,f.Assets),default);using var prepared=effect.Prepared;
         Check.True(prepared is not null);var opened=(LocalCommerceOutcome)(prepared!.Commit()??prepared.Success).Outcome!;
         Check.Equal(LocalCommerceStatus.PackageOpened,opened.Result);f.Account=opened.Account;f.Assets=opened.Assets!;
         Check.True(LocalItemRules.All(f.Assets).All(i=>i.Template.TemplateId!=box.Template.TemplateId));
-        var saved=f.Account.Selected!.Gameplay.SpecialAssets;Check.Equal(1,saved.Items.Count(i=>i.Template.Kind==LocalSpecialItemKind.RuneTotem));
+        var saved=f.Account.Selected!.Gameplay.SpecialAssets;
+        var reward=saved.Items.Single(i=>i.Template.Kind==rewardKind);
+        Check.True(reward.InstanceId!=Guid.Empty&&reward.Core153.Length==153);
+        Check.True(box.RuneRandom!.Candidates.Any(c=>c.TemplateId==reward.Template.TemplateId));
         string committed=await f.ReadFactsAsync();
         var repeated=await executor.ExecuteAsync(use,RuneNativeContext(f.Account,f.Assets,opened.Replay),default);
         Check.Equal(LocalCommerceStatus.Replayed,((LocalCommerceOutcome)repeated.Outcome!).Result);Check.True(repeated.Prepared is null);

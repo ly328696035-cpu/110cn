@@ -154,7 +154,7 @@ public sealed class LocalPvfGiftBoxCatalog
                                 ||LocalQuestTicketResources.IsTicket(rawText)
                                 ||action=="`[class change]`"||LocalLevel100CapsuleResources.IsCandidate(action,_resources.BudgetPolicy.IsClient110)
                                 ||(_resources.BudgetPolicy.IsClient110 && TryParseOneShotBoxKey(action,out _))
-                                ||LocalRuneGiftCatalog.RequireSourceMetadata(rawScript,id)
+                                ||LocalRuneGiftCatalog.RequireSourceMetadata(rawScript,id,_resources.BudgetPolicy.IsClient110)
                                 ||IsSelectionType(stype)||stype=="`[usable cera package]` 0"
                                 ||LocalPvfRandomGiftPools.IsRandomType(stype);
                         }
@@ -216,7 +216,7 @@ public sealed class LocalPvfGiftBoxCatalog
                     return;
                 }
                 string type=script.Section("stackable type");
-                if(LocalRuneGiftCatalog.RequireSourceMetadata(script,id))
+                if(LocalRuneGiftCatalog.RequireSourceMetadata(script,id,_resources.BudgetPolicy.IsClient110))
                 {
                     try
                     {
