@@ -21,6 +21,7 @@ public sealed class LocalEmblemUpgradeCatalog(PvfResourceProvider provider,Local
         destination=first;return true;
     }
     public int EmblemColor(uint template)=>sockets.EmblemColor(template);
+    public long? EmblemResourceDate(LocalItemTemplate template)=>sockets.EmblemResourceDate(template);
     public ImmutableArray<ushort> EquipmentSocketTypes(ushort wornSlot)=>sockets.EquipmentSocketTypes(wornSlot);
     public bool IsTicket(uint template)=>template==TicketTemplate||template==FlashTicket&&_flash.Value is not null;
 

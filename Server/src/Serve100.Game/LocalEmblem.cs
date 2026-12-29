@@ -3,12 +3,17 @@ using System.Collections.Immutable;
 
 namespace Serve100.Game;
 
-public interface ILocalEmblemCatalog
+public interface ILocalEmblemLayout
 {
     // Native socket-type bits declared by etc/chn_equipmentsockettypelist.etc for one worn slot.
     ImmutableArray<ushort> EquipmentSocketTypes(ushort wornSlot);
     // Native socket bit from the item's [avatar emblem target type];0 means it is not an emblem.
     int EmblemColor(uint templateId);
+    // Applies only to inventory materials. Previously embedded socket values have no item clock.
+    long? EmblemResourceDate(LocalItemTemplate template)=>null;
+}
+public interface ILocalEmblemCatalog:ILocalEmblemLayout
+{
     bool IsEquipmentSocketDevice(LocalItemTemplate template)=>template.TemplateId==LocalEquipmentSocketRules.MaterialTemplate;
     bool TrySocketDevice(LocalItemTemplate template,out long? deadline)
     {
@@ -41,9 +46,15 @@ public sealed record LocalEquipmentSocketCommand(ushort Sequence,ushort TargetSl
 public enum LocalEmblemStatus { Used,Replay,Rejected,LeaseLost,PersistenceFailure }
 
 public sealed record LocalEmblemPlan(LocalEmblemCommand Request,long UsedAt,LocalCharacter Character,LocalAssetsSnapshot Assets,
-    ILocalEmblemCatalog Catalog,ImmutableArray<LocalEmblemRemaining> Remaining=default,LocalChannelTownScene? TownScene=null);
+    ILocalEmblemCatalog Catalog,ImmutableArray<LocalEmblemRemaining> Remaining=default,LocalChannelTownScene? TownScene=null)
+{
+    internal long? Deadline {get;init;}
+}
 public sealed record LocalEquipmentEmblemPlan(LocalEquipmentEmblemCommand Request,long UsedAt,LocalCharacter Character,
-    LocalAssetsSnapshot Assets,ILocalEmblemCatalog Catalog,ImmutableArray<LocalEmblemRemaining> Remaining=default,LocalChannelTownScene? TownScene=null);
+    LocalAssetsSnapshot Assets,ILocalEmblemCatalog Catalog,ImmutableArray<LocalEmblemRemaining> Remaining=default,LocalChannelTownScene? TownScene=null)
+{
+    internal long? Deadline {get;init;}
+}
 public sealed record LocalEquipmentSocketPlan(LocalEquipmentSocketCommand Request,long UsedAt,LocalCharacter Character,
     LocalAssetsSnapshot Assets,ILocalEmblemCatalog Catalog,LocalChannelTownScene? TownScene=null)
 {
@@ -107,12 +118,14 @@ public static partial class LocalEmblemRules
         // aggregated per source instance instead of one full-count expect each.
         var debits=new Dictionary<Guid,(LocalItemAsset Source,uint Count)>();var seenSockets=new HashSet<byte>();
         var layout=detail.Sockets.ToArray();
+        long? deadline=LocalFixedExpirationPolicy.EffectiveSpecialDeadline(target);
         foreach(var row in request.Rows)
         {
             if(row.Socket>=sockets)throw new InvalidDataException("Emblem socket index exceeds the avatar layout");
             if(!seenSockets.Add(row.Socket))throw new InvalidDataException("Emblem request repeats a socket");
             var source=inventory.SingleOrDefault(x=>x.Slot==row.Slot)??throw new InvalidDataException("Emblem source slot is empty");
-            RequireEmblemSource(source,now);
+            var materialEnd=RequireEmblemSource(source,now,catalog.EmblemResourceDate(source.Template));
+            deadline=LocalFixedExpirationPolicy.Earlier(deadline,materialEnd);
             ushort type=BinaryPrimitives.ReadUInt16LittleEndian(layout.AsSpan(row.Socket*6,2));
             if(!LocalEmblemRules.Matches(type,catalog.EmblemColor(source.Template.TemplateId)))
                 throw new InvalidDataException("Emblem color does not match its avatar socket");
@@ -126,8 +139,10 @@ public static partial class LocalEmblemRules
         var updated=detail with {Sockets=layout.ToImmutableArray()};
         var nextCharacter=character with {Gameplay=character.Gameplay with {SpecialAssets=character.Gameplay.SpecialAssets with
             {Items=character.Gameplay.SpecialAssets.Items.Select(x=>x.InstanceId==target.InstanceId?target with {Avatar=updated}:x).ToImmutableArray()}}};
-        var next=LocalAssetsRules.PlanChange(account,before,debitRows,[],new(),nextCharacter:nextCharacter);
-        return new(request,now,nextCharacter,next,catalog,Remaining(inventory,request.Rows),townScene);
+        var next=LocalAssetsRules.PlanChange(account,before,debitRows,[],new(),nextCharacter:nextCharacter,
+            debitTime:DateTimeOffset.FromUnixTimeSeconds(now));
+        return new(request,now,nextCharacter,next,catalog,Remaining(inventory,request.Rows),townScene)
+            {Deadline=deadline};
     }
     public static void ValidatePlan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalEmblemPlan plan)
     {
@@ -153,15 +168,27 @@ public static partial class LocalEmblemRules
             throw new InvalidDataException(name+" requires a living town character");
         return character;
     }
-    internal static void RequireEmblemSource(LocalItemAsset source,long now)
+    internal static long? RequireEmblemSource(LocalItemAsset source,long now,long? resourceDate)
     {
         // Older compound inputs store a deadline without the marker. Check the same
         // core and deadline bytes without changing the saved item or its debit.
         var proof=source.Attributes.ExpiresAt is not null && !source.Attributes.CompoundEmblemDeadline
             ? source with {Attributes=source.Attributes with {CompoundEmblemDeadline=true}} : source;
         if(!LocalEmblemRules.IsEmblem(source.Template)||source.Count==0||!LocalItemRules.OrdinaryUsable(proof)
-            ||source.InstanceId==Guid.Empty||source.Attributes.Locked||LocalFixedExpirationPolicy.IsExpired(source,now))
+            ||source.InstanceId==Guid.Empty||source.Attributes.Locked)
             throw new InvalidDataException("Emblem source is not an unlocked emblem");
+        // A stack saved while dates were disabled can omit its fixed resource stamp.
+        // Only the time check uses a reconstructed copy. Debit the original row exactly.
+        if(resourceDate is {} end)
+        {
+            if(source.Template.ResourceExpiration is {} recorded&&recorded!=end)
+                throw new InvalidDataException("Emblem date differs from its source resource");
+            if(source.Template.ResourceExpiration is null)
+                source=source with {Template=source.Template with {ResourceExpiration=end}};
+        }
+        var deadline=LocalFixedExpirationPolicy.EffectiveDeadline(source);
+        if(deadline<=now)throw new InvalidDataException("Emblem source expired");
+        return deadline;
     }
     internal static ImmutableArray<LocalEmblemRemaining> Remaining(IEnumerable<LocalItemAsset> inventory,IEnumerable<LocalEmblemSlot> rows)
     {
@@ -197,13 +224,15 @@ public static class LocalEquipmentEmblemRules
         var types=catalog.EquipmentSocketTypes(target.Template.WornSlot);
         var seenSockets=new HashSet<byte>();
         var debits=new Dictionary<Guid,LocalAssetDebit>();var raw=target.Raw119.ToArray();
+        long? deadline=LocalFixedExpirationPolicy.EffectiveDeadline(target);
         foreach(var row in request.Rows)
         {
             if(row.Socket>=sockets)throw new InvalidDataException("Equipment emblem socket index exceeds the opened sockets");
             if(!seenSockets.Add(row.Socket))throw new InvalidDataException("Equipment emblem request repeats a socket");
             var source=inventory.SingleOrDefault(x=>x.Location==0&&x.Slot==row.Slot)
                 ??throw new InvalidDataException("Equipment emblem source slot is empty");
-            LocalEmblemRules.RequireEmblemSource(source,now);
+            var materialEnd=LocalEmblemRules.RequireEmblemSource(source,now,catalog.EmblemResourceDate(source.Template));
+            deadline=LocalFixedExpirationPolicy.Earlier(deadline,materialEnd);
             if(request.TargetLocation is not null&&source.Template.TemplateId!=row.Reference)
                 throw new InvalidDataException("Equipment emblem source template changed");
             if(!LocalEmblemRules.Matches(types[row.Socket],catalog.EmblemColor(source.Template.TemplateId)))
@@ -216,8 +245,10 @@ public static class LocalEquipmentEmblemRules
         }
         inventory[inventory.IndexOf(target)]=target with {Raw119=raw.ToImmutableArray()};
         var staged=LocalItemRules.WithItems(before,inventory);
-        var next=LocalAssetMutations.PlanChange(account,staged,debits.Values.ToImmutableArray(),[],new());
-        return new(request,now,character,next,catalog,LocalEmblemRules.Remaining(inventory,request.Rows),townScene);
+        var debitRows=debits.Values.ToImmutableArray();
+        var next=LocalAssetMutations.PlanChange(account,staged,debitRows,[],new(),debitTime:DateTimeOffset.FromUnixTimeSeconds(now));
+        return new(request,now,character,next,catalog,LocalEmblemRules.Remaining(inventory,request.Rows),townScene)
+            {Deadline=deadline};
     }
     public static void ValidatePlan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalEquipmentEmblemPlan plan)
     {
@@ -355,7 +386,8 @@ public sealed class LocalEmblemExecutor(ILocalAssetsStore store,ILocalEmblemCata
                 var next=write.ProposedAccount;var items=write.ProposedAssets;
                 var success=new CommandEffect("LocalEmblem",new LocalEmblemOutcome(LocalEmblemStatus.Used,next,items,Remaining:plan.Remaining,
                     Replay:new(next.OwnerGuid,next.Epoch,next.Selected!.Id,use,items.Revision,items.AccountRevision)));
-                return new("LocalEmblem",Prepared:new LocalDungeonPreparedEffect(write,success,Reject(LocalEmblemStatus.PersistenceFailure,"Commit rolled back")));
+                return new("LocalEmblem",Prepared:LocalItemCommit.PrepareSeconds(write,success,
+                    Reject(LocalEmblemStatus.PersistenceFailure,"Commit rolled back"),plan.Deadline,clock));
             }
             catch{write.Dispose();throw;}
         }
@@ -394,8 +426,8 @@ public sealed class LocalEquipmentEmblemExecutor(ILocalAssetsStore store,ILocalE
                 var next=write.ProposedAccount;var items=write.ProposedAssets;
                 var success=new CommandEffect("LocalEquipmentEmblem",new LocalEquipmentEmblemOutcome(LocalEmblemStatus.Used,next,items,
                     Remaining:plan.Remaining,Replay:new(next.OwnerGuid,next.Epoch,next.Selected!.Id,use,items.Revision,items.AccountRevision)));
-                return new("LocalEquipmentEmblem",Prepared:new LocalDungeonPreparedEffect(write,success,
-                    Reject(LocalEmblemStatus.PersistenceFailure,"Commit rolled back")));
+                return new("LocalEquipmentEmblem",Prepared:LocalItemCommit.PrepareSeconds(write,success,
+                    Reject(LocalEmblemStatus.PersistenceFailure,"Commit rolled back"),plan.Deadline,clock));
             }
             catch{write.Dispose();throw;}
         }

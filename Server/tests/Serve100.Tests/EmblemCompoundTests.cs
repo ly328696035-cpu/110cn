@@ -27,6 +27,10 @@ internal static partial class EmblemCompoundTests
     }
     public static IEnumerable<(string,Func<Task>)> MySqlCases()
     {
+        yield return ("110CN C256 an expiring compound input cancels a prepared debit",
+            () => Client110ExpiryTestScope.Run(false, () => CommitWindow(false)));
+        yield return ("110CN C256 an earlier reward cutoff cancels a prepared exchange",
+            () => Client110ExpiryTestScope.Run(false, () => CommitWindow(true)));
         yield return("Emblem compound MySQL writer revalidation rollback commit and cold restoration",Storage);
         yield return("Emblem compound real TCP native ACK authoritative inventory and semantic replay",()=>Tcp(false));
         yield return("Emblem compound real TCP reward in high emblem slot345 retains connection and committed result",()=>Tcp(true));
@@ -206,6 +210,50 @@ internal static partial class EmblemCompoundTests
             Check.True(LocalItemRules.Same(original with {Count=after?3u:8u},saved.Items.Single(i=>i.Template.TemplateId==c.Input.TemplateId)));
             Check.Equal(after?1:0,saved.Items.Count(i=>i.Template.TemplateId==c.Output.TemplateId));
         }
+    }
+
+    private static async Task CommitWindow(bool rewardFirst)
+    {
+        await using var f = await QuestCinematicTests.Fixture.CreateMySql();
+        var catalog = new Catalog();
+        const long end = 1_684_965_600;
+        catalog.Input = catalog.Input with { ResourceExpiration = end + (rewardFirst ? 30 : 0) };
+        if (rewardFirst) catalog.Output = catalog.Output with { ResourceExpiration = end };
+        var initial = LocalAssetMutations.PlanChange(f.Account, f.Assets, [],
+            [LocalGiftBoxRules.Grant(catalog.Input, 8, DateTimeOffset.FromUnixTimeSeconds(end - 500))], new());
+        using (var seed = await f.AssetsStore.PrepareGameplayChangeAsync(f.Account, f.Assets, f.Account.Selected!, initial, default))
+        {
+            seed.Commit();
+            f.Account = seed.ProposedAccount;
+            f.Assets = seed.ProposedAssets;
+        }
+        long now = end - 1;
+        var before = await f.ReadFactsAsync();
+        var executor = new LocalEmblemCompoundExecutor(f.AssetsStore, catalog, f.Executor(), () => now);
+        foreach (bool cancel in new[] { true, false })
+        {
+            now = end - 1;
+            var effect = await executor.ExecuteAsync(Request(), f.Context(), default);
+            using var pending = effect.Prepared;
+            Check.True(pending is not null, $"C256 rejected before the effective deadline. Got {effect.Outcome?.Status}");
+            if (cancel) now = end;
+            var failure = pending!.Commit();
+            if (cancel)
+            {
+                Check.Equal("PersistenceFailure", failure?.Outcome?.Status ?? "Committed");
+                Check.Equal(before, await f.ReadFactsAsync());
+                await f.Reconnect(Guid.NewGuid());
+                Check.Equal(8u, LocalItemRules.All(f.Assets).Single().Count);
+            }
+            else Check.True(failure is null);
+        }
+        await f.Reconnect(Guid.NewGuid());
+        var restored = LocalItemRules.All(f.Assets).ToArray();
+        Check.Equal(3u, restored.Single(i => i.Template.TemplateId == catalog.Input.TemplateId).Count);
+        var reward = restored.Single(i => i.Template.TemplateId == catalog.Output.TemplateId);
+        Check.Equal(1u, reward.Count);
+        Check.Equal(end, reward.Attributes.ExpiresAt!.Value);
+        Check.Equal(!rewardFirst, reward.Attributes.CompoundEmblemDeadline);
     }
 
     private static Task CompoundDeadline(bool disabled)

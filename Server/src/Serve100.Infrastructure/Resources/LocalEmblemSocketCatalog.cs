@@ -17,7 +17,8 @@ public sealed partial class LocalEmblemSocketCatalog(PvfResourceProvider provide
     private readonly object _gate=new();
     private ImmutableDictionary<ushort,ImmutableArray<ushort>>? _socketTypes;
     private ResourceIndex? _stackableIndex;
-    private readonly Dictionary<uint,ushort> _emblemColors=[];
+    private readonly record struct EmblemResource(ushort Color,string? Hash,Lazy<long?>? Expiration);
+    private readonly Dictionary<uint,EmblemResource> _emblems=[];
     public ImmutableArray<ushort> EquipmentSocketTypes(ushort wornSlot)
     {
         lock(_gate)
@@ -26,22 +27,34 @@ public sealed partial class LocalEmblemSocketCatalog(PvfResourceProvider provide
             return _socketTypes.TryGetValue(wornSlot,out var types)?types:ImmutableArray<ushort>.Empty;
         }
     }
-    public int EmblemColor(uint templateId)
+    public int EmblemColor(uint templateId)=>ReadEmblem(templateId).Color;
+    public long? EmblemResourceDate(LocalItemTemplate template)
     {
-        if(templateId==0)return 0;
+        if(!provider.BudgetPolicy.IsClient110||!LocalEmblemRules.IsEmblem(template))return null;
+        var resource=ReadEmblem(template.TemplateId);
+        if(resource.Expiration is null)return null;
+        if(resource.Hash!=template.ResourceHash)throw new InvalidDataException("Dated emblem resource identity changed");
+        return resource.Expiration.Value;
+    }
+    private EmblemResource ReadEmblem(uint templateId)
+    {
+        if(templateId==0)return default;
         lock(_gate)
         {
-            if(_emblemColors.TryGetValue(templateId,out ushort known))return known;
+            if(_emblems.TryGetValue(templateId,out var known))return known;
             _stackableIndex??=provider.ReadCommerceIndex("stackable");
-            int bit=0;
+            EmblemResource result=default;
             if(_stackableIndex.Entries.TryGetValue(templateId,out string? path))
             {
                 var script=new GiftResourceScript(_resources.Text(path));
                 if(Regex.IsMatch(script.Section("stackable type"),@"\A`\[avatar emblem\]`\s+\d+\z"))
-                    bit=EmblemMask(script);
+                {
+                    var date=provider.BudgetPolicy.IsClient110?script.Section("expiration date"):"";
+                    result=new(EmblemMask(script),date.Length>0?_resources.Hash(path):null,
+                        date.Length>0?new Lazy<long?>(()=>LocalPvfGiftItemTemplates.Expiration(date)):null);
+                }
             }
-            _emblemColors[templateId]=checked((ushort)bit);
-            return bit;
+            return _emblems[templateId]=result;
         }
     }
     private static ushort EmblemMask(GiftResourceScript script)

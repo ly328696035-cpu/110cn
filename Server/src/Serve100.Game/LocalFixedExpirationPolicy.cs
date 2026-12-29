@@ -108,7 +108,7 @@ public static class LocalFixedExpirationPolicy
                || template.WeeklyDeletionDay is not null
                || EffectiveMonthlyDeletion(template));
 
-    private static long? Earlier(long? instance, long? resource)
+    internal static long? Earlier(long? instance, long? resource)
         => instance is { } stamp && resource is { } end ? Math.Min(stamp, end) : instance ?? resource;
 
     internal static long? EffectiveDeadline(LocalItemAsset row)

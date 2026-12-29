@@ -4,7 +4,10 @@ using System.Security.Cryptography;
 namespace Serve100.Game;
 public sealed record LocalEmblemCompoundInput(ushort Slot,uint Template);
 public sealed record LocalEmblemCompoundReward(uint Template,uint Count);
-public sealed record LocalEmblemCompoundSource(LocalItemTemplate Template,int Grade);
+public sealed record LocalEmblemCompoundSource(LocalItemTemplate Template,int Grade)
+{
+    public long? VerifiedExpiration {get;init;}
+}
 public sealed record LocalEmblemCompoundNode(LocalItemTemplate? Leaf,ImmutableArray<LocalGiftBoxRandomPool> Pools);
 public sealed record LocalEmblemCompoundDefinition(uint Root,ImmutableDictionary<uint,LocalEmblemCompoundNode> Nodes);
 public interface ILocalEmblemCompoundCatalog
@@ -15,7 +18,10 @@ public interface ILocalEmblemCompoundCatalog
 public sealed record LocalEmblemCompoundCommand(ushort Sequence,ImmutableArray<LocalEmblemCompoundInput> Rows):LocalOrderedItemCommand(Sequence);
 public sealed record LocalEmblemCompoundPlan(LocalEmblemCompoundCommand Request,long Time,int Seed,LocalCharacter Character,
     LocalAssetsSnapshot Assets,ILocalEmblemCompoundCatalog Catalog,ImmutableArray<LocalEmblemCompoundReward> Rewards,
-    LocalChannelTownScene? TownScene=null);
+    LocalChannelTownScene? TownScene=null)
+{
+    internal long? Deadline {get;init;}
+}
 public sealed record LocalEmblemCompoundReplay(Guid Owner,long Epoch,int Character,LocalEmblemCompoundCommand Request,long Revision,long AccountRevision):IModuleState;
 public sealed record LocalEmblemCompoundOutcome(LocalAvatarCompoundStatus Result,LocalAccountSnapshot Account,LocalAssetsSnapshot? Assets,
     string? Reason=null,LocalEmblemCompoundReplay? Replay=null,ImmutableArray<LocalEmblemCompoundReward> Rewards=default):IModuleOutcome
@@ -36,19 +42,24 @@ public static class LocalEmblemCompoundRules
         foreach(var group in request.Rows.GroupBy(r=>r.Slot))
         {
             var source=inventory.SingleOrDefault(x=>x.Location==0&&x.Slot==group.Key)??throw new InvalidDataException("Emblem source is no longer in its bag slot");
-            LocalEmblemRules.RequireEmblemSource(source,time);
+            var definition=catalog.Source(source.Template.TemplateId)??throw new InvalidDataException("Emblem compound resource is not prepared");
+            var materialEnd=LocalEmblemRules.RequireEmblemSource(source,time,definition.VerifiedExpiration);
             if(source.Attributes.ExpiresAt is {} sourceEnd && (sourceEnd>int.MaxValue || BinaryPrimitives.ReadInt32LittleEndian(source.Raw119.AsSpan(56,4))!=sourceEnd))
                 throw new InvalidDataException("Emblem source deadline does not match its native inventory core");
-            var definition=catalog.Source(source.Template.TemplateId)??throw new InvalidDataException("Emblem compound resource is not prepared");
-            // Existing ordinary and gift acquisitions differ in their creation-policy
-            // marker. Compare all resource fields, retaining the saved instance marker.
-            if(!LocalItemRules.SameBoxSourceTemplate(source.Template,definition.Template with {PvfGiftItem=source.Template.PvfGiftItem})
+            var expected=definition.Template with {PvfGiftItem=source.Template.PvfGiftItem};
+            if(definition.VerifiedExpiration is not null)
+            {
+                if(expected.ResourceHash!=source.Template.ResourceHash)
+                    throw new InvalidDataException("Dated emblem resource identity changed");
+                expected=expected with {ResourceExpiration=source.Template.ResourceExpiration};
+            }
+            if(!LocalItemRules.SameBoxSourceTemplate(source.Template,expected)
                 ||group.Any(r=>r.Template!=source.Template.TemplateId)||source.Count<group.Count())
                 throw new InvalidDataException("Emblem template, quantity or resource changed");
             // Local policy: mixed inputs use the lowest grade's existing CN recipe.
             // The recipe still owns its count limit and complete recursive reward weights.
             grade=grade is null?definition.Grade:Math.Min(grade.Value,definition.Grade);
-            if(LocalFixedExpirationPolicy.EffectiveDeadline(source) is {} end && (earliestInput is null || end<earliestInput))earliestInput=end;
+            earliestInput=LocalFixedExpirationPolicy.Earlier(earliestInput,materialEnd);
             debits.Add(new(source.InstanceId,(uint)group.Count(),source));
         }
         var recipe=catalog.Recipe(grade!.Value,request.Rows.Length)??throw new InvalidDataException("This emblem grade/count has no supported PVF recipe");
@@ -79,8 +90,12 @@ public static class LocalEmblemCompoundRules
             return grant with {Attributes=grant.Attributes with {ExpiresAt=inputEnd,CompoundEmblemDeadline=true},Raw119=raw.ToImmutableArray()};
         }
         var grants=rewards.OrderBy(x=>x.Key).Select(x=>GrantReward(x.Key,x.Value)).ToImmutableArray();
-        var next=LocalAssetMutations.PlanChange(account,before,debits.ToImmutable(),grants,new());
-        return new(request,time,seed,c,next,catalog,rewards.OrderBy(x=>x.Key).Select(x=>new LocalEmblemCompoundReward(x.Key,x.Value)).ToImmutableArray(),townScene);
+        var debitRows=debits.ToImmutable();
+        var next=LocalAssetMutations.PlanChange(account,before,debitRows,grants,new(),debitTime:acquired);
+        return new(request,time,seed,c,next,catalog,rewards.OrderBy(x=>x.Key).Select(x=>new LocalEmblemCompoundReward(x.Key,x.Value)).ToImmutableArray(),townScene)
+        {
+            Deadline=LocalFixedExpirationPolicy.Earlier(earliestInput,LocalGiftBoxRules.OpeningDeadline(before,next,c,c,debitRows))
+        };
     }
     public static void ValidatePlan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalEmblemCompoundPlan plan)
     {
@@ -90,7 +105,8 @@ public static class LocalEmblemCompoundRules
     }
 }
 
-public sealed class LocalEmblemCompoundExecutor(ILocalAssetsStore store,ILocalEmblemCompoundCatalog catalog,ICommandExecutor inner):ICommandExecutor
+public sealed class LocalEmblemCompoundExecutor(ILocalAssetsStore store,ILocalEmblemCompoundCatalog catalog,ICommandExecutor inner,
+    Func<long>? clock=null):ICommandExecutor
 {
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
@@ -107,7 +123,8 @@ public sealed class LocalEmblemCompoundExecutor(ILocalAssetsStore store,ILocalEm
                 &&replay.Character==account.Selected!.Id&&LocalEmblemCompoundRules.SameRequest(replay.Request,request)&&replay.Revision==assets.Revision&&replay.AccountRevision==assets.AccountRevision)
                 return Reject(LocalAvatarCompoundStatus.Replay);
             request.RequireNewRequest();
-            var plan=LocalEmblemCompoundRules.Plan(account,assets,request,catalog,DateTimeOffset.UtcNow.ToUnixTimeSeconds(),RandomNumberGenerator.GetInt32(int.MaxValue),townScene);
+            var accepted=clock?.Invoke()??DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            var plan=LocalEmblemCompoundRules.Plan(account,assets,request,catalog,accepted,RandomNumberGenerator.GetInt32(int.MaxValue),townScene);
             var write=await store.PrepareEmblemCompoundAsync(account,assets,plan,token);
             try
             {
@@ -115,7 +132,8 @@ public sealed class LocalEmblemCompoundExecutor(ILocalAssetsStore store,ILocalEm
                 var next=write.ProposedAccount;var proposed=write.ProposedAssets;
                 var success=new CommandEffect("LocalEmblemCompound",new LocalEmblemCompoundOutcome(LocalAvatarCompoundStatus.Used,next,proposed,
                     Replay:new(next.OwnerGuid,next.Epoch,next.Selected!.Id,request,proposed.Revision,proposed.AccountRevision),Rewards:plan.Rewards));
-                return new("LocalEmblemCompound",Prepared:new LocalDungeonPreparedEffect(write,success,Reject(LocalAvatarCompoundStatus.PersistenceFailure,"Commit rolled back")));
+                return new("LocalEmblemCompound",Prepared:LocalItemCommit.PrepareSeconds(write,success,
+                    Reject(LocalAvatarCompoundStatus.PersistenceFailure,"Commit rolled back"),plan.Deadline,clock));
             }
             catch{write.Dispose();throw;}
         }

@@ -3,11 +3,9 @@ using System.Collections.Immutable;
 
 namespace Serve100.Game;
 
-public interface ILocalEmblemUpgradeCatalog
+public interface ILocalEmblemUpgradeCatalog:ILocalEmblemLayout
 {
     bool TryResolve(uint embedded,uint material,out uint destination);
-    int EmblemColor(uint template);
-    ImmutableArray<ushort> EquipmentSocketTypes(ushort wornSlot);
     bool IsTicket(uint template);
     bool TryUpgradeTicket(LocalItemTemplate template,out long? deadline)
     {
@@ -51,7 +49,7 @@ public static class LocalEmblemUpgradeRules
         if(target.Template.Kind!=LocalItemKind.Equipment||target.Raw119.Length!=119||!LocalItemQuickSlots.OpenInventory(target,before)
             ||target.Attributes.Locked||LocalFixedExpirationPolicy.IsExpired(target,now))
             throw new InvalidDataException("Emblem upgrade target must be unlocked equipment");
-        LocalEmblemRules.RequireEmblemSource(material,now);
+        var materialEnd=LocalEmblemRules.RequireEmblemSource(material,now,catalog.EmblemResourceDate(material.Template));
         if(!catalog.TryUpgradeTicket(ticket.Template,out var ticketEnd)||ticketEnd<=now)
             throw new InvalidDataException("Emblem upgrade material or ticket is unavailable");
         if(!LocalItemQuickSlots.OpenInventory(ticket,before)
@@ -79,7 +77,7 @@ public static class LocalEmblemUpgradeRules
         return new(request,now,character,next,catalog,checked((uint)embedded),destination,townScene)
         {
             Deadline=new[]{ticketEnd,LocalFixedExpirationPolicy.EffectiveDeadline(ticket),
-                LocalFixedExpirationPolicy.EffectiveDeadline(material),LocalFixedExpirationPolicy.EffectiveDeadline(target)}.Min()
+                materialEnd,LocalFixedExpirationPolicy.EffectiveDeadline(target)}.Min()
         };
     }
     public static ImmutableHashSet<Guid> SocketedItems(LocalEmblemUpgradePlan plan)

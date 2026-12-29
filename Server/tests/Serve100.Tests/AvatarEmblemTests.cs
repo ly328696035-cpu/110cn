@@ -18,6 +18,14 @@ internal static partial class AvatarEmblemTests
     }
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        if (Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is { Length: > 0 } datedArchive
+            && Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is { Length: > 0 } datedProfile)
+        {
+            yield return ("110CN C256 dated strength emblems still combine a second before expiry",
+                () => Client110ExpiryTestScope.Run(false, () => CombineBeforeEnd(datedArchive, datedProfile, 10307852, 1_551_304_800)));
+            yield return ("110CN C256 two separate three-day emblems keep the earlier deadline",
+                () => Client110ExpiryTestScope.Run(false, () => CombineBeforeEnd(datedArchive, datedProfile, 2500005, 1_684_965_600)));
+        }
         if (Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is { Length: > 0 } deviceArchive
             && Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is { Length: > 0 } deviceProfile)
         {
@@ -51,6 +59,26 @@ internal static partial class AvatarEmblemTests
     }
     public static IEnumerable<(string,Func<Task>)> MySqlCases()
     {
+        if (Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is { Length: > 0 } sourcePath
+            && Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is { Length: > 0 } sourceProfile)
+        {
+            yield return ("110CN C201 avatar sockets honor a restored resource deadline",
+                () => Client110ExpiryTestScope.Run(false, () => RestoredEmblems(sourcePath, sourceProfile, 201)));
+            yield return ("110CN C907 equipment sockets honor a restored resource deadline",
+                () => Client110ExpiryTestScope.Run(false, () => RestoredEmblems(sourcePath, sourceProfile, 907)));
+            yield return ("110CN C1788 an old loose emblem cannot fund an upgrade past its resource date",
+                () => Client110ExpiryTestScope.Run(false, () => RestoredEmblems(sourcePath, sourceProfile, 1788)));
+            yield return ("110CN C256 old undated emblems carry their restored deadline into synthesis",
+                () => Client110ExpiryTestScope.Run(false, () => RestoredEmblems(sourcePath, sourceProfile, 256)));
+        }
+        yield return ("110CN C201 embedding uses the accepted time for a two-socket debit",
+            () => Client110ExpiryTestScope.Run(false, () => TimedEmbedding(true, false)));
+        yield return ("110CN C907 embedding uses the accepted time for a two-socket debit",
+            () => Client110ExpiryTestScope.Run(false, () => TimedEmbedding(false, false)));
+        yield return ("110CN C201 expiry during writing restores the avatar and both emblems",
+            () => Client110ExpiryTestScope.Run(false, () => TimedEmbedding(true, true)));
+        yield return ("110CN C907 expiry during writing restores equipment and both emblems",
+            () => Client110ExpiryTestScope.Run(false, () => TimedEmbedding(false, true)));
         if (Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is { Length: > 0 } deviceBoxes
             && Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is { Length: > 0 } boxProfile)
         {

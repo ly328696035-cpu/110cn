@@ -21,7 +21,11 @@ public sealed class LocalEmblemCompoundCatalog(PvfResourceProvider provider,Loca
                 var grade=GiftResourceScript.Integers(script.Section("grade"));
                 var template=LocalPvfGiftItemTemplates.Parse(id,false,text,resources.Hash(path));
                 if(script.Section("stackable type")!="`[avatar emblem]` 0"||grade.Length!=1||!LocalEmblemRules.IsEmblem(template))throw new InvalidDataException("Compound input is not an emblem");
-                sources.Add(id,new(template,checked((int)grade[0])));
+                sources.Add(id,new(template,checked((int)grade[0]))
+                {
+                    VerifiedExpiration=resources.BudgetPolicy.IsClient110
+                        ?LocalPvfGiftItemTemplates.Expiration(script.Section("expiration date")):null
+                });
             }
         }
     }
