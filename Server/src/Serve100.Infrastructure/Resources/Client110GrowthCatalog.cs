@@ -616,11 +616,15 @@ public sealed partial class Client110GrowthCatalog : ILocalClient110GrowthCatalo
             && script.Section("action usable place") == "`[seria room]`"
             && script.Section("attach type") == "`[trade delete]`";
 
-    private static Client110GrowthItemMeta ParseGrowthSystemMeta(uint templateId, uint[] args)
+    internal static Client110GrowthItemMeta ParseGrowthSystemMeta(uint templateId, uint[] args)
     {
+        // Only a complete 3 0 N 105 tuple declares the equipment and option limits of the feed item.
+        // A single mode or the older three-value format has no equipment tier field.
+        if (args.Length >= 4 && args is not [3, 0, > 0 and <= 80, 105])
+            return new Client110GrowthItemMeta(templateId, Client110GrowthItemKind.None);
         int mode = args.Length > 0 ? (int)args[0] : 0;
         int maxOptLv = args.Length > 2 ? (int)args[2] : 0;
-        int targetEquipLv = args.Length > 3 ? (int)args[3] : 105;
+        int targetEquipLv = args.Length == 4 ? (int)args[3] : 0;
         return mode switch
         {
             0 or 3 => new Client110GrowthItemMeta(templateId, Client110GrowthItemKind.GrowthTicket, mode, maxOptLv, targetEquipLv),

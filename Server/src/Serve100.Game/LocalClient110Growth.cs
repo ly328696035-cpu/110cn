@@ -550,10 +550,11 @@ public static partial class LocalClient110GrowthRules
 
         RequireGrowthEquipment(target, cmd.TargetItemId);
         RequireGrowthEquipment(material, cmd.MaterialItemId);
-        if (catalog.InspectEquipment(target.Template.TemplateId) is { HasGrowthOptions: false }
-            || catalog.InspectEquipment(material.Template.TemplateId) is { HasGrowthOptions: false })
+        var targetMeta = catalog.InspectEquipment(target.Template.TemplateId);
+        var materialMeta = catalog.InspectEquipment(material.Template.TemplateId);
+        if (targetMeta is { HasGrowthOptions: false } || materialMeta is { HasGrowthOptions: false })
             throw new InvalidDataException("Both items must support option growth");
-        if (catalog.InspectEquipment(target.Template.TemplateId) is { OnlyGrowthMaterial: true })
+        if (targetMeta is { OnlyGrowthMaterial: true })
             throw new InvalidDataException("Only-growth material equipment cannot be used as growth target");
         if (target.InstanceId == material.InstanceId || target.Attributes.Locked || material.Attributes.Locked
             || target.Location == 0 && !LocalItemQuickSlots.OpenInventory(target, before)
@@ -574,7 +575,7 @@ public static partial class LocalClient110GrowthRules
 
         var targetOpt = ResolveEffectiveOptions(target, catalog) ?? new LocalEpic110OptionState();
         var matOpt = ResolveEffectiveOptions(material, catalog) ?? new LocalEpic110OptionState();
-        bool isOnlyGrowthMaterial = catalog.InspectEquipment(material.Template.TemplateId) is { OnlyGrowthMaterial: true };
+        bool isOnlyGrowthMaterial = materialMeta is { OnlyGrowthMaterial: true };
         ulong matBaseExp = matOpt.OptionExp > 0 ? matOpt.OptionExp : catalog.ExpForLevel(DefaultUnseededFeedLevel);
         bool matIsSeon110 = material.Template.MinimumLevel >= 110
             || matBaseExp > catalog.MaxExp(isSeon110: false);
@@ -596,6 +597,12 @@ public static partial class LocalClient110GrowthRules
             {
                 if (meta is not { Kind: Client110GrowthItemKind.GrowthTicket })
                     throw new InvalidDataException("Slot item is not a valid option growth ticket");
+                // A restricted ticket describes the consumed epic, not the item receiving the experience.
+                // Seon level 1 and level 80 of the 105 curve share an experience boundary.
+                if (meta.TargetEquipmentLevel > 0
+                    && (material.Template.MinimumLevel != meta.TargetEquipmentLevel || matIsSeon110
+                        || matLevel > meta.MaxOptionLevel || catalog.InspectEquipmentRarity(material.Template.TemplateId) != 4))
+                    throw new InvalidDataException("Equipment growth material does not meet the ticket grade or level limit");
                 if (meta.SubMode == 3)
                     isPerfect = true;
             }
@@ -687,7 +694,8 @@ public static partial class LocalClient110GrowthRules
 
         var nextCharacter = ReferenceEquals(nextGameplay, character.Gameplay) ? character : character with { Gameplay = nextGameplay };
 
-        var next = LocalAssetMutations.PlanChange(account, before, debits.ToImmutable(), [], new(Gold: -goldCost), nextCharacter: nextCharacter);
+        var next = LocalAssetMutations.PlanChange(account, before, debits.ToImmutable(), [], new(Gold: -goldCost),
+            nextCharacter: nextCharacter, debitTime: DateTimeOffset.FromUnixTimeSeconds(now));
         next = LocalItemRules.WithItems(next, LocalItemRules.All(next).Select(r =>
             r.InstanceId == target.InstanceId ? updatedTarget
             : updatedMaterial is not null && r.InstanceId == updatedMaterial.InstanceId ? updatedMaterial

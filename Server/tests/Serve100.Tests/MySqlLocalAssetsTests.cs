@@ -16,6 +16,8 @@ internal static partial class MySqlLocalAssetsTests
         yield return ("110CN MySQL quick slot pickup preserves UID and one-unit receipt through rollback and cold read", QuickSlotPickup);
         if(Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is {Length:>0} pvf &&
             Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is {Length:>0} profile)
+        {
+            yield return ("MySQL C2012 ticket material limit rejection rollback retry and cold read", () => Client110ItemsAndGrowthTests.GrowthTicketMySql(pvf, profile));
             yield return ("110CN weekly Storm MySQL rollback and cold claim protect both materials and gold",async ()=>
             {
                 await using var db=await MySqlTestDatabase.CreateAsync();
@@ -25,6 +27,7 @@ internal static partial class MySqlLocalAssetsTests
                 await Client110StormWrathWeeklyTests.WeeklyCardStorage(pvf,profile,store,actor,
                     async a=>await new Serve100.Infrastructure.Storage.MySqlStateStore(lease).ReadAssetsAsync(a,default));
             });
+        }
         yield return ("MySQL scoped container moves verify SHA2 profile digest row mailbox capacities premium town point and cross-account wear", ContainerMoveScopedFences);
         yield return ("MySQL gold pickup retains worn jade weight rules for the following material pickup", PickupAfterGoldWithJade);
         yield return ("MySQL single-character gameplay reads only selected profile and worn rows before and after mutation", SelectedCharacterSnapshot);

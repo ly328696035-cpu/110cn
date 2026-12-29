@@ -12,7 +12,7 @@ namespace Serve100.Tests;
 /// <summary>
 /// 110CN Phase 1 + Phase 2 道具、礼盒、通用消耗品、188B 词条持久化与 5 大核心养成系统端到端回归测试。
 /// </summary>
-public static class Client110ItemsAndGrowthTests
+public static partial class Client110ItemsAndGrowthTests
 {
     private static readonly string HashA = new('A', 64);
     private static readonly string HashB = new('B', 64);
@@ -94,6 +94,10 @@ public static class Client110ItemsAndGrowthTests
         yield return ("110CN B109 growth rejects an unsupported ticket core", () => GrowthTicket(65, 0, true));
         yield return ("110CN B109 expanded slots support growth tickets", () => GrowthTicket(97, 8));
         yield return ("110CN B109 quick slots support growth tickets", () => GrowthTicket(3, 0));
+        yield return ("110CN growth tickets distinguish explicit material limits from unbounded modes", GrowthTicketMetadata);
+        if (Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is { Length: > 0 } pvf
+            && Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is { Length: > 0 } profile)
+            yield return ("110CN C2012 validates all 27 ticket caps on feed epics and preserves target levels", () => GrowthTicketResources(pvf, profile));
         yield return ("110CN B109 crystal selection skips unusable stacks and never substitutes an explicit slot", CrystalStack);
         yield return ("110CN B110 flame roll cannot be applied to an identical second weapon", () => ConfirmFlame(FlameCase.Other));
         yield return ("110CN B110 flame roll keep cannot cancel another weapon's candidate", () => ConfirmFlame(FlameCase.OtherKeep));
