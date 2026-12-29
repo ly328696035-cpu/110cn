@@ -283,6 +283,16 @@ internal static partial class NpcPurchaseTests
     }
     public static IEnumerable<(string,Func<Task>)> MySqlCases()
     {
+        if (Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is { Length: > 0 } relics
+            && Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is { Length: > 0 } relicProfile)
+        {
+            yield return ("110CN MySQL C1829 single opening of a sealed relic reward in Seria room",
+                () => Client110ExpiryTestScope.Run(true, () => RelicReward(relics, relicProfile, 1, false)));
+            yield return ("110CN MySQL C1829 ten relic reward boxes use the original pool and gauge in Seria room",
+                () => Client110ExpiryTestScope.Run(true, () => RelicReward(relics, relicProfile, 10, false)));
+            yield return ("110CN MySQL C1829 relic reward box is not consumed by town or Danjin requests",
+                () => Client110ExpiryTestScope.Run(true, () => RelicReward(relics, relicProfile, 1, true)));
+        }
         if (Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is { Length: > 0 } clockItems
             && Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is { Length: > 0 } clockProfile)
         {

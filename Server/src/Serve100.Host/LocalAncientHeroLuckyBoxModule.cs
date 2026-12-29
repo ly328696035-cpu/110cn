@@ -45,6 +45,7 @@ public static class LocalAncientHeroLuckyBoxModule
                 request.SourceSlot,request.SourceTemplateId,request.SelectedBoxIndex);
             if(context.Client110Bridge)command=command with
             {
+                DanjinRoute=client110Open,
                 NativeRequestPosition=context.NativeRequestPosition,
                 NativeRequestIsNew=context.NativeRequestIsNew
             };

@@ -49,9 +49,12 @@ public sealed class LocalPvfAncientHeroLuckyBoxCatalog:ILocalAncientHeroLuckyBox
                     if(!legacyBox&&!client110DanjinJar)continue;
                     string placePolicy=sourceScript.Section("action usable place");
                     bool allowTown=false;
+                    bool roomOnly=false;
                     if(legacyBox)
                     {
-                        if(placePolicy!="`[seria room]` `[dont use assult]`")
+                        roomOnly=isClient110&&placePolicy=="`[seria room]`"
+                            &&!sourceScript.Fields.Any(field=>field.Name=="stackable can not be used");
+                        if(!roomOnly&&placePolicy!="`[seria room]` `[dont use assult]`")
                             throw new InvalidDataException("Lucky-box source requires an unverified place policy");
                     }
                     else
@@ -109,6 +112,7 @@ public sealed class LocalPvfAncientHeroLuckyBoxCatalog:ILocalAncientHeroLuckyBox
                         definition=Parse(source,_resources.Text(ConfigurationPath),_resources.Hash(ConfigurationPath),Reward);
                     if(client110DanjinJar)definition=definition with {RewardNames=names.ToImmutable()};
                     if(allowTown)definition=definition with {AllowTown=true};
+                    if(roomOnly)definition=definition with {SeriaRoomOnly=true};
                     definitions.Add(id,definition);foreach(var pair in pending)templates[pair.Key]=pair.Value;
                 }
                 catch(Exception ex) when(ex is InvalidDataException or OverflowException){unavailable[id]=ex.Message;}

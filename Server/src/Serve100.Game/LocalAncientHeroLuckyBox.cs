@@ -6,6 +6,7 @@ public sealed record LocalAncientHeroLuckyBoxOpenCommand(ushort Sequence,byte Mo
 {
     // Only the authenticated launcher adapter can attach this binding. Native modes stay 1/10.
     public DanjinBatch? Batch { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore] public bool DanjinRoute { get; init; }
     public int OpenCount => Batch?.Count ?? (Mode==0?1:10);
 }
 
@@ -112,6 +113,9 @@ public static class LocalAncientHeroLuckyBoxRules
     {
         LocalAssetsRules.Validate(before,account);if(!before.Current(account))throw new LocalEntryLeaseException();
         LocalEquipmentCraftRules.RequireTown(account,townScene);var character=account.Selected!;
+        // A verified channel scene has its own room flag. The persisted ordinary town can be different.
+        if(definition.SeriaRoomOnly&&(request.DanjinRoute||townScene is {IsSeriaRoom:false}))
+            throw new InvalidDataException("This lucky box requires a Seria room and its native opening request");
         if(townScene is not {IsClient110Scene:true}
             &&((!definition.AllowTown&&!towns.IsRoom(character.Town,character.Area))||!towns.AllowsPosition(character,LocalTownRules.Point(character))))
             throw new InvalidDataException("Lucky-box opening requires Seria's resource-backed room");
