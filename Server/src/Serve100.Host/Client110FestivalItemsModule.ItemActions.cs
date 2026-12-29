@@ -603,6 +603,8 @@ public static partial class Client110FestivalItemsModule
 
             var command = new LocalCashPackageOpenCommand(sequence, dto.Slot)
             {
+                NativeRequestPosition = context.NativeRequestPosition,
+                NativeRequestIsNew = context.NativeRequestIsNew,
                 RequestOpcode = Client110FestivalItemsPackets.ItemActionOpcode
             };
             var effect = await context.Session.SubmitAsync(command, token);

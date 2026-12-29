@@ -283,6 +283,20 @@ internal static partial class NpcPurchaseTests
     }
     public static IEnumerable<(string,Func<Task>)> MySqlCases()
     {
+        if (Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is { Length: > 0 } boxes
+            && Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is { Length: > 0 } nativeProfile)
+        {
+            yield return ("110CN MySQL C160 older opening cannot debit the remaining spring boxes",
+                () => Client110ExpiryTestScope.Run(true, () => NativeGift(boxes, nativeProfile, 160, false)));
+            yield return ("110CN MySQL C160 full sequence wrap opens the next box and credits the account stack",
+                () => Client110ExpiryTestScope.Run(true, () => NativeGift(boxes, nativeProfile, 160, true)));
+            yield return ("110CN MySQL C510 older opening cannot consume another paid package",
+                () => Client110ExpiryTestScope.Run(true, () => NativeGift(boxes, nativeProfile, 510, false)));
+            yield return ("110CN MySQL C510 full sequence wrap opens the next paid package",
+                () => Client110ExpiryTestScope.Run(true, () => NativeGift(boxes, nativeProfile, 510, true)));
+            yield return ("110CN MySQL C160 batch receipts keep native positions out of persistent inputs",
+                () => Client110ExpiryTestScope.Run(true, () => NativeGift(boxes, nativeProfile, 160, false, batch: true)));
+        }
         yield return ("110CN MySQL C26 protects a replacement weapon in the same slot from a stale disassembly",
             NativeDisassembly);
         yield return ("110CN MySQL C21 rejects a changed retry and an older paid order without another gold debit",

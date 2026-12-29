@@ -7,7 +7,7 @@ using System.Text.Json.Nodes;
 namespace Serve100.Game;
 
 public abstract record LocalCommerceCommand(ushort Sequence) : SessionCommand;
-public sealed record LocalCashPackageOpenCommand(ushort Seq,ushort Slot) : LocalCommerceCommand(Seq)
+public sealed record LocalCashPackageOpenCommand(ushort Seq,ushort Slot) : LocalSequencedCommerceCommand(Seq)
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public ImmutableArray<byte> Body {get;init;}
@@ -602,6 +602,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                         ??throw new InvalidDataException("Magic-seal resources are unavailable"));
                     status=LocalCommerceStatus.MagicSealChanged;break;
                 case LocalCashPackageOpenCommand open:
+                    open.RequireNewRequest();
                     var box=LocalItemRules.All(before).SingleOrDefault(row=>row.Location==0 && row.Slot==open.Slot)
                         ??throw LocalGiftBoxRules.Reject(LocalGiftFailure.MissingSource,"Cash package source slot is empty");
                     var openTime=clock?.Invoke()??DateTimeOffset.UtcNow;

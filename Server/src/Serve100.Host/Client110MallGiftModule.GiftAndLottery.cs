@@ -34,6 +34,8 @@ public static partial class Client110MallGiftModule
 
             var command = new LocalCashPackageOpenCommand(packet.Sequence, selected.Slot)
             {
+                NativeRequestPosition = context.NativeRequestPosition,
+                NativeRequestIsNew = context.NativeRequestIsNew,
                 RequestOpcode = Client110MallGiftPackets.GiftBoxUseOpcode,
                 Category = selected.Category,
                 Subcategory = selected.Subcategory,
@@ -184,6 +186,8 @@ public static partial class Client110MallGiftModule
 
             var command = new LocalCashPackageOpenCommand(packet.Sequence, box.Slot)
             {
+                NativeRequestPosition = context.NativeRequestPosition,
+                NativeRequestIsNew = context.NativeRequestIsNew,
                 Selections = box.Selections.Select(s => new LocalGiftBoxSelection(s.TemplateId, s.Option)).ToImmutableArray(),
                 Body = ImmutableArray.Create(packet.Body.ToArray())
             };

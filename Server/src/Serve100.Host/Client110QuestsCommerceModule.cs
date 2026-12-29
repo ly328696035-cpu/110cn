@@ -1433,6 +1433,8 @@ public static class Client110QuestsCommerceModule
 
             var command = new LocalCashPackageOpenCommand(packet.Sequence, selected.Slot)
             {
+                NativeRequestPosition = context.NativeRequestPosition,
+                NativeRequestIsNew = context.NativeRequestIsNew,
                 RequestOpcode = Client110CommercePackets.BoxOpenOpcode,
                 Category = selected.Category,
                 Subcategory = selected.Subcategory,

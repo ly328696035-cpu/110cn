@@ -364,6 +364,8 @@ public static partial class Client110FestivalItemsModule
 
             var command = new LocalCashPackageOpenCommand(packet.Sequence, box.Slot)
             {
+                NativeRequestPosition = context.NativeRequestPosition,
+                NativeRequestIsNew = context.NativeRequestIsNew,
                 Selections = box.Selections.Select(s => new LocalGiftBoxSelection(s.TemplateId, s.Option)).ToImmutableArray(),
                 Body = ImmutableArray.Create(packet.Body.ToArray())
             };
