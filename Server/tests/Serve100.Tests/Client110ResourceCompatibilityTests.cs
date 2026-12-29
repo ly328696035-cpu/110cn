@@ -1484,14 +1484,21 @@ public static class Client110ResourceCompatibilityTests
                 RunId = secondRunId,
                 StormWrathWeek = week
             };
-            var deathKey = $"dungeon-death:{secondRunId:N}:1";
+            var room = dummyDungeon.Start;
+            var deathKey = LocalDungeonCombatRules.DeathKey(secondRun, room, 1);
+            var deathInput = new LocalDungeonDeathReceiptInput(LocalDungeonCombatRules.Source, LocalDungeonCombatRules.Version,
+                proposedAccount.Account, proposedAccount.OwnerGuid, proposedAccount.Epoch, ch.Id, secondRunId, dummyDungeon.Id,
+                dummyDungeon.MazeIndex, room.X, room.Y, room.MapId, [room.MapId], 1, 1, 110, 3, true, SampleHash, 1, 110, SampleHash, 0, 1, 39, "");
+            var deathResult = new LocalDungeonDeathReceiptResult(1, 0, true, true, [room.MapId], 1, [0, 0, 0, 0]);
             var withDeath = LocalReceiptChanges.Add(withFirstClear, new(
                 deathKey,
-                System.Text.Json.JsonSerializer.Serialize(new { RunId = secondRunId, Dungeon = dummyDungeon.Id, Character = ch.Id, Actor = (ushort)1 }),
-                System.Text.Json.JsonSerializer.Serialize(new { Actor = (ushort)1, RoomCleared = true, DungeonCleared = true })) { NoAssetGrants = true });
+                System.Text.Json.JsonSerializer.Serialize(deathInput),
+                System.Text.Json.JsonSerializer.Serialize(deathResult)) { NoAssetGrants = true });
             var secondClearAssets = LocalStormWrathWeeklyRules.Attach(withDeath, secondRun, deathKey) with { Revision = withFirstClear.Revision + 1 };
             var afterSecondClear = LocalAssetsRules.ProposedGameplayAccount(proposedAccount, withFirstClear, ch with { Revision = withFirstClear.Revision }, secondClearAssets);
             Check.True(afterSecondClear.Adventure.StormWrathWeek?.Cleared.Contains(ch.Id) == true, "Second weekly clear after reset ticket must commit without receipt key collision");
+            Check.True(secondClearAssets.Receipts.ContainsKey(firstClearKey));
+            Check.Throws<InvalidDataException>(() => LocalStormWrathWeeklyRules.Admission(afterSecondClear, now));
         }
         finally
         {

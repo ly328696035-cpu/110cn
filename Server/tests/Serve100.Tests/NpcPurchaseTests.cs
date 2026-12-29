@@ -283,6 +283,16 @@ internal static partial class NpcPurchaseTests
     }
     public static IEnumerable<(string,Func<Task>)> MySqlCases()
     {
+        if (Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is { Length: > 0 } notebooks
+            && Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is { Length: > 0 } jarProfile)
+        {
+            yield return ("110CN MySQL C2039 the first reward of a notebook jar survives late single open",
+                () => Client110ExpiryTestScope.Run(true, () => NotebookJar(notebooks, jarProfile, 490711261, 1)));
+            yield return ("110CN MySQL C2039 a late ten open cannot consume ten more pocket jars",
+                () => Client110ExpiryTestScope.Run(true, () => NotebookJar(notebooks, jarProfile, 490712402, 10)));
+            yield return ("110CN MySQL C2039 an earlier event notebook converts to its own pocket jar only once",
+                () => Client110ExpiryTestScope.Run(true, () => NotebookJar(notebooks, jarProfile, 490711013, 1)));
+        }
         if (Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is { Length: > 0 } draws
             && Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is { Length: > 0 } drawProfile)
         {

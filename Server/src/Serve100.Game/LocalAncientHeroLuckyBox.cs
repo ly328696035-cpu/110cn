@@ -2,7 +2,7 @@ using System.Collections.Immutable;
 
 namespace Serve100.Game;
 
-public sealed record LocalAncientHeroLuckyBoxOpenCommand(ushort Sequence,byte Mode,ushort SourceSlot,uint SourceTemplateId,int SelectedBoxIndex):SessionCommand
+public sealed record LocalAncientHeroLuckyBoxOpenCommand(ushort Sequence,byte Mode,ushort SourceSlot,uint SourceTemplateId,int SelectedBoxIndex):LocalBoxUseCommand(Sequence)
 {
     // Only the authenticated launcher adapter can attach this binding. Native modes stay 1/10.
     public DanjinBatch? Batch { get; init; }
@@ -312,8 +312,9 @@ public sealed class LocalAncientHeroLuckyBoxExecutor(ILocalAssetsStore store,ILo
             var candidate=assets?.BelongsTo(account)==true?assets:null;
             assets=await store.ReadAssetsAsync(account,candidate,token);token.ThrowIfCancellationRequested();
             if(context.Snapshot.Get<LocalAncientHeroLuckyBoxReplay>() is {} old&&old.Owner==account.OwnerGuid&&old.Epoch==account.Epoch
-                &&old.Character==account.Selected!.Id&&old.Request==request&&old.Revision==assets.Revision&&old.AccountRevision==assets.AccountRevision)
+                &&old.Character==account.Selected!.Id&&request.Matches(old.Request)&&old.Revision==assets.Revision&&old.AccountRevision==assets.AccountRevision)
                 return Reject(LocalAncientHeroLuckyBoxStatus.Replay);
+            request.RequireNewRequest();
             var plan=LocalAncientHeroLuckyBoxRules.Plan(account,assets,request,catalog,towns,(clock??(()=>DateTimeOffset.UtcNow))(),random,townScene);
             token.ThrowIfCancellationRequested();
             var write=await store.PrepareAncientHeroLuckyBoxAsync(account,assets,plan,towns,token);

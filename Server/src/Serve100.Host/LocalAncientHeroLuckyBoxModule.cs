@@ -41,8 +41,14 @@ public static class LocalAncientHeroLuckyBoxModule
                 ?LocalAncientHeroLuckyBoxPackets.ReadClient110Open(packet.Body)
                 :LocalAncientHeroLuckyBoxPackets.ReadOpen(packet.Body);
             var beforeAssets=context.Session.Snapshot.Get<LocalAssetsSnapshot>();
-            var effect=await context.Session.SubmitAsync(new LocalAncientHeroLuckyBoxOpenCommand(packet.Sequence,request.Mode,
-                request.SourceSlot,request.SourceTemplateId,request.SelectedBoxIndex),token);
+            var command=new LocalAncientHeroLuckyBoxOpenCommand(packet.Sequence,request.Mode,
+                request.SourceSlot,request.SourceTemplateId,request.SelectedBoxIndex);
+            if(context.Client110Bridge)command=command with
+            {
+                NativeRequestPosition=context.NativeRequestPosition,
+                NativeRequestIsNew=context.NativeRequestIsNew
+            };
+            var effect=await context.Session.SubmitAsync(command,token);
             var outcome=effect.Outcome as LocalAncientHeroLuckyBoxOutcome
                 ??throw new ProtocolException("Ancient hero lucky-box owner omitted its outcome");
             if(outcome.Result==LocalAncientHeroLuckyBoxStatus.LeaseLost)
