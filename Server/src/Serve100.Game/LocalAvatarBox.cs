@@ -54,7 +54,7 @@ public static class LocalAvatarBoxRules
             return LocalGiftSpecialRewards.Avatar(product,ability,now);
         }).ToImmutableArray();
         var next=character with {Gameplay=LocalSpecialAssetsRules.PlanGrant(character.Gameplay,grants)};
-        assets=LocalAssetMutations.PlanChange(account,before,[new(source.InstanceId,1,source)],[],new(),nextCharacter:next);
+        assets=LocalAssetMutations.PlanChange(account,before,[new(source.InstanceId,1,source)],[],new(),nextCharacter:next,debitTime:now);
         return next;
     }
 }

@@ -32,6 +32,6 @@ public static class LocalCashPackageRules
             var raw=new byte[119];if(deadline is {} expiry)BinaryPrimitives.WriteInt32LittleEndian(raw.AsSpan(56),checked((int)expiry));
             return new LocalAssetGrant(template,content.Count,new(0,0,ExpiresAt:deadline),raw.ToImmutableArray());
         }).ToImmutableArray();
-        return LocalAssetMutations.PlanChange(account,before,[new(source.InstanceId,1,source)],grants,new());
+        return LocalAssetMutations.PlanChange(account,before,[new(source.InstanceId,1,source)],grants,new(),debitTime:now);
     }
 }

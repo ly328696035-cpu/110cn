@@ -38,6 +38,32 @@ internal static partial class CommerceIntegrationTests
     }
     public static IEnumerable<(string,Func<Task>)> MySqlCases()
     {
+        if (Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is { Length: > 0 } path
+            && Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is { Length: > 0 } profile)
+        {
+            yield return ("110CN C160 spring batch cancels at expiry then reopens before the boundary",
+                () => Client110ExpiryTestScope.Run(false, () => SpringBatchWindow(path, profile, false)));
+            yield return ("110CN C160 spring batch uses the owner time provider for its entire transaction",
+                () => Client110ExpiryTestScope.Run(false, () => SpringBatchWindow(path, profile, true)));
+        }
+        yield return ("110CN C160 the payment expiring inside a batch cancels its receipt",
+            () => Client110ExpiryTestScope.Run(false, () => GiftWindow(GiftWindowCase.Payment)));
+        yield return ("110CN C160 new rewards expiring inside a batch cancel the debit",
+            () => Client110ExpiryTestScope.Run(false, () => GiftWindow(GiftWindowCase.Reward)));
+        yield return ("110CN C160 a reward stack reaching its deadline preserves its old balance",
+            () => Client110ExpiryTestScope.Run(false, () => GiftWindow(GiftWindowCase.Merge)));
+        yield return ("110CN C160 the source reaching its deadline before commit is retained",
+            () => Client110ExpiryTestScope.Run(false, () => GiftWindow(GiftWindowCase.Source)));
+        yield return ("110CN C160 an unrelated ending stack leaves the exchange available",
+            () => Client110ExpiryTestScope.Run(false, () => GiftWindow(GiftWindowCase.Unrelated)));
+        yield return ("110CN C160 a valid batch still opens one second before material expiry",
+            () => Client110ExpiryTestScope.Run(false, () => GiftWindow(GiftWindowCase.Accepted)));
+        yield return ("110CN C160 a suppressed historical deadline permits batch opening",
+            () => Client110ExpiryTestScope.Run(true, () => GiftWindow(GiftWindowCase.Suppressed)));
+        yield return ("110CN C160 a timed pet artifact cancels before special inventory changes",
+            () => Client110ExpiryTestScope.Run(false, () => GiftWindow(GiftWindowCase.Special)));
+        yield return ("110CN C160 an expiring automatic contract leaves premium time intact",
+            () => Client110ExpiryTestScope.Run(false, () => GiftWindow(GiftWindowCase.Contract)));
         yield return("Salvage assistant owner preview guards rollback and single receipt",SalvageAssistant);
         yield return("Salvage assistant exchange epics and unidentified gear use validated machine and atomic batch",SalvageSpecial);
         yield return("Epic book gift credits account fragments with source rollback replay and cold projection",EpicBookGiftStorage);

@@ -580,11 +580,13 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     var expanded=LocalGoldExpansionRules.Plan(account,before,expansion.Stage);
                     nextCharacter=expanded.Character;next=expanded.Assets;status=LocalCommerceStatus.GoldExpanded;break;
                 case LocalAvatarBoxCommand avatarBox:
-                    openedBoxTemplate=LocalItemRules.All(before).SingleOrDefault(row=>row.Location==0 && row.Slot==avatarBox.Slot)?.Template.TemplateId
+                    var avatarSource=LocalItemRules.All(before).SingleOrDefault(row=>row.Location==0 && row.Slot==avatarBox.Slot)
                         ??throw LocalGiftBoxRules.Reject(LocalGiftFailure.MissingSource,"Avatar box source slot is empty");
+                    openedBoxTemplate=avatarSource.Template.TemplateId;
                     var avatarDefinition=avatars?.FindBox(openedBoxTemplate)
                         ??throw LocalGiftBoxRules.Reject(LocalGiftFailure.UnavailableReward,"Avatar box resources are unavailable");
-                    nextCharacter=LocalAvatarBoxRules.Plan(account,before,avatarBox,avatarDefinition,clock?.Invoke()??DateTimeOffset.UtcNow,out next);
+                    nextCharacter=LocalAvatarBoxRules.Plan(account,before,avatarBox,avatarDefinition,requestTime,out next);
+                    itemExpiry=LocalGiftBoxRules.OpeningDeadline(before,next,character,nextCharacter,[],avatarSource);
                     giftAttachments=avatarDefinition.Categories.Single(c=>c.Index==avatarBox.Category && c.Color==avatarBox.Color).Products
                         .Where(p=>avatarBox.Choices.Any(c=>c.TemplateId==p.Template.TemplateId)).ToImmutableDictionary(p=>p.Template.TemplateId,p=>p.AttachType);
                     status=LocalCommerceStatus.AvatarBoxOpened;break;
@@ -600,7 +602,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     open.RequireNewRequest();
                     var box=LocalItemRules.All(before).SingleOrDefault(row=>row.Location==0 && row.Slot==open.Slot)
                         ??throw LocalGiftBoxRules.Reject(LocalGiftFailure.MissingSource,"Cash package source slot is empty");
-                    var openTime=clock?.Invoke()??DateTimeOffset.UtcNow;
+                    var openTime=requestTime;
                     openedBoxTemplate=box.Template.TemplateId;
                     if(open.OpenCount is 0 or >4096)throw LocalGiftBoxRules.Reject(LocalGiftFailure.Quantity,"Gift batch count exceeds its bounds");
                     if(open.OpenCount>1 && (open.RequestOpcode!=160 || !open.RandomRequest))
@@ -672,14 +674,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                             throw new InvalidDataException("Fixed cash package cannot accept choices");
                         next=LocalCashPackageRules.Open(account,before,open.Slot,catalog.ResolvePackage(box.Template.TemplateId),openTime);
                     }
-                    if(open.RequestOpcode==510)
-                    {
-                        // Fixed packages can also be resolved by the general gift catalog.
-                        // Include newly filled stacks, without inheriting unrelated bag deadlines.
-                        var prior=LocalItemRules.All(before).ToDictionary(row=>row.InstanceId,row=>row.Count);
-                        itemExpiry=LocalItemRules.All(next).Where(row=>row.InstanceId==Guid.Empty||row.Count>prior.GetValueOrDefault(row.InstanceId))
-                            .Select(LocalFixedExpirationPolicy.EffectiveDeadline).Append(LocalFixedExpirationPolicy.EffectiveDeadline(box)).Min();
-                    }
+                    itemExpiry=LocalGiftBoxRules.OpeningDeadline(before,next,character,nextCharacter,giftDebits,box);
                     status=LocalCommerceStatus.PackageOpened;
                     if(contractGrant is null)
                         (next,contractGrant)=LocalContractActivation.ActivateNewInventoryContracts(before,next,openTime);
@@ -1282,8 +1277,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
             _write=write;var account=write.ProposedAccount;var assets=write.ProposedAssets;
             planned=LocalBattlePassGameplayProgress.Normalize(write,beforeAccount,before,plannedCharacter,planned);
             ValidatePrepared(beforeAccount,before,plannedCharacter,planned,account,assets);
-            var prior=LocalItemRules.All(before).ToDictionary(r=>r.InstanceId,r=>r.Count);
-            foreach(var debit in giftDebits)prior[debit.InstanceId]=checked(prior[debit.InstanceId]-debit.Count);
+            var prior=LocalGiftBoxRules.CountsAfterDebits(before,giftDebits);
             // 开盒发放和回报必须使用同一目标栏位，否则共用材料已入账却不会触发 N13/list45。
             var grants=LocalItemRules.All(assets).Where(r=>r.Location==(openedBoxTemplate!=0
                     ?LocalItemRules.GrantLocation(r.Template):LocalItemRules.BagLocation(r.Template))

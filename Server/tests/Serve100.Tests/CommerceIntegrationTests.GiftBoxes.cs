@@ -16,6 +16,8 @@ internal static partial class CommerceIntegrationTests
 
     private static IEnumerable<(string,Func<Task>)> GiftBoxCases()
     {
+        yield return ("110CN avatar box debits its source at the request time", () => Client110ExpiryTestScope.Run(false, AvatarWindow));
+        yield return ("110CN direct contract debits its source at the request time", () => Client110ExpiryTestScope.Run(false, DirectContractWindow));
         yield return("Gift batch captured native8 request preserves nine requested opens",GiftBatchWire);
         yield return("Gift batch independent per-open pools debit all materials and reserve full capacity before drawing",GiftBatchRules);
         yield return("Gift box fixed selected and complete-category rules use resource quantities and mandatory choices",GiftBoxChoices);

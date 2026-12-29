@@ -71,6 +71,30 @@ public sealed record LocalGiftBoxPlan(LocalCharacter Character,LocalAssetsSnapsh
 
 public static partial class LocalGiftBoxRules
 {
+    internal static Dictionary<Guid,uint> CountsAfterDebits(LocalAssetsSnapshot before,ImmutableArray<LocalAssetDebit> debits)
+    {
+        var prior=LocalItemRules.All(before).ToDictionary(row=>row.InstanceId,row=>row.Count);
+        foreach(var debit in debits)prior[debit.InstanceId]=checked(prior[debit.InstanceId]-debit.Count);
+        return prior;
+    }
+
+    // Compute this before automatic contract activation removes an acquired row.
+    // Only the used source, its payments and actual new or increased rewards participate.
+    internal static long? OpeningDeadline(LocalAssetsSnapshot before,LocalAssetsSnapshot planned,
+        LocalCharacter character,LocalCharacter next,ImmutableArray<LocalAssetDebit> debits,LocalItemAsset? source=null)
+    {
+        var prior=CountsAfterDebits(before,debits);
+        long? end=LocalItemRules.All(planned)
+            .Where(row=>row.InstanceId==Guid.Empty||row.Count>prior.GetValueOrDefault(row.InstanceId))
+            .Concat(debits.Select(d=>d.Expected??throw new InvalidDataException("Gift debit omitted its original instance")))
+            .Select(LocalFixedExpirationPolicy.EffectiveDeadline)
+            .Append(source is null?null:LocalFixedExpirationPolicy.EffectiveDeadline(source)).Min();
+        if(ReferenceEquals(character.Gameplay.SpecialAssets,next.Gameplay.SpecialAssets))return end;
+        var existing=character.Gameplay.SpecialAssets.Items.Select(row=>row.InstanceId).ToHashSet();
+        return next.Gameplay.SpecialAssets.Items.Where(row=>!existing.Contains(row.InstanceId))
+            .Select(LocalFixedExpirationPolicy.EffectiveSpecialDeadline).Append(end).Min();
+    }
+
     public static LocalAssetsSnapshot Open(LocalAccountSnapshot account,LocalAssetsSnapshot before,ushort slot,
         ImmutableArray<LocalGiftBoxSelection> selections,LocalGiftBoxDefinition definition,DateTimeOffset now,
         byte categoryIndex=0,byte categorySubIndex=0)

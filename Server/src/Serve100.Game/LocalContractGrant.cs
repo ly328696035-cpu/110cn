@@ -84,7 +84,7 @@ public static class LocalContractActivation
         long seconds=checked(grant.TotalSeconds*openCount);
         if(seconds<=0||seconds>int.MaxValue)
             throw new InvalidDataException("Contract grant quantity exceeds the supported range");
-        var debited=LocalAssetMutations.PlanChange(account,before,[new LocalAssetDebit(row.InstanceId,openCount,row)],[],new());
+        var debited=LocalAssetMutations.PlanChange(account,before,[new LocalAssetDebit(row.InstanceId,openCount,row)],[],new(),debitTime:now);
         var premium=LocalPremiumRules.Grant(debited.Premium,grant.PremiumType,(int)seconds,now);
         var updated=debited with {Premium=premium};
         var consumed=row.InstanceId==Guid.Empty
