@@ -12,6 +12,10 @@ internal static partial class PotionTests
 {
     internal const string PotionTcpCase="Potion native44 TCP success old source ordering replay refusal rollback and reconnect";
     internal static readonly string Hash=new('A',64);
+    private static LocalAssetsSnapshot Stored(LocalAssetsSnapshot plan)=>plan with
+    {
+        Items=plan.Items.Select(row=>row.InstanceId==Guid.Empty?row with {InstanceId=Guid.NewGuid()}:row).ToImmutableArray()
+    };
     internal static LocalItemTemplate Template(uint id)=>new(id,LocalItemKind.Stackable,65,120,ushort.MaxValue,99,0,1,ushort.MaxValue,Hash);
     internal static string Text(string effect="[hp recovery]\n`+` 180 1000 `myself`\n",string group="[cooltime group]\n0\n")=>
         "[name]\n`Synthetic potion`\n[usable job]\n`[all]`\n[/usable job]\n[minimum level]\n1\n[attach type]\n`[free]`\n[stackable type]\n`[waste]` 4\n[item group name]\n`potion`\n[cool time]\n10000\n"+group+effect;
@@ -51,6 +55,7 @@ internal static partial class PotionTests
             yield return("110CN exchange boosters use existing stacks without payment and persist once across MySQL reconnect",()=>ExchangeBoosterUse(pvf,profile));
             yield return("110CN healing food persists separate and shared timers and counts across MySQL reconnect",()=>FoodUse(pvf,profile));
             yield return("110CN Ilrustrea channel C44 requires placement and preserves cooldown through MySQL reconnect",()=>IlrustreaUse(pvf,profile));
+            yield return("110CN alchemist gifts keep status cooldown and recovery through MySQL re-entry",()=>AlchemyGiftUse(pvf,profile));
         }
         yield return(PotionTcpCase,CommerceIntegrationTests.PotionTcp);
     }
@@ -87,6 +92,7 @@ internal static partial class PotionTests
             yield return("110CN repeated event marker keeps real recovery, deadline and exchange metadata",()=>EventRecovery(pvf,profile));
             yield return("110CN food from real growth gifts and pots uses the granted stack and exact cooldown",()=>FoodRewards(pvf,profile));
             yield return("110CN Ilrustrea supply purchases preserve the named channel and reject stale scenes",()=>IlrustreaSupplies(pvf,profile));
+            yield return("110CN alchemist gift recovery uses complete ordinary effects, levels and actual box bindings",()=>AlchemyGifts(pvf,profile));
         }
         yield return("Potion actual PVF 1107 1113 percent1119 and ordinary resource registration",ActualResources);
         yield return("Potion family actual PVF transfer metadata timed and daily deletion registration",ActualFamilyResources);
@@ -361,6 +367,14 @@ internal static partial class PotionTests
             return result;
         }
         public uint Count(uint id)=>LocalItemRules.All(F.Assets).Where(i=>i.Template.TemplateId==id).Aggregate(0u,(n,i)=>n+i.Count);
+        public async Task GrantPairs(ILocalItemTemplates items,params uint[] ids)
+        {
+            var time=DateTimeOffset.FromUnixTimeMilliseconds(Now);
+            var grants=ids.Select(id=>LocalGiftBoxRules.Grant(items.Get(id)!,2,time)).ToArray();
+            var granted=LocalAssetsRules.PlanGrant(F.Account,F.Assets,grants);
+            using var write=await F.AssetsStore.PrepareGameplayChangeAsync(F.Account,F.Assets,F.Account.Selected!,granted,default);
+            write.Commit();F.Account=write.ProposedAccount;F.Assets=write.ProposedAssets;
+        }
         public static async Task<Fixture> Create(Guid? owner=null)
             =>await CreateCore(await QuestCinematicTests.Fixture.Create("potion",owner));
         public static async Task<Fixture> CreateMySql(MySqlTestDatabase database,Guid? owner=null)

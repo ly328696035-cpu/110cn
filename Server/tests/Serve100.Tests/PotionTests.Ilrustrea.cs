@@ -26,10 +26,6 @@ internal static partial class PotionTests
         var scene=new LocalChannelTownScene(account.OwnerGuid,account.Epoch,actor.Id,new(47,1,500,330,5))
             {Kind=LocalChannelKind.SpecialLobby,ChannelId=75,SelectionGeneration=1};
         var channel=new LocalChannelState(scene.Kind,true,scene.Position){SpecialChannelId=75,SelectionGeneration=1};
-        static LocalAssetsSnapshot Stored(LocalAssetsSnapshot plan)=>plan with
-        {
-            Items=plan.Items.Select(row=>row.InstanceId==Guid.Empty?row with {InstanceId=Guid.NewGuid()}:row).ToImmutableArray()
-        };
         foreach(uint id in new uint[]{490019749,490019750,490019768,490019769,490019772})
         {
             var raw=provider.ReadText(index[id],provider.BudgetPolicy.MaxScriptBytes).Replace("\r","");
@@ -99,10 +95,7 @@ internal static partial class PotionTests
         await using var db=await MySqlTestDatabase.CreateAsync();
         await using var f=await Fixture.CreateMySql(db);
         var before=f.F.Account.Selected!;
-        var grants=new uint[]{490019768,490019769,490019772}.Select(id=>new LocalAssetGrant(items.Get(id)!,2,new(0,0))).ToArray();
-        var granted=LocalAssetsRules.PlanGrant(f.F.Account,f.F.Assets,grants);
-        using(var write=await f.F.AssetsStore.PrepareGameplayChangeAsync(f.F.Account,f.F.Assets,before,granted,default))
-        {write.Commit();f.F.Account=write.ProposedAccount;f.F.Assets=write.ProposedAssets;}
+        await f.GrantPairs(items,490019768,490019769,490019772);
         f.PotionCatalog=new LocalPvfItemTemplates(provider);
         var hp=f.Request(490019768);
         await f.Apply(LocalPotionStatus.Rejected,hp);

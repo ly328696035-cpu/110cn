@@ -76,10 +76,6 @@ internal static partial class PotionTests
         };
         var account=new LocalAccountSnapshot("local",Guid.NewGuid(),1,LocalEntryPhase.TownReady,[buyer],buyer);
         var empty=new LocalAssetsSnapshot(account.OwnerGuid,account.Epoch,buyer.Id,buyer.Revision,[]);
-        static LocalAssetsSnapshot Stored(LocalAssetsSnapshot plan)=>plan with
-        {
-            Items=plan.Items.Select(row=>row.InstanceId==Guid.Empty?row with {InstanceId=Guid.NewGuid()}:row).ToImmutableArray()
-        };
         void BuyAndUse(uint npc,uint shop,uint id,uint material,uint count,uint hp,uint mp,string key,int changes=0,uint duration=30000)
         {
             var offer=catalog.ResolveNpc(buyer,npc,shop,id);
@@ -165,10 +161,7 @@ internal static partial class PotionTests
         await using var db=await MySqlTestDatabase.CreateAsync();
         await using var f=await Fixture.CreateMySql(db);
         var before=f.F.Account.Selected!;
-        var grants=new uint[]{10000048,10000049}.Select(id=>new LocalAssetGrant(items.Get(id)!,2,new(0,0))).ToArray();
-        var granted=LocalAssetsRules.PlanGrant(f.F.Account,f.F.Assets,grants);
-        using(var write=await f.F.AssetsStore.PrepareGameplayChangeAsync(f.F.Account,f.F.Assets,before,granted,default))
-        {write.Commit();f.F.Account=write.ProposedAccount;f.F.Assets=write.ProposedAssets;}
+        await f.GrantPairs(items,10000048,10000049);
         await f.F.Reconnect(Guid.NewGuid());
         f.PotionCatalog=new LocalPvfItemTemplates(provider);
         Check.Equal(0U,f.Count(10163959));

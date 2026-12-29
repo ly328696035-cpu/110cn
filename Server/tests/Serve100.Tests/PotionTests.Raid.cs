@@ -106,14 +106,9 @@ internal static partial class PotionTests
         var items=new LocalPvfItemTemplates(provider);
         await using var db=await MySqlTestDatabase.CreateAsync();
         await using var f=await Fixture.CreateMySql(db);
-        var c=f.F.Account.Selected!;
         // Start at 08:00 server time so the 10 s boundary cannot straddle the weekly reset.
         f.Now=new DateTimeOffset(DateTime.UtcNow.Date.AddDays(1)).ToUnixTimeMilliseconds();
-        var grants=new uint[]{10308799,10312390,10336076,10316274,10312388}.Select(id=>
-            LocalGiftBoxRules.Grant(items.Get(id)!,2,DateTimeOffset.FromUnixTimeMilliseconds(f.Now))).ToArray();
-        var bag=LocalAssetsRules.PlanGrant(f.F.Account,f.F.Assets,grants);
-        using(var write=await f.F.AssetsStore.PrepareGameplayChangeAsync(f.F.Account,f.F.Assets,c,bag,default))
-        {write.Commit();f.F.Account=write.ProposedAccount;f.F.Assets=write.ProposedAssets;}
+        await f.GrantPairs(items,10308799,10312390,10336076,10316274,10312388);
         f.PotionCatalog=items;
         var request=f.Request(10308799);
         f.Run=PotionRoom(f.F.Account,5000);

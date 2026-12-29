@@ -27,8 +27,6 @@ internal static partial class PotionTests
             return new("local",owner,1,LocalEntryPhase.TownReady,[buyer],buyer);
         }
         var empty=new LocalAssetsSnapshot(owner,1,actor.Id,actor.Revision,[]);
-        static LocalAssetsSnapshot Stored(LocalAssetsSnapshot next)=>next with
-            {Items=next.Items.Select(row=>row.InstanceId==Guid.Empty?row with {InstanceId=Guid.NewGuid()}:row).ToImmutableArray()};
         foreach(uint shop in new uint[]{1005,1006,1007})
         {
             uint npc=LocalDungeonCommerceRules.LostLandShopNpc(shop);

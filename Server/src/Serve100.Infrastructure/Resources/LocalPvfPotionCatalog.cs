@@ -342,9 +342,20 @@ public sealed partial class LocalPvfPotionCatalog(Func<uint,bool>? hasApc=null) 
             if((health?mp:hp) is not null||(health?hp:mp) is not {Percent:true,Amount:30 or 50 or 80,DurationMilliseconds:500})
                 throw new InvalidDataException("Lost Land potion requires one matching recovery effect");
         }
-        bool alchemyRecovery=template.TemplateId is 2600008 or 2600009 or 2600023 or 2600024 or 2600028
-            or 2600253 or 2600254 or 2600257 or 2600553 or 2600554 or 2600559 or 2600560
+        (bool Hp,bool Mp,bool Cure)? giftRecovery=isClient110?template.TemplateId switch
+        {
+            2682621=>(true,true,false),
+            10092376 or 490001378=>(true,false,false),
+            10092377 or 490001379=>(false,true,false),
+            10092380=>(false,false,true),
+            _=>null
+        }:null;
+        bool alchemyRecovery=(giftRecovery.HasValue||template.TemplateId is 2600008 or 2600009 or 2600023 or 2600024 or 2600028
+            or 2600253 or 2600254 or 2600257 or 2600553 or 2600554 or 2600559 or 2600560)
             &&script.Section("expert type")=="`[alchemist]`"&&script.Section("stackable type")=="`[waste]` 0";
+        if(giftRecovery is {} expectedEffects&&(!alchemyRecovery||itemGroup!="`potion`"||script.Fields.Any(f=>!Allowed.Contains(f.Name))
+            ||expectedEffects!=(hp is not null,mp is not null,script.Fields.Any(f=>f.Name=="active status recovery"))))
+            throw new InvalidDataException("Alchemist gift requires its complete ordinary self recovery effects");
         LocalPotionNativeApcSummon? summon=null;
         if(script.Fields.Any(f=>f.Name=="summon apc"))
         {
