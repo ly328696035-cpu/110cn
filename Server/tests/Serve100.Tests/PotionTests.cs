@@ -43,6 +43,7 @@ internal static partial class PotionTests
     }
     public static IEnumerable<(string,Func<Task>)> MySqlCases()
     {
+        yield return("110CN dungeon use location refuses town and persists only an initialized room use across MySQL reconnect",DungeonLocationUse);
         if(Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is {Length:>0} pvf
             &&Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is {Length:>0} profile)
             yield return("110CN exchange boosters use existing stacks without payment and persist once across MySQL reconnect",()=>ExchangeBoosterUse(pvf,profile));
@@ -50,6 +51,7 @@ internal static partial class PotionTests
     }
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("110CN ordinary dungeon potion location must be singular closed and preserved alongside exchange costs",DungeonLocationMetadata);
         yield return("110CN exchange potions validate closed BUY21 material pairs and complete effects",ExchangeMetadata);
         yield return("Potion and teleport notices distinguish resources eligibility storage and unknown reasons",Feedback);
         yield return("Potion PVF flat percent mixed duration group0 and unsupported effect grammar",Resources);
@@ -71,7 +73,10 @@ internal static partial class PotionTests
     {
         if(Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is {Length:>0} pvf
             &&Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is {Length:>0} profile)
+        {
+            yield return("110CN real support potions and beef rice refuse town stale rooms and cleared dungeons",()=>DungeonLocationResources(pvf,profile));
             yield return("110CN shop potions keep real NPC payments distinct from stack use and cooldowns",()=>ShopPotions(pvf,profile));
+        }
         yield return("Potion actual PVF 1107 1113 percent1119 and ordinary resource registration",ActualResources);
         yield return("Potion family actual PVF transfer metadata timed and daily deletion registration",ActualFamilyResources);
     }

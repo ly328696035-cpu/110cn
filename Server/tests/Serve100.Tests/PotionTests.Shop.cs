@@ -21,7 +21,7 @@ internal static partial class PotionTests
             Check.Throws<InvalidDataException>(()=>LocalPvfPotionCatalog.Parse(template,Text()+Cost(pairs),true));
         foreach(string extra in new[]{"[need material]\n3037 1\n","[/need material]\n",valid+"1\n",valid+valid,
             Cost("3037 1\n[price]\n4"),valid+"[action type]\n`[add fatigue]` 10\n",
-            valid+"[action usable place]\n`[dungeon]`\n[/action usable place]\n",
+            valid+"[action usable place]\n`[dungeon]` `[dont use assult]`\n[/action usable place]\n",
             valid+"[mp recovery]\n`+` -1 1000 `myself`\n",valid+"[my status]\n`sleep` 10\n",
             valid+"[stat change]\n`+` 3 `unsupported`\n[/stat change]\n[stat change duration]\n10 `myself`\n"})
             Check.Throws<InvalidDataException>(()=>LocalPvfPotionCatalog.Parse(template,Text()+extra,true));

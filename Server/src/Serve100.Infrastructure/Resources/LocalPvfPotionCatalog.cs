@@ -160,6 +160,14 @@ public sealed partial class LocalPvfPotionCatalog(Func<uint,bool>? hasApc=null) 
             &&script.Section("finish point price")==(template.TemplateId==6500?"30":"20");
         var oculusStats=LocalPotionRules.OculusStats(template.TemplateId);
         bool oculus=IsOculusPotion(template.TemplateId),oculusStat=oculusStats is not null;
+        bool dungeonOnly=false;
+        if(isClient110&&!oculus&&script.Fields.Any(f=>f.Name is "action usable place" or "/action usable place"))
+        {
+            RequireClosedBlock(script,"action usable place");
+            if(script.Section("action usable place")!="`[dungeon]`")
+                throw new InvalidDataException("Ordinary potion has unsupported use locations");
+            dungeonOnly=true;
+        }
         bool materialExchange=isClient110&&!oculus&&!nativePercent&&template.TemplateId!=8
             &&script.Fields.Any(f=>f.Name is "need material" or "/need material");
         if(materialExchange)
@@ -167,8 +175,8 @@ public sealed partial class LocalPvfPotionCatalog(Func<uint,bool>? hasApc=null) 
             // 兑换材料仅供商店计价。使用时仍须识别整件药剂，不能丢弃场景、职业或其他动作。
             RequireClosedBlock(script,"need material");
             _=script.NpcMaterialPairs(template.TemplateId);
-            if(script.Fields.Any(f=>f.Name is "summon apc" or "expert type" or "action usable place"
-                or "/action usable place" or "quick slot auto use item" or "effect maintenance" or "/effect maintenance"))
+            if(script.Fields.Any(f=>f.Name is "summon apc" or "expert type" or "quick slot auto use item"
+                or "effect maintenance" or "/effect maintenance"))
                 throw new InvalidDataException("Exchange potion requires ordinary self-use effects");
         }
         var excluded=ImmutableHashSet<uint>.Empty;
@@ -413,7 +421,10 @@ public sealed partial class LocalPvfPotionCatalog(Func<uint,bool>? hasApc=null) 
         var (keepOnRevival,keepOnDungeonReturn)=ParseCooltimeMaintenance(script);
         var potion=new LocalPotionDefinition(template.TemplateId,template.ResourceHash,minimum,maximum,template.UsableJobs,hp,mp,
             Number("cool time",0,int.MaxValue),script.Fields.Any(f=>f.Name=="cooltime group")?Number("cooltime group",0):null)
-        {ExcludedDungeons=excluded,Dungeons=dungeons,WeeklyDeletionDay=oculus?(byte)4:null,NativeSelfStats=oculusStats,AcquisitionTemplate=template,NativeAnyStatusRecoveryLevel=statusRecovery,NativeSelfStatusRecovery=specificRecovery,NativeSelfStatChanges=nativeStats,NativeApcSummon=summon,KeepCooldownOnRevival=keepOnRevival,KeepCooldownOnDungeonReturn=keepOnDungeonReturn};
+        {ExcludedDungeons=excluded,Dungeons=dungeons,Client110DungeonOnly=dungeonOnly,WeeklyDeletionDay=oculus?(byte)4:null,
+            NativeSelfStats=oculusStats,AcquisitionTemplate=template,NativeAnyStatusRecoveryLevel=statusRecovery,
+            NativeSelfStatusRecovery=specificRecovery,NativeSelfStatChanges=nativeStats,NativeApcSummon=summon,
+            KeepCooldownOnRevival=keepOnRevival,KeepCooldownOnDungeonReturn=keepOnDungeonReturn};
         if(!LocalPotionRules.ValidNativeSelfStats(potion))
             throw new InvalidDataException("Potion has incomplete or incompatible native self effects");
         return potion;

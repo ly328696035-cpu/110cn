@@ -86,7 +86,7 @@ public sealed record LocalPotionDefinition(uint TemplateId,string ResourceHash,b
     public bool Client110QuickSlotRoar {get;init;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public bool Client110TownOnly {get;init;}
-    // Waste-5 element flasks. The client applies the weapon element after ACK44.
+    // Element flasks, throws and ordinary items with a dungeon-only use location.
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public bool Client110DungeonOnly {get;init;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
@@ -389,8 +389,8 @@ public static class LocalPotionRules
         if(definition.Client110TownOnly&&(!LocalChannelTownScene.ReadyTown(account,townScene)||run is {Phase:not LocalDungeonPhase.Idle}))
             throw new InvalidDataException("Potion requires a ready town");
         if(definition.Client110DungeonOnly&&(run is null||!LocalRevivalRules.Active(account,run)||run.Death is not null
-            ||run.DungeonCleared||run.Room is not {} elementRoom||!run.InitializedRooms.Contains((elementRoom.X,elementRoom.Y))))
-            throw new InvalidDataException("Element potion requires a loaded dungeon");
+            ||run.DungeonCleared||run.Room is not {} activeRoom||!run.InitializedRooms.Contains((activeRoom.X,activeRoom.Y))))
+            throw new InvalidDataException("Potion requires a loaded dungeon");
         if(!definition.NativeOwlSummon
             &&run is {Phase:not LocalDungeonPhase.Idle,WeiyangEntry.Compass.Attributes.WeiyangCompass:{} weiyangCompass}
             &&weiyangCompass.BuffIds().Contains((byte)145))
