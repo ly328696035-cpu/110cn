@@ -610,8 +610,8 @@ public static class LocalAssetMutations
     private enum Placement { Ordinary, CanonicalBag, Purchase }
     internal static LocalAssetsSnapshot PlanPurchase(LocalAccountSnapshot account,LocalAssetsSnapshot before,
         ImmutableArray<LocalAssetDebit> debits,ImmutableArray<LocalAssetGrant> grants,LocalWalletChange wallet,
-        LocalCharacter? nextCharacter=null)
-        =>PlanChangeCore(account,before,debits,grants,wallet,null,nextCharacter,Placement.Purchase,null,null);
+        LocalCharacter? nextCharacter=null,DateTimeOffset? debitTime=null)
+        =>PlanChangeCore(account,before,debits,grants,wallet,null,nextCharacter,Placement.Purchase,debitTime,null);
     public static LocalAssetsSnapshot PlanChange(LocalAccountSnapshot account,LocalAssetsSnapshot before,
         ImmutableArray<LocalAssetDebit> debits,ImmutableArray<LocalAssetGrant> grants,LocalWalletChange wallet,
         LocalRewardReceipt? receipt=null,LocalCharacter? nextCharacter=null,bool preferQuickSlots=true,DateTimeOffset? debitTime=null,ImmutableHashSet<uint>? expertJobBeads=null)

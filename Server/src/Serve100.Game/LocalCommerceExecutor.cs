@@ -509,12 +509,8 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                 || deathCash.Lines[0] is not {Ordinary:true,CouponTemplate:0,CouponSlot:0}
                 || !deathCash.AllowAnyDeathRevivalCoinSku && deathCash.Lines[0].Commodity!=100004))
                 throw new InvalidDataException("Death purchase requires the single countdown revival coin");
-            DateTimeOffset seriaTime=default;
             if(commerce is LocalNpcBuyCommand {Npc:2,Shop:15,Template:LocalSeriaExchangeRules.Product})
-            {
-                seriaTime=clock?.Invoke()??DateTimeOffset.UtcNow;
-                scene+=$":seria:{LocalCashPurchaseLimits.DayStart(seriaTime)}";
-            }
+                scene+=$":seria:{LocalCashPurchaseLimits.DayStart(requestTime)}";
             // State is the shared sender's resettable skip marker, not a second disposal identity.
             var replayCommand=commerce is LocalInventoryDiscardCommand discardReplay?discardReplay with {State=0}:commerce;
             string request=commerce is LocalSystemMailCommand or LocalGoldDebitCommand or LocalEndgameAdmissionCommand or LocalMailReadCommand?string.Empty:JsonSerializer.Serialize(replayCommand,commerce.GetType());
@@ -677,7 +673,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                 case LocalNpcBuyCommand {Npc:2,Shop:15,Template:LocalSeriaExchangeRules.Product} seria when catalog.SeriaExchange is not null:
                     if(dungeonRoom is not null||!town)throw new InvalidDataException("Seria exchange requires a ready town");
                     npcStage=LocalNpcPurchaseStage.PurchaseRules;
-                    seriaPurchase=new(seria,seriaTime){TownScene=townScene};
+                    seriaPurchase=new(seria,requestTime){TownScene=townScene};
                     next=LocalSeriaExchangeRules.Plan(account,before,seriaPurchase,catalog);status=LocalCommerceStatus.Bought;break;
                 case LocalNpcBuyCommand buy:
                     if(dungeonRoom is null&&challengeShop is null&&catalog.AllowsAccountCargoPurchaseMaterials)
@@ -688,7 +684,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                             buy=buy with {Npc=ownerNpc};
                     }
                     npcStage=LocalNpcPurchaseStage.ProductCatalog;
-                    var offer=challengeShop is not null?LocalNpcPurchaseRules.Resolve(account,new(buy,clock?.Invoke()??DateTimeOffset.UtcNow,0){ChallengeShop=challengeShop},catalog)
+                    var offer=challengeShop is not null?LocalNpcPurchaseRules.Resolve(account,new(buy,requestTime,0){ChallengeShop=challengeShop},catalog)
                         :dungeonRoom is null?catalog.ResolveNpc(townCharacter!,buy.Npc,buy.Shop,buy.Template)
                         :summonedRoom is not null?catalog.ResolveSummonedDelilah(character,run!.Definition!,summonedRoom,buy.Template)
                         :catalog.ResolveDungeonNpc(character,run!.Definition!,dungeonRoom,buy.Npc,buy.Shop,buy.Template);
@@ -701,7 +697,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     }
                     npcStage=LocalNpcPurchaseStage.PurchaseRules;
                     if(offer.Purchase is not null)
-                        return await new LocalNpcPurchaseExecutor(store,catalog,clock).ExecuteAsync(account,before,buy,context,
+                        return await new LocalNpcPurchaseExecutor(store,catalog,clock??_time.GetUtcNow).ExecuteAsync(account,before,buy,requestTime,context,
                             ()=>npcStage=LocalNpcPurchaseStage.Prepare,token,dungeonRoom is null?null:run,challengeShop);
                     if(challengeShop is not null)throw new InvalidDataException("Challenge exchange requires its full material purchase definition");
                     var ordinaryProduct=Template(offer.TemplateId);
@@ -747,8 +743,8 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                         0,npcGrant.Template.FirstBagSlot,npcGrant.Attributes,npcGrant.Raw119,npcGrant.Detail));
                     itemExpiry=materials.Select(payment=>LocalFixedExpirationPolicy.EffectiveDeadline(payment.Expected!))
                         .Append(productDeadline).Min();
-                    next=LocalAssetMutations.PlanPurchase(account,before,materials,[npcGrant],new(Gold:-debit));
-                    (next,contractGrant)=LocalContractActivation.ActivateNewInventoryContracts(before,next,clock?.Invoke()??DateTimeOffset.UtcNow);
+                    next=LocalAssetMutations.PlanPurchase(account,before,materials,[npcGrant],new(Gold:-debit),debitTime:requestTime);
+                    (next,contractGrant)=LocalContractActivation.ActivateNewInventoryContracts(before,next,requestTime);
                     status=LocalCommerceStatus.Bought;break;
                 case LocalCashBuyCommand cash:
                     var purchaseTime=requestTime;
@@ -1274,6 +1270,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     ?LocalItemRules.GrantLocation(r.Template):LocalItemRules.BagLocation(r.Template))
                 &&r.Count>prior.GetValueOrDefault(r.InstanceId))
                 .Select(r=>new LocalAssetGrantResult(r.InstanceId,r.Template.TemplateId,r.Location,r.Slot,r.Count-prior.GetValueOrDefault(r.InstanceId))).OrderBy(r=>r.Slot).ToImmutableArray();
+            if(seria is not null)_itemDeadline=LocalNpcPurchaseExecutor.PurchaseDeadline(before,assets,grants,itemExpiry);
             if(returnedItem is not null)Client110RepurchaseLedger.ValidateReturn(before,assets,grants,returnedItem);
             var result=new LocalCommerceOutcome(status,account,assets,grants,claims,mailId,true)
                 {Repurchase=repurchase,MailClaimBeforeAssets=status==LocalCommerceStatus.MailClaimed?before:null,

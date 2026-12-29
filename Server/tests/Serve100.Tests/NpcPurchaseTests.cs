@@ -51,6 +51,10 @@ internal static partial class NpcPurchaseTests
             yield return ("110CN NPC equipment purchase level keeps wear, quota and payment rules",()=>EquipmentPurchaseLevel(pvf,profile));
         yield return ("110CN B447 ordinary npc cancels the mixed payment when its material expires",()=>PaymentDeadline(true));
         yield return ("110CN B447 ordinary npc commits both payment types while the material remains valid",()=>PaymentDeadline(false));
+        yield return ("110CN mixed NPC checkout uses the accepted server time during planning",
+            () => Client110ExpiryTestScope.Run(false, () => PaymentDeadline(false, 1_680_000_000)));
+        yield return ("110CN mixed NPC checkout still rolls back if the prepared material expires",
+            () => Client110ExpiryTestScope.Run(false, () => PaymentDeadline(true, 1_680_000_000)));
         yield return ("110CN B446 ordinary npc daily item freezes the next reset instead of a permanent grant",()=>ProductCalendar(true));
         yield return ("110CN B446 ordinary npc permanent item keeps an empty expiration core",()=>ProductCalendar(false));
         yield return ("110CN B445 ordinary npc cannot debit one quote but grant another item",()=>ProductBinding(true));
@@ -279,6 +283,10 @@ internal static partial class NpcPurchaseTests
     }
     public static IEnumerable<(string,Func<Task>)> MySqlCases()
     {
+        if (Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is { Length: > 0 } pvf
+            && Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is { Length: > 0 } profile)
+            yield return ("110CN MySQL C21 timed material checks use one purchase time and recheck at commit",
+                () => Client110ExpiryTestScope.Run(false, () => FrozenCheckout(pvf, profile)));
         yield return("110CN B33 shop MySQL partial repurchase retains the original bag sorting lock after reconnect",
             ()=>RepurchaseFlow(true,false,layout:SaleLayout.Partial,sortLock:true));
         yield return("110CN B17 shop MySQL C310 restores only the sold quantity and persists gold and fresh identity",()=>RepurchaseFlow(true,false));
@@ -823,11 +831,11 @@ internal static partial class NpcPurchaseTests
         Check.Equal((int)expected,System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(granted.Raw119.AsSpan(56,4)));
         Check.Equal(36L,store.CurrentAssets.Gold);
     }
-    private static async Task PaymentDeadline(bool expired)
+    private static async Task PaymentDeadline(bool expired, long at=2_000_000_000)
     {
         await using var f=await QuestCinematicTests.Fixture.Create("ordinary-payment-expiry");
         await f.Position(38,0,100,100);
-        var now=DateTimeOffset.FromUnixTimeSeconds(2_000_000_000);
+        var now=DateTimeOffset.FromUnixTimeSeconds(at);
         var template=LocalPlayerTradeTests.Stack with {PvfGiftItem=true,RelativeLifetimeSeconds=5};
         var grant=LocalGiftBoxRules.Grant(template,4,now);
         var source=LocalPlayerTradeTests.Item(4) with {Template=template,Attributes=grant.Attributes,Raw119=grant.Raw119};

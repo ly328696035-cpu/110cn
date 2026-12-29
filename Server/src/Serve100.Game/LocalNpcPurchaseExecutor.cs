@@ -8,10 +8,9 @@ namespace Serve100.Game;
 internal sealed class LocalNpcPurchaseExecutor(ILocalAssetsStore store,ILocalCommerceCatalog catalog,Func<DateTimeOffset>? clock)
 {
     public async ValueTask<CommandEffect> ExecuteAsync(LocalAccountSnapshot account,LocalAssetsSnapshot before,
-        LocalNpcBuyCommand request,CommandContext context,Action preparing,CancellationToken token,LocalDungeonState? dungeon=null,
+        LocalNpcBuyCommand request,DateTimeOffset now,CommandContext context,Action preparing,CancellationToken token,LocalDungeonState? dungeon=null,
         LocalChallengeShopScene? challengeShop=null)
     {
-        var now=clock?.Invoke()??DateTimeOffset.UtcNow;
         var source=new LocalNpcPurchaseProof(request,now,0){Dungeon=dungeon,ChallengeShop=challengeShop,TownScene=challengeShop is null?LocalChannelTownScene.CaptureTown(context,account):null};
         var offer=LocalNpcPurchaseRules.Resolve(account,source,catalog);
         var rule=offer.Purchase??throw new InvalidDataException("NPC purchase definition is absent");
@@ -44,14 +43,7 @@ internal sealed class LocalNpcPurchaseExecutor(ILocalAssetsStore store,ILocalCom
             var success=new CommandEffect("LocalCommerce",result with {Replay=nextReplay});
             var failure=new CommandEffect("LocalCommerce",new LocalCommerceOutcome(LocalCommerceStatus.PersistenceFailure,account,before,Reason:"NPC purchase COMMIT failed or crossed its validity boundary")
                 {NpcPurchaseStage=LocalNpcPurchaseStage.Commit});
-            // Prevent a prepared debit from consuming a source or granting an item after its expiry.
-            var plannedRows=LocalItemRules.All(plan.Assets).Where(r=>r.InstanceId!=Guid.Empty).ToDictionary(r=>r.InstanceId);
-            var grantedIds=grants.Select(g=>g.InstanceId).ToHashSet();
-            long? expiry=LocalItemRules.All(before).Where(r=>!plannedRows.TryGetValue(r.InstanceId,out var retained)||retained.Count<r.Count)
-                .Concat(LocalItemRules.All(write.ProposedAssets).Where(r=>grantedIds.Contains(r.InstanceId)))
-                .Select(LocalFixedExpirationPolicy.EffectiveDeadline)
-                .Append(plan.QuotaDeadline)
-                .Where(t=>t is not null).Min();
+            long? expiry=PurchaseDeadline(before,write.ProposedAssets,grants,plan.QuotaDeadline);
             return new("LocalCommerce",Prepared:new Prepared(write,success,failure,clock,plan.QuotaNotBefore,expiry));
         }
         catch{write.Dispose();throw;}
@@ -101,6 +93,20 @@ internal sealed class LocalNpcPurchaseExecutor(ILocalAssetsStore store,ILocalCom
                 (int)Math.Min(1u,LocalSeriaExchangeRules.Purchased(assets,now)))).OrderBy(r=>r.Product).ToImmutableArray();
         }
         return result;
+    }
+
+    // The plan uses the frozen request time, but the final write must still be valid.
+    // Only debited and credited rows participate, including existing stacks.
+    internal static long? PurchaseDeadline(LocalAssetsSnapshot before,LocalAssetsSnapshot proposed,
+        ImmutableArray<LocalAssetGrantResult> grants,long? quotaDeadline=null)
+    {
+        var rows=LocalItemRules.All(proposed);
+        var retained=rows.ToDictionary(r=>r.InstanceId);
+        var credited=grants.Select(g=>g.InstanceId).ToHashSet();
+        return LocalItemRules.All(before).Where(r=>!retained.TryGetValue(r.InstanceId,out var after)||after.Count<r.Count)
+            .Concat(rows.Where(r=>credited.Contains(r.InstanceId)))
+            .Select(LocalFixedExpirationPolicy.EffectiveDeadline)
+            .Append(quotaDeadline).Min();
     }
 
     private sealed class Prepared(IPreparedLocalAssetsWrite write,CommandEffect success,CommandEffect failure,
