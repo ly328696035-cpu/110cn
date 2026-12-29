@@ -233,8 +233,7 @@ public static class LocalCashCartRules
         {
             if(debit.Expected is not {} source)continue;
             // Match coupon qualification: a historical stamp can be suppressed by the 110CN lifetime policy.
-            if(LocalFixedExpirationPolicy.EffectiveExpiry(source) is {} expires)validUntil=Math.Min(validUntil,expires);
-            if(LocalFixedExpirationPolicy.EffectiveResourceExpiration(source.Template) is {} fixedEnd)validUntil=Math.Min(validUntil,fixedEnd);
+            if(LocalFixedExpirationPolicy.EffectiveDeadline(source) is {} expires)validUntil=Math.Min(validUntil,expires);
         }
         if(before.Cera<cashDebit)throw Funds(11);
         if(before.Gold<goldDebit)throw Funds(20);
@@ -254,7 +253,8 @@ public static class LocalCashCartRules
             refreshPets=true;
         }
         nextCharacter=nextCharacter with {Gameplay=nextCharacter.Gameplay with {CharacterCashPurchases=characterPurchases}};
-        var next=LocalAssetMutations.PlanPurchase(account,before,couponDebits,cashGrants.ToImmutable(),new(Gold:-goldDebit,Coin:coinCredit,Cera:-cashDebit),nextCharacter:nextCharacter)
+        var next=LocalAssetMutations.PlanPurchase(account,before,couponDebits,cashGrants.ToImmutable(),
+            new(Gold:-goldDebit,Coin:coinCredit,Cera:-cashDebit),nextCharacter:nextCharacter,debitTime:purchaseTime)
             with {CashPurchases=purchases,Premium=premiumState,Mileage=LocalMileageRules.Spend(mileage,checked((uint)mileageDebit))};
         LocalContractGrantProof? contractGrant=null;
         if(!cashOffers.Any(offer=>offer.NativeFreePointOnly))
