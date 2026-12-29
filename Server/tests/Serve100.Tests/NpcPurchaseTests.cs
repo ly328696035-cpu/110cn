@@ -283,6 +283,8 @@ internal static partial class NpcPurchaseTests
     }
     public static IEnumerable<(string,Func<Task>)> MySqlCases()
     {
+        yield return ("110CN MySQL C26 protects a replacement weapon in the same slot from a stale disassembly",
+            NativeDisassembly);
         yield return ("110CN MySQL C21 rejects a changed retry and an older paid order without another gold debit",
             () => NativePurchases(21, true, false));
         yield return ("110CN MySQL C742 never reuses an older material order after the next purchase",

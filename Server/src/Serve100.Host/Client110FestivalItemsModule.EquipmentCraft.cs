@@ -166,9 +166,10 @@ public static partial class Client110FestivalItemsModule
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)
         {
             LocalDisassemblyRequest dis;
+            int logicalLength;
             try
             {
-                dis = Client110FestivalItemsPackets.ReadDisassembly110(packet.Body);
+                dis = Client110FestivalItemsPackets.ReadDisassembly110(packet.Body, out logicalLength);
             }
             catch (ProtocolException ex)
             {
@@ -181,7 +182,10 @@ public static partial class Client110FestivalItemsModule
             var beforeGameplay = context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected?.Gameplay;
             var command = new LocalDisassembleCommand(packet.Sequence, dis.List, dis.ToolSlot, dis.Npc, dis.Slots.ToImmutableArray())
             {
-                Body = ImmutableArray.Create(packet.Body.ToArray()),
+                NativeRequestPosition = context.NativeRequestPosition,
+                NativeRequestIsNew = context.NativeRequestIsNew,
+                // The codec already checked every trailing byte. Persist only the logical C26 vector.
+                Body = ImmutableArray.Create(packet.Body, 0, logicalLength),
                 AllowClient110PetArtifacts = dis.List == 7
             };
             var effect = await context.Session.SubmitAsync(command, token);

@@ -6,11 +6,15 @@ using Serve100.Game;
 
 namespace Serve100.Tests;
 
-internal static class WeiyangDisjointTests
+internal static partial class WeiyangDisjointTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return ("110CN jade machine rejects locked, worn, short durability and forged batch proofs",Machine);
+        yield return ("110CN C26 changing a repeated jade slot cannot consume another jade",
+            () => NativeJades(false));
+        yield return ("110CN C26 validated zero padding does not change the frozen jade command or its replay",
+            () => NativeJades(true));
         yield return ("Weiyang jade disjoint freezes complete mixed sources and exact PVF materials without wallet changes",Plan);
         yield return ("Weiyang jade disjoint rejects worn locked stale NPC forged wire and unsupported reward proofs",Reject);
         yield return ("Weiyang jade disjoint commits shared prepared proof and replays without duplicated material grants",Executor);

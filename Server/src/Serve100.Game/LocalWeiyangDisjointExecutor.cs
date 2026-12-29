@@ -30,6 +30,7 @@ public sealed class LocalWeiyangDisjointExecutor(ILocalAssetsStore store,LocalWe
             if(!LocalAssetsRules.CanMove(account,context.Snapshot.Get<LocalDungeonState>(),context.Snapshot.Get<LocalTownRecovery>(),channelScene))
                 return Reject(LocalCommerceStatus.Rejected,"Jade disjoint requires a ready living town");
             string scene=channelScene is not null?JsonSerializer.Serialize(channelScene):$"town:{account.OwnerGuid:N}:{account.Epoch}:{account.Selected!.Id}:{account.Selected.Town}:{account.Selected.Area}";
+            scene=disjoint.ReplayScene(scene);
             string request=JsonSerializer.Serialize(disjoint);var before=await store.ReadAssetsAsync(account,token);token.ThrowIfCancellationRequested();LocalAssetsRules.Validate(before,account);
             LocalWeiyangDisjointRules.RequireNpc(account,disjoint.Npc,commerce,channelScene);
             if(context.Snapshot.Get<LocalCommerceReplay>() is {} replay&&replay.Request==request&&replay.Scene==scene

@@ -784,10 +784,13 @@ public static class Client110FestivalItemsPackets
     }
 
     public static LocalDisassemblyRequest ReadDisassembly110(ReadOnlySpan<byte> body)
+        => ReadDisassembly110(body, out _);
+
+    public static LocalDisassemblyRequest ReadDisassembly110(ReadOnlySpan<byte> body, out int logicalLength)
     {
         if (body.Length < 8)
             throw new ProtocolException("110CN C26 disassembly request is truncated");
-        int logicalLength = 8 + 2 * body[7];
+        logicalLength = 8 + 2 * body[7];
         if (body.Length == logicalLength)
             return LocalCommercePackets.ReadDisassembly(body,allowPetArtifacts:true);
         if (body.Length > logicalLength && body.Length - logicalLength <= 15

@@ -50,6 +50,7 @@ public static class LocalWeiyangDisjointRules
         LocalChannelTownScene? scene=null)
     {
         LocalAssetsRules.Validate(before,account);RequireRequest(command);
+        command.RequireNewRequest();
         RequireNpc(account,command.Npc,commerce,scene);
         var character=account.Selected!;
         var disassembly=new LocalWeiyangDisassembly(planner,assets);

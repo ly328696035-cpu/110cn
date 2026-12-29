@@ -17,6 +17,7 @@ internal sealed class LocalNpcPurchaseExecutor(ILocalAssetsStore store,ILocalCom
         string input=JsonSerializer.Serialize(request);
         string scene=$"npc-purchase:{account.OwnerGuid:N}:{account.Epoch}:{account.Selected!.Id}:{account.Selected.Town}:{account.Selected.Area}:{source.TownScene?.TownIdentity}:{LocalCashPurchaseLimits.DayStart(now)}:{dungeon?.RunId}:{dungeon?.Room?.X}:{dungeon?.Room?.Y}";
         if(challengeShop is not null)scene+=$":{challengeShop.ReplayScene}";
+        scene=request.ReplayScene(scene);
         if(context.Snapshot.Get<LocalCommerceReplay>() is {} replay&&replay.Request==input&&replay.Scene==scene
             &&replay.Revision==before.Revision&&replay.AccountRevision==before.AccountRevision)
             return new("LocalCommerce",replay.Result with {Result=LocalCommerceStatus.Replayed,Account=account,Assets=before,Apply=true,Replay=replay});

@@ -22,8 +22,11 @@ public sealed record LocalCashPackageOpenCommand(ushort Seq,ushort Slot) : Local
 public abstract record LocalSequencedCommerceCommand(ushort Sequence) : LocalCommerceCommand(Sequence)
 {
     [System.Text.Json.Serialization.JsonIgnore] public bool? NativeRequestIsNew {get;init;}
-    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    public long? NativeRequestPosition {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore] public long? NativeRequestPosition {get;init;}
+
+    // The position belongs to one connection. Keep it out of persistent action receipts.
+    internal string ReplayScene(string scene) => NativeRequestPosition is {} position
+        ? FormattableString.Invariant($"{scene}:frame:{position}") : scene;
 
     // Call after checking the exact last committed request and before planning another debit.
     internal void RequireNewRequest()
@@ -74,7 +77,7 @@ public sealed record LocalSellCommand(ushort Seq,uint Npc,uint Shop,ImmutableArr
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public long? NativeRequestPosition {get;init;}
 }
-public sealed record LocalDisassembleCommand(ushort Seq,byte List,ushort Tool,uint Npc,ImmutableArray<ushort> Slots) : LocalCommerceCommand(Seq)
+public sealed record LocalDisassembleCommand(ushort Seq,byte List,ushort Tool,uint Npc,ImmutableArray<ushort> Slots) : LocalSequencedCommerceCommand(Seq)
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public LocalSalvageSelection? Assistant {get;init;}
@@ -527,6 +530,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                 throw new InvalidDataException("Death purchase requires the single countdown revival coin");
             if(commerce is LocalNpcBuyCommand {Npc:2,Shop:15,Template:LocalSeriaExchangeRules.Product})
                 scene+=$":seria:{LocalCashPurchaseLimits.DayStart(requestTime)}";
+            if(commerce is LocalSequencedCommerceCommand sequenced)scene=sequenced.ReplayScene(scene);
             // State is the shared sender's resettable skip marker, not a second disposal identity.
             var replayCommand=commerce is LocalInventoryDiscardCommand discardReplay?discardReplay with {State=0}:commerce;
             string request=commerce is LocalSystemMailCommand or LocalGoldDebitCommand or LocalEndgameAdmissionCommand or LocalMailReadCommand?string.Empty:JsonSerializer.Serialize(replayCommand,commerce.GetType());
@@ -939,6 +943,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     }
                     next=LocalAssetMutations.PlanChange(account,before,debits.ToImmutable(),[],new(Gold:credit),nextCharacter:specialChanged?nextCharacter:null);status=LocalCommerceStatus.Sold;break;
                 case LocalDisassembleCommand dis:
+                    dis.RequireNewRequest();
                     catalog.RequireDisassembly(townCharacter!,dis.Npc);
                     bool petArtifacts=dis.AllowClient110PetArtifacts && dis.List==7;
                     if((dis.List!=0 && !petArtifacts) || dis.Tool!=ushort.MaxValue || dis.Slots.IsDefaultOrEmpty
