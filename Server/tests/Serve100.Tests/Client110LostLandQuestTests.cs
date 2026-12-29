@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Collections.Immutable;
 using System.Security.Cryptography;
+using System.Text.RegularExpressions;
 using Serve100.Game;
 using Serve100.Infrastructure.Resources;
 
@@ -29,17 +30,21 @@ internal static class Client110LostLandQuestTests
         yield return ("110CN Lost Land shop C22 refuses an explicit conflicting NPC before asset access", () => LostLandWrongMerchant(true));
         yield return ("110CN Lost Land riding potions transform only inside an allowed forest room", LostLandRidingPotion);
         if (File.Exists(PvfPath) && File.Exists(ProfilePath))
-            yield return ("110CN actual quest 13610 reaches Medeia through the native Lost Land doors", FollowNativeDoors);
-        if (File.Exists(LocalPvf) && File.Exists(LocalProfile))
         {
+            yield return ("110CN actual quest 13610 reaches Medeia through the native Lost Land doors", FollowNativeDoors);
             yield return ("110CN Lost Land dungeon 4000 binds box item tables including the blue crystal", LostLandBoxTables);
             yield return ("110CN Lost Land minotaur shop sells the goblin potion for ten red crystals", LostLandMaterialShopOffer);
             yield return ("110CN Lost Land hidden box seals a live stackable into the room", LostLandLiveSeal);
         }
     }
 
-    private static string LocalPvf => @"D:\DNF\110CN\DNF_SEASON4_OB_V34.3.1.2_Full\Script.pvf";
-    private static string LocalProfile => @"D:\repo\110cn\Server\Data\Client110Profile.json";
+    private static PvfResourceProvider OpenResources(string name)
+    {
+        string cache = Path.Combine(Program.Work, "cache-lost-land-" + name + "-" + Guid.NewGuid().ToString("N"));
+        using var archive = File.OpenRead(PvfPath);
+        string sourceHash = Convert.ToHexString(SHA256.HashData(archive));
+        return new PvfResourceProvider(PvfPath, ProfilePath, cache, sourceHash, budgetPolicy: ResourceBudgetPolicy.Client110);
+    }
 
     private static Task LostLandBoxRoll()
     {
@@ -266,11 +271,13 @@ internal static class Client110LostLandQuestTests
         Check.True(definition is { FormId: 69665, DurationMilliseconds: 50000, CooldownMilliseconds: 10000 });
         Check.True(definition!.Dungeons.Contains(4000) && definition.DisabledMaps.Contains(11200) && definition.DisabledMaps.Contains(38045));
         Check.True(LocalRidingPotionRules.TryParse(1, "[action type]\n`[add fatigue]`\n10\n") is null);
-        string root = @"D:\DNF\110CN\DNF_SEASON4_OB_V34.3.1.2_Full\script\stackable\10092001";
-        if (File.Exists(Path.Combine(root, "10092741.stk")) && File.Exists(Path.Combine(root, "10092764.stk")))
+        if (File.Exists(PvfPath) && File.Exists(ProfilePath))
         {
-            var goblin = LocalRidingPotionRules.TryParse(10092741, File.ReadAllText(Path.Combine(root, "10092741.stk")));
-            var minotaur = LocalRidingPotionRules.TryParse(10092764, File.ReadAllText(Path.Combine(root, "10092764.stk")));
+            using var provider = new PvfResourceProvider(PvfPath, ProfilePath, budgetPolicy: ResourceBudgetPolicy.Client110);
+            var index = provider.ReadIndex("stackable", provider.BudgetPolicy.MaxListBytes);
+            string Read(uint item) => provider.ReadText(index.Entries[item], provider.BudgetPolicy.MaxScriptBytes);
+            var goblin = LocalRidingPotionRules.TryParse(10092741, Read(10092741));
+            var minotaur = LocalRidingPotionRules.TryParse(10092764, Read(10092764));
             Check.True(goblin is { FormId: 69665, DurationMilliseconds: 50000 } && goblin.Dungeons.SetEquals([4000u]));
             Check.True(minotaur is { FormId: 69666, DurationMilliseconds: 50000 } && minotaur.DisabledMaps.Contains(38045)
                 && !minotaur.DisabledMaps.Contains(38039));
@@ -336,11 +343,7 @@ internal static class Client110LostLandQuestTests
 
     private static Task LostLandMaterialShopOffer()
     {
-        string cache = Path.Combine(Program.Work, "cache-lost-land-shop-" + Guid.NewGuid().ToString("N"));
-        string sourceHash;
-        using (var archive = File.OpenRead(LocalPvf))
-            sourceHash = Convert.ToHexString(SHA256.HashData(archive));
-        using var provider = new PvfResourceProvider(LocalPvf, LocalProfile, cache, sourceHash, budgetPolicy: ResourceBudgetPolicy.Client110);
+        using var provider = OpenResources("shop");
         var catalog = new LocalCommerceCatalog(provider);
         catalog.Prepare();
         var character = new LocalCharacter(1, 0, "Shop", 0, 25, 0, 1, new LocalCharacterStats(ImmutableDictionary<string, long>.Empty), 38, 0, 0, 0, 0, 0, new string('A', 64));
@@ -357,50 +360,68 @@ internal static class Client110LostLandQuestTests
 
     private static Task LostLandBoxTables()
     {
-        string root = @"D:\DNF\110CN\DNF_SEASON4_OB_V34.3.1.2_Full\script";
-        string dungeon = File.ReadAllText(Path.Combine(root, @"dungeon\fun_test\fun_test2.dgn"));
+        using var provider = new PvfResourceProvider(PvfPath, ProfilePath, budgetPolicy: ResourceBudgetPolicy.Client110);
+        var listed = provider.ReadIndex("map", provider.BudgetPolicy.MaxListBytes).Entries;
+        var dungeons = provider.ReadIndex("dungeon", provider.BudgetPolicy.MaxListBytes).Entries;
+        string dungeon = provider.ReadText(dungeons[DungeonId], provider.BudgetPolicy.MaxScriptBytes);
+        string Map(string path) => provider.ReadDungeonMapText(path, provider.BudgetPolicy.MaxScriptBytes);
         var tables = LocalDungeonCatalog.ParseLostLandItemTables(dungeon);
         Check.True(LocalDungeonCatalog.LostLandDropHash(dungeon).Length == 64);
         Check.True(tables.Single(table => table.Index == 0).Rows.Any(row => row.ItemId == 10092845));
         Check.True(tables.Single(table => table.Index == 1).Rows.Any(row => row.ItemId == 10092845));
         Check.True(tables.Where(table => table.Index >= 2).All(table => table.Rows.All(row => row.ItemId != 10092845)));
         var room = new LocalDungeonRoom(0, 0, 11228, []);
-        var jungle = LocalDungeonCatalog.AttachLostLandObjects(room, File.ReadAllText(Path.Combine(root, @"map\forgotten_land_jungle\forgotten_land_jungle9.map")), tables);
+        var jungle = LocalDungeonCatalog.AttachLostLandObjects(room, Map("map/forgotten_land_jungle/forgotten_land_jungle9.map"), tables);
         Check.True(jungle.LostLandObjectDrops.Any(drop => drop.Code == 37224 && drop.TableIndexes.Contains(0)));
         Check.True(LocalLostLandObjectDrops.BoxTables(jungle).SequenceEqual([0, 1, 2]));
         Check.True(jungle.PassiveObjectCodes.Contains(37224u));
-        var hidden = LocalDungeonCatalog.AttachLostLandObjects(room, File.ReadAllText(Path.Combine(root, @"map\forgotten_land_Hiden\forgotten_land_Hiden1.map")), tables);
+        var hidden = LocalDungeonCatalog.AttachLostLandObjects(room, Map("map/forgotten_land_Hiden/forgotten_land_Hiden1.map"), tables);
         Check.Equal(2, hidden.LostLandObjectDrops.Count(drop => drop.Code == 37224));
         Check.True(hidden.LostLandObjectDrops.Select(drop => drop.ObjectIndex).SequenceEqual([0, 1]));
-        var shared = LocalDungeonCatalog.AttachLostLandObjects(room, File.ReadAllText(Path.Combine(root, @"map\forgotten_land\forgotten_land_2.map")), tables);
+        var shared = LocalDungeonCatalog.AttachLostLandObjects(room, Map("map/forgotten_land/forgotten_land_2.map"), tables);
         Check.Equal(1, shared.LostLandObjectDrops.Count(drop => drop.Code == 37271));
-        var listed = new Dictionary<uint, string>();
-        string[] list = File.ReadAllLines(Path.Combine(root, @"list\map.lst"));
-        for (int i = 0; i + 1 < list.Length; i++)
-            if (uint.TryParse(list[i].Trim(), out uint listedId) && list[i + 1].Trim().StartsWith('`'))
-                listed[listedId] = list[i + 1].Trim().Trim('`');
-        int attached = 0;
-        foreach (System.Text.RegularExpressions.Match block in System.Text.RegularExpressions.Regex.Matches(dungeon, @"\[map specification\](.*?)\[/map specification\]", System.Text.RegularExpressions.RegexOptions.Singleline))
-            foreach (System.Text.RegularExpressions.Match row in System.Text.RegularExpressions.Regex.Matches(block.Groups[1].Value, @"(?m)^\s*\d+\s+\d+\s+(\d+)"))
+        // The packed resource puts all cells on one line. Cell (7,0) has three variants.
+        var cells = new HashSet<(int X, int Y)>();
+        var attached = new HashSet<uint>();
+        var blocks = Regex.Matches(dungeon, @"\[map specification\](.*?)\[/map specification\]", RegexOptions.Singleline);
+        Check.Equal(2, blocks.Count);
+        foreach (Match block in blocks)
+            foreach (Match row in Regex.Matches(block.Groups[1].Value, @"`map`\s+(\d+)\s+(\d+)\s+(\d+(?:\s+\d+)*)"))
             {
-                uint mapId = uint.Parse(row.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
-                string mapText = File.ReadAllText(Path.Combine(root, listed[mapId].Replace('/', Path.DirectorySeparatorChar)));
-                LocalDungeonCatalog.AttachLostLandObjects(room, mapText, tables);
-                attached++;
+                int x = int.Parse(row.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+                int y = int.Parse(row.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture);
+                Check.True(cells.Add((x, y)));
+                foreach (uint mapId in GiftResourceScript.Integers(row.Groups[3].Value))
+                {
+                    LocalDungeonCatalog.AttachLostLandObjects(room, Map(listed[mapId]), tables);
+                    attached.Add(mapId);
+                }
             }
-        Check.True(attached >= 86);
+        Check.Equal(86, cells.Count);
+        Check.Equal(88, attached.Count);
+        Check.True(attached.IsSupersetOf([11247u,11248u,11249u]));
         return Task.CompletedTask;
+    }
+
+    internal static LocalDungeonDefinition ReadLostLand(PvfResourceProvider provider)
+    {
+        int budget = provider.BudgetPolicy.MaxListBytes;
+        var dungeons = provider.ReadIndex("dungeon", budget);
+        var maps = provider.ReadIndex("map", budget);
+        var monsters = provider.ReadIndex("monster", budget);
+        Check.True(dungeons.Entries.TryGetValue(DungeonId, out string? dungeonPath), "dungeon 4000 is not indexed");
+        string dungeonText = provider.ReadText(dungeonPath!, provider.BudgetPolicy.MaxScriptBytes);
+        return LocalDungeonCatalog.ParseDefinition(DungeonId, dungeonText,
+            map => maps.Entries.TryGetValue(map, out string? mapPath)
+                ? provider.ReadDungeonMapText(mapPath, provider.BudgetPolicy.MaxScriptBytes)
+                : throw new InvalidDataException("Lost Land map is not indexed: " + map),
+            code => monsters.Entries.ContainsKey(code),
+            isClient110: true) ?? throw new InvalidDataException("Missing Lost Land definition");
     }
 
     private static Task LostLandLiveSeal()
     {
-        const int budget = 8 * 1024 * 1024;
-        string cache = Path.Combine(Program.Work, "cache-lost-land-seal-" + Guid.NewGuid().ToString("N"));
-        string sourceHash;
-        using (var archive = File.OpenRead(LocalPvf))
-            sourceHash = Convert.ToHexString(SHA256.HashData(archive));
-        using var provider = new PvfResourceProvider(LocalPvf, LocalProfile, cache, sourceHash,
-            budgetPolicy: ResourceBudgetPolicy.Client110);
+        using var provider = OpenResources("seal");
         var texts = new CommerceResourceTexts(provider);
         string? crystalPath = texts.TryResolve("stackable", 10092845);
         Check.True(crystalPath is not null, "stackable index has no 10092845");
@@ -420,17 +441,7 @@ internal static class Client110LostLandQuestTests
         var live = items.Get(10092845);
         Check.True(live is not null, "Get(10092845) returned null after a successful parse");
 
-        var dungeons = provider.ReadIndex("dungeon", budget);
-        var maps = provider.ReadIndex("map", budget);
-        var monsters = provider.ReadIndex("monster", budget);
-        Check.True(dungeons.Entries.TryGetValue(DungeonId, out string? dungeonPath), "dungeon 4000 is not indexed");
-        string dungeonText = provider.ReadText(dungeonPath!, budget);
-        var definition = LocalDungeonCatalog.ParseDefinition(DungeonId, dungeonText,
-            map => maps.Entries.TryGetValue(map, out string? mapPath)
-                ? provider.ReadDungeonMapText(mapPath, budget)
-                : throw new InvalidDataException("Lost Land map is not indexed: " + map),
-            code => monsters.Entries.ContainsKey(code),
-            isClient110: true);
+        var definition = ReadLostLand(provider);
         Check.True(definition is not null && !definition.LostLandItemTables.IsDefaultOrEmpty, "Live dungeon 4000 has no special item tables");
         var hidden = definition!.Rooms.Single(room => room.MapId == 11214);
         Check.True(hidden.LostLandObjectDrops.Count(drop => drop.Code == 37224) == 2, "Live map 11214 is missing both boxes");

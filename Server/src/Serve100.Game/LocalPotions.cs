@@ -267,6 +267,12 @@ public static class LocalPotionRules
     };
     // Existing character/native HP and MP use tenths of a displayed point.
     public const uint HealthUnitsPerPoint=10;
+    private static readonly ImmutableHashSet<uint> LostLandMaps=[LocalDungeonCommerceRules.LostLandDungeonId];
+    private static readonly ImmutableHashSet<uint> AntonMaps=[9595,9596,9597,9599,9600,9601,9602,9603,9604,9605,9606,9607];
+    public static bool LostLandRecovery(uint id)=>id is >=10092913 and <=10092942;
+    public static bool LostLandElement(uint id)=>id is >=10092955 and <=10092958;
+    public static ImmutableHashSet<uint>? ShopPotionMaps(uint id)
+        =>LostLandRecovery(id)||LostLandElement(id)?LostLandMaps:id is >=10146786 and <=10146789?AntonMaps:null;
     public static bool CanUse(LocalAccountSnapshot account,LocalDungeonState? run,LocalTownRecovery? recovery,
         LocalDungeonSettlementState? settlement,LocalChannelTownScene? townScene=null)
     {
@@ -381,8 +387,11 @@ public static class LocalPotionRules
             ||definition.Dungeons is null||!definition.Dungeons.SetEquals(definition.TemplateId is 10313330 or 10313331 or 10313949
                 ?new uint[]{100000007,100002669}:new uint[]{400000389})))
             throw new InvalidDataException("Native Oculus stat potion differs from its complete matched resource effect");
+        var shopMaps=ShopPotionMaps(definition.TemplateId);
         if(definition.Dungeons is null||definition.Dungeons.Any(id=>id is 0 or uint.MaxValue)
-            ||definition.Dungeons.Count>2&&!definition.NativeDelilahSummon&&LocalRaidPotionRule.Find(definition.TemplateId) is null)
+            ||shopMaps is not null&&(!definition.Client110DungeonOnly||!shopMaps.SetEquals(definition.Dungeons)
+                ||definition.AcquisitionTemplate is null||definition.PreserveStack||definition.Client110TownOnly)
+            ||definition.Dungeons.Count>2&&shopMaps is null&&!definition.NativeDelilahSummon&&LocalRaidPotionRule.Find(definition.TemplateId) is null)
             throw new InvalidDataException("Potion requires its resource-authorized live dungeon");
         if(definition.Client110DungeonOnly||!definition.Dungeons.IsEmpty)
         {
@@ -422,9 +431,9 @@ public static class LocalPotionRules
         if(definition.WeeklyDeletionDay is {} day&&(day>6||!source.Template.PvfGiftItem
             ||source.Template.WeeklyDeletionDay!=day||source.Attributes.ExpiresAt is null))
             throw new InvalidDataException("Potion source has no frozen resource deletion deadline");
-        if(LocalRaidPotionRule.Find(definition.TemplateId) is not null
+        if((shopMaps is not null||LocalRaidPotionRule.Find(definition.TemplateId) is not null)
             &&!LocalItemRules.SameBoxSourceTemplate(source.Template,definition.AcquisitionTemplate!))
-            throw new InvalidDataException("Raid potion source differs from the frozen supply template");
+            throw new InvalidDataException("Dungeon potion source differs from the frozen supply template");
         if(definition.NativeSelfStats is not null&&(source.Template.StackLimit!=5||source.Template.DailyDeletion
             ||source.Template.MinimumLevel!=definition.MinimumLevel||source.Template.UsableJobs!=definition.UsableJobs
             ||source.Template.RelativeLifetimeSeconds!=0||source.Template.ResourceExpiration is not null

@@ -79,6 +79,7 @@ internal static partial class PotionTests
         {
             yield return("110CN real support potions and beef rice refuse town stale rooms and cleared dungeons",()=>DungeonLocationResources(pvf,profile));
             yield return("110CN raid supplies purchased from real shops work only in their complete resource map lists",()=>RaidSupplyResources(pvf,profile));
+            yield return("110CN Lost Land and Anton merchant potions enforce level and exact map lists after purchase",()=>DungeonShopPotions(pvf,profile));
             yield return("110CN shop potions keep real NPC payments distinct from stack use and cooldowns",()=>ShopPotions(pvf,profile));
         }
         yield return("Potion actual PVF 1107 1113 percent1119 and ordinary resource registration",ActualResources);

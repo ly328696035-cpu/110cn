@@ -161,6 +161,8 @@ public sealed partial class LocalPvfPotionCatalog(Func<uint,bool>? hasApc=null) 
         var oculusStats=LocalPotionRules.OculusStats(template.TemplateId);
         bool oculus=IsOculusPotion(template.TemplateId),oculusStat=oculusStats is not null;
         var raid=isClient110?LocalRaidPotionRule.Find(template.TemplateId):null;
+        var maps=raid?.Dungeons??(isClient110?LocalPotionRules.ShopPotionMaps(template.TemplateId):null);
+        if(maps is not null)RequireDungeonList(script,maps);
         bool dungeonOnly=false;
         if(isClient110&&!oculus&&script.Fields.Any(f=>f.Name is "action usable place" or "/action usable place"))
         {
@@ -171,9 +173,7 @@ public sealed partial class LocalPvfPotionCatalog(Func<uint,bool>? hasApc=null) 
         }
         if(raid is not null)
         {
-            RequireClosedBlock(script,"action usable dungeon");
-            var ids=GiftResourceScript.Integers(script.Section("action usable dungeon"));
-            if(!dungeonOnly||ids.Length!=raid.Dungeons.Count||!raid.Dungeons.SetEquals(ids)
+            if(!dungeonOnly
                 ||script.Section("attach type")!="`[account]`"||script.Section("usable job")!="`[all]`"
                 ||!Regex.IsMatch(script.Section("stackable type"),@"^`\[waste\]`\s+0$")||script.Section("item group name")!="`potion`"
                 ||script.Section("weekly delete item")!="6"||script.Section("impossible contents")!="`ban redeemitem`"
@@ -185,11 +185,22 @@ public sealed partial class LocalPvfPotionCatalog(Func<uint,bool>? hasApc=null) 
         if(materialExchange)
         {
             // 兑换材料仅供商店计价。使用时仍须识别整件药剂，不能丢弃场景、职业或其他动作。
-            RequireClosedBlock(script,"need material");
-            _=script.NpcMaterialPairs(template.TemplateId);
+            RequireExchange(script,template.TemplateId);
             if(script.Fields.Any(f=>f.Name is "summon apc" or "expert type" or "quick slot auto use item"
                 or "effect maintenance" or "/effect maintenance"))
                 throw new InvalidDataException("Exchange potion requires ordinary self-use effects");
+        }
+        if(raid is null&&maps is not null)
+        {
+            // The Lost Land merchant potions have a map list without an action-place block.
+            if(!LocalPotionRules.LostLandRecovery(template.TemplateId)||!materialExchange
+                ||script.Section("minimum level").Length==0||script.Section("maximum level").Length==0
+                ||script.Section("cool time")!="10000"||script.Section("cooltime group")!="0"
+                ||script.Section("attach type")!="`[trade]`"||script.Section("item group name")!="`potion`"
+                ||!Regex.IsMatch(script.Section("stackable type"),@"^`\[waste\]`\s+0$")
+                ||script.Fields.Any(f=>f.Name is "stat change" or "active status recovery"))
+                throw new InvalidDataException("Lost Land recovery requires its complete level, exchange and use conditions");
+            dungeonOnly=true;
         }
         var excluded=ImmutableHashSet<uint>.Empty;
         if(isClient110&&!oculus&&script.Section("item category")=="`disible limit dungeon`")
@@ -204,11 +215,11 @@ public sealed partial class LocalPvfPotionCatalog(Func<uint,bool>? hasApc=null) 
         }
         if(script.Fields.Any(f=>!Allowed.Contains(f.Name)&&!(isClient110&&Client110ExtraAllowed.Contains(f.Name))&&!(finishPrice&&f.Name=="finish point price")&&!(oculus&&OculusPermissions.Contains(f.Name))
             &&!(materialExchange&&f.Name is "need material" or "/need material")
-            &&!(raid is not null&&f.Name is "action usable dungeon" or "/action usable dungeon")
+            &&!(maps is not null&&f.Name is "action usable dungeon" or "/action usable dungeon")
             &&!(!excluded.IsEmpty&&f.Name is "limit dungeon" or "/limit dungeon")
             &&!(oculusStat&&f.Name is "stat change" or "/stat change" or "stat change duration")))
             throw new InvalidDataException("Potion has unsupported extra effects or use permissions");
-        var dungeons=raid?.Dungeons??ImmutableHashSet<uint>.Empty;
+        var dungeons=maps??ImmutableHashSet<uint>.Empty;
         if(oculus)
         {
             string White(string name)=>Regex.Replace(script.Section(name).Trim(),@"\s+"," ");
@@ -303,6 +314,12 @@ public sealed partial class LocalPvfPotionCatalog(Func<uint,bool>? hasApc=null) 
             return new(match.Groups[1].Value=="%",amount,duration);
         }
         var hp=Recovery("hp recovery");var mp=Recovery("mp recovery");
+        if(maps is not null&&raid is null)
+        {
+            bool health=template.TemplateId<=10092927;
+            if((health?mp:hp) is not null||(health?hp:mp) is not {Percent:true,Amount:30 or 50 or 80,DurationMilliseconds:500})
+                throw new InvalidDataException("Lost Land potion requires one matching recovery effect");
+        }
         bool alchemyRecovery=template.TemplateId is 2600008 or 2600009 or 2600023 or 2600024 or 2600028
             or 2600253 or 2600254 or 2600257 or 2600553 or 2600554 or 2600559 or 2600560
             &&script.Section("expert type")=="`[alchemist]`"&&script.Section("stackable type")=="`[waste]` 0";
@@ -452,6 +469,20 @@ public sealed partial class LocalPvfPotionCatalog(Func<uint,bool>? hasApc=null) 
         return potion;
     }
 
+    private static void RequireDungeonList(GiftResourceScript script,ImmutableHashSet<uint> expected)
+    {
+        RequireClosedBlock(script,"action usable dungeon");
+        var ids=GiftResourceScript.Integers(script.Section("action usable dungeon"));
+        if(ids.Length!=expected.Count||!expected.SetEquals(ids))
+            throw new InvalidDataException("Potion differs from the resource-authorized map list");
+    }
+
+    private static void RequireExchange(GiftResourceScript script,uint id)
+    {
+        RequireClosedBlock(script,"need material");
+        _=script.NpcMaterialPairs(id);
+    }
+
     private static void RequireClosedBlock(GiftResourceScript script,string name)
     {
         var fields=script.Fields;
@@ -544,9 +575,17 @@ public sealed partial class LocalPvfPotionCatalog(Func<uint,bool>? hasApc=null) 
         [
             "name","explain","flavor text","grade","rarity","usable job","/usable job","attach type","minimum level",
             "weight","cool time","icon","field image","stackable type","item group name","move wav","stack limit",
-            "cooltime group","element attack posion","price","value"
+            "cooltime group","element attack posion","price","value","icon marks","/icon marks"
         ];
-        if(script.Fields.Any(f=>!allowed.Contains(f.Name)))
+        uint id=template.TemplateId;
+        var maps=LocalPotionRules.ShopPotionMaps(id);
+        bool lostLand=LocalPotionRules.LostLandElement(id);
+        if(script.Fields.Any(f=>f.Name is "icon marks" or "/icon marks"))RequireClosedBlock(script,"icon marks");
+        if(maps is not null)RequireDungeonList(script,maps);
+        if(lostLand)RequireExchange(script,id);
+        if(script.Fields.Any(f=>!allowed.Contains(f.Name)
+            &&!(maps is not null&&f.Name is "action usable dungeon" or "/action usable dungeon")
+            &&!(lostLand&&f.Name is "need material" or "/need material")))
             throw new InvalidDataException("Element potion has unsupported effects or use conditions");
         string body=Regex.Replace(script.Section("element attack posion").Trim(),@"\s+"," ");
         var effect=Regex.Match(body,@"^`(fire|water|light|dark)` (\d+) (\d+) `(party|myself)` (\d+) (\d+)$");
@@ -570,8 +609,24 @@ public sealed partial class LocalPvfPotionCatalog(Func<uint,bool>? hasApc=null) 
             throw new InvalidDataException("Element potion requires a cool time");
         uint cooldown=Read("cool time",0,int.MaxValue);
         uint? group=script.Fields.Any(f=>f.Name=="cooltime group")?Read("cooltime group",0):null;
+        if(maps is not null)
+        {
+            var expected=id switch
+            {
+                10092955=>"`fire` 10 60000 `myself` 0 0",10092956=>"`water` 10 60000 `myself` 0 0",
+                10092957=>"`dark` 10 60000 `myself` 0 0",10092958=>"`light` 10 60000 `myself` 0 0",
+                10146786=>"`dark` 0 60000 `myself` 0 0",10146787=>"`water` 0 60000 `party` 1000 0",
+                10146788=>"`fire` 0 60000 `party` 1000 0",10146789=>"`light` 0 60000 `party` 1000 0",
+                _=>throw new InvalidDataException("Map-limited item does not have an element effect")
+            };
+            if(body!=expected||group!=10||cooldown!=(lostLand?60000U:10000U)
+                ||kind!=(id switch {10146786=>"`[waste]` 4",10146789=>"`[waste]` 1",_=>"`[waste]` 5"})
+                ||script.Section("attach type")!=(lostLand?"`[trade]`":"`[account]`"))
+                throw new InvalidDataException("Map-limited element potion differs from its matching effect or cooldown");
+        }
         return new(template.TemplateId,template.ResourceHash,minimum,maximum,template.UsableJobs,null,null,cooldown,group)
-            {Client110ClientEffect=true,Client110DungeonOnly=true};
+            {Client110ClientEffect=true,Client110DungeonOnly=true,Dungeons=maps??ImmutableHashSet<uint>.Empty,
+                AcquisitionTemplate=maps is null?null:template};
     }
 
     private static LocalPotionDefinition? TryParseThrowItem(LocalItemTemplate template,GiftResourceScript script)
