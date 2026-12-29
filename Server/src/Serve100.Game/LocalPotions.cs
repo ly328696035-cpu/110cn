@@ -39,7 +39,7 @@ public sealed record LocalPotionNativeApcSummon(uint ActorCode,byte Level,uint D
 // server stat units. The native effect63 keeps the raw signed amount itself.
 public enum LocalPotionNativeStat : byte
 {AllActiveStatusResistance=1,PhysicalAttack,MagicalAttack,HpMaximum,MpMaximum,MoveSpeed,CastSpeed,AttackSpeed,
-    PhysicalDefense,MagicalDefense,PhysicalCriticalHit,MagicalCriticalHit}
+    PhysicalDefense,MagicalDefense,PhysicalCriticalHit,MagicalCriticalHit,ImmuneAll}
 public readonly record struct LocalPotionNativeStatChange(LocalPotionNativeStat Stat,int Amount,bool Percent=false);
 public sealed record LocalPotionNativeSelfStatChanges(uint DurationMilliseconds,ImmutableArray<LocalPotionNativeStatChange> Changes)
 {
@@ -402,7 +402,7 @@ public static class LocalPotionRules
                 ||definition.CooldownGroup!=LocalPotionNativeApcSummon.SharedCooldownGroup
                 ||definition.CooldownMilliseconds!=summon.DurationMilliseconds||definition.Hp is not null||definition.Mp is not null
                 ||definition.NativeAnyStatusRecoveryLevel is not null||definition.NativeSelfStatusRecovery is not null||definition.NativeSelfStatChanges is not null||definition.NativeSelfStats is not null)
-            ||definition.NativeSelfStatChanges is {} ordinaryStats&&!ValidNativeSelfStats(ordinaryStats)
+            ||!ValidNativeSelfStats(definition)
             ||definition.NativeAnyStatusRecoveryLevel is >int.MaxValue
             ||definition.NativeAnyStatusRecoveryLevel is not null&&definition.NativeSelfStatusRecovery is not null
             ||definition.NativeSelfStatusRecovery is {} cure&&(cure.MaximumLevel>int.MaxValue||cure.Status is not
@@ -499,7 +499,19 @@ public static class LocalPotionRules
         var assets=LocalConsumableUse.Plan(account,before,source,next,debitTime,preserveStack:definition.PreserveStack);
         return new(next,assets);
     }
-    private static bool ValidNativeSelfStats(LocalPotionNativeSelfStatChanges effect)=>effect.DurationMilliseconds is >0 and <=int.MaxValue
+    public static bool IsShiningGlobe(uint id)=>id is 2660672 or 2682612;
+    public static bool ValidNativeSelfStats(LocalPotionDefinition potion)
+    {
+        // Both binding variants combine a self cleanse and a timed native effect.
+        // Keep the 110CN label distinct from the older resistance label.
+        if(IsShiningGlobe(potion.TemplateId))
+            return potion is {Hp:null,Mp:null,NativeAnyStatusRecoveryLevel:999,NativeSelfStatusRecovery:null,
+                    CooldownGroup:2,CooldownMilliseconds:10000,PreserveStack:false,
+                    NativeSelfStatChanges:{DurationMilliseconds:10000,Changes.IsDefaultOrEmpty:false} globe}
+                &&globe.Changes is [{Stat:LocalPotionNativeStat.ImmuneAll or LocalPotionNativeStat.AllActiveStatusResistance,
+                    Amount:1000,Percent:false}];
+        if(potion.NativeSelfStatChanges is not {} effect)return true;
+        return effect.DurationMilliseconds is >0 and <=int.MaxValue
         &&!effect.Changes.IsDefaultOrEmpty&&effect.Changes.Length<=12
         &&effect.Changes.Select(c=>c.Stat).Distinct().Count()==effect.Changes.Length
         &&effect.Changes.All(c=>c.Amount>0&&c.Stat is LocalPotionNativeStat.AllActiveStatusResistance
@@ -507,6 +519,7 @@ public static class LocalPotionRules
             or LocalPotionNativeStat.MpMaximum or LocalPotionNativeStat.MoveSpeed or LocalPotionNativeStat.CastSpeed or LocalPotionNativeStat.AttackSpeed
             or LocalPotionNativeStat.PhysicalDefense or LocalPotionNativeStat.MagicalDefense
             or LocalPotionNativeStat.PhysicalCriticalHit or LocalPotionNativeStat.MagicalCriticalHit);
+    }
     internal static ImmutableDictionary<string,long> ApplyCooldown(LocalCharacter character,string key,long now,uint milliseconds)
     {
         var cooldowns=character.Gameplay.PotionCooldowns;

@@ -22,6 +22,9 @@ public static class Client110HostM7Tests
         yield return ("110CN cloud C507 action 227 pet skin ticket", CloudPetSkinAction227);
         yield return ("110CN C507 action359 consumes one Arbitrator gauge potion and projects persisted gauge", ArbitratorGaugeAction359);
         yield return ("110CN C44 automatic roar in a dungeon preserves the active quick slot and shared cooldown", QuickSlotRoar);
+        if (Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is { Length: > 0 } pvf
+            && Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is { Length: > 0 } profile)
+            yield return ("110CN C44 shining globe rollback ACK and N14 on success replay and cooldown", () => ShiningGlobe(pvf, profile));
         yield return ("110CN N528 last bottle replay and unrelated unlimited use stay distinct", MixedFatigueUsage);
         yield return ("110CN N528 C507 action 358 reports use only after bag refresh", SingleBoxUsage);
         yield return ("110CN N528 C507 fatigue limits follow committed uses through rollback, replay and refusal",
@@ -760,6 +763,43 @@ public static class Client110HostM7Tests
             }
 
             public void Dispose() => inner.Dispose();
+        }
+    }
+
+    private static async Task ShiningGlobe(string pvf, string profile)
+    {
+        using var provider = new PvfResourceProvider(pvf, profile, budgetPolicy: ResourceBudgetPolicy.Client110);
+        var catalog = new LocalPvfItemTemplates(provider);
+        foreach (uint id in new uint[] { 2660672, 2682612 })
+        {
+            const ushort slot = 65;
+            var item = Harness.MakeStackable(slot, id, 2) with { Template = catalog.Get(id)! };
+            var store = new ArbitratorPotionStore { FailCommitOnce = true };
+            await using var h = await Harness.CreateAsync(initialItems: [item], potionCatalog: catalog, potionStore: store, inDungeon: true);
+            var body = new PacketWriter(15).U16(slot).U8(0).U32(123).U32(id).U32(0).Bytes();
+            var failed = await h.DispatchAsync(44, body, seq: 39);
+            Check.Equal("Client110PotionPersistenceFailure", failed.Outcome);
+            Check.Equal((byte)0, h.Sent.Single().Body[0]);
+            Check.Equal(2U, store.CurrentAssets.Items.Single().Count);
+            Check.True(!store.Account.Selected!.Gameplay.PotionCooldowns.ContainsKey("group:2"));
+            h.ClearSent();
+            Check.Equal("Client110PotionUsed", (await h.DispatchAsync(44, body, seq: 40)).Outcome);
+            Check.Bytes(new PacketWriter(12).U8(1).U16(slot).U8(0).U32(123).U32(id).Bytes(), h.Sent[0].Body);
+            Check.True(h.Sent.Select(p => p.Opcode).SequenceEqual(new ushort[] { 44, 14 }));
+            var delta = h.Sent[1].Body;
+            Check.Equal(3 + Client110AssetsPackets.ItemRowBytes, delta.Length);
+            Check.Equal(slot, BinaryPrimitives.ReadUInt16LittleEndian(delta.AsSpan(3)));
+            Check.Equal(id, BinaryPrimitives.ReadUInt32LittleEndian(delta.AsSpan(5)));
+            Check.Equal(1U, BinaryPrimitives.ReadUInt32LittleEndian(delta.AsSpan(9)));
+            h.ClearSent();
+            Check.Equal("Client110PotionReplay", (await h.DispatchAsync(44, body, seq: 40)).Outcome);
+            Check.Equal((byte)0, h.Sent[0].Body[0]);
+            Check.Equal((ushort)14, h.Sent[1].Opcode);
+            Check.Bytes(delta, h.Sent[1].Body);
+            h.ClearSent();
+            Check.Equal("Client110PotionRejected", (await h.DispatchAsync(44, body, seq: 41)).Outcome);
+            Check.Equal((byte)0, h.Sent.Single().Body[0]);
+            Check.Equal(1U, store.CurrentAssets.Items.Single().Count);
         }
     }
 

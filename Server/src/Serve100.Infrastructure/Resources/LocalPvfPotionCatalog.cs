@@ -321,6 +321,7 @@ public sealed partial class LocalPvfPotionCatalog(Func<uint,bool>? hasApc=null) 
                 var stat=match.Groups[2].Value switch
                 {
                     "all activestatus resistance"=>LocalPotionNativeStat.AllActiveStatusResistance,
+                    "immune all" when isClient110&&LocalPotionRules.IsShiningGlobe(template.TemplateId)=>LocalPotionNativeStat.ImmuneAll,
                     "physical attack"=>LocalPotionNativeStat.PhysicalAttack,"magical attack"=>LocalPotionNativeStat.MagicalAttack,
                     "hp max"=>LocalPotionNativeStat.HpMaximum,"mp max"=>LocalPotionNativeStat.MpMaximum,
                     "move speed"=>LocalPotionNativeStat.MoveSpeed,"cast speed"=>LocalPotionNativeStat.CastSpeed,
@@ -401,9 +402,12 @@ public sealed partial class LocalPvfPotionCatalog(Func<uint,bool>? hasApc=null) 
             ||!script.Fields.Any(f=>f.Name=="cooltime group")||Number("cooltime group",0)!=10))
             throw new InvalidDataException("Oculus potion level or cooldown qualification is inconsistent");
         var (keepOnRevival,keepOnDungeonReturn)=ParseCooltimeMaintenance(script);
-        return new(template.TemplateId,template.ResourceHash,minimum,maximum,template.UsableJobs,hp,mp,
+        var potion=new LocalPotionDefinition(template.TemplateId,template.ResourceHash,minimum,maximum,template.UsableJobs,hp,mp,
             Number("cool time",0,int.MaxValue),script.Fields.Any(f=>f.Name=="cooltime group")?Number("cooltime group",0):null)
         {ExcludedDungeons=excluded,Dungeons=dungeons,WeeklyDeletionDay=oculus?(byte)4:null,NativeSelfStats=oculusStats,AcquisitionTemplate=template,NativeAnyStatusRecoveryLevel=statusRecovery,NativeSelfStatusRecovery=specificRecovery,NativeSelfStatChanges=nativeStats,NativeApcSummon=summon,KeepCooldownOnRevival=keepOnRevival,KeepCooldownOnDungeonReturn=keepOnDungeonReturn};
+        if(!LocalPotionRules.ValidNativeSelfStats(potion))
+            throw new InvalidDataException("Potion has incomplete or incompatible native self effects");
+        return potion;
     }
 
     private static LocalPotionDefinition? TryParseOwlPotion(LocalItemTemplate template,string definition,GiftResourceScript script,bool isClient110)

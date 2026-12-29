@@ -12,6 +12,7 @@ internal static class NativeStatPotionTests
             "[cooltime group]\n62\n").Replace("`[waste]` 4","`[waste]` 0",StringComparison.Ordinal);
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("110CN shining globe requires both self effects and rejects incompatible definitions",ShiningGlobeEffects);
         yield return("110CN combined food and speed consumables debit once and respect dungeon exclusions",CombinedFood);
         yield return("Native self-stat potion complete resource family retains raw values and rejects partial effects or unknown restrictions",Resources);
         yield return("Native self-stat potion raw defense and critical labels preserve amounts and verified aliases",PropertyMappings);
@@ -19,12 +20,90 @@ internal static class NativeStatPotionTests
     }
     public static IEnumerable<(string,Func<Task>)> MySqlCases()
     {
+        if(Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is {Length:>0} pvf
+            &&Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is {Length:>0} profile)
+            yield return("110CN shining globe both binding variants use real resources and share durable MySQL cooldown",()=>ShiningGlobeUse(pvf,profile));
         yield return("Native self-stat potion MySQL debit cooldown rollback replay and reconnect do not invent saved base attributes",Storage);
     }
 
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {
         yield return("Native self-stat potion matching PVF93 family sources and three mall potions complete acquisition and use registration",ActualResources);
+    }
+    private static Task ShiningGlobeEffects()
+    {
+        const string immune="`+` 1000 `immune all`",cure="[active status recovery]\n`any` 999 `myself`\n";
+        string Globe(string effect=immune,string extra=cure)=>Text(effect,"10000 `myself`",extra)
+            .Replace("[cooltime group]\n62","[cooltime group]\n2");
+        var template=PotionTests.Template(2660672);
+        var def=LocalPvfPotionCatalog.Parse(template,Globe(),true);
+        Check.Equal(LocalPotionNativeStat.ImmuneAll,def.NativeSelfStatChanges!.Changes.Single().Stat);
+        var legacy=LocalPvfPotionCatalog.Parse(template,Globe().Replace("immune all","all activestatus resistance"));
+        Check.Equal(LocalPotionNativeStat.AllActiveStatusResistance,legacy.NativeSelfStatChanges!.Changes.Single().Stat);
+        Check.Throws<InvalidDataException>(()=>LocalPvfPotionCatalog.Parse(template,Globe()));
+        Check.Throws<InvalidDataException>(()=>LocalPvfPotionCatalog.Parse(PotionTests.Template(920001),Globe(),true));
+        foreach(string invalid in new[]{Globe(extra:""),Globe(extra:cure+cure),Globe(extra:cure+"[hp recovery]\n`+` 1 0 `myself`\n"),
+            Globe(immune+" `+` 1 `hp max`"),Globe("`%` 1000 `immune all`"),Globe("`+` 999 `immune all`"),
+            Globe().Replace("999 `myself`","998 `myself`"),Globe().Replace("10000 `myself`","9999 `myself`"),
+            Globe().Replace("`myself`","`party`"),Globe().Replace("[cooltime group]\n2","[cooltime group]\n3"),
+            Globe().Replace("[cool time]\n10000","[cool time]\n9999"),
+            PotionTests.Text(cure,"[cooltime group]\n2\n").Replace("`[waste]` 4","`[waste]` 0")})
+            Check.Throws<InvalidDataException>(()=>LocalPvfPotionCatalog.Parse(template,invalid,true));
+        Check.True(!LocalPotionRules.ValidNativeSelfStats(def with {TemplateId=920001}));
+        Check.True(!LocalPotionRules.ValidNativeSelfStats(def with {NativeSelfStatChanges=new(10000,default)}));
+        Check.True(!LocalPotionRules.ValidNativeSelfStats(def with {NativeSelfStatChanges=new(10000,[new(LocalPotionNativeStat.ImmuneAll,1000,true)])}));
+        return Task.CompletedTask;
+    }
+    private static async Task ShiningGlobeUse(string pvf,string profile)
+    {
+        using var provider=new PvfResourceProvider(pvf,profile,budgetPolicy:ResourceBudgetPolicy.Client110);
+        var items=new LocalPvfItemTemplates(provider);
+        uint[] ids=[2660672,2682612];
+        var index=provider.ReadIndex("stackable",provider.BudgetPolicy.MaxListBytes);
+        var grants=new List<LocalAssetGrant>();
+        foreach(uint id in ids)
+        {
+            var definition=items.GetPotion(id);
+            Check.True(definition is not null,$"110CN shining globe not registered: {id}");
+            var template=items.Get(id)!;
+            Check.Equal(template,definition!.AcquisitionTemplate!);
+            Check.Equal(provider.Probe(index.Entries[id]).Sha256,definition.ResourceHash);
+            Check.Equal(new LocalPotionNativeStatChange(LocalPotionNativeStat.ImmuneAll,1000),definition.NativeSelfStatChanges!.Changes.Single());
+            Check.Equal(10000U,definition.NativeSelfStatChanges.DurationMilliseconds);
+            Check.Equal(999U,definition.NativeAnyStatusRecoveryLevel!.Value);
+            Check.Equal(2U,definition.CooldownGroup!.Value);
+            Check.Equal(10000U,definition.CooldownMilliseconds);
+            Check.True(definition.Hp is null&&definition.Mp is null&&!definition.PreserveStack&&!definition.Client110ClientEffect);
+            grants.Add(new(template,2,new(0,0)));
+        }
+        await using var db=await MySqlTestDatabase.CreateAsync();
+        await using var f=await PotionTests.Fixture.CreateMySql(db);
+        f.PotionCatalog=items;
+        var before=f.F.Account.Selected!;
+        var granted=LocalAssetsRules.PlanGrant(f.F.Account,f.F.Assets,grants.ToArray());
+        using(var write=await f.F.AssetsStore.PrepareGameplayChangeAsync(f.F.Account,f.F.Assets,before,granted,default))
+        {write.Commit();f.F.Account=write.ProposedAccount;f.F.Assets=write.ProposedAssets;}
+        var request=f.Request(ids[0]);
+        var def=items.GetPotion(ids[0])!;
+        foreach(var bad in new[]{def with {NativeSelfStatChanges=null},def with {NativeAnyStatusRecoveryLevel=null},
+            def with {CooldownGroup=1},def with {PreserveStack=true}})
+            Check.Throws<InvalidDataException>(()=>LocalPotionRules.Plan(f.F.Account,f.F.Assets,request,bad,f.Now));
+        await f.Apply(LocalPotionStatus.Used,request);
+        await f.Apply(LocalPotionStatus.Replay,request);
+        Check.Equal(1U,f.Count(ids[0]));
+        Check.Equal(f.Now+10000,f.F.Account.Selected!.Gameplay.PotionCooldowns["group:2"]);
+        await f.F.Reconnect(Guid.NewGuid());f.Replay=null;
+        f.Now+=9999;
+        await f.Apply(LocalPotionStatus.Rejected,f.Request(ids[1],322));
+        Check.Equal(2U,f.Count(ids[1]));
+        f.Now++;
+        await f.Apply(LocalPotionStatus.Used,f.Request(ids[1],323));
+        await f.F.Reconnect(Guid.NewGuid());
+        foreach(uint id in ids)Check.Equal(1U,f.Count(id));
+        var after=f.F.Account.Selected!;
+        Check.Equal(f.Now+10000,after.Gameplay.PotionCooldowns["group:2"]);
+        Check.True(before.Stats.Values.OrderBy(x=>x.Key).SequenceEqual(after.Stats.Values.OrderBy(x=>x.Key)));
+        Check.Equal(before.Gameplay.Progression,after.Gameplay.Progression);
     }
     private static async Task CombinedFood()
     {
