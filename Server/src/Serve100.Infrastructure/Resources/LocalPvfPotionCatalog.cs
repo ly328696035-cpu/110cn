@@ -284,8 +284,15 @@ public sealed partial class LocalPvfPotionCatalog(Func<uint,bool>? hasApc=null) 
         string stackType=script.Section("stackable type"),itemGroup=script.Section("item group name");
         bool additive4=isClient110&&Regex.IsMatch(stackType,@"^`\[waste\]`\s+4$");
         bool element=additive4&&LocalPotionRules.ElementalResistance(template.TemplateId) is not null;
+        bool food=isClient110&&itemGroup is "`food`" or "`animal stuff`" or "`food etc`";
+        // Food is an inventory group. Only complete, ordinary self effects qualify for C44.
+        if(food&&(nativePercent||template.TemplateId==8||oculus||!Regex.IsMatch(stackType,@"^`\[waste\]`\s+[014]$")
+            ||script.Fields.Any(f=>f.Name is "active status recovery" or "expert type" or "summon apc"
+                or "effect maintenance" or "/effect maintenance" or "quick slot auto use item" or "/appendage group")
+            ||script.Fields.Any(f=>f.Name=="appendage group")&&script.Section("appendage group")!="0"))
+            throw new InvalidDataException("Food requires ordinary self recovery or timed stat changes");
         if(!Regex.IsMatch(stackType,isClient110?@"^`\[waste\]`\s+[0145]$":@"^`\[waste\]`\s+[014]$")
-            ||(element?itemGroup!="`element stuff`":itemGroup is not ("" or "`potion`")&&!(isClient110&&itemGroup=="`plant stuff`")))
+            ||(element?itemGroup!="`element stuff`":!food&&itemGroup is not ("" or "`potion`")&&!(isClient110&&itemGroup=="`plant stuff`")))
             throw new InvalidDataException("Potion is not a supported consumable");
         uint Number(string name,uint fallback,uint maximum=uint.MaxValue)
         {
@@ -391,7 +398,7 @@ public sealed partial class LocalPvfPotionCatalog(Func<uint,bool>? hasApc=null) 
                 };
                 if(changes.Any(c=>c.Stat==stat))throw new InvalidDataException("Potion repeats a native stat property");
                 bool percent=match.Value[1]=='%';
-                if(percent&&(additive4||!isClient110||hp is not {Percent:true}||stat is not (LocalPotionNativeStat.PhysicalAttack or LocalPotionNativeStat.MagicalAttack
+                if(percent&&(additive4||food||!isClient110||hp is not {Percent:true}||stat is not (LocalPotionNativeStat.PhysicalAttack or LocalPotionNativeStat.MagicalAttack
                     or LocalPotionNativeStat.PhysicalDefense or LocalPotionNativeStat.MagicalDefense)))
                     throw new InvalidDataException("Unsupported percentage stat");
                 changes.Add(new(stat,amount,percent));

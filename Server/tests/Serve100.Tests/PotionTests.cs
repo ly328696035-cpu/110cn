@@ -49,6 +49,7 @@ internal static partial class PotionTests
         {
             yield return("110CN raid supplies reject other maps and preserve shared cooldowns rollback and MySQL reconnect",()=>RaidSupplyUsage(pvf,profile));
             yield return("110CN exchange boosters use existing stacks without payment and persist once across MySQL reconnect",()=>ExchangeBoosterUse(pvf,profile));
+            yield return("110CN healing food persists separate and shared timers and counts across MySQL reconnect",()=>FoodUse(pvf,profile));
         }
         yield return(PotionTcpCase,CommerceIntegrationTests.PotionTcp);
     }
@@ -56,6 +57,7 @@ internal static partial class PotionTests
     {
         yield return("110CN ordinary dungeon potion location must be singular closed and preserved alongside exchange costs",DungeonLocationMetadata);
         yield return("110CN exchange potions validate closed BUY21 material pairs and complete effects",ExchangeMetadata);
+        yield return("110CN food groups require complete additive or recovery self effects",FoodMetadata);
         yield return("Potion and teleport notices distinguish resources eligibility storage and unknown reasons",Feedback);
         yield return("Potion PVF flat percent mixed duration group0 and unsupported effect grammar",Resources);
         yield return("Potion family acquisition lifetimes and transfer metadata preserve expiry and reject hidden use restrictions",Metadata);
@@ -81,6 +83,7 @@ internal static partial class PotionTests
             yield return("110CN raid supplies purchased from real shops work only in their complete resource map lists",()=>RaidSupplyResources(pvf,profile));
             yield return("110CN Lost Land and Anton merchant potions enforce level and exact map lists after purchase",()=>DungeonShopPotions(pvf,profile));
             yield return("110CN shop potions keep real NPC payments distinct from stack use and cooldowns",()=>ShopPotions(pvf,profile));
+            yield return("110CN food from real growth gifts and pots uses the granted stack and exact cooldown",()=>FoodRewards(pvf,profile));
         }
         yield return("Potion actual PVF 1107 1113 percent1119 and ordinary resource registration",ActualResources);
         yield return("Potion family actual PVF transfer metadata timed and daily deletion registration",ActualFamilyResources);

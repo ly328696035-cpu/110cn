@@ -29,6 +29,7 @@ public static class Client110HostM7Tests
                 () => PotionReplies(pvf, profile, [(2660672, 100003312), (2682612, 100003312)]));
             yield return ("110CN C44 shop and raid supplies keep ACK and bag replies aligned across failure replay and wrong maps",
                 () => PotionReplies(pvf, profile, [(1234, 100003312), (10000048, 100003312), (1020, 100003312),
+                    (1002, 100003312), (1003, 100003312), (2680503, 100003312), (2680541, 100003312),
                     (10088632, 100003312), (10312384, 5350), (10308799, 4988), (490021208, 100000592),
                     (10336075, 100003149), (10336076, 100003165), (10146787, 9595), (10092955, 4000)]));
         }
