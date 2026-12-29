@@ -69,7 +69,10 @@ public sealed record LocalSewingMachinePlan(
     LocalCharacter Character,
     LocalAssetsSnapshot Assets,
     LocalItemAsset? StackableReward,
-    LocalSpecialAsset? AvatarReward);
+    LocalSpecialAsset? AvatarReward)
+{
+    internal long? Deadline { get; init; }
+}
 
 public static class LocalSewingMachineRules
 {
@@ -105,6 +108,16 @@ public static class LocalSewingMachineRules
         var debits = ImmutableArray.Create(
             new LocalAssetDebit(source.InstanceId, 1, source),
             new LocalAssetDebit(key.InstanceId, definition.KeyCount, key));
+        long? Deadline(LocalCharacter character, LocalAssetsSnapshot planned)
+        {
+            // Old stacks may have been acquired while fixed dates were disabled.
+            return new long?[]
+            {
+                LocalFixedExpirationPolicy.EffectiveResourceExpiration(definition.Source),
+                LocalFixedExpirationPolicy.EffectiveResourceExpiration(definition.Key),
+                LocalGiftBoxRules.OpeningDeadline(before, planned, account.Selected!, character, debits)
+            }.Min();
+        }
 
         Func<ulong, ulong> roll = random ?? NextRandom;
         var group = PickGroup(definition, roll);
@@ -119,9 +132,9 @@ public static class LocalSewingMachineRules
                     continue;
                 uint count = entry.Count == 0 ? 1u : entry.Count;
                 var grant = LocalGiftBoxRules.Grant(rewardTemplate, count, now);
-                var nextAssets = LocalAssetMutations.PlanChange(account, before, debits, [grant], new());
+                var nextAssets = LocalAssetMutations.PlanChange(account, before, debits, [grant], new(), debitTime: now);
                 var grantedRow = FindGrantedStackable(before, nextAssets, rewardTemplate.TemplateId, count);
-                return new(account.Selected!, nextAssets, grantedRow, null);
+                return new(account.Selected!, nextAssets, grantedRow, null) { Deadline = Deadline(account.Selected!, nextAssets) };
             }
             else
             {
@@ -135,11 +148,11 @@ public static class LocalSewingMachineRules
                     .ToHashSet();
                 var nextGameplay = LocalSpecialAssetsRules.PlanGrant(account.Selected.Gameplay, [avatarGrant]);
                 var nextCharacter = account.Selected with { Gameplay = nextGameplay };
-                var nextAssets = LocalAssetMutations.PlanChange(account, before, debits, [], new(), nextCharacter: nextCharacter);
+                var nextAssets = LocalAssetMutations.PlanChange(account, before, debits, [], new(), nextCharacter: nextCharacter, debitTime: now);
                 var grantedAvatar = nextCharacter.Gameplay.SpecialAssets.Items
                     .FirstOrDefault(x => !beforeSpecialIds.Contains(x.InstanceId) && x.Template.TemplateId == avatarProduct.Template.TemplateId)
                     ?? throw new InvalidDataException("Granted sewing machine avatar could not be located");
-                return new(nextCharacter, nextAssets, null, grantedAvatar);
+                return new(nextCharacter, nextAssets, null, grantedAvatar) { Deadline = Deadline(nextCharacter, nextAssets) };
             }
         }
 
@@ -161,7 +174,8 @@ public static class LocalSewingMachineRules
             || row.Count < requiredCount
             || !LocalItemRules.OrdinaryUsable(row)
             || row.Attributes.Locked
-            || (row.Attributes.ExpiresAt is { } end && end <= now.ToUnixTimeSeconds())
+            || LocalFixedExpirationPolicy.IsExpired(row, now.ToUnixTimeSeconds())
+            || LocalFixedExpirationPolicy.EffectiveResourceExpiration(template) is { } end && end <= now.ToUnixTimeSeconds()
             || !LocalItemQuickSlots.OpenInventory(row, before)
             || character.Level < template.MinimumLevel)
         {
@@ -319,7 +333,8 @@ public sealed class LocalSewingMachineExecutor(
                         persistedAvatar,
                         Replay: replay));
                 return new("LocalSewingMachine",
-                    Prepared: new LocalDungeonPreparedEffect(write, success, Reject(LocalRandomBoxStatus.PersistenceFailure, "Commit rolled back")));
+                    Prepared: LocalItemCommit.Prepare(write, success,
+                        Reject(LocalRandomBoxStatus.PersistenceFailure, "Commit rolled back"), plan.Deadline, clock));
             }
             catch
             {

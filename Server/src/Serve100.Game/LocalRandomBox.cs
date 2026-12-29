@@ -94,7 +94,9 @@ public sealed class LocalRandomBoxExecutor(ILocalAssetsStore store,ILocalRandomB
                     throw new InvalidDataException("Random-box commit did not preserve the complete fixed reward");
                 var success=new CommandEffect("LocalRandomBox",new LocalRandomBoxOutcome(LocalRandomBoxStatus.Opened,next,rows,rewards,
                     Replay:new(next.OwnerGuid,next.Epoch,next.Selected!.Id,request,rows.Revision,rows.AccountRevision)));
-                return new("LocalRandomBox",Prepared:new LocalDungeonPreparedEffect(write,success,Reject(LocalRandomBoxStatus.PersistenceFailure,"Commit rolled back")));
+                var deadline=LocalGiftBoxRules.OpeningDeadline(assets,plan.Assets,account.Selected!,plan.Character,plan.Debits);
+                return new("LocalRandomBox",Prepared:LocalItemCommit.Prepare(write,success,
+                    Reject(LocalRandomBoxStatus.PersistenceFailure,"Commit rolled back"),deadline,clock));
             }
             catch{write.Dispose();throw;}
         }

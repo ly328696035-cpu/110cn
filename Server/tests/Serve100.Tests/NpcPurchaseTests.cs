@@ -283,6 +283,32 @@ internal static partial class NpcPurchaseTests
     }
     public static IEnumerable<(string,Func<Task>)> MySqlCases()
     {
+        if (Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is { Length: > 0 } clockItems
+            && Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is { Length: > 0 } clockProfile)
+        {
+            yield return ("110CN MySQL C208 sewing machine preserves its fixed source deadline even on the fallback template",
+                () => Client110ExpiryTestScope.Run(false, () => NativeDrawWindow(clockItems, clockProfile, DrawWindow.SewDefinition)));
+            yield return ("110CN MySQL C208 sewing machine accepts the last second of both original materials",
+                () => Client110ExpiryTestScope.Run(false, () => NativeDrawWindow(clockItems, clockProfile, DrawWindow.SewBefore)));
+            yield return ("110CN MySQL C208 sewing machine and thread acquired under old rules honor disabled fixed expiry",
+                () => Client110ExpiryTestScope.Run(false, () => NativeDrawWindow(clockItems, clockProfile, DrawWindow.SewSuppressed)));
+            yield return ("110CN MySQL C208 sewing machine preserves both materials on deadline rollover",
+                () => Client110ExpiryTestScope.Run(false, () => NativeDrawWindow(clockItems, clockProfile, DrawWindow.SewCancel)));
+            yield return ("110CN MySQL C208 sewing machine sees the active resource deadline on undated inventory",
+                () => Client110ExpiryTestScope.Run(false, () => NativeDrawWindow(clockItems, clockProfile, DrawWindow.SewRestored)));
+            yield return ("110CN MySQL C1122 original sealed relic and scroll roll back at the commit deadline",
+                () => Client110ExpiryTestScope.Run(false, () => NativeDrawWindow(clockItems, clockProfile, DrawWindow.RelicCancel)));
+            yield return ("110CN MySQL C1122 original sealed relic and scroll open immediately before the deadline",
+                () => Client110ExpiryTestScope.Run(false, () => NativeDrawWindow(clockItems, clockProfile, DrawWindow.RelicBefore)));
+            yield return ("110CN MySQL C27 lottery retains its source when it expires while writing the pet",
+                () => Client110ExpiryTestScope.Run(false, () => NativeDrawWindow(clockItems, clockProfile, DrawWindow.JarCancel)));
+            yield return ("110CN MySQL C27 lottery grants the saved pet immediately before its source expires",
+                () => Client110ExpiryTestScope.Run(false, () => NativeDrawWindow(clockItems, clockProfile, DrawWindow.JarBefore)));
+            yield return ("110CN MySQL C2039 timed pocket jar cannot finish after the historical cutoff",
+                () => Client110ExpiryTestScope.Run(false, () => NativeDrawWindow(clockItems, clockProfile, DrawWindow.DanjinCancel)));
+            yield return ("110CN MySQL C2039 dated pocket jar applies contract and rewards just before the cutoff",
+                () => Client110ExpiryTestScope.Run(false, () => NativeDrawWindow(clockItems, clockProfile, DrawWindow.DanjinBefore)));
+        }
         if (Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is { Length: > 0 } notebooks
             && Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is { Length: > 0 } jarProfile)
         {

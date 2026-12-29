@@ -182,6 +182,14 @@ public sealed class Client110SewingMachineCatalog : ILocalSewingMachineCatalog
             minLevel,
             ushort.MaxValue,
             hash);
+        // Grouped boxes can require the native fallback. Keep their original fixed cutoff too.
+        var expiry = LocalPvfGiftItemTemplates.Expiration(new GiftResourceScript(text).Section("expiration date"));
+        if (expiry is not null)
+        {
+            LocalFixedExpirationPolicy.MarkFixedExpirationTemplate(id);
+            if (!LocalFixedExpirationPolicy.DisableFixedExpirations && !LocalFixedExpirationPolicy.DisableAllItemExpirations)
+                template = template with { PvfGiftItem = true, ResourceExpiration = expiry };
+        }
         return LocalItemRules.ValidTemplate(template) ? template : null;
     }
 

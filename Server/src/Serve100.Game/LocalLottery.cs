@@ -124,7 +124,9 @@ public sealed class LocalLotteryExecutor(ILocalAssetsStore store,ILocalLotteryCa
                 }
                 var success=new CommandEffect("LocalLottery",new LocalLotteryOutcome(LocalLotteryStatus.Opened,next,rows,reward,
                     Replay:new(next.OwnerGuid,next.Epoch,next.Selected!.Id,request,rows.Revision,rows.AccountRevision)){PetReward=pet});
-                return new("LocalLottery",Prepared:new LocalDungeonPreparedEffect(write,success,Reject(LocalLotteryStatus.PersistenceFailure,"Commit rolled back")));
+                var deadline=LocalGiftBoxRules.OpeningDeadline(assets,plan.Assets,account.Selected!,plan.Character,plan.Debits);
+                return new("LocalLottery",Prepared:LocalItemCommit.Prepare(write,success,
+                    Reject(LocalLotteryStatus.PersistenceFailure,"Commit rolled back"),deadline,clock));
             }
             catch{write.Dispose();throw;}
         }

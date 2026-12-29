@@ -269,7 +269,7 @@ public static class LocalAncientHeroLuckyBoxRules
             }
         }
         var planned=LocalAssetMutations.PlanChange(account,before,debits,grants.ToImmutable(),new(),
-            expertJobBeads:upgradedBeads?.ToImmutable()) with {TreasureGauge=gauge};
+            debitTime:now,expertJobBeads:upgradedBeads?.ToImmutable()) with {TreasureGauge=gauge};
         if(definition.IsClient110DanjinJar)
             return (planned with {Premium=premium},contracts==0?null:new LocalContractGrantProof(premium,contracts));
         return LocalContractActivation.ActivateNewInventoryContracts(before,planned,now);
@@ -324,7 +324,9 @@ public sealed class LocalAncientHeroLuckyBoxExecutor(ILocalAssetsStore store,ILo
                 var next=write.ProposedAccount;var rows=write.ProposedAssets;
                 var success=new CommandEffect("LocalAncientHeroLuckyBox",new LocalAncientHeroLuckyBoxOutcome(LocalAncientHeroLuckyBoxStatus.Opened,next,rows,plan.Results,
                     Replay:new(next.OwnerGuid,next.Epoch,next.Selected!.Id,request,rows.Revision,rows.AccountRevision)) { RewardNames=plan.Definition.RewardNames });
-                return new("LocalAncientHeroLuckyBox",Prepared:new LocalDungeonPreparedEffect(write,success,Reject(LocalAncientHeroLuckyBoxStatus.PersistenceFailure,"Commit rolled back")));
+                var deadline=LocalGiftBoxRules.OpeningDeadline(assets,plan.Assets,account.Selected!,plan.Character,plan.Debits);
+                return new("LocalAncientHeroLuckyBox",Prepared:LocalItemCommit.Prepare(write,success,
+                    Reject(LocalAncientHeroLuckyBoxStatus.PersistenceFailure,"Commit rolled back"),deadline,clock));
             }
             catch{write.Dispose();throw;}
         }

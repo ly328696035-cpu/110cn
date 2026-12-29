@@ -156,10 +156,13 @@ internal static class Client110SewingMachineTests
 
     private static Task RealPvfSewingMachineCatalog()
     {
-        if (!File.Exists(Client110PvfPath) || !File.Exists(Client110ProfilePath))
+        var pvf = Environment.GetEnvironmentVariable("DNF110_PVF_PATH");
+        var profile = Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH");
+        if (pvf is null && profile is null && (!File.Exists(Client110PvfPath) || !File.Exists(Client110ProfilePath)))
             return Task.CompletedTask;
-
-        using var provider = new PvfResourceProvider(Client110PvfPath, clientProfilePath: Client110ProfilePath, budgetPolicy: ResourceBudgetPolicy.Client110);
+        if ((pvf is null) != (profile is null))
+            throw new InvalidDataException("Provide both the 110CN archive and its resource profile");
+        using var provider = new PvfResourceProvider(pvf ?? Client110PvfPath, clientProfilePath: profile ?? Client110ProfilePath, budgetPolicy: ResourceBudgetPolicy.Client110);
         var catalog = new Client110SewingMachineCatalog(provider);
         var def = catalog.FindSewingMachine(LocalSewingMachineConstants.SewingMachineTemplateId)
             ?? throw new InvalidOperationException("Failed to load 490712829 from Script.pvf");
