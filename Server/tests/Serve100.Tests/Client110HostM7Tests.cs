@@ -24,7 +24,14 @@ public static class Client110HostM7Tests
         yield return ("110CN C44 automatic roar in a dungeon preserves the active quick slot and shared cooldown", QuickSlotRoar);
         if (Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is { Length: > 0 } pvf
             && Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is { Length: > 0 } profile)
-            yield return ("110CN C44 shining globe rollback ACK and N14 on success replay and cooldown", () => ShiningGlobe(pvf, profile));
+        {
+            yield return ("110CN C44 shining globe rollback ACK and N14 on success replay and cooldown",
+                () => PotionReplies(pvf, profile, [(2660672, 100003312), (2682612, 100003312)]));
+            yield return ("110CN C44 shop and raid supplies keep ACK and bag replies aligned across failure replay and wrong maps",
+                () => PotionReplies(pvf, profile, [(1234, 100003312), (10000048, 100003312), (1020, 100003312),
+                    (10088632, 100003312), (10312384, 5350), (10308799, 4988), (490021208, 100000592),
+                    (10336075, 100003149), (10336076, 100003165)]));
+        }
         yield return ("110CN N528 last bottle replay and unrelated unlimited use stay distinct", MixedFatigueUsage);
         yield return ("110CN N528 C507 action 358 reports use only after bag refresh", SingleBoxUsage);
         yield return ("110CN N528 C507 fatigue limits follow committed uses through rollback, replay and refusal",
@@ -766,24 +773,38 @@ public static class Client110HostM7Tests
         }
     }
 
-    private static async Task ShiningGlobe(string pvf, string profile)
+    private static async Task PotionReplies(string pvf, string profile, (uint Item, uint Dungeon)[] cases)
     {
         using var provider = new PvfResourceProvider(pvf, profile, budgetPolicy: ResourceBudgetPolicy.Client110);
         var catalog = new LocalPvfItemTemplates(provider);
-        foreach (uint id in new uint[] { 2660672, 2682612 })
+        foreach (var (id, dungeon) in cases)
         {
             const ushort slot = 65;
-            var item = Harness.MakeStackable(slot, id, 2) with { Template = catalog.Get(id)! };
-            var store = new ArbitratorPotionStore { FailCommitOnce = true };
-            await using var h = await Harness.CreateAsync(initialItems: [item], potionCatalog: catalog, potionStore: store, inDungeon: true);
+            var template = catalog.Get(id)!;
+            var grant = LocalGiftBoxRules.Grant(template, 2, DateTimeOffset.UtcNow);
+            var item = new LocalItemAsset(Guid.NewGuid(), template, 2, 0, slot, grant.Attributes, grant.Raw119, []);
+            var potion = catalog.GetPotion(id)!;
+            string key = potion.CooldownGroup is { } group ? "group:" + group : "item:" + id;
             var body = new PacketWriter(15).U16(slot).U8(0).U32(123).U32(id).U32(0).Bytes();
+            if (!potion.Dungeons.IsEmpty)
+            {
+                var rejected = new ArbitratorPotionStore();
+                await using var other = await Harness.CreateAsync(initialItems: [item], potionCatalog: catalog, potionStore: rejected, inDungeon: true);
+                Check.Equal("Client110PotionRejected", (await other.DispatchAsync(44, body, seq: 38)).Outcome);
+                Check.Equal((byte)0, other.Sent.Single().Body[0]);
+                Check.Equal(2U, rejected.CurrentAssets.Items.Single().Count);
+                Check.True(!rejected.Account.Selected!.Gameplay.PotionCooldowns.ContainsKey(key));
+            }
+            var store = new ArbitratorPotionStore { FailCommitOnce = true };
+            await using var h = await Harness.CreateAsync(initialItems: [item], potionCatalog: catalog, potionStore: store, inDungeon: true, dungeonId: dungeon);
             var failed = await h.DispatchAsync(44, body, seq: 39);
             Check.Equal("Client110PotionPersistenceFailure", failed.Outcome);
             Check.Equal((byte)0, h.Sent.Single().Body[0]);
             Check.Equal(2U, store.CurrentAssets.Items.Single().Count);
-            Check.True(!store.Account.Selected!.Gameplay.PotionCooldowns.ContainsKey("group:2"));
+            Check.True(!store.Account.Selected!.Gameplay.PotionCooldowns.ContainsKey(key));
             h.ClearSent();
             Check.Equal("Client110PotionUsed", (await h.DispatchAsync(44, body, seq: 40)).Outcome);
+            Check.True(store.Account.Selected!.Gameplay.PotionCooldowns.ContainsKey(key));
             Check.Bytes(new PacketWriter(12).U8(1).U16(slot).U8(0).U32(123).U32(id).Bytes(), h.Sent[0].Body);
             Check.True(h.Sent.Select(p => p.Opcode).SequenceEqual(new ushort[] { 44, 14 }));
             var delta = h.Sent[1].Body;
@@ -1370,7 +1391,8 @@ public static class Client110HostM7Tests
             int arbitratorGauge = 0,
             bool inDungeon = false,
             Func<DateTimeOffset>? clock = null,
-            ILocalFatigueItemCatalog? fatigueCatalog = null)
+            ILocalFatigueItemCatalog? fatigueCatalog = null,
+            uint dungeonId = 100003312)
         {
             var executor = new SyntheticExecutor();
             ICommandExecutor chain = potionCatalog is null ? executor
@@ -1490,7 +1512,7 @@ public static class Client110HostM7Tests
             if (inDungeon)
             {
                 var room = new LocalDungeonRoom(0, 0, 10001, []);
-                var dungeon = new LocalDungeonDefinition(100003312, 110, 0, 0, 0, room) { Rooms = [room], ResourceHash = SampleHash };
+                var dungeon = new LocalDungeonDefinition(dungeonId, 110, 0, 0, 0, room) { Rooms = [room], ResourceHash = SampleHash };
                 run = new LocalDungeonState(account.OwnerGuid, account.Epoch, character.Id, LocalDungeonPhase.Ready, 356, [dungeon.Id], dungeon, 1)
                     { RunId = Guid.NewGuid(), Room = room, InitializedRooms = [(0, 0)] };
             }

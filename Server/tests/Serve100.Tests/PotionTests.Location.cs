@@ -29,10 +29,10 @@ internal static partial class PotionTests
         return Task.CompletedTask;
     }
 
-    private static LocalDungeonState PotionRoom(LocalAccountSnapshot account)
+    private static LocalDungeonState PotionRoom(LocalAccountSnapshot account,uint dungeon=4000)
     {
         var room=new LocalDungeonRoom(0,0,1,[]);
-        return new(account.OwnerGuid,account.Epoch,account.Selected!.Id,LocalDungeonPhase.Ready,1,[],new(4000,1,0,0,0,room){ResourceHash=Hash})
+        return new(account.OwnerGuid,account.Epoch,account.Selected!.Id,LocalDungeonPhase.Ready,1,[],new(dungeon,1,0,0,0,room){ResourceHash=Hash})
             {RunId=Guid.NewGuid(),Room=room,InitializedRooms=ImmutableHashSet.Create(((byte)0,(byte)0))};
     }
 

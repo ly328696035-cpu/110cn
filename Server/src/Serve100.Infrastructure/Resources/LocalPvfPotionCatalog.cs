@@ -160,6 +160,7 @@ public sealed partial class LocalPvfPotionCatalog(Func<uint,bool>? hasApc=null) 
             &&script.Section("finish point price")==(template.TemplateId==6500?"30":"20");
         var oculusStats=LocalPotionRules.OculusStats(template.TemplateId);
         bool oculus=IsOculusPotion(template.TemplateId),oculusStat=oculusStats is not null;
+        var raid=isClient110?LocalRaidPotionRule.Find(template.TemplateId):null;
         bool dungeonOnly=false;
         if(isClient110&&!oculus&&script.Fields.Any(f=>f.Name is "action usable place" or "/action usable place"))
         {
@@ -167,6 +168,17 @@ public sealed partial class LocalPvfPotionCatalog(Func<uint,bool>? hasApc=null) 
             if(script.Section("action usable place")!="`[dungeon]`")
                 throw new InvalidDataException("Ordinary potion has unsupported use locations");
             dungeonOnly=true;
+        }
+        if(raid is not null)
+        {
+            RequireClosedBlock(script,"action usable dungeon");
+            var ids=GiftResourceScript.Integers(script.Section("action usable dungeon"));
+            if(!dungeonOnly||ids.Length!=raid.Dungeons.Count||!raid.Dungeons.SetEquals(ids)
+                ||script.Section("attach type")!="`[account]`"||script.Section("usable job")!="`[all]`"
+                ||!Regex.IsMatch(script.Section("stackable type"),@"^`\[waste\]`\s+0$")||script.Section("item group name")!="`potion`"
+                ||script.Section("weekly delete item")!="6"||script.Section("impossible contents")!="`ban redeemitem`"
+                ||script.Section("stack limit")!=raid.StackLimit.ToString(CultureInfo.InvariantCulture))
+                throw new InvalidDataException("Raid potion differs from its exact acquisition or map list");
         }
         bool materialExchange=isClient110&&!oculus&&!nativePercent&&template.TemplateId!=8
             &&script.Fields.Any(f=>f.Name is "need material" or "/need material");
@@ -192,10 +204,11 @@ public sealed partial class LocalPvfPotionCatalog(Func<uint,bool>? hasApc=null) 
         }
         if(script.Fields.Any(f=>!Allowed.Contains(f.Name)&&!(isClient110&&Client110ExtraAllowed.Contains(f.Name))&&!(finishPrice&&f.Name=="finish point price")&&!(oculus&&OculusPermissions.Contains(f.Name))
             &&!(materialExchange&&f.Name is "need material" or "/need material")
+            &&!(raid is not null&&f.Name is "action usable dungeon" or "/action usable dungeon")
             &&!(!excluded.IsEmpty&&f.Name is "limit dungeon" or "/limit dungeon")
             &&!(oculusStat&&f.Name is "stat change" or "/stat change" or "stat change duration")))
             throw new InvalidDataException("Potion has unsupported extra effects or use permissions");
-        var dungeons=ImmutableHashSet<uint>.Empty;
+        var dungeons=raid?.Dungeons??ImmutableHashSet<uint>.Empty;
         if(oculus)
         {
             string White(string name)=>Regex.Replace(script.Section(name).Trim(),@"\s+"," ");
@@ -350,6 +363,7 @@ public sealed partial class LocalPvfPotionCatalog(Func<uint,bool>? hasApc=null) 
                     "hp max"=>LocalPotionNativeStat.HpMaximum,"mp max"=>LocalPotionNativeStat.MpMaximum,
                     "move speed"=>LocalPotionNativeStat.MoveSpeed,"cast speed"=>LocalPotionNativeStat.CastSpeed,
                     "attack speed"=>LocalPotionNativeStat.AttackSpeed,
+                    "jump power" when raid is not null=>LocalPotionNativeStat.JumpPower,
                     // Parser05362480 returns native3/2/15/16. Effect63's
                     // vt18 cases040C982A/040CA5A8/040D2875/040D2C63 update
                     // the same local derived-attribute buffer and native timer.
@@ -428,7 +442,8 @@ public sealed partial class LocalPvfPotionCatalog(Func<uint,bool>? hasApc=null) 
         var (keepOnRevival,keepOnDungeonReturn)=ParseCooltimeMaintenance(script);
         var potion=new LocalPotionDefinition(template.TemplateId,template.ResourceHash,minimum,maximum,template.UsableJobs,hp,mp,
             Number("cool time",0,int.MaxValue),script.Fields.Any(f=>f.Name=="cooltime group")?Number("cooltime group",0):null)
-        {ExcludedDungeons=excluded,Dungeons=dungeons,Client110DungeonOnly=dungeonOnly,WeeklyDeletionDay=oculus?(byte)4:null,
+        {ExcludedDungeons=excluded,Dungeons=dungeons,Client110DungeonOnly=dungeonOnly,
+            WeeklyDeletionDay=oculus?(byte)4:raid is not null?template.WeeklyDeletionDay:null,
             NativeSelfStats=oculusStats,AcquisitionTemplate=template,NativeAnyStatusRecoveryLevel=statusRecovery,
             NativeSelfStatusRecovery=specificRecovery,NativeSelfStatChanges=nativeStats,NativeApcSummon=summon,
             KeepCooldownOnRevival=keepOnRevival,KeepCooldownOnDungeonReturn=keepOnDungeonReturn};

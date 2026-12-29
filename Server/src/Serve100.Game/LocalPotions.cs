@@ -40,7 +40,7 @@ public sealed record LocalPotionNativeApcSummon(uint ActorCode,byte Level,uint D
 public enum LocalPotionNativeStat : byte
 {AllActiveStatusResistance=1,PhysicalAttack,MagicalAttack,HpMaximum,MpMaximum,MoveSpeed,CastSpeed,AttackSpeed,
     PhysicalDefense,MagicalDefense,PhysicalCriticalHit,MagicalCriticalHit,ImmuneAll,
-    FireResistance,WaterResistance,DarkResistance,LightResistance,AllElementalResistance}
+    FireResistance,WaterResistance,DarkResistance,LightResistance,AllElementalResistance,JumpPower}
 public readonly record struct LocalPotionNativeStatChange(LocalPotionNativeStat Stat,int Amount,bool Percent=false);
 public sealed record LocalPotionNativeSelfStatChanges(uint DurationMilliseconds,ImmutableArray<LocalPotionNativeStatChange> Changes)
 {
@@ -381,17 +381,20 @@ public static class LocalPotionRules
             ||definition.Dungeons is null||!definition.Dungeons.SetEquals(definition.TemplateId is 10313330 or 10313331 or 10313949
                 ?new uint[]{100000007,100002669}:new uint[]{400000389})))
             throw new InvalidDataException("Native Oculus stat potion differs from its complete matched resource effect");
-        if(definition.Dungeons is null||definition.Dungeons.Count>2&&!definition.NativeDelilahSummon||definition.Dungeons.Any(id=>id is 0 or uint.MaxValue)
-            ||!definition.Dungeons.IsEmpty&&(run is null||!LocalRevivalRules.Active(account,run)||run.Death is not null
-                ||run.DungeonCleared||run.Definition is null||!definition.Dungeons.Contains(run.Definition.Id)
-                ||run.Room is not {} room||!run.InitializedRooms.Contains((room.X,room.Y))
-                ||!LocalDungeonNavigation.OrderedRooms(run.Definition).Contains(room)))
+        if(definition.Dungeons is null||definition.Dungeons.Any(id=>id is 0 or uint.MaxValue)
+            ||definition.Dungeons.Count>2&&!definition.NativeDelilahSummon&&LocalRaidPotionRule.Find(definition.TemplateId) is null)
             throw new InvalidDataException("Potion requires its resource-authorized live dungeon");
+        if(definition.Client110DungeonOnly||!definition.Dungeons.IsEmpty)
+        {
+            if(run is null||!LocalRevivalRules.Active(account,run)||run.Death is not null||run.DungeonCleared
+                ||run.Room is not {} room||!run.InitializedRooms.Contains((room.X,room.Y)))
+                throw new InvalidDataException("Potion requires a loaded dungeon");
+            if(!definition.Dungeons.IsEmpty&&(run.Definition is null||!definition.Dungeons.Contains(run.Definition.Id)
+                ||!LocalDungeonNavigation.OrderedRooms(run.Definition).Contains(room)))
+                throw new InvalidDataException("Potion requires its resource-authorized live dungeon");
+        }
         if(definition.Client110TownOnly&&(!LocalChannelTownScene.ReadyTown(account,townScene)||run is {Phase:not LocalDungeonPhase.Idle}))
             throw new InvalidDataException("Potion requires a ready town");
-        if(definition.Client110DungeonOnly&&(run is null||!LocalRevivalRules.Active(account,run)||run.Death is not null
-            ||run.DungeonCleared||run.Room is not {} activeRoom||!run.InitializedRooms.Contains((activeRoom.X,activeRoom.Y))))
-            throw new InvalidDataException("Potion requires a loaded dungeon");
         if(!definition.NativeOwlSummon
             &&run is {Phase:not LocalDungeonPhase.Idle,WeiyangEntry.Compass.Attributes.WeiyangCompass:{} weiyangCompass}
             &&weiyangCompass.BuffIds().Contains((byte)145))
@@ -419,6 +422,9 @@ public static class LocalPotionRules
         if(definition.WeeklyDeletionDay is {} day&&(day>6||!source.Template.PvfGiftItem
             ||source.Template.WeeklyDeletionDay!=day||source.Attributes.ExpiresAt is null))
             throw new InvalidDataException("Potion source has no frozen resource deletion deadline");
+        if(LocalRaidPotionRule.Find(definition.TemplateId) is not null
+            &&!LocalItemRules.SameBoxSourceTemplate(source.Template,definition.AcquisitionTemplate!))
+            throw new InvalidDataException("Raid potion source differs from the frozen supply template");
         if(definition.NativeSelfStats is not null&&(source.Template.StackLimit!=5||source.Template.DailyDeletion
             ||source.Template.MinimumLevel!=definition.MinimumLevel||source.Template.UsableJobs!=definition.UsableJobs
             ||source.Template.RelativeLifetimeSeconds!=0||source.Template.ResourceExpiration is not null
@@ -513,6 +519,7 @@ public static class LocalPotionRules
     };
     public static bool ValidNativeSelfStats(LocalPotionDefinition potion)
     {
+        if(LocalRaidPotionRule.Find(potion.TemplateId) is {} raid)return raid.Matches(potion);
         if(ElementalResistance(potion.TemplateId) is {} resistance)
             return potion is {Hp:null,Mp:null,NativeAnyStatusRecoveryLevel:null,NativeSelfStatusRecovery:null,
                     CooldownMilliseconds:10000,CooldownGroup:10,PreserveStack:false,Client110ClientEffect:false,

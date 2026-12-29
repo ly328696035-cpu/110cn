@@ -46,7 +46,10 @@ internal static partial class PotionTests
         yield return("110CN dungeon use location refuses town and persists only an initialized room use across MySQL reconnect",DungeonLocationUse);
         if(Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is {Length:>0} pvf
             &&Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is {Length:>0} profile)
+        {
+            yield return("110CN raid supplies reject other maps and preserve shared cooldowns rollback and MySQL reconnect",()=>RaidSupplyUsage(pvf,profile));
             yield return("110CN exchange boosters use existing stacks without payment and persist once across MySQL reconnect",()=>ExchangeBoosterUse(pvf,profile));
+        }
         yield return(PotionTcpCase,CommerceIntegrationTests.PotionTcp);
     }
     public static IEnumerable<(string,Func<Task>)> Cases()
@@ -75,6 +78,7 @@ internal static partial class PotionTests
             &&Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is {Length:>0} profile)
         {
             yield return("110CN real support potions and beef rice refuse town stale rooms and cleared dungeons",()=>DungeonLocationResources(pvf,profile));
+            yield return("110CN raid supplies purchased from real shops work only in their complete resource map lists",()=>RaidSupplyResources(pvf,profile));
             yield return("110CN shop potions keep real NPC payments distinct from stack use and cooldowns",()=>ShopPotions(pvf,profile));
         }
         yield return("Potion actual PVF 1107 1113 percent1119 and ordinary resource registration",ActualResources);
