@@ -9,11 +9,19 @@ public interface ILocalEmblemUpgradeCatalog
     int EmblemColor(uint template);
     ImmutableArray<ushort> EquipmentSocketTypes(ushort wornSlot);
     bool IsTicket(uint template);
+    bool TryUpgradeTicket(LocalItemTemplate template,out long? deadline)
+    {
+        deadline=LocalFixedExpirationPolicy.EffectiveResourceExpiration(template);
+        return template.TemplateId==LocalEmblemUpgradeRules.TicketTemplate&&IsTicket(template.TemplateId);
+    }
 }
 public sealed record LocalEmblemUpgradeCommand(ushort Sequence,int TargetSlot,int Socket,int MaterialSlot,int TicketSlot):LocalOrderedItemCommand(Sequence);
 public enum LocalEmblemUpgradeStatus {Used,Rejected,LeaseLost,PersistenceFailure}
 public sealed record LocalEmblemUpgradePlan(LocalEmblemUpgradeCommand Request,long UsedAt,LocalCharacter Character,
-    LocalAssetsSnapshot Assets,ILocalEmblemUpgradeCatalog Catalog,uint OldEmblem,uint NewEmblem,LocalChannelTownScene? TownScene=null);
+    LocalAssetsSnapshot Assets,ILocalEmblemUpgradeCatalog Catalog,uint OldEmblem,uint NewEmblem,LocalChannelTownScene? TownScene=null)
+{
+    internal long? Deadline {get;init;}
+}
 public sealed record LocalEmblemUpgradeOutcome(LocalEmblemUpgradeStatus Result,LocalAccountSnapshot Account,
     LocalAssetsSnapshot? Assets,short TargetSlot,uint OldEmblem=0,uint NewEmblem=0,string? Reason=null):IModuleOutcome
 {
@@ -44,10 +52,9 @@ public static class LocalEmblemUpgradeRules
             ||target.Attributes.Locked||LocalFixedExpirationPolicy.IsExpired(target,now))
             throw new InvalidDataException("Emblem upgrade target must be unlocked equipment");
         LocalEmblemRules.RequireEmblemSource(material,now);
-        if(LocalFixedExpirationPolicy.EffectiveResourceExpiration(material.Template) is {} materialEnd&&materialEnd<=now
-            ||!catalog.IsTicket(ticket.Template.TemplateId))
+        if(!catalog.TryUpgradeTicket(ticket.Template,out var ticketEnd)||ticketEnd<=now)
             throw new InvalidDataException("Emblem upgrade material or ticket is unavailable");
-        if(ticket.Template.TemplateId!=TicketTemplate||!LocalItemQuickSlots.OpenInventory(ticket,before)
+        if(!LocalItemQuickSlots.OpenInventory(ticket,before)
             ||ticket.Template.Kind!=LocalItemKind.Stackable||ticket.Count==0||ticket.InstanceId==Guid.Empty
             ||ticket.Attributes.Locked||LocalFixedExpirationPolicy.IsExpired(ticket,now)
             ||!LocalItemRules.OrdinaryUsable(ticket)
@@ -68,8 +75,12 @@ public static class LocalEmblemUpgradeRules
         var staged=LocalItemRules.WithItems(before,inventory);
         var debits=ImmutableArray.Create(new LocalAssetDebit(material.InstanceId,1,material),
             new LocalAssetDebit(ticket.InstanceId,1,ticket));
-        var next=LocalAssetMutations.PlanChange(account,staged,debits,[],new());
-        return new(request,now,character,next,catalog,checked((uint)embedded),destination,townScene);
+        var next=LocalAssetMutations.PlanChange(account,staged,debits,[],new(),debitTime:DateTimeOffset.FromUnixTimeSeconds(now));
+        return new(request,now,character,next,catalog,checked((uint)embedded),destination,townScene)
+        {
+            Deadline=new[]{ticketEnd,LocalFixedExpirationPolicy.EffectiveDeadline(ticket),
+                LocalFixedExpirationPolicy.EffectiveDeadline(material),LocalFixedExpirationPolicy.EffectiveDeadline(target)}.Min()
+        };
     }
     public static ImmutableHashSet<Guid> SocketedItems(LocalEmblemUpgradePlan plan)
     {
@@ -113,8 +124,8 @@ public sealed class LocalEmblemUpgradeExecutor(ILocalAssetsStore store,ILocalEmb
                 var next=write.ProposedAccount;var nextAssets=write.ProposedAssets;
                 var success=new CommandEffect("LocalEmblemUpgrade",new LocalEmblemUpgradeOutcome(LocalEmblemUpgradeStatus.Used,
                     next,nextAssets,checked((short)use.TargetSlot),plan.OldEmblem,plan.NewEmblem));
-                return new("LocalEmblemUpgrade",Prepared:new LocalDungeonPreparedEffect(write,success,
-                    Result(LocalEmblemUpgradeStatus.PersistenceFailure,"Commit rolled back")));
+                return new("LocalEmblemUpgrade",Prepared:LocalItemCommit.PrepareSeconds(write,success,
+                    Result(LocalEmblemUpgradeStatus.PersistenceFailure,"Commit rolled back"),plan.Deadline,clock));
             }
             catch{write.Dispose();throw;}
         }

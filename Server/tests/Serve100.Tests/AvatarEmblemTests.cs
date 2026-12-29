@@ -18,6 +18,14 @@ internal static partial class AvatarEmblemTests
     }
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        if (Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is { Length: > 0 } deviceArchive
+            && Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is { Length: > 0 } deviceProfile)
+        {
+            yield return ("110CN C908 all equipment socket devices follow their own job and icon metadata",
+                () => Client110ExpiryTestScope.Run(true, () => CheckDeviceInventory(deviceArchive, deviceProfile, true)));
+            yield return ("110CN C908 restored dates and old stocks enforce the same cutoff",
+                () => Client110ExpiryTestScope.Run(false, () => CheckDeviceInventory(deviceArchive, deviceProfile, false)));
+        }
         yield return ("110CN B413 emblem upgrade leaves the ticket with unknown detail untouched", () => LocalEmblemUpgradeTests.UpgradeProof(true));
         yield return ("110CN B413 emblem upgrade spends a legitimately traded ticket", () => LocalEmblemUpgradeTests.UpgradeProof(false));
         yield return ("110CN B412 avatar cannot embed past a closed first socket", () => LocalEmblemUpgradeTests.AvatarPair(-1, true));
@@ -43,6 +51,22 @@ internal static partial class AvatarEmblemTests
     }
     public static IEnumerable<(string,Func<Task>)> MySqlCases()
     {
+        if (Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is { Length: > 0 } deviceBoxes
+            && Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is { Length: > 0 } boxProfile)
+        {
+            yield return ("110CN C160 eight event socket devices from 490028324 open only one pair of sockets",
+                () => Client110ExpiryTestScope.Run(true, () => NativeEquipmentGift(deviceBoxes, boxProfile, 490028324)));
+            yield return ("110CN C160 eight event socket devices from 490029741 retain seven after reconnect",
+                () => Client110ExpiryTestScope.Run(true, () => NativeEquipmentGift(deviceBoxes, boxProfile, 490029741)));
+            yield return ("110CN C510 the flash shop emblem pack upgrades one equipped strength socket",
+                () => Client110ExpiryTestScope.Run(true, () => NativeEquipmentGift(deviceBoxes, boxProfile, 490713514)));
+            yield return ("110CN C510 the standard bright emblem pack retains its ordinary ticket behavior",
+                () => Client110ExpiryTestScope.Run(true, () => NativeEquipmentGift(deviceBoxes, boxProfile, 490709439)));
+            yield return ("110CN C160 a dated device box remains usable up to its last second",
+                () => Client110ExpiryTestScope.Run(false, () => NativeEquipmentGift(deviceBoxes, boxProfile, 490028324)));
+            yield return ("110CN C510 a dated flash ticket can upgrade in its last second",
+                () => Client110ExpiryTestScope.Run(false, () => NativeEquipmentGift(deviceBoxes, boxProfile, 490713514)));
+        }
         yield return ("110CN C201 a late avatar emblem request preserves the replacement and spare emblem", () => NativeSocketOrder(201));
         yield return ("110CN C907 a late equipment emblem request keeps the latest carried socket", () => NativeSocketOrder(907));
         yield return ("110CN C908 a late socket device request preserves a replacement in the same slot", () => NativeSocketOrder(908));

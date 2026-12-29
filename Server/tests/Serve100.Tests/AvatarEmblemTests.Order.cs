@@ -13,7 +13,7 @@ internal static partial class AvatarEmblemTests
         public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command, CommandContext context, CancellationToken token)
             => command is ObserveFrameCommand { Name: "EnterSocketTown" }
                 ? ValueTask.FromResult(new CommandEffect("Entered", new LocalSocialOutcome("Ready",
-                    [fixture.Account, fixture.Assets, fixture.Replay, new LocalChannelState(LocalChannelKind.Town)])))
+                    [fixture.Account, fixture.Assets, fixture.Replay, new LocalChannelState(LocalChannelKind.Town, Ready: true)])))
                 : inner.ExecuteAsync(command, context, token);
     }
 

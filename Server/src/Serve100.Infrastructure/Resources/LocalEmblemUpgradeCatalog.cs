@@ -9,6 +9,8 @@ public sealed class LocalEmblemUpgradeCatalog(PvfResourceProvider provider,Local
 {
     public const string SourcePath="etc/brightemblem_chn.etc";
     public const uint TicketTemplate=LocalEmblemUpgradeRules.TicketTemplate;
+    private const uint FlashTicket=490713482;
+    private readonly Lazy<LocalItemTemplate?> _flash=new(()=>ReadFlashTicket(provider));
     private readonly IReadOnlyDictionary<uint,uint> _destinations=ParseText(provider.ReadText(SourcePath,1024*1024));
     public int MappingCount=>_destinations.Count;
     public bool TryResolve(uint embedded,uint material,out uint destination)
@@ -20,7 +22,40 @@ public sealed class LocalEmblemUpgradeCatalog(PvfResourceProvider provider,Local
     }
     public int EmblemColor(uint template)=>sockets.EmblemColor(template);
     public ImmutableArray<ushort> EquipmentSocketTypes(ushort wornSlot)=>sockets.EquipmentSocketTypes(wornSlot);
-    public bool IsTicket(uint template)=>template==TicketTemplate;
+    public bool IsTicket(uint template)=>template==TicketTemplate||template==FlashTicket&&_flash.Value is not null;
+
+    public bool TryUpgradeTicket(LocalItemTemplate template,out long? deadline)
+    {
+        deadline=LocalFixedExpirationPolicy.EffectiveResourceExpiration(template);
+        if(template.TemplateId==TicketTemplate)return true;
+        if(template.TemplateId!=FlashTicket||_flash.Value is not {} expected
+            ||template.ResourceExpiration is {} savedEnd&&savedEnd!=expected.ResourceExpiration)return false;
+        deadline=LocalFixedExpirationPolicy.EffectiveResourceExpiration(expected);
+        return LocalItemRules.SameBoxSourceTemplate(template with {ResourceExpiration=expected.ResourceExpiration},expected);
+    }
+
+    private static LocalItemTemplate? ReadFlashTicket(PvfResourceProvider provider)
+    {
+        if(!provider.BudgetPolicy.IsClient110)return null;
+        var resources=new CommerceResourceTexts(provider);
+        if(resources.TryResolve("stackable",FlashTicket) is not {} path)return null;
+        var text=resources.Text(path);
+        var script=new GiftResourceScript(text);
+        if(script.Section("stackable type")!="`[etc]` 0"||script.Section("action type")!="`[bright emblem upgrade]`"
+            ||script.Section("action usable place")!="`[village]` `[seria room]` `[dont use assult]`"
+            ||script.Section("attach type")!="`[account]`"||script.Section("usable job")!="`[all]`"
+            ||script.Section("minimum level")!="1"
+            ||script.Fields.Count(f=>f is {Name:"/action type",Value:""})!=1
+            ||script.Fields.Count(f=>f is {Name:"/action usable place",Value:""})!=1
+            ||script.Fields.Any(f=>f.Name is not ("name" or "explain" or "flavor text" or "grade" or "rarity"
+                or "usable job" or "/usable job" or "attach type" or "minimum level" or "price" or "value" or "icon"
+                or "stackable type" or "move wav" or "string data" or "/string data" or "expiration date"
+                or "action type" or "/action type" or "action usable place" or "/action usable place")))return null;
+        var end=LocalPvfGiftItemTemplates.Expiration(script.Section("expiration date"));
+        if(end is null)return null;
+        var item=LocalPvfGiftItemTemplates.Parse(FlashTicket,false,text,resources.Hash(path));
+        return item with {ResourceExpiration=end};
+    }
     public static IReadOnlyDictionary<uint,uint> ParseText(string text)
     {
         var section=Regex.Match(text,@"\[bright emblem info\](?<body>[\s\S]*?)\[/bright emblem info\]",RegexOptions.IgnoreCase);

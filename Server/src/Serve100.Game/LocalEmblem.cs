@@ -10,6 +10,11 @@ public interface ILocalEmblemCatalog
     // Native socket bit from the item's [avatar emblem target type];0 means it is not an emblem.
     int EmblemColor(uint templateId);
     bool IsEquipmentSocketDevice(LocalItemTemplate template)=>template.TemplateId==LocalEquipmentSocketRules.MaterialTemplate;
+    bool TrySocketDevice(LocalItemTemplate template,out long? deadline)
+    {
+        deadline=LocalFixedExpirationPolicy.EffectiveResourceExpiration(template);
+        return IsEquipmentSocketDevice(template);
+    }
 }
 // Client rows carry the source bag slot, an opaque per-instance reference and the socket index.
 public sealed record LocalEmblemSlot(ushort Slot,uint Reference,byte Socket);
@@ -40,7 +45,10 @@ public sealed record LocalEmblemPlan(LocalEmblemCommand Request,long UsedAt,Loca
 public sealed record LocalEquipmentEmblemPlan(LocalEquipmentEmblemCommand Request,long UsedAt,LocalCharacter Character,
     LocalAssetsSnapshot Assets,ILocalEmblemCatalog Catalog,ImmutableArray<LocalEmblemRemaining> Remaining=default,LocalChannelTownScene? TownScene=null);
 public sealed record LocalEquipmentSocketPlan(LocalEquipmentSocketCommand Request,long UsedAt,LocalCharacter Character,
-    LocalAssetsSnapshot Assets,ILocalEmblemCatalog Catalog,LocalChannelTownScene? TownScene=null);
+    LocalAssetsSnapshot Assets,ILocalEmblemCatalog Catalog,LocalChannelTownScene? TownScene=null)
+{
+    internal long? Deadline {get;init;}
+}
 
 public sealed record LocalEmblemReplay(Guid Owner,long Epoch,int CharacterId,LocalEmblemCommand Request,long Revision,long AccountRevision):IModuleState;
 public sealed record LocalEquipmentEmblemReplay(Guid Owner,long Epoch,int CharacterId,LocalEquipmentEmblemCommand Request,long Revision,long AccountRevision):IModuleState;
@@ -289,15 +297,20 @@ public static class LocalEquipmentSocketRules
             ||material.Attributes.Locked||LocalFixedExpirationPolicy.IsExpired(material,now)
             ||!LocalItemRules.OrdinaryUsable(material)
             ||character.Level<material.Template.MinimumLevel||!LocalItemRules.PermitsJob(material.Template,character.Job)
-            ||!catalog.IsEquipmentSocketDevice(material.Template))
+            ||!catalog.TrySocketDevice(material.Template,out var deviceEnd)||deviceEnd<=now)
             throw new InvalidDataException("Equipment socket requires its native socket-opening device");
         if(material.InstanceId==target.InstanceId)throw new InvalidDataException("Equipment socket material must be another slot");
         var raw=target.Raw119.ToArray();raw[60]=checked((byte)types.Length);
         for(int i=0;i<2;i++)BinaryPrimitives.WriteInt32LittleEndian(raw.AsSpan(LocalEquipmentEmblemRules.FirstEmblemOffset+i*4,4),i<types.Length?-1:0);
         inventory[inventory.IndexOf(target)]=target with {Raw119=raw.ToImmutableArray()};
         var staged=LocalItemRules.WithItems(before,inventory);
-        var next=LocalAssetMutations.PlanChange(account,staged,[new(material.InstanceId,1,material)],[],new());
-        return new(request,now,character,next,catalog,townScene);
+        var next=LocalAssetMutations.PlanChange(account,staged,[new(material.InstanceId,1,material)],[],new(),
+            debitTime:DateTimeOffset.FromUnixTimeSeconds(now));
+        return new(request,now,character,next,catalog,townScene)
+        {
+            Deadline=new[]{deviceEnd,LocalFixedExpirationPolicy.EffectiveDeadline(material),
+                LocalFixedExpirationPolicy.EffectiveDeadline(target)}.Min()
+        };
     }
     public static void ValidatePlan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalEquipmentSocketPlan plan)
     {
@@ -421,8 +434,8 @@ public sealed class LocalEquipmentSocketExecutor(ILocalAssetsStore store,ILocalE
                 var next=write.ProposedAccount;var items=write.ProposedAssets;
                 var success=new CommandEffect("LocalEquipmentSocket",new LocalEquipmentSocketOutcome(LocalEmblemStatus.Used,next,items,
                     Replay:new(next.OwnerGuid,next.Epoch,next.Selected!.Id,use,items.Revision,items.AccountRevision)));
-                return new("LocalEquipmentSocket",Prepared:new LocalDungeonPreparedEffect(write,success,
-                    Reject(LocalEmblemStatus.PersistenceFailure,"Commit rolled back")));
+                return new("LocalEquipmentSocket",Prepared:LocalItemCommit.PrepareSeconds(write,success,
+                    Reject(LocalEmblemStatus.PersistenceFailure,"Commit rolled back"),plan.Deadline,clock));
             }
             catch{write.Dispose();throw;}
         }
