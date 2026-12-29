@@ -18,7 +18,10 @@ public static partial class Client110EquipmentBookTests
     {
         if (Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is { Length: > 0 } pvf
             && Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is { Length: > 0 } profile)
+        {
             yield return ("110CN scent fusion and reroll follow weapon pools and selected payment stacks", () => ScentResources(pvf, profile));
+            yield return ("110CN Ozma film fusion recovers legacy options and preserves selected variants", () => OzmaBookOptions(pvf, profile));
+        }
         yield return ("110CN scent reroll guards the source and preserves unrecognized lanes", ScentGuard);
         yield return ("110CN stale growth frames preserve the paid stack and pending dragon flame roll", GrowthReplay);
         foreach (var test in GrowthSafetyCases()) yield return test;

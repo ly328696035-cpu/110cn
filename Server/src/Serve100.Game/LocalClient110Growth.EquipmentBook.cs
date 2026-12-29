@@ -590,11 +590,21 @@ public static partial class LocalClient110GrowthRules
             if (donor.Template.Kind != LocalItemKind.Equipment || donor.Count != 1
                 || donor.Template.WornSlot != target.Template.WornSlot)
                 throw new InvalidDataException("Fusion donor must match target equipment slot");
-            if (donor.Attributes.Amalgamation is not null)
-                throw new InvalidDataException("Fusion donor cannot already carry a fusion");
-
             byte storedGroup = recipe.Group is 5 or 6 or 8 or 15 or 16 or 18 ? recipe.Group : (byte)0;
-            if (storedGroup == 0)
+            if (recipe.Group == 4)
+            {
+                // Old films can predate both the selected byte and the option list
+                // in the stored template. Only the current registered source may supply them.
+                if (catalog.PrepareEquipmentTemplate(donor.Template.TemplateId) is not { OzmaFilmVariants: { } variants } prepared
+                    || prepared.TemplateId != donor.Template.TemplateId || prepared.ResourceHash != donor.Template.ResourceHash
+                    || prepared.Kind != LocalItemKind.Equipment || prepared.WornSlot != donor.Template.WornSlot
+                    || !LocalOzmaFilmVariants.SupportsSlot(prepared.WornSlot) || prepared.MinimumLevel != donor.Template.MinimumLevel)
+                    throw new InvalidDataException("The Ozma film does not match the registered equipment");
+                var material = LocalAmalgamationCore.PrepareOzmaDonor(donor, variants);
+                var fused = LocalAmalgamationCore.Apply(target, material);
+                raw = fused.Raw119.ToArray();
+            }
+            else if (storedGroup == 0)
                 donor.Raw119.AsSpan(FusionOptionOffset, 5).CopyTo(raw.AsSpan(FusionOptionOffset));
             else
                 raw.AsSpan(FusionOptionOffset, 5).Clear();
@@ -690,12 +700,18 @@ public static partial class LocalClient110GrowthRules
             // 先以干净的 Raw119[114..118]=0 通过 PlanChange 新物品校验，分配槽位后再回写巴卡尔/老融合词条！
             if (fusion.Group == 7 || target.Template.Kind == LocalItemKind.Weapon)
                 returnedFusionLanes = target.Raw119.AsSpan(FusionOptionOffset, 3).ToArray();
-            else if (fusion.Group == 0)
+            else if (fusion.Group == 0 && recipe?.Group != 4)
                 returnedFusionLanes = target.Raw119.AsSpan(FusionOptionOffset, 5).ToArray();
             returnGrant = new LocalAssetGrant(
                 equipTpl, 1,
                 new LocalItemAttributes(qualitySeed, equipTpl.MaximumDurability),
                 retRaw.ToImmutableArray());
+            if (recipe?.Group == 4)
+            {
+                var variants = equipTpl.OzmaFilmVariants
+                    ?? throw new InvalidDataException("The returned Ozma film lacks a registered option list");
+                returnGrant = LocalAmalgamationCore.ReturnedOzmaFilm(target, returnGrant, variants);
+            }
         }
 
         var updatedTarget = LocalAmalgamationCore.WithoutState(target);

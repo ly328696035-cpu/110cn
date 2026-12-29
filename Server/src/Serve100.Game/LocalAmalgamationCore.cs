@@ -41,6 +41,13 @@ public static class LocalAmalgamationCore
             // An old or edited item without a matching current recipe keeps its original data.
             return row;
         }
+        return RestoreEmptyOzmaOption(row, variants);
+    }
+
+    private static LocalItemAsset RestoreEmptyOzmaOption(LocalItemAsset row, LocalOzmaFilmVariants variants)
+    {
+        if (row.InstanceId == Guid.Empty || row.Raw119.AsSpan(AbilityOffset, AbilityLength).IndexOfAnyExcept((byte)0) >= 0)
+            return row;
         // A previously empty film has no recorded roll. Its stable instance identity
         // supplies the same local choice across cold reads, equipment changes and retries.
         Span<byte> identity = stackalloc byte[16];
@@ -54,22 +61,32 @@ public static class LocalAmalgamationCore
         ?? throw new InvalidDataException("The Ozma film has no supported resource option list");
 
     internal static LocalItemAsset PrepareOzmaDonor(LocalItemAsset donor, ILocalAmalgamationCatalog catalog)
+        => PrepareOzmaDonor(donor, RequireOzmaVariants(catalog, donor.Template.TemplateId));
+
+    internal static LocalItemAsset PrepareOzmaDonor(LocalItemAsset donor, LocalOzmaFilmVariants variants)
     {
-        var variants = RequireOzmaVariants(catalog, donor.Template.TemplateId);
         byte saved = donor.Raw119[AbilityOffset];
-        if (donor.Raw119.AsSpan(AbilityOffset + 1, AbilityLength - 1).IndexOfAnyExcept((byte)0) >= 0
+        if (!variants.Valid || donor.Template.OzmaFilmVariants is { } savedVariants && savedVariants != variants
+            || donor.Raw119.AsSpan(AbilityOffset + 1, AbilityLength - 1).IndexOfAnyExcept((byte)0) >= 0
             || saved != 0 && !variants.Contains(saved))
             throw new InvalidDataException("The Ozma material carries an unknown option");
         return saved != 0 ? donor : donor with { Raw119 = donor.Raw119.SetItem(AbilityOffset, variants.Option(donor.Attributes.QualitySeed)) };
     }
 
-    internal static LocalAssetGrant ReturnedOzmaFilm(LocalItemAsset target, LocalAssetGrant grant, ILocalAmalgamationCatalog catalog)
+    // Both callers already verified the group-4 recipe. Never re-roll a detached
+    // film from its new quality seed, even if the original fused row predates options.
+    internal static LocalAssetGrant ReturnedOzmaFilm(LocalItemAsset target, LocalAssetGrant grant, LocalOzmaFilmVariants variants)
     {
-        var variants = RequireOzmaVariants(catalog, grant.Template.TemplateId);
-        var abilities = RestoreOzmaFilm(target, catalog).Raw119.AsSpan(AbilityOffset, AbilityLength);
+        if (!variants.Valid || target.Attributes.Amalgamation is not { Group: 0 } attached
+            || attached.SourceTemplateId != grant.Template.TemplateId || target.Template.Kind != LocalItemKind.Equipment
+            || grant.Template.Kind != LocalItemKind.Equipment || !LocalOzmaFilmVariants.SupportsSlot(target.Template.WornSlot)
+            || target.Template.WornSlot != grant.Template.WornSlot
+            || grant.Template.OzmaFilmVariants is { } savedVariants && savedVariants != variants)
+            throw new InvalidDataException("The Ozma film no longer matches the attached source");
+        var abilities = RestoreEmptyOzmaOption(target, variants).Raw119.AsSpan(AbilityOffset, AbilityLength);
         if (!variants.Contains(abilities[0]) || abilities[1..].IndexOfAnyExcept((byte)0) >= 0)
             throw new InvalidDataException("The separated Ozma film has no recoverable option");
-        var raw = new byte[119];
+        var raw = grant.Raw119.IsDefault ? new byte[119] : grant.Raw119.ToArray();
         abilities.CopyTo(raw.AsSpan(AbilityOffset));
         return grant with { Template = grant.Template with { OzmaFilmVariants = variants }, Raw119 = [..raw] };
     }

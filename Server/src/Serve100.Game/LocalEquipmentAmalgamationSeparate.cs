@@ -29,7 +29,8 @@ public static partial class LocalEquipmentCraftRules
         var attributes=material.Kind==LocalItemKind.Stackable?new LocalItemAttributes(0,0)
             :new LocalItemAttributes((uint)seed%999999998+1,material.MaximumDurability);
         var grant = new LocalAssetGrant(material, 1, attributes);
-        if (recipe.Group == 4) grant = LocalAmalgamationCore.ReturnedOzmaFilm(target,grant,catalog);
+        if (recipe.Group == 4) grant = LocalAmalgamationCore.ReturnedOzmaFilm(target,grant,
+            LocalAmalgamationCore.RequireOzmaVariants(catalog, material.TemplateId));
         var next=LocalAssetMutations.PlanChange(account,before,[],[grant],new());
         var returned=LocalItemRules.All(next).Single(row=>row.Template.TemplateId==material.TemplateId
             &&LocalItemRules.All(before).All(old=>old.Location!=row.Location||old.Slot!=row.Slot||old.Count<row.Count));
