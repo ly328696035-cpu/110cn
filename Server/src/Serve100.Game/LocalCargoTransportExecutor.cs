@@ -4,7 +4,10 @@ namespace Serve100.Game;
 
 public enum LocalCargoTransportStatus { Transferred,Replay,Rejected,LeaseLost,PersistenceFailure }
 public sealed record LocalCargoTransportReplay(Guid Owner,long Epoch,ushort CharacterId,string Scene,
-    LocalCargoTransportCommand Request,long Revision,long AccountRevision,ushort DestinationSlot,uint Remaining):IModuleState;
+    LocalCargoTransportCommand Request,long Revision,long AccountRevision,ushort DestinationSlot,uint Remaining):IModuleState
+{
+    public bool CountedDailyUse {get;init;}
+}
 public sealed record LocalCargoTransportOutcome(LocalCargoTransportStatus Result,LocalAccountSnapshot Account,
     LocalAssetsSnapshot? Assets,string? Reason=null,byte Error=7,bool Apply=false,
     LocalCargoTransportReplay? Replay=null):IModuleOutcome
@@ -36,12 +39,14 @@ public sealed class LocalCargoTransportExecutor(ILocalAssetsStore store,ILocalCa
                     return new("LocalCargoTransport",new LocalCargoTransportOutcome(LocalCargoTransportStatus.Replay,account,assets,Replay:replay));
                 return Reject(LocalCargoTransportStatus.Rejected,"The previous cargo transport request is stale; its source slots or scene may have changed");
             }
+            bool dailyLimited=false;
             if(request.NativeMode!=2)
             {
                 var stone=LocalItemRules.All(assets).SingleOrDefault(row=>row.Location==0&&row.Slot==request.StoneSlot)
                     ??throw new LocalCargoTransportException(22,"Cargo transport stone is absent");
                 var source=catalog.Source(stone.Template.TemplateId);
                 if(source is null)throw new LocalCargoTransportException(7,"Cargo transport stone resource is unavailable");
+                dailyLimited=source.DailyLimit>=0;
                 if(townScene is {IsClient110Scene:true})
                 {
                     if(!source.Seria&&!source.Village)throw new LocalCargoTransportException(7,"Cargo transport stone cannot be used in this place");
@@ -60,7 +65,8 @@ public sealed class LocalCargoTransportExecutor(ILocalAssetsStore store,ILocalCa
                 else LocalPreparedGameplayProof.Validate(write,account,assets,plan.Character,plan.Assets);
                 var next=write.ProposedAccount;var after=write.ProposedAssets;
                 var result=new LocalCargoTransportOutcome(LocalCargoTransportStatus.Transferred,next,after,Apply:true,
-                    Replay:new(next.OwnerGuid,next.Epoch,next.Selected!.Id,scene,request,after.Revision,after.AccountRevision,plan.DestinationSlot,plan.Remaining));
+                    Replay:new(next.OwnerGuid,next.Epoch,next.Selected!.Id,scene,request,after.Revision,after.AccountRevision,plan.DestinationSlot,plan.Remaining)
+                        {CountedDailyUse=dailyLimited});
                 return new("LocalCargoTransport",Prepared:new LocalDungeonPreparedEffect(write,new("LocalCargoTransport",result),
                     Reject(LocalCargoTransportStatus.PersistenceFailure,"Cargo transport COMMIT rolled back")));
             }

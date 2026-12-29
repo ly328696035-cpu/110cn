@@ -26,7 +26,10 @@ public sealed record LocalFatigueItemDiagnostic(uint? ItemKeyId,uint Action,bool
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? SubReason { get; init; }
 }
-public sealed record LocalFatigueItemReplay(string Scene,LocalFatigueItemCommand Request,long Revision,long AccountRevision) : IModuleState;
+public sealed record LocalFatigueItemReplay(string Scene,LocalFatigueItemCommand Request,long Revision,long AccountRevision) : IModuleState
+{
+    public bool CountedDailyUse { get; init; }
+}
 public sealed record LocalFatigueItemOutcome(LocalFatigueItemStatus Result,LocalAccountSnapshot Account,
     LocalAssetsSnapshot? Assets,string? Reason=null,bool Apply=false,LocalFatigueItemReplay? Replay=null) : IModuleOutcome
 {
@@ -255,7 +258,8 @@ public sealed class LocalFatigueItemExecutor(ILocalAssetsStore store,ILocalFatig
             string scene=LocalFatigueItemRules.Scene(account)+":"+townScene?.TownIdentity;
             if(context.Snapshot.Get<LocalFatigueItemReplay>() is {} replay&&replay.Scene==scene&&replay.Request==use
                 &&replay.Revision==assets.Revision&&replay.AccountRevision==assets.AccountRevision)
-                return Reject(LocalFatigueItemStatus.Replay,"Already applied; return authoritative fatigue without debiting the native source twice");
+                return new("LocalFatigueItem",new LocalFatigueItemOutcome(LocalFatigueItemStatus.Replay,account,assets,
+                    "Already applied; return authoritative fatigue without debiting the native source twice",Replay:replay));
             var source=LocalItemRules.All(assets).SingleOrDefault(i=>i.Location==0&&i.Slot==use.Slot);
             if(source is null)
             {
@@ -282,7 +286,8 @@ public sealed class LocalFatigueItemExecutor(ILocalAssetsStore store,ILocalFatig
             {
                 LocalPreparedGameplayProof.Validate(write,account,assets,plan.Character,plan.Assets);
                 var next=write.ProposedAccount;var items=write.ProposedAssets;
-                var replayed=new LocalFatigueItemReplay(scene,use,items.Revision,items.AccountRevision);
+                var replayed=new LocalFatigueItemReplay(scene,use,items.Revision,items.AccountRevision)
+                    {CountedDailyUse=definition.DailyLimit>0};
                 var success=new CommandEffect("LocalFatigueItem",new LocalFatigueItemOutcome(LocalFatigueItemStatus.Used,
                     next,items,Apply:true,Replay:replayed));
                 return new("LocalFatigueItem",Prepared:new LocalDungeonPreparedEffect(write,success,

@@ -19,9 +19,12 @@ public static class Client110CargoTransportModule
     }
 
     public static IFrameHandler BuildCommandHandler(Action<IEnumerable<uint>>? prepare = null)
-        => new Handler(prepare);
+        => new Handler(prepare, () => DateTimeOffset.UtcNow);
 
-    private sealed class Handler(Action<IEnumerable<uint>>? prepare) : IFrameHandler
+    internal static IFrameHandler BuildCommandHandler(Action<IEnumerable<uint>>? prepare, Func<DateTimeOffset> clock)
+        => new Handler(prepare, clock);
+
+    private sealed class Handler(Action<IEnumerable<uint>>? prepare, Func<DateTimeOffset> clock) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken token)
         {
@@ -112,6 +115,13 @@ public static class Client110CargoTransportModule
             {
                 await SendAckAsync(context, packet.Sequence, Client110CargoTransportPackets.Rejected(result.Error), token);
             }
+
+            if (request.Mode == 0 && (result.Replay?.CountedDailyUse == true
+                || (result.Result == LocalCargoTransportStatus.Rejected && result.Assets is { } current
+                    && result.Account.Selected?.Gameplay.CargoTransportUses is { Count: > 0 } uses
+                    && LocalItemRules.All(current).Any(row => row.Location == 0 && row.Slot == request.StoneSlot
+                        && uses.ContainsKey(row.Template.TemplateId)))))
+                await Client110ItemUsage.SendAsync(context, packet.Sequence, result.Account, clock(), false, token);
 
             await context.RecordResultAsync("Client110CargoTransport" + result.Result, JsonSerializer.Serialize(new
             {

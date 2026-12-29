@@ -93,8 +93,8 @@ public static partial class Client110FestivalItemsModule
             [Client110FestivalItemsPackets.BeadEnchantOpcode] = new BeadEnchantHandler(prepareCraft),
             [Client110FestivalItemsPackets.ForgeOpcode] = new Forge430Handler(prepareCraft),
             [Client110FestivalItemsPackets.ItemActionOpcode] = new ItemAction507Handler(
-                battlePass, quests, unlockSpecialChannelQuests, battlePassExpCatalog, backgroundCatalog, epicOptionCrystalHandler, prepareAvatarConversion, preparePetSkin, monsterCollectionCatalog, skinStorageEnabled, attendanceCatalog, prepareEpicDesign, ridingPotions),
-            [Client110FestivalItemsPackets.CashPackageOpenOpcode] = new CashPackage510Handler(catalog, commerce),
+                clock, battlePass, quests, unlockSpecialChannelQuests, battlePassExpCatalog, backgroundCatalog, epicOptionCrystalHandler, prepareAvatarConversion, preparePetSkin, monsterCollectionCatalog, skinStorageEnabled, attendanceCatalog, prepareEpicDesign, ridingPotions),
+            [Client110FestivalItemsPackets.CashPackageOpenOpcode] = new CashPackage510Handler(catalog, clock, commerce),
             [Client110FestivalItemsPackets.PetEvolutionOpcode] = new PetEvolution874Handler(),
             [Client110FestivalItemsPackets.EquipmentEmblemOpcode] = new EquipmentEmblemHandler(quests, unlockSpecialChannelQuests),
             [Client110FestivalItemsPackets.EquipmentSocketOpcode] = new EquipmentSocketHandler(quests, unlockSpecialChannelQuests),
@@ -312,7 +312,7 @@ public static partial class Client110FestivalItemsModule
 
     // ======================== C510 春节/点券大礼包开启 ========================
 
-    private sealed class CashPackage510Handler(Client110FestivalCatalog catalog, ILocalCommerceCatalog? commerce = null) : IFrameHandler
+    private sealed class CashPackage510Handler(Client110FestivalCatalog catalog, Func<DateTimeOffset> clock, ILocalCommerceCatalog? commerce = null) : IFrameHandler
     {
         private static bool HasResolvedPackage(ILocalCommerceCatalog? commerce, uint templateId)
         {
@@ -398,6 +398,7 @@ public static partial class Client110FestivalItemsModule
                     Client110FestivalItemsPackets.Rejected3B(error), token);
                 await SendNoticeAsync(context, LocalServerNoticePackets.Opcode, packet.Sequence,
                     LocalServerNoticePackets.Announcement(notice), token);
+                await Client110ItemUsage.AfterGiftAsync(context, packet.Sequence, outcome, clock(), token);
                 return new("Client110CashPackage" + outcome.Result, outcome.Reason);
             }
 
@@ -449,6 +450,7 @@ public static partial class Client110FestivalItemsModule
                     LocalEpicBookPackets.Snapshot(assets.EpicPieces), token);
             }
 
+            await Client110ItemUsage.AfterGiftAsync(context, packet.Sequence, outcome, clock(), token);
             return new("Client110CashPackage" + outcome.Result);
         }
     }

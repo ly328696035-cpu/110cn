@@ -1,0 +1,25 @@
+{
+  "packets": [
+    {
+      "transport": "game",
+      "direction": "NOTI",
+      "opcode": 528,
+      "domain": "entry_assets",
+      "name_cn": "道具已用次数",
+      "logical_len": "3 + 5 * (dailyCount + weeklyCount + accumulatedCount) B",
+      "wire_layout": "Daily, Weekly, Accumulated. Each group: U8 count, repeat count { U32 templateId, U8 used }",
+      "notes": "同步已用次数，非剩余量。空组清除此组，非空组按模板或共享组更新。换角、入场及跨日回城先清后恢复，超过 255 行分页并保持较短非空组，线上次数最高 255，存档不截断。",
+      "verified_source": "110CN 47.0.16.0 N528 RVA 0x3fea2b0。组格式依据上游 lingzhang-web/110cn #151，Server/src/Serve100.Protocol/Client110ItemUsagePackets.cs、Client110HostM6Tests、Client110HostM7Tests、CommerceIntegrationTests.GiftBoxUsageTests、Client110TransportTests。客户端画面未观察。"
+    },
+    {
+      "transport": "game",
+      "direction": "NOTI",
+      "opcode": 433,
+      "domain": "skills_prefs",
+      "name_cn": "黑暗武士技能排列",
+      "wire_layout": "U8 commit, U8 pageCount, pages { U8 pageIndex, U8 rootCount, roots { U16 rootSkillId, U8 childCount, U16[childCount] childSkillId } }",
+      "notes": "只用第 0 页。仅从未保存 C500 的角色入场时先以 commit=1 建栏再发 commit=0。已有存档时只发按已学技能裁剪的 commit=0，避免客户端重建预设覆盖存档。与 C433 不同。",
+      "verified_source": "Server/src/Serve100.Protocol/LocalComboPackets.cs、Server/src/Serve100.Host/LocalSkillsModule.cs 和 LocalComboChainTests.Projection。沿用现有字段，入场条件参照 lingzhang-web/110cn #156。客户端画面未观察。"
+    }
+  ]
+}
