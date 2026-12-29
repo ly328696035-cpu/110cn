@@ -72,6 +72,8 @@ public static partial class Client110MallGiftModule
             {
                 AllowAnyDeathRevivalCoinSku = true,
                 AllowLivingDungeonPurchase = effectiveContext.Client110Bridge,
+                NativeRequestPosition = effectiveContext.NativeRequestPosition,
+                NativeRequestIsNew = effectiveContext.NativeRequestIsNew,
                 Selections = cash.Select(row => new LocalCashBuySelection(row.Commodity, row.AvatarFlag, row.AbilityId, row.PurchaseModel)
                 {
                     CouponTemplate = row.CouponTemplate,

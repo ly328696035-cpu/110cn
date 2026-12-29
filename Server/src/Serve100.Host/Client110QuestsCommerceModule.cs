@@ -1070,7 +1070,15 @@ public static class Client110QuestsCommerceModule
     {
         var beforeAssets = context.Session.Snapshot.Get<LocalAssetsSnapshot>();
         var result = await context.Session.SubmitAsync(
-            new LocalNpcBuyCommand(packet.Sequence, buy.TemplateId, buy.Count, buy.Npc, buy.Shop) { DisplayedWeek = displayedWeek }, token);
+            new LocalNpcBuyCommand(packet.Sequence, buy.TemplateId, buy.Count, buy.Npc, buy.Shop)
+            {
+                DisplayedWeek = displayedWeek,
+                NativeRequestPosition = context.NativeRequestPosition,
+                NativeRequestIsNew = context.NativeRequestIsNew,
+                // Canonicalizing merchant IDs can otherwise merge distinct C21 and C742 inputs.
+                NativeInput = context.NativeRequestPosition.HasValue
+                    ? FormattableString.Invariant($"{requestOpcode}:{Convert.ToHexString(packet.Body)}") : null
+            }, token);
         var outcome = result.Outcome as LocalCommerceOutcome
             ?? throw new ProtocolException("Commerce owner omitted its result");
 

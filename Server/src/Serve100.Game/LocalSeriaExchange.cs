@@ -22,6 +22,7 @@ public static class LocalSeriaExchangeRules
     {
         LocalAssetsRules.Validate(before,account);
         var buyer=account.Selected!;var request=proof.Request;
+        request.RequireNewRequest();
         var offer=catalog.SeriaExchange??throw new InvalidDataException("Seria exchange product is unavailable");
         var sceneBuyer=proof.TownScene?.TownCharacter(account)??buyer;
         catalog.RequireSale(sceneBuyer,request.Npc,request.Shop);

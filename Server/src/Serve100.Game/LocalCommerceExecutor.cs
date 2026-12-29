@@ -19,10 +19,26 @@ public sealed record LocalCashPackageOpenCommand(ushort Seq,ushort Slot) : Local
     public uint OpenCount { get; init; }=1;
     public ImmutableArray<LocalGiftBoxRequestChoices> Candidates { get; init; }=[];
 }
-public sealed record LocalNpcBuyCommand(ushort Seq,uint Template,uint Count,uint Npc,uint Shop) : LocalCommerceCommand(Seq)
+public abstract record LocalSequencedCommerceCommand(ushort Sequence) : LocalCommerceCommand(Sequence)
+{
+    [System.Text.Json.Serialization.JsonIgnore] public bool? NativeRequestIsNew {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public long? NativeRequestPosition {get;init;}
+
+    // Call after checking the exact last committed request and before planning another debit.
+    internal void RequireNewRequest()
+    {
+        if(NativeRequestIsNew==false || NativeRequestPosition is {} position
+            && (position<0 || unchecked((ushort)position)!=Sequence))
+            throw new InvalidDataException("Stale commerce request");
+    }
+}
+public sealed record LocalNpcBuyCommand(ushort Seq,uint Template,uint Count,uint Npc,uint Shop) : LocalSequencedCommerceCommand(Seq)
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public long? DisplayedWeek {get; init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? NativeInput {get;init;}
 }
 
 public static class Client110FarmShop
@@ -33,7 +49,7 @@ public static class Client110FarmShop
     public static bool IsSeedBag(uint template) => template is >= 10333134 and <= 10333145;
 }
 
-public sealed record LocalCashBuyCommand(ushort Seq,ImmutableArray<uint> Commodities) : LocalCommerceCommand(Seq)
+public sealed record LocalCashBuyCommand(ushort Seq,ImmutableArray<uint> Commodities) : LocalSequencedCommerceCommand(Seq)
 {
     public LocalCashBuyCommand(ushort seq,uint commodity) : this(seq,[commodity]) { }
     public uint Commodity=>Commodities.IsDefaultOrEmpty?0:Commodities[0];
@@ -700,6 +716,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                         return await new LocalNpcPurchaseExecutor(store,catalog,clock??_time.GetUtcNow).ExecuteAsync(account,before,buy,requestTime,context,
                             ()=>npcStage=LocalNpcPurchaseStage.Prepare,token,dungeonRoom is null?null:run,challengeShop);
                     if(challengeShop is not null)throw new InvalidDataException("Challenge exchange requires its full material purchase definition");
+                    buy.RequireNewRequest();
                     var ordinaryProduct=Template(offer.TemplateId);
                     if(offer.TemplateId!=buy.Template||ordinaryProduct.TemplateId!=buy.Template
                         ||offer.Equipment!=(ordinaryProduct.Kind!=LocalItemKind.Stackable))
@@ -747,6 +764,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     (next,contractGrant)=LocalContractActivation.ActivateNewInventoryContracts(before,next,requestTime);
                     status=LocalCommerceStatus.Bought;break;
                 case LocalCashBuyCommand cash:
+                    cash.RequireNewRequest();
                     var purchaseTime=requestTime;
                     var cashLines=cash.Lines;
                     var ordinaryLines=cashLines.Where(row=>row.Ordinary).ToImmutableArray();

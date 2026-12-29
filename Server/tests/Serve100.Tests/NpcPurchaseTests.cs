@@ -283,6 +283,16 @@ internal static partial class NpcPurchaseTests
     }
     public static IEnumerable<(string,Func<Task>)> MySqlCases()
     {
+        yield return ("110CN MySQL C21 rejects a changed retry and an older paid order without another gold debit",
+            () => NativePurchases(21, true, false));
+        yield return ("110CN MySQL C742 never reuses an older material order after the next purchase",
+            () => NativePurchases(742, false, false));
+        yield return ("110CN MySQL C21 charges a new material purchase after a full native sequence wrap",
+            () => NativePurchases(21, false, true));
+        yield return ("110CN MySQL C64 cannot charge a repeated coupon order after quest acceptance",
+            () => NativeCashPurchases(false));
+        yield return ("110CN MySQL C64 charges a new coupon order after a full native sequence wrap",
+            () => NativeCashPurchases(true));
         if (Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is { Length: > 0 } pvf
             && Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is { Length: > 0 } profile)
             yield return ("110CN MySQL C21 timed material checks use one purchase time and recheck at commit",

@@ -59,6 +59,7 @@ public static class LocalNpcPurchaseRules
     {
         LocalAssetsRules.Validate(before,account);
         var buyer=account.Selected!;var request=proof.Request;
+        request.RequireNewRequest();
         var offer=Resolve(account,proof,catalog);
         var rule=offer.Purchase??throw new InvalidDataException("NPC purchase rule is unavailable");
         var product=rule.Product;
