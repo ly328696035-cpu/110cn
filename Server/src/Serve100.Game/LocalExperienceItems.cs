@@ -44,7 +44,8 @@ public static class LocalExperienceItemRules
     {
         var (character, source, award) = PlanGrowth(account, before, use, definition, progression, skills, towns, now,
             token, run, recovery, settlement);
-        return new(character, LocalConsumableUse.Plan(account, before, source, character), award,
+        return new(character, LocalConsumableUse.Plan(account, before, source, character,
+            debitTime:DateTimeOffset.FromUnixTimeMilliseconds(now)), award,
             SkillPointAward:definition.Kind==LocalExperienceItemKind.SkillPoint?definition.Value:0,
             TraitPointAward:definition.Kind==LocalExperienceItemKind.TraitPoint?definition.Value:0);
     }

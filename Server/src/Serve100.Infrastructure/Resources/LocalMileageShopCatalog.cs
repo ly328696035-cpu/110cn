@@ -108,31 +108,26 @@ public static class LocalMileageShopCatalog
         for(int i=0;i<restrictions.Length;i+=5)
         {
             uint code=restrictions[i],sku=restrictions[i+1],period=restrictions[i+2],count=restrictions[i+3];
-            if(code is 0 or >int.MaxValue||period is not (1 or 101)||count is 0 or >byte.MaxValue
-                ||restrictions[i+4]!=1||annual.ContainsKey(sku))
+            if(code is 0 or >int.MaxValue||LocalMileagePurchaseRules.IsCounter(code))
             {
                 unsupported.Add(sku);
                 continue;
             }
-            var policy=(code,count,period==1?LocalCashPurchasePeriod.Daily:LocalCashPurchasePeriod.Weekly);
-            if(periodic.TryGetValue(sku,out var prior))
-            {
-                if(prior!=policy)unsupported.Add(sku);
-                continue;
-            }
-            // Periodic counters cannot alias a total-purchase key or another SKU.
-            if(LocalMileagePurchaseRules.IsCounter(code))
-            {
-                unsupported.Add(sku);
-                continue;
-            }
-            if(!owners.TryAdd(code,sku))
+            // Record every claimed key before resolving the policy for a SKU.
+            // Even a conflicting second declaration can share another product's counter.
+            if(!owners.TryAdd(code,sku)&&owners[code]!=sku)
             {
                 unsupported.Add(owners[code]);
                 unsupported.Add(sku);
                 continue;
             }
-            periodic.Add(sku,policy);
+            if(period is not (1 or 101)||count is 0 or >byte.MaxValue||restrictions[i+4]!=1||annual.ContainsKey(sku))
+            {
+                unsupported.Add(sku);
+                continue;
+            }
+            var policy=(code,count,period==1?LocalCashPurchasePeriod.Daily:LocalCashPurchasePeriod.Weekly);
+            if(!periodic.TryAdd(sku,policy)&&periodic[sku]!=policy)unsupported.Add(sku);
         }
         var offers=ImmutableArray.CreateBuilder<LocalCashOffer>();
         var products=new Dictionary<uint,(uint Id,uint Count,uint Price)>();
@@ -144,10 +139,16 @@ public static class LocalMileageShopCatalog
             foreach(Match row in rows)
             {
                 if(!uint.TryParse(row.Groups[1].Value,NumberStyles.None,CultureInfo.InvariantCulture,out uint sku)
-                    ||!uint.TryParse(row.Groups[2].Value,NumberStyles.None,CultureInfo.InvariantCulture,out uint id)
+                    ||sku is 0 or >0xFFFFFFF)continue;
+                if(!uint.TryParse(row.Groups[2].Value,NumberStyles.None,CultureInfo.InvariantCulture,out uint id)
                     ||!uint.TryParse(row.Groups[3].Value,NumberStyles.None,CultureInfo.InvariantCulture,out uint count)
                     ||!uint.TryParse(row.Groups[5].Value,NumberStyles.None,CultureInfo.InvariantCulture,out uint price)
-                    ||sku is 0 or >0xFFFFFFF||id is 0 or >int.MaxValue||count is 0 or >ushort.MaxValue||price>int.MaxValue)continue;
+                    ||id is 0 or >int.MaxValue||count is 0 or >ushort.MaxValue||price>int.MaxValue)
+                {
+                    // An invalid row still identifies the SKU on the other page.
+                    unsupported.Add(sku);
+                    continue;
+                }
                 // The mileage wallet cannot settle an extra currency. The 110
                 // catalog uses additional display kinds, independent of price.
                 if(!Zero(4)||!Zero(6))unsupported.Add(sku);

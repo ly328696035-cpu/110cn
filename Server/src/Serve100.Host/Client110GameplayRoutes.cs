@@ -1,4 +1,4 @@
-﻿using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection;
 using Serve100.Game;
 using Serve100.Infrastructure.Resources;
 using Serve100.Infrastructure.Storage;
@@ -410,14 +410,14 @@ internal static class Client110GameplayRoutes
         builder.AddRangeUnique(Client110PacketStatisticsModule.Routes(), "Client110PacketStatistics");
 
         var guildLifecycle110 = services.GetService<LocalGuildLifecycleModule>();
-        builder.AddRangeUnique(LocalGuildModule.Routes(), "LocalGuild");
+        var guildExt110 = services.GetService<Client110GuildStateStore>() ?? new Client110GuildStateStore();
+        builder.AddRangeUnique(LocalGuildModule.Routes(guildExt110), "LocalGuild");
         builder.AddRangeUnique(LocalGuildServicesModule.Routes(), "LocalGuildServices");
         builder.AddRangeUnique(LocalGuildCargoModule.Routes(), "LocalGuildCargo");
         if (guildLifecycle110 is not null)
             builder.AddRangeUnique(guildLifecycle110.Routes(), "LocalGuildLifecycle");
         if (services.GetService<LocalGuildCreationModule>() is { } guildCreation110)
             builder.ApplyAdapter(guildCreation110.Routes, "LocalGuildCreation");
-        var guildExt110 = services.GetService<Client110GuildStateStore>() ?? new Client110GuildStateStore();
         builder.ApplyAdapter(routes => LocalGuildGrowthModule.Routes(routes, guildExt110), "LocalGuildGrowth");
 
         var auction110 = services.GetService<LocalAuctionModule>();

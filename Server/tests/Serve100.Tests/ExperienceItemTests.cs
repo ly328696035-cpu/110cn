@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using Serve100.Game;
 using Serve100.Infrastructure.Storage;
+using Serve100.Infrastructure.Resources;
 
 namespace Serve100.Tests;
 
@@ -14,6 +15,9 @@ internal static class ExperienceItemTests
     private static LocalExperienceItemDefinition Definition(uint id=7001)=>new(Template(id),LocalExperienceItemKind.Fixed,450,[],99,10000,0,[]);
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        if(Environment.GetEnvironmentVariable("DNF110_PVF_PATH") is {Length:>0} pvf
+            &&Environment.GetEnvironmentVariable("DNF110_PROFILE_PATH") is {Length:>0} profile)
+            yield return("110CN Bastet capsule purchase keeps material cost, weekly quota and use levels",()=>BastetCapsule(pvf,profile));
         yield return("Experience item fixed percent inclusive table endpoints U32 rejection and exact level thresholds",Awards);
         yield return("Experience item U64 cumulative growth level100 cap and novice free skills retain profession and quests",Growth);
         yield return("110 mastery capsule consumes exactly one at Lv110 after class advancement via C30",MasteryCapsule);
@@ -28,6 +32,61 @@ internal static class ExperienceItemTests
         {Gameplay=new([new(10,3,8)],new(experience,13,3,0x21,100,156,0,1000,500),
             LocalQuestState.Empty with {Cleared=ImmutableDictionary<ushort,byte>.Empty.Add(3156,2)},true)
             {DuelSkills=new([new(10,1,12)],57,7)}};
+
+    private static Task BastetCapsule(string pvf,string profile)
+    {
+        using var provider=new PvfResourceProvider(pvf,profile,budgetPolicy:ResourceBudgetPolicy.Client110);
+        var catalog=new LocalCommerceCatalog(provider);catalog.Prepare();
+        const uint item=490028689,npc=400001082,shop=400000094;
+        var now=NpcPurchaseTests.Now;
+        var progression=new Progression{EffectiveMaxLevel=110};
+        var buyer=Character(51,(ulong)progression.ThresholdForNext(50));
+        var account=new LocalAccountSnapshot("local",Guid.NewGuid(),1,LocalEntryPhase.TownReady,[buyer],buyer);
+        var offer=catalog.ResolveNpc(buyer,npc,shop,item);
+        var rule=offer.Purchase!;
+        var pay=rule.Payments.Single();
+        Check.Equal(490031795u,pay.Template.TemplateId);
+        Check.Equal(5u,pay.Count);
+        Check.Equal((byte)0,rule.MinimumLevel);
+        Check.True(rule.Limit is {Account:true,Period:LocalCashPurchasePeriod.Weekly,Count:10});
+        var grant=LocalGiftBoxRules.Grant(pay.Template,55,now);
+        var stack=new LocalItemAsset(Guid.NewGuid(),pay.Template,55,LocalItemRules.CommonInventoryLocation,0,grant.Attributes,grant.Raw119,[]);
+        var before=new LocalAssetsSnapshot(account.OwnerGuid,account.Epoch,buyer.Id,buyer.Revision,[]){Items=[stack]};
+        var proof=new LocalNpcPurchaseProof(new(1,item,1,npc,shop),now,0);
+        var bought=LocalNpcPurchaseRules.Plan(account,before,proof,catalog);
+        LocalNpcPurchaseRules.Validate(account,before,buyer,bought.Assets,proof,catalog);
+        Check.Equal(50u,bought.Assets.Items.Single(x=>x.Template.TemplateId==pay.Template.TemplateId).Count);
+        var capsule=bought.Assets.Items.Single(x=>x.Template.TemplateId==item) with {InstanceId=Guid.NewGuid()};
+        Check.True(capsule is {Count:1,Template.MinimumLevel:70,Template.WeeklyDeletionDay:not null});
+        var saved=bought.Assets with {Items=[stack with {Count=50},capsule]};
+        var definition=LocalExperienceItemResources.Parse(capsule.Template,
+            provider.ReadText(provider.ReadCommerceIndex("stackable").Entries[item],provider.BudgetPolicy.MaxScriptBytes),isClient110:true);
+        Check.Equal((byte)109,definition.MaximumLevel);
+        var use=new LocalExperienceItemCommand(2,capsule.Slot,0,0x01020304,item);
+        LocalExperienceItemPlan Consume(byte level,long? at=null)
+        {
+            var c=Character(level,(ulong)progression.ThresholdForNext((byte)(level-1)));
+            return LocalExperienceItemRules.Plan(account with {Selected=c,Characters=[c]},saved,use,definition,
+                progression,SkillCatalog,TownCatalog,at??now.ToUnixTimeMilliseconds());
+        }
+        foreach(byte level in new byte[]{51,69,110})Check.Throws<InvalidDataException>(()=>Consume(level));
+        foreach(byte level in new byte[]{70,109})
+        {
+            var used=Consume(level);
+            Check.True(used.ExperienceAward>0&&!used.Assets.Items.Any(x=>x.Template.TemplateId==item));
+        }
+        long expiry=checked(capsule.Attributes.ExpiresAt!.Value*1000);
+        Check.True(Consume(70,expiry-1).ExperienceAward>0);
+        Check.Throws<InvalidDataException>(()=>Consume(70,expiry));
+        var ten=LocalNpcPurchaseRules.Plan(account,before,proof with {Request=proof.Request with {Count=10}},catalog);
+        Check.Equal(5u,ten.Assets.Items.Single(x=>x.Template.TemplateId==pay.Template.TemplateId).Count);
+        var full=ten.Assets with {Items=[..ten.Assets.Items.Select(t=>t.InstanceId==Guid.Empty?t with {InstanceId=Guid.NewGuid()}:t)]};
+        Check.Throws<InvalidDataException>(()=>LocalNpcPurchaseRules.Plan(account,full,proof,catalog));
+        Check.Throws<InvalidDataException>(()=>LocalNpcPurchaseRules.Plan(account,before with {Items=[stack with {Count=4}]},proof,catalog));
+        Check.Equal(70,(rule with {MinimumLevel=70}).BuyerMinimumLevel(proof));
+        Check.Equal(55u,before.Items.Single().Count);
+        return Task.CompletedTask;
+    }
 
     private static Task Awards()
     {

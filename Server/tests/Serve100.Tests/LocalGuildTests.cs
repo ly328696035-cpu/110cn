@@ -17,6 +17,7 @@ internal static partial class LocalGuildTests
     {
         foreach (var test in GuildExtensionCases()) yield return test;
         foreach (var test in GuildSocialCases()) yield return test;
+        yield return("110CN guild C179 rename survives C67 and C140 member refresh and reload", RenamedMemberPages);
         yield return("110CN guild C824 broadcasts N70 recommended channel to roster members and survives reload", RecommendedChannel);
         yield return("110CN B161 guild history includes accepted guild messages",()=>GuildHistory(6, "hello", 1));
         yield return("110CN B161 guild history excludes area messages",()=>GuildHistory(3, "hello", 0));
@@ -269,6 +270,47 @@ internal static partial class LocalGuildTests
         => Client110GuildManageModule.Routes(player.Store, new SelectedGuildStore(guild), () => GuildNow)
             .Single(r => r.Key.Opcode == opcode).Value.HandleAsync(
                 LocalGuildGrowthHostTests.Packet(opcode, 11, body), player.Context, default);
+
+    private static async Task RenamedMemberPages()
+    {
+        using var files = new GuildFiles();
+        var ext = new Client110GuildStateStore(files.FileName);
+        await using var officer = new GuildClient();
+        await officer.Select();
+        var rename = Client110GuildManageModule.Routes(ext, new SelectedGuildStore(officer.Guild), () => GuildNow)
+            .Single(r => r.Key.Opcode == 179).Value;
+        async Task<byte[]> Members(Client110GuildStateStore store, ushort opcode, byte[] name)
+        {
+            officer.Frames.Clear();
+            var route = LocalGuildModule.Routes(store).Single(r => r.Key.Opcode == opcode).Value;
+            await route.HandleAsync(LocalGuildGrowthHostTests.Packet(opcode, 22, opcode == 140 ? [7, 0, 0, 0] : []), officer.Context, default);
+            var ack = officer.Frames.Single();
+            Check.Equal(((byte)1, opcode, (ushort)22), (ack.Class, ack.Opcode, ack.Sequence));
+            Check.Bytes([1, 7, 0, 0, 0], ack.Body[..5]);
+            int size = BinaryPrimitives.ReadInt32LittleEndian(ack.Body.AsSpan(5));
+            Check.Equal(name.Length, size);
+            Check.Bytes(name, ack.Body[9..(9 + size)]);
+            return ack.Body[(9 + size)..];
+        }
+
+        ext.Mutate(8, GuildNow, row => row.NameOverride = "OtherGuild");
+        var original = await Members(ext, 67, "Alpha"u8.ToArray());
+        var originalAll = await Members(ext, 140, "Alpha"u8.ToArray());
+        byte[] renamed = "BrightGuild-0123456789ABCDEF"u8.ToArray(); // C179 permits 28 bytes.
+        officer.Frames.Clear();
+        var body = new PacketWriter().U16(1).U8(0).Block(renamed).Bytes();
+        var result = await rename.HandleAsync(LocalGuildGrowthHostTests.Packet(179, 23, body), officer.Context, default);
+        Check.Equal("Client110GuildRenamed", result.Outcome);
+        Check.Bytes([1], officer.Frames.Single(f => f.Opcode == 179).Body);
+        Check.Bytes(renamed, officer.Frames.Single(f => f.Opcode == 218).Body[4..]);
+        Check.Bytes(original, await Members(ext, 67, renamed));
+        var persisted = File.ReadAllBytes(files.FileName);
+        var reopened = new Client110GuildStateStore(files.FileName);
+        Check.Bytes(originalAll, await Members(reopened, 140, renamed));
+        Check.Bytes(persisted, File.ReadAllBytes(files.FileName));
+        reopened.Mutate(7, GuildNow, row => row.NameOverride = new string('X', 31));
+        Check.Bytes(original, await Members(reopened, 67, "Alpha"u8.ToArray()));
+    }
 
     private static async Task RecommendedChannel()
     {

@@ -5,10 +5,11 @@ namespace Serve100.Host;
 
 public static class LocalGuildModule
 {
-    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes()
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes()=>Routes(null);
+    internal static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(Client110GuildStateStore? guildExtension)
     {
         foreach(ushort op in new ushort[]{67,140,156,158,339,737,1445,1446,1447,1761})
-            yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,op),new Handler());
+            yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,op),new Handler(guildExtension));
         foreach(ushort op in new ushort[]{348,349,351,352,365,736})
             yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,op),new LocalGuildApplicationHandler());
     }
@@ -41,7 +42,7 @@ public static class LocalGuildModule
                 PublicFunds:guild.Progress.PublicFunds,GuildCrystal:guild.Hall?.Crystal??guild.Progress.GuildCrystal),
             Contents=guild.Progress.PurchasedContents.Order().Select(id=>new LocalGuildContentView((byte)id,0,0,0)).ToArray()};
     }
-    private sealed class Handler:IFrameHandler
+    private sealed class Handler(Client110GuildStateStore? guildExtension):IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
@@ -76,7 +77,15 @@ public static class LocalGuildModule
                 case LocalGuildStatus.Members when packet.Opcode==1447:
                     foreach(var page in LocalGuildPackets.MemberGradePages(InfoView(o.Guild!)))packets.Add((1,page.Opcode,page.Body));
                     break;
-                case LocalGuildStatus.Members:packets.Add((1,packet.Opcode,LocalGuildPackets.Members(MemberPageView(o.Guild!,context),packet.Opcode==140)));break;
+                case LocalGuildStatus.Members:
+                    var memberPage=MemberPageView(o.Guild!,context);
+                    if(context.Client110Bridge&&guildExtension is not null)
+                    {
+                        var name=guildExtension.Read(memberPage.Id,DateTimeOffset.UtcNow,row=>row.NameOverride);
+                        if(LocalGuildRules.ValidRename(name))memberPage=memberPage with{Name=name};
+                    }
+                    packets.Add((1,packet.Opcode,LocalGuildPackets.Members(memberPage,packet.Opcode==140)));
+                    break;
                 case LocalGuildStatus.EmptyMembers:packets.Add((1,140,LocalGuildPackets.EmptyAllMembers()));break;
                 case LocalGuildStatus.Directory:
                     var directory=o.Directory!;

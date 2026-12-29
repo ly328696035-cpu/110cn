@@ -17,11 +17,11 @@ public sealed record LocalNpcPurchaseDefinition(LocalItemTemplate Product,Immuta
     // the actual inventory template: the opening path still checks [usable job].
     public bool AccountGiftBox {get;init;}
     public long? ShelfWeek {get;init;}
-    // A 110CN town material exchange has its own purchase threshold. The
-    // equipment level still applies when moving the received item to a worn slot.
-    public bool SeparateEquipmentPurchaseLevel {get;init;}
+    // Town exchanges with a separate purchase threshold keep the template
+    // level intact for later wear or consumption.
+    public bool SeparatePurchaseLevel {get;init;}
     public int BuyerMinimumLevel(LocalNpcPurchaseProof proof)
-        => SeparateEquipmentPurchaseLevel && proof is {Dungeon:null,ChallengeShop:null}
+        => SeparatePurchaseLevel && proof is {Dungeon:null,ChallengeShop:null}
             ? MinimumLevel : Math.Max(Product.MinimumLevel,MinimumLevel);
 }
 public abstract record LocalNpcTradeProof(DateTimeOffset PurchasedAt);

@@ -55,10 +55,12 @@ public static class LocalGuildRules
     private static readonly Encoding Encoding=CreateEncoding();
     private static Encoding CreateEncoding()
     {System.Text.Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);return System.Text.Encoding.GetEncoding(54936,EncoderFallback.ExceptionFallback,DecoderFallback.ExceptionFallback);}
-    public static bool ValidName(string? name)
+    public static bool ValidName(string? name)=>NameFits(name,14);
+    public static bool ValidRename(string? name)=>NameFits(name,28);
+    private static bool NameFits(string? name,int maxBytes)
     {
         if(string.IsNullOrWhiteSpace(name)||name!=name.Trim()||name.Any(c=>char.IsControl(c)||c=='\uFFFD'))return false;
-        try{return Encoding.GetByteCount(name) is >0 and <=14;}catch(EncoderFallbackException){return false;}
+        try{int bytes=Encoding.GetByteCount(name);return bytes>0&&bytes<=maxBytes;}catch(EncoderFallbackException){return false;}
     }
     public static void RequireUnchanged(LocalGameplayProfile before,LocalGameplayProfile next)
     {if(before.Guild!=next.Guild)throw new InvalidDataException("Guild membership requires its global owner transaction");}

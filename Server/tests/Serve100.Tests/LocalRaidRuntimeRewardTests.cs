@@ -9,6 +9,8 @@ internal static partial class LocalRaidSharedPartyTests
 {
     public static IEnumerable<(string,Func<Task>)> RuntimeRewardCases()
     {
+        yield return("110CN raid party cleanup expires a whole Siroco party on the same clock tick",()=>RuntimePartyCleanup(true));
+        yield return("110CN raid party cleanup releases a whole party on uncommitted admission rollback",()=>RuntimePartyCleanup(false));
         yield return("Siroco rejoined members keep the settlement barrier and release an empty gate party on leave",()=>RuntimeRejoinedReward(false));
         yield return("Siroco rejoined members keep the settlement barrier and release an empty gate party on expiry",()=>RuntimeRejoinedReward(true));
         yield return("Shared actual run clear counts Ready and Dead participants, excludes Exited, retains pending offline result",RuntimeRewardParticipation);
@@ -18,6 +20,50 @@ internal static partial class LocalRaidSharedPartyTests
         yield return("Shared settlement recovery resolves a lost failure close without replaying either write",()=>SettlementRecovery(RecoveryFault.Close));
         yield return("GuaranteedGoldCards always picks gold entries and MaterialMultiplier x10 scales materials with stack splitting",RuntimeRewardGuaranteedGoldAndMultiplier);
         yield return("Ozma normal phase2 party_card uses selector 3 honor boxes only at hard3 without applying MaterialMultiplier",RuntimeRewardOzmaHard3PartyCard);
+    }
+    private static async Task RuntimePartyCleanup(bool expire)
+    {
+        var s=await RuntimeSetup(4,2);await using var f=s.F;
+        s.Source.DelayStart=true;
+        var leader=s.P[0];var kept=f.Raids.Snapshot.Parties.Values.Single(p=>p.GroupNumber==1);
+        var attempt=expire?await RuntimeActivate(f,leader):await f.Raids.ReserveRuntimeAsync(leader,Guid.NewGuid());
+        Check.Equal(expire?LocalRaidSharedRuntimeStatus.Activated:LocalRaidSharedRuntimeStatus.Reserved,attempt.Result);
+        foreach(var member in s.P.Skip(2))
+        {
+            f.Participants.Players.Remove(member.Session);
+            Check.Equal(LocalRaidRecruitStatus.Retired,(await f.Raids.RetireAsync(member)).Status);
+        }
+        var before=f.Raids.Snapshot.Runtimes[kept.RaidId];
+        Check.Equal(2,f.Raids.Snapshot.Parties.Count);
+        if(expire)
+        {
+            Check.Equal(2,before.DisconnectedMembers.Count);
+            Check.Equal(2,LocalRaidSharedSourceServices.RequiredSirocoGates(before));
+            s.Source.Clock.Tick=before.DisconnectedMembers.Values.Max(slot=>slot.DeadlineTick);
+            var clocks=await Task.WhenAll(f.Raids.AdvanceRuntimeClockAsync(kept.RaidId),f.Raids.AdvanceRuntimeClockAsync(kept.RaidId));
+            Check.Equal(1,clocks.Count(c=>c.Result==LocalRaidSharedRuntimeStatus.ClockAdvanced));
+            Check.Equal(1,clocks.Count(c=>c.Result==LocalRaidSharedRuntimeStatus.ClockSkipped));
+            var current=f.Raids.Snapshot.Runtimes[kept.RaidId];
+            Check.True(ReferenceEquals(before.Reservation,current.Reservation));
+            Check.True(current.DisconnectedMembers.IsEmpty&&current.RetiredBindings.SetEquals(s.P.Skip(2)));
+            Check.Equal(1,LocalRaidSharedSourceServices.RequiredSirocoGates(current));
+        }
+        else
+        {
+            Check.Equal(LocalRaidSharedRuntimePhase.DebitPending,before.Phase);
+            Check.Equal(4,f.Raids.Snapshot.Memberships.Count);
+            var reservation=attempt.Reservation!;
+            var aborted=await f.Raids.AbortRuntimeAsync(reservation.ReservationId,LocalRaidSharedAdmissionRollback.Uncommitted(reservation));
+            Check.Equal(LocalRaidSharedRuntimeStatus.Aborted,aborted.Result);
+            Check.True(f.Raids.Snapshot.Runtimes.IsEmpty);
+        }
+        var state=f.Raids.Snapshot;var raid=state.Raids[kept.RaidId];
+        Check.Equal(expire?LocalRaidPhase.Running:LocalRaidPhase.Recruiting,raid.Phase);
+        Check.Equal(leader,raid.Leader);
+        Check.True(raid.Members.Select(m=>m.Identity).SequenceEqual(s.P.Take(2)));
+        Check.True(state.Memberships.Count==2&&s.P.Take(2).All(m=>state.Memberships[m.Account].Identity==m));
+        Check.Equal(kept,state.Parties.Values.Single());
+        if(!expire)Check.Equal(LocalRaidSharedRuntimeStatus.Reserved,(await f.Raids.ReserveRuntimeAsync(leader,Guid.NewGuid())).Result);
     }
     private static async Task RuntimeRejoinedReward(bool expire)
     {

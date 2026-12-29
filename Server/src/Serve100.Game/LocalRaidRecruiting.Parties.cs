@@ -110,8 +110,22 @@ public sealed partial class LocalRaidRecruiting
         =>raid.Members.First(row=>members.Any(member=>member.Identity==row.Identity)).Identity;
     private static ImmutableDictionary<Guid,LocalSharedRaidParty> RemovePartyMember(ImmutableDictionary<Guid,LocalSharedRaidParty> parties,
         LocalSharedRaidParty party,LocalPlayerIdentity identity,LocalSharedRaid raid,long version)
+        =>UpdatePartyAfterDeparture(parties,party,party.Members.RemoveAll(member=>member.Identity==identity),raid,version);
+    private static ImmutableDictionary<Guid,LocalSharedRaidParty> RemoveDepartedPartyMembers(ImmutableDictionary<Guid,LocalSharedRaidParty> parties,
+        LocalSharedRaid raid,IReadOnlySet<LocalPlayerIdentity> departed)
     {
-        var members=party.Members.RemoveAll(member=>member.Identity==identity);
+        // The raid already excludes the whole batch. Elect leaders only after filtering each party to the same roster.
+        foreach(var party in parties.Values)
+        {
+            if(party.RaidId!=raid.RaidId)continue;
+            var members=party.Members.RemoveAll(member=>departed.Contains(member.Identity));
+            parties=UpdatePartyAfterDeparture(parties,party,members,raid,raid.Version);
+        }
+        return parties;
+    }
+    private static ImmutableDictionary<Guid,LocalSharedRaidParty> UpdatePartyAfterDeparture(ImmutableDictionary<Guid,LocalSharedRaidParty> parties,
+        LocalSharedRaidParty party,ImmutableArray<LocalSharedRaidPartyMember> members,LocalSharedRaid raid,long version)
+    {
         if(members.Length==party.Members.Length)return parties;
         if(party.PreyBoardingSide!=0)
             return members.Length<2?parties.Remove(party.PartyId):parties.SetItem(party.PartyId,

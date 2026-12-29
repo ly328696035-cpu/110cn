@@ -335,11 +335,7 @@ public sealed partial class LocalRaidRecruiting
             }
             var pending=state.Pending.RemoveRange(state.Pending.Where(pair=>pair.Value.RaidId==raid.RaidId
                 ||departed.Contains(pair.Value.Applicant)||departed.Contains(pair.Value.Leader)).Select(pair=>pair.Key));
-            var parties=state.Parties;
-            foreach(var partyId in state.Parties.Values.Where(party=>party.RaidId==raid.RaidId).Select(party=>party.PartyId).ToArray())
-                foreach(var leaving in departed)
-                    if(parties.TryGetValue(partyId,out var currentParty))
-                        parties=RemovePartyMember(parties,currentParty,leaving,nextRaid,version);
+            var parties=RemoveDepartedPartyMembers(state.Parties,nextRaid,departed);
             next=state with {Version=version,Runtimes=runtimes,Raids=state.Raids.SetItem(raid.RaidId,nextRaid),
                 Memberships=memberships,Parties=parties,Pending=pending,RuntimeProjectionBindings=bindings};
         }

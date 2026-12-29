@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Data;
+using System.Text.Json;
 using MySqlConnector;
 using Serve100.Game;
 
@@ -67,7 +68,18 @@ internal sealed partial class MySqlStateStore:ILocalGuildPanelStore,ILocalGuildI
                 1=>" WHERE LOCATE(LOWER(@query),LOWER(master.name))>0",
                 _=>" WHERE ("+GuildTagsSql+" & @tags)=@tags"
             };
-            using var query=new MySqlCommand("SELECT COUNT(*)"+GuildDirectoryFrom+where,db,tx);
+            using var query=db.CreateCommand();query.Transaction=tx;
+            if(Client110GuildExtensionReady&&search is {Mode:0,Text.Length:>0})
+            {
+                var ids=await MatchingGuildRenamesAsync(db,tx,search.Text,token);
+                if(ids.Count>0)
+                {
+                    // Keep g.name for detail and join requests. IN also counts a dual match only once.
+                    where+=" OR g.id IN (SELECT guild_id FROM JSON_TABLE(@renamed,'$[*]' COLUMNS(guild_id BIGINT PATH '$')) AS matches_by_id)";
+                    query.Parameters.AddWithValue("@renamed",JsonSerializer.Serialize(ids));
+                }
+            }
+            query.CommandText="SELECT COUNT(*)"+GuildDirectoryFrom+where;
             query.Parameters.AddWithValue("@query",search.Text);query.Parameters.AddWithValue("@tags",(long)search.Tags);
             uint total=checked((uint)Convert.ToInt64(await query.ExecuteScalarAsync(token)));
             query.CommandText="SELECT "+GuildDirectoryFields+GuildDirectoryFrom+where+" ORDER BY g.id LIMIT @limit OFFSET @offset";
@@ -79,6 +91,29 @@ internal sealed partial class MySqlStateStore:ILocalGuildPanelStore,ILocalGuildI
             return new(total,search.Page,page.ToImmutable(),[]);
         }
         catch(MySqlException error){token.ThrowIfCancellationRequested();throw new LocalEntryPersistenceException("GuildDirectoryRead",error);}
+    }
+
+    private static async Task<List<uint>> MatchingGuildRenamesAsync(MySqlConnection db,MySqlTransaction tx,string text,CancellationToken token)
+    {
+        // Read just matching names in the directory snapshot, without fetching the whole extension document.
+        using var query=new MySqlCommand("""
+            SELECT a.guild_id,a.display_name
+            FROM foundation_state s
+            CROSS JOIN JSON_TABLE(CONVERT(s.`value` USING utf8mb4),'$.Guilds.*' COLUMNS(
+                guild_id BIGINT PATH '$.GuildId',
+                display_name VARCHAR(64) CHARACTER SET utf8mb4 PATH '$.NameOverride'
+            )) AS a
+            WHERE s.key_hash=@hash AND s.`key`=@key
+              AND LOCATE(LOWER(@query),LOWER(a.display_name) COLLATE utf8mb4_0900_bin)>0
+            """,db,tx);
+        query.Parameters.Add("@hash",MySqlDbType.Binary).Value=GuildExtensionDigest;
+        query.Parameters.Add("@key",MySqlDbType.LongBlob).Value=GuildExtensionKey;
+        query.Parameters.AddWithValue("@query",text);
+        var ids=new List<uint>();
+        await using var rows=await query.ExecuteReaderAsync(token);
+        while(await rows.ReadAsync(token))
+            if(LocalGuildRules.ValidRename(rows.GetString(1)))ids.Add(checked((uint)rows.GetInt64(0)));
+        return ids;
     }
 
     private static async Task<LocalGuildDirectoryPage> ReadAccountGuildDirectoryAsync(MySqlConnection db,MySqlTransaction tx,

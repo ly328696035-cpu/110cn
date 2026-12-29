@@ -14,6 +14,53 @@ internal static class LocalGuildMembershipMySqlTests
         yield return("Guild applications rollback, replacement, offline approval and cold recovery preserve real membership",Applications);
         yield return("Guild free join serializes recruitment changes and rolls back pending-row and membership changes together",FreeJoin);
         yield return("Guild same account unselected delegation and expulsion preserve the selected character assets",SameAccount);
+        yield return("110CN guild C1445 searches renamed guilds once by ID and keeps canonical join names",RenamedGuildSearch);
+    }
+    private static async Task RenamedGuildSearch()
+    {
+        using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(90));
+        var token=deadline.Token;
+        await using var database=await MySqlTestDatabase.CreateAsync(token);
+        await using var lease=await MySqlLocalEntryTests.Activate(database);
+        var store=Store(lease);
+        var seeker=await Create(store,Guid.NewGuid(),"cloud:800","Seeker",token);
+        async Task<uint> Found(int index,string name)
+        {
+            var master=await Create(store,Guid.NewGuid(),$"cloud:{800+index}",$"Founder{index}",token);
+            using var write=await store.PrepareGuildCreateAsync(master.Account,master.Assets!,name,Definition,token);
+            write.Commit();
+            return write.Guild.Id;
+        }
+        ValueTask<LocalGuildDirectoryPage> Search(string text,byte mode=0)
+            =>store.ReadGuildDirectoryAsync(seeker.Account,new(mode,text,0,0),token);
+
+        uint first=await Found(1,"Alpha"),second=await Found(2,"Beta"),third=await Found(3,"Dragon");
+        var ext=new Client110GuildStateStore(persistence:store);
+        var now=DateTimeOffset.UtcNow;
+        ext.Mutate(first,now,row=>row.NameOverride="Dragon%_星河");
+        ext.Mutate(second,now,row=>row.NameOverride="DRAGON");
+        ext.Mutate(third,now,row=>row.NameOverride="DragonSky");
+        ext.Mutate(99999,now,row=>row.NameOverride="DragonGhost");
+        var page=await Search("dRaGoN");
+        Check.Equal(3u,page.Total);
+        Check.True(page.Guilds.Select(row=>(row.Id,row.Name)).SequenceEqual(new[]{(first,"Alpha"),(second,"Beta"),(third,"Dragon")}));
+        Check.Equal(first,(await Search("%_星")).Guilds.Single().Id);
+        Check.Equal(0u,(await Search("Ghost")).Total);
+        Check.Equal(0u,(await Search("Dragon",1)).Total);
+        Check.Equal(first,(await Search("Alpha")).Guilds.Single().Id);
+        Check.Equal(third,(await store.FindGuildDetailAsync(seeker.Account,"Dragon",token))!.Guild.Id);
+        var cold=Store(lease);
+        Check.Equal(1u,(await cold.ReadGuildDirectoryAsync(seeker.Account,new(0,"Dragon",0,0),token)).Total);
+        store=cold;
+        var reopened=new Client110GuildStateStore(persistence:store);
+        Check.Equal(3u,(await Search("Dragon")).Total);
+        var expected=new List<uint>{first,second,third};
+        for(int index=4;index<=31;index++)expected.Add(await Found(index,$"Dragon{index}"));
+        reopened.Mutate(expected[3],now,row=>row.NameOverride="Invalid"+new string('X',22));
+        Check.Equal(0u,(await Search("Invalid")).Total);
+        page=await Search("Dragon");
+        Check.Equal(31u,page.Total);
+        Check.True(page.Guilds.Select(row=>row.Id).SequenceEqual(expected.Take(30)));
     }
     private static async Task ApplicationMigration()
     {

@@ -9,6 +9,8 @@ internal static partial class LocalMileageTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("110CN mileage catalog rejects overlapping periodic keys in either declaration order",MileageOverlappingKeys);
+        yield return ("110CN mileage catalog rejects invalid duplicate offers on either page",MileageInvalidDuplicates);
         yield return ("110CN B439 mileage checkout refuses a lifetime counter that belongs to another offer",()=>MileageCounterBinding(true));
         yield return ("110CN B439 mileage checkout charges the original lifetime counter only",()=>MileageCounterBinding(false));
         yield return ("110CN B436 mileage item honors an explicit archer grant outside the legacy mask",()=>ArcherBox(true));
@@ -244,6 +246,46 @@ internal static partial class LocalMileageTests
             "8101 1 0 0 0 0",collision?$"{LocalMileagePurchaseRules.Counter(8101)} 8102 1 1 1 42 8103 101 1 1 42 8104 101 1 1":"41 8102 1 1 1 42 8103 101 1 1 43 8104 101 1 1");
         Check.Equal(collision?1:4,shop.Offers.Length);
         Check.Equal(8101u,shop.Offers.Single(o=>o.AccountPeriod==LocalCashPurchasePeriod.Lifetime).Commodity);
+        return Task.CompletedTask;
+    }
+    private static Task MileageOverlappingKeys()
+    {
+        const string items="8101 820302 1 0 80 0 `` 101 0\n8102 820302 1 0 10 0 `` 0 0\n8103 820302 1 0 30 0 `` 0 0";
+        // 8101 declares two keys. Its second key must still conflict with 8102.
+        foreach(string rows in new[]{
+            "41 8101 1 1 1 42 8101 1 1 1 42 8102 1 1 1",
+            "42 8101 1 1 1 41 8101 1 1 1 42 8102 1 1 1",
+            "42 8102 1 1 1 41 8101 1 1 1 42 8101 1 1 1"})
+        {
+            var shop=MileageShop(items,periodic:rows+" 43 8103 101 2 1 43 8103 101 2 1");
+            Check.Equal(1,shop.Offers.Length);
+            var valid=shop.Offers.Single();
+            Check.Equal(8103u,valid.Commodity);
+            Check.Equal(43u,valid.AccountRestriction);
+            Check.Equal(2u,valid.AccountLimit);
+            Check.Equal(LocalCashPurchasePeriod.Weekly,valid.AccountPeriod);
+        }
+        return Task.CompletedTask;
+    }
+    private static Task MileageInvalidDuplicates()
+    {
+        const string valid="8101 820302 1 0 80 0 `` 101 0\n8102 820302 1 0 10 0 `` 0 0";
+        foreach(string invalid in new[]{
+            "8101 0 1 0 80 0 `` 101 0",
+            "8101 820302 0 0 80 0 `` 101 0",
+            "8101 820302 65536 0 80 0 `` 101 0",
+            "8101 820302 1 0 2147483648 0 `` 101 0",
+            "8101 820302 1 0 4294967296 0 `` 101 0"})
+        {
+            string other=invalid+"\n8103 820302 0 0 30 0 `` 0 0\n8102 820302 1 0 10 0 `` 101 0";
+            foreach(var (first,second) in new[]{(valid,other),(other,valid)})
+            {
+                var shop=MileageShop(first,second:second);
+                Check.Equal(1,shop.Offers.Length);
+                Check.Equal(8102u,shop.Offers.Single().Commodity);
+                Check.Equal(10u,shop.Offers.Single().MileagePrice);
+            }
+        }
         return Task.CompletedTask;
     }
     private static Task MileagePages(bool changed)

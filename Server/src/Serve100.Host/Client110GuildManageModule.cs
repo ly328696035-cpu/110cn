@@ -511,7 +511,7 @@ public static class Client110GuildManageModule
             }
 
             string newName = rawNewName.Trim();
-            if (!IsValidCp936Text(newName, minBytes: 1, maxBytes: 28))
+            if (!LocalGuildRules.ValidRename(newName))
             {
                 await SendAckAsync(context, packet, Client110GuildManagePackets.Rejected(0), token);
                 return new("Client110GuildRenameInvalid", "Invalid guild name");

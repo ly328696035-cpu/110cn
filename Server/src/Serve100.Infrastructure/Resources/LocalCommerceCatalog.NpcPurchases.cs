@@ -202,8 +202,11 @@ public sealed partial class LocalCommerceCatalog
             Purchase=new(product,payments.ToImmutable(),limits.FirstOrDefault(),(byte)minimumLevel)
             {
                 AdditionalLimits=limits.Skip(1).ToImmutableArray(),RefundProduct=refundProduct,
-                SeparateEquipmentPurchaseLevel=_resources.BudgetPolicy.IsClient110 && !raidShop && payments.Count>0
-                    && product.Kind is LocalItemKind.Equipment or LocalItemKind.Weapon
+                SeparatePurchaseLevel=_resources.BudgetPolicy.IsClient110 && !raidShop && payments.Count>0
+                    && (product.Kind is LocalItemKind.Equipment or LocalItemKind.Weapon
+                        // Bastet's account-bound growth capsule has a use range and a separate shop threshold.
+                        ||product is {Kind:LocalItemKind.Stackable,TemplateId:490028689}
+                            &&script.Section("attach type")=="`[account]`"&&payments is [{Template.TemplateId:490031795}])
             }
         };
 

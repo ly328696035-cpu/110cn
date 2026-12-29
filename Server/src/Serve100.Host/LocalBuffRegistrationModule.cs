@@ -174,8 +174,10 @@ public static class LocalBuffRegistrationModule
                     &&p.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected?.Id==targetPeerId);
 
             if(targetPeer is null
-                ||targetPeer.Session.Snapshot.Get<LocalAccountSnapshot>() is not {Selected:{} targetChar} targetAccount
-                ||targetPeer.Session.Snapshot.Get<LocalAssetsSnapshot>() is not {} targetAssets
+                ||targetPeer.Session.Snapshot is not {Active:true} targetSnapshot
+                ||targetSnapshot.Get<LocalAccountSnapshot>() is not {Selected:{} targetChar} targetAccount
+                ||targetChar.Id!=targetPeerId||!LocalEntryRules.Owns(targetAccount,targetPeer.Session.Id)
+                ||targetSnapshot.Get<LocalAssetsSnapshot>() is not {} targetAssets
                 ||!targetAssets.BelongsTo(targetAccount))
             {
                 await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,

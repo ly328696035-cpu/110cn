@@ -75,6 +75,7 @@ public static class Client110HostM2Tests
             MoveEquipmentC19Refreshes188BagWornAndRejectsInvalid);
         yield return ("110CN Host M2 equipped lock follows weapon after C19", LockedWeaponSwap);
         yield return ("110CN personal vault 2 keeps the registered weapon on move and direct registration", ExtendedCargoBuff);
+        yield return ("110CN C1492 rejects a target that changes character or loses its lease during buff preview", OtherBuffPreviewSelection);
         yield return ("110CN Host M2 C19 0->3 Count=1 DestinationTemplate=0 swaps equipped weapon and keeps strict source validation",
             MoveEquipmentC19SwapsEquippedWhenDestinationTemplateZero);
         yield return ("110CN Host M2 C18 discard (action=1) and skill clear cube consume (action=2) emit protobuf ACK18 and 188B N13",
@@ -668,6 +669,66 @@ public static class Client110HostM2Tests
         Check.Equal((byte)3, h.Sent[2].Body[0]);
         Check.Equal(WeaponTemplate.TemplateId, BinaryPrimitives.ReadUInt32LittleEndian(h.Sent[2].Body.AsSpan(5)));
         Check.Equal(run.RunId, h.Session.Snapshot.Get<LocalDungeonState>()!.RunId);
+    }
+
+    private sealed class BuffPreviewPeers(RouteContext peer, Action afterLookup) : IReadOnlyList<RouteContext>
+    {
+        public int Count => 1;
+        public RouteContext this[int index] => index == 0 ? peer : throw new ArgumentOutOfRangeException(nameof(index));
+        public IEnumerator<RouteContext> GetEnumerator()
+        {
+            // FirstOrDefault disposes the peer iterator after matching the old character.
+            try { yield return peer; }
+            finally { afterLookup(); }
+        }
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    private static async Task OtherBuffPreviewSelection()
+    {
+        await using var viewer = new HostHarness();
+        await using var target = new HostHarness(withBuffRegistration: true);
+        viewer.SeedCharacter(3, "Viewer", 0, 110, 0, true);
+        await viewer.EnterTownReadyAsync();
+        target.SeedCharacter(1, "First", 0, 110, 0, true);
+        target.SeedCharacter(2, "Second", 0, 110, 0, true, weapons: [MakeWeaponAsset(WeaponTemplate, 0, 9, 77777)]);
+        await target.EnterTownReadyAsync(1);
+        await target.DispatchAsync(1421, [10, 0, 38, 50, 255, 255]);
+        await target.DispatchAsync(1421, [10, 0, 12, 0, 9, 0]);
+        await target.DispatchAsync(19, MoveBody(0, 9, WeaponTemplate.TemplateId, 1, 49, 4, 0, 0));
+        var second = target.Session.Snapshot.Get<LocalAccountSnapshot>()!;
+        var assets = target.Session.Snapshot.Get<LocalAssetsSnapshot>()!;
+        var first = second with { Selected = second.Characters.Single(c => c.Id == 1) };
+        await target.SeedStateAsync(first, await target.Store.ReadAssetsAsync(first, default));
+
+        var handler = LocalBuffRegistrationModule.Routes([]).Single(r => r.Key.Opcode == 1492).Value;
+        async Task<byte[]> Preview(byte id, Action? afterLookup = null)
+        {
+            viewer.Sent.Clear();
+            var context = viewer.Context with { OnlinePeers = () => afterLookup is null
+                ? [target.Context] : new BuffPreviewPeers(target.Context, afterLookup) };
+            await handler.HandleAsync(MakeC2SPacket(1492, [id, 0], 41), context, default);
+            var ack = viewer.Sent.Single();
+            Check.Equal((byte)1, ack.Class);
+            Check.Equal((ushort)1492, ack.Opcode);
+            Check.Equal((ushort)41, ack.Sequence);
+            return ack.Body;
+        }
+
+        var switched = await Preview(1, () => target.SeedStateAsync(second, assets).GetAwaiter().GetResult());
+        Check.Equal((ushort)2, target.Session.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Id);
+        Check.Equal((byte)0, switched[0]);
+        Check.Bytes([0, 0, 0], switched);
+
+        // A progress-only revision does not invalidate the same character's inventory.
+        var advanced = second.Selected! with { Revision = second.Selected!.Revision + 1 };
+        await target.SeedStateAsync(second with { Selected = advanced, Characters = second.Characters.SetItem(1, advanced) });
+        Check.Bytes([1, 2, 0, 10, 0, 1, 12, 49, 4, 0], (await Preview(2))[..10]);
+        await target.SeedStateAsync(second with { OwnerGuid = viewer.Session.Id }, assets with { Owner = viewer.Session.Id });
+        Check.Bytes([0, 0, 0], await Preview(2));
+        await target.SeedStateAsync(second, assets);
+        target.Session.Cancel();
+        Check.Bytes([0, 0, 0], await Preview(2));
     }
 
     private static async Task ExtendedCargoBuff()

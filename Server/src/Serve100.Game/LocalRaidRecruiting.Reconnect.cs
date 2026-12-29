@@ -328,16 +328,15 @@ public sealed partial class LocalRaidRecruiting
     private CommandEffect ExpireDisconnectedMembers(LocalRaidRecruitingState state,LocalRaidSharedRuntime runtime,long now)
     {
         var expired=runtime.DisconnectedMembers.Values.Where(member=>member.DeadlineTick<=now)
-            .OrderBy(member=>member.DisconnectedAtTick).ThenBy(member=>member.Uid).ToArray();
-        var expiredAccounts=expired.Select(member=>member.LastIdentity.Account).ToHashSet(StringComparer.Ordinal);
-        var nextDisconnected=runtime.DisconnectedMembers.RemoveRange(expiredAccounts);
-        var nextRetired=runtime.RetiredBindings.Union(expired.Select(member=>member.LastIdentity));
+            .Select(member=>member.LastIdentity).ToHashSet();
+        var nextDisconnected=runtime.DisconnectedMembers.RemoveRange(expired.Select(identity=>identity.Account));
+        var nextRetired=runtime.RetiredBindings.Union(expired);
         var raid=state.Raids[runtime.RaidId];
-        var remainingMembers=raid.Members.Where(member=>!expiredAccounts.Contains(member.Identity.Account)).ToImmutableArray();
+        var remainingMembers=raid.Members.RemoveAll(member=>expired.Contains(member.Identity));
         var onlineSurvivors=remainingMembers.Where(member=>!nextDisconnected.ContainsKey(member.Identity.Account)
             &&!nextRetired.Contains(member.Identity)).ToArray();
 
-        bool leaderExpiredWithoutSuccessor=expiredAccounts.Contains(raid.Leader.Account)&&onlineSurvivors.Length==0;
+        bool leaderExpiredWithoutSuccessor=expired.Contains(raid.Leader)&&onlineSurvivors.Length==0;
         bool allGone=remainingMembers.IsEmpty||onlineSurvivors.Length==0&&nextDisconnected.IsEmpty;
         if(allGone||leaderExpiredWithoutSuccessor)
         {
@@ -387,12 +386,9 @@ public sealed partial class LocalRaidRecruiting
         }
 
         long nextVersion=state.Version+1;
-        var nextLeader=expiredAccounts.Contains(raid.Leader.Account)?onlineSurvivors[0].Identity:raid.Leader;
+        var nextLeader=expired.Contains(raid.Leader)?onlineSurvivors[0].Identity:raid.Leader;
         var nextRaid=raid with {Version=nextVersion,Leader=nextLeader,Members=remainingMembers};
-        var nextParties=state.Parties;
-        foreach(var slot in expired)
-            foreach(var party in nextParties.Values.Where(party=>party.RaidId==raid.RaidId).ToArray())
-                nextParties=RemovePartyMember(nextParties,party,slot.LastIdentity,nextRaid,nextVersion);
+        var nextParties=RemoveDepartedPartyMembers(state.Parties,nextRaid,expired);
 
         var nextRuntime=runtime with
         {

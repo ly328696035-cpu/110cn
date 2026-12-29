@@ -145,7 +145,7 @@ internal static partial class NpcPurchaseTests
         Check.Equal((byte)3,ring.Location);
         Check.Equal(acquired.InstanceId,ring.InstanceId);
         var goldOnly=catalog.ResolveNpc(buyer,2,15,400330062).Purchase!;
-        Check.True(goldOnly.Payments.IsEmpty && !goldOnly.SeparateEquipmentPurchaseLevel);
+        Check.True(goldOnly.Payments.IsEmpty && !goldOnly.SeparatePurchaseLevel);
         Check.Throws<InvalidDataException>(()=>LocalNpcPurchaseRules.Plan(account,before with {Gold=99},proof,catalog));
         Check.Throws<InvalidDataException>(()=>LocalNpcPurchaseRules.Plan(account,before with {Items=[stack with {Count=279}]},proof,catalog));
         var explicitLimit=rule with {MinimumLevel=70};
